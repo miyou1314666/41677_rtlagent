@@ -4,6 +4,14 @@
 
 队员接受邀请后，各自克隆（Clone）本仓库到自己的电脑。克隆会自动建立各自的本地 Git 仓库并连接 GitHub，无需再执行 `git init`。
 
+## 目录说明
+
+- `solution/`：比赛方案，包含 `agent/`、`model/`、`serve/`、`skill/`、`Dockerfile`、`run.sh`、`run_baseline.sh` 和 `REPORT.md`。
+- `docs/`：学习资料和讨论记录，现有 Agent 学习资料放在 `docs/agent了解/`。
+- 根目录 `README.md`：项目介绍、目录说明和团队协作规则。
+
+比赛程序和配置放入 `solution/` 对应目录；学习资料放入 `docs/`。后续容器构建以 `solution/` 为构建上下文，入口脚本也从该目录运行；目前仍是骨架，待官方镜像和程序配置完成后验证。
+
 ## 团队协作规则
 
 1. `main` 是团队共享的集成分支。当前仅有项目骨架；形成首个可运行版本后，合并到 `main` 的改动不得破坏已有功能。
