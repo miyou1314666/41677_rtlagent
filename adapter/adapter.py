@@ -1,9 +1,8 @@
 """共用 Vivado 接口，需要提交 GitHub；当前仅做单文件 xvlog 编译。
 
-各人通过 FODEX_XVLOG/PATH 配置工具路径，个人脚本放在被忽略的 adapter/local/。
-Windows 个人脚本为 adapter/local/setup.ps1，Linux 为 adapter/local/setup.sh。
-运行前在项目根目录手动加载脚本，具体命令见 adapter/README.md。
-个人配置不上传，也不会自动加载；不要将个人安装路径写死在本文件中。
+各人通过当前终端的 FODEX_XVLOG/PATH 配置工具路径，详见 adapter/README.md。
+完整编译、仿真和综合流程见 vivado_flow.py；本接口保留单文件编译用途。
+不要将个人安装路径写死在本文件中。
 """
 
 import os
