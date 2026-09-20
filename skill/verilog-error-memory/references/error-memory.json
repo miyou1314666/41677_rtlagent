@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "lessons": [
+    {
+      "id": "skill-validator-missing-pyyaml",
+      "stage": "skill_validation",
+      "keywords": ["No module named 'yaml'", "ModuleNotFoundError: yaml"],
+      "cause": "The skill-creator quick_validate.py utility imports PyYAML, which is not installed in the active Python environment. The Vivado agent itself uses only the standard library.",
+      "actions": [
+        "Install PyYAML into an isolated temporary directory with python -m pip install --target DIRECTORY PyYAML.",
+        "Set PYTHONPATH to that directory for the validator process only, then run quick_validate.py with python -B -X utf8.",
+        "Do not add this validator-only dependency to the Vivado runtime or change global Python configuration."
+      ],
+      "verification": "Installed PyYAML 6.0.3 into a unique fodex-skill-validator temporary directory; the validator returned Skill is valid! with exit code 0."
+    },
+    {
+      "id": "patch-duplicate-target",
+      "stage": "editing",
+      "keywords": ["multiple operations target", "invalid patch"],
+      "cause": "A single apply_patch request attempted to delete and add the same file. The patch was rejected before changes were applied.",
+      "actions": [
+        "Use one Update File operation for that path, with scoped hunks.",
+        "Read the file after a rejected patch before retrying; do not assume earlier hunks were applied."
+      ],
+      "verification": "Observed while updating adapter/README.md; a single Update File patch subsequently succeeded."
+    },
+    {
+      "id": "version-command-exit-code",
+      "stage": "version_probe",
+      "keywords": ["Tool Version Limit", "vivado -version"],
+      "cause": "On the tested Windows installation, vivado -version printed its version but returned exit code 1; the underlying reason is not established.",
+      "actions": [
+        "Do not infer a successful usable toolchain merely from version text, or infer a license failure from that exit code alone.",
+        "Use the runner's batch Tcl preflight with version -short, get_parts, catch and an explicit exit status."
+      ],
+      "verification": "Batch preflight returned 0 and the real compilation, simulation and synthesis flow completed on the same installation."
+    },
+    {
+      "id": "windows-batch-quoting",
+      "keywords": ["is not recognized as an internal or external command", "不是内部或外部命令"],
+      "cause": "Passing an already quoted cmd /c command as a subprocess argument list can introduce literal backslash-quote sequences. cmd.exe does not parse quotes like the C runtime.",
+      "actions": [
+        "Read the recorded command and console log before changing source code.",
+        "Use adapter.vivado_flow._command, which builds a raw cmd /d /s /c command line with individually quoted arguments.",
+        "Verify the executable exists; do not remove spaces or change the installed Vivado directory to work around quoting.",
+        "Rerun the unchanged design through vivado_agent and require fresh evidence."
+      ],
+      "verification": "Reproduced on Windows with Vivado 2026.1; corrected invocation completed compilation, 67 simulation checks and synthesis."
+    },
+    {
+      "id": "vivado-user-app-cache-permission",
+      "stage": "preflight",
+      "keywords": ["[Common 17-356]", "Failed to install all user apps", "[Common 17-39]", "load_features failed"],
+      "cause": "Vivado could not initialize its user application data in a restricted execution environment. The license and installation were usable, and the unchanged command passed when allowed to access the normal user cache.",
+      "actions": [
+        "Confirm the failure occurs before source compilation and read the complete preflight log; do not modify RTL.",
+        "Check that the Vivado process can read and write its normal per-user application/cache directories.",
+        "Rerun the unchanged flow with the required filesystem permission. Do not delete user caches or reinstall Vivado unless separate evidence justifies it.",
+        "After preflight passes, continue diagnosing any source-stage failure independently."
+      ],
+      "verification": "On Windows with Vivado 2026.1, two restricted runs failed with Common 17-356/17-39; the unchanged command passed preflight outside the restricted sandbox and then exposed the intended RTL compile error."
+    },
+    {
+      "id": "part-not-installed",
+      "stage": "preflight",
+      "keywords": ["requested part is not installed"],
+      "cause": "The explicitly requested FPGA part is not available in this Vivado installation.",
+      "actions": [
+        "Confirm the target part from the task or board specification and inspect get_parts.",
+        "For the bundled demo only, select an installed demonstration part explicitly.",
+        "For a real target, install the required device support; do not silently substitute a different part."
+      ],
+      "verification": "The real-tool negative test requests not_a_real_part and must stop in preflight."
+    },
+    {
+      "id": "rtl-syntax-error",
+      "stage": "compile",
+      "keywords": ["syntax error", "incorrect syntax"],
+      "cause": "The compiler rejected RTL or testbench syntax; synthesis cannot establish correctness of this input.",
+      "actions": [
+        "Read the first VRFC error and map the staged filename to result.json inputs.",
+        "Fix the original source at the reported location; leave unrelated interface and test expectations unchanged.",
+        "Rerun the entire flow using a fresh work directory."
+      ],
+      "verification": "Fault-injection coverage in agent.test_vivado_agent checks stage blocking. A real Vivado 2026.1 run also reported VRFC 10-4982 near end for a missing semicolon; adding only that semicolon allowed compilation and elaboration."
+    },
+    {
+      "id": "simulation-assertion-failed",
+      "stage": "simulate",
+      "keywords": ["fatal:", "count mismatch", "intentional failure"],
+      "cause": "A testbench assertion or watchdog failed. A success token or zero process exit code alone cannot override this failure.",
+      "actions": [
+        "Read the assertion time, expected/actual values, and simulation.wdb.",
+        "Check stimulus timing, reset, enable and overflow behavior against the task.",
+        "When a testbench task drives and samples clocked logic, check for unintended extra clock edges and sample only after nonblocking assignments settle.",
+        "Fix the identified cause without deleting assertions or weakening the pass condition.",
+        "Require a fresh run with no fatal/error lines and a completion token after all checks."
+      ],
+      "verification": "Fault-injection coverage prints the pass token before $fatal and requires failure with no synthesis stage. In a Vivado 2026.1 repair run, a task left enable asserted for an extra edge and produced expected=2 actual=3; driving on the falling edge and sampling after the next rising-edge NBA update passed five checks and synthesis."
+    },
+    {
+      "id": "simulation-no-completion-proof",
+      "stage": "simulate",
+      "keywords": ["simulation completion marker missing"],
+      "cause": "The simulation did not emit its agreed final pass marker; it may have stopped early, selected the wrong top, or failed an assertion.",
+      "actions": [
+        "First inspect ERROR/Fatal/watchdog messages and the selected testbench top.",
+        "Confirm the reference checks execute before the final FODEX_TB_PASS display and $finish.",
+        "Do not insert a standalone pass message to bypass missing checks."
+      ],
+      "verification": "Fault-injection coverage runs a testbench containing only $finish and requires failure."
+    },
+    {
+      "id": "wall-clock-timeout",
+      "keywords": ["wall clock timeout"],
+      "cause": "A tool exceeded the configured wall-clock deadline.",
+      "actions": [
+        "Read the last completed tool action and distinguish license/startup delay from a nonterminating testbench.",
+        "Require a finite testbench watchdog; inspect whether the runner terminated the child process tree.",
+        "Only adjust the timeout for a measured legitimate workload; do not remove time limits."
+      ],
+      "verification": "The contract test starts a sleeping process and verifies timeout and unsuccessful completion."
+    },
+    {
+      "id": "board-constraints-missing",
+      "keywords": ["NSTD-1", "UCIO-1", "CFGBVS-1"],
+      "cause": "This synthesis-only demo has no board pin assignments, I/O standards or configuration voltage specification.",
+      "actions": [
+        "Report these findings explicitly as deferred board checks; synthesis success does not establish bitstream readiness.",
+        "Use the actual board schematic and XDC before implementation or bitstream generation.",
+        "Do not lower DRC severity or invent pin assignments to make the report clean."
+      ],
+      "verification": "Observed in the actual counter synthesis DRC report on xc7a35tcpg236-1."
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {
+      "name": "git-review-merge-reminders",
+      "path": "git-review-merge-reminders/SKILL.md",
+      "sha256": "2aeb6de56aac77b7b64caa560d1f3515810f5e9c97b3d1ce110dce161e54c5ea",
+      "routing_review": "Optional Git handoff for RTL work, mandatory reminders when publishing or merging is in scope; advisory peer review preserves self-merge and post-merge reminders do not authorize cleanup."
+    },
+    {
+      "name": "rtl-requirements-fidelity",
+      "path": "rtl-requirements-fidelity/SKILL.md",
+      "sha256": "1bd8d7106f3b78cd06807ffe4cb6087a0e6b2612ca7ed797d02401c6a8bc536d",
+      "routing_review": "Required before RTL implementation and repair acceptance; carries requirement traceability into tests and the completion gate."
+    },
+    {
+      "name": "verilog-error-memory",
+      "path": "verilog-error-memory/SKILL.md",
+      "sha256": "56cc4ed36b17a1332297ef5f9a94768c1537d6913564e60a125362536adb2872",
+      "routing_review": "Required at the start of every RTL task and after every error."
+    },
+    {
+      "name": "vivado-error-repair-loop",
+      "path": "vivado-error-repair-loop/SKILL.md",
+      "sha256": "0f929070a93fe9f92aacd9985b82610d67316f2a7a3740e83e121db51703260c",
+      "routing_review": "Required when Vivado diagnostics must drive bounded source or environment repair attempts followed by a fresh complete flow."
+    },
+    {
+      "name": "vivado-verify",
+      "path": "vivado-verify/SKILL.md",
+      "sha256": "81a089cac6e0a514cf2cff41cc15faeb6c8a47c4d4f6b918f4b762036851e97a",
+      "routing_review": "Required for Vivado compilation, elaboration, simulation, synthesis, and troubleshooting."
+    }
+  ]
+}
