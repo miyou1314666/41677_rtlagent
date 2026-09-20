@@ -1,39 +1,75 @@
-"""Vivado 跨平台入口。
+"""Vivado 跨平台入口；当前只检查单个 RTL 文件的 xvlog 编译结果。"""
 
-通用：规范化输入路径、检查文件、统一换行；业务代码只传入本机可访问的文件路径。
-待配置：各环境的 Vivado 命令、安装位置及调用参数，不能把某台电脑的路径写死。
-"""
-
+import os
 import platform
+import shutil
+import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+def _result(success, returncode, stdout, stderr):
+    return {
+        "success": success,
+        "returncode": returncode,
+        "stdout": stdout,
+        "stderr": stderr,
+    }
+
+
+def _find_xvlog(system):
+    # 每台电脑可设置 FODEX_XVLOG 为 xvlog 可执行文件的完整路径。
+    configured = os.environ.get("FODEX_XVLOG")
+    if configured:
+        candidate = Path(configured).expanduser()
+        return str(candidate) if candidate.is_file() else None
+    names = ("xvlog.bat", "xvlog.exe", "xvlog") if system == "Windows" else ("xvlog",)
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
 
 
 def run_vivado(verilog_path: str):
-    """检查并规范化 RTL 文件，再调用对应平台的 Vivado。"""
-    source_path = Path(str(verilog_path).replace('\\', '/')).expanduser()
+    """规范化 RTL 文件并运行 xvlog；返回编译结果，不代表仿真或综合通过。"""
+    source_path = Path(str(verilog_path).replace("\\", "/")).expanduser()
     if not source_path.is_file():
-        return {
-            "success": False,
-            "returncode": None,
-            "stdout": "",
-            "stderr": f"Verilog file not found: {source_path}",
-        }
+        return _result(False, None, "", f"Verilog file not found: {source_path}")
+    source_path = source_path.resolve()
 
-    with source_path.open('r', encoding='utf-8', newline='') as source:
+    with source_path.open("r", encoding="utf-8", newline="") as source:
         original = source.read()
-    normalized = original.replace('\r\n', '\n').replace('\r', '\n')
+    normalized = original.replace("\r\n", "\n").replace("\r", "\n")
     if normalized != original:
-        with source_path.open('w', encoding='utf-8', newline='\n') as source:
+        with source_path.open("w", encoding="utf-8", newline="\n") as source:
             source.write(normalized)
 
     system = platform.system()
-    if system == "Windows":
-        # TODO: Call the locally installed Vivado CLI and collect its logs.
-        # 按本机 Vivado 安装位置或 PATH 配置命令；实现后统一成功/失败返回字段。
-        raise NotImplementedError("Windows Vivado adapter is not configured yet")
-    if system == "Linux":
-        # TODO: Use the Vivado CLI exposed by the official environment.
-        # 按实际 Linux/官方环境配置 Vivado 命令；不要沿用 Windows 安装路径。
-        # TODO: 处理 Linux 文件权限。
-        raise NotImplementedError("Linux Vivado adapter is not configured yet")
-    raise OSError(f"Unsupported platform: {system}")
+    if system not in ("Windows", "Linux"):
+        return _result(False, None, "", f"Unsupported platform: {system}")
+    xvlog = _find_xvlog(system)
+    if not xvlog:
+        return _result(False, None, "", "xvlog not found; set FODEX_XVLOG or add Vivado bin to PATH")
+
+    try:
+        # 独立工作目录避免多名队员或多个任务的 Vivado 中间文件互相覆盖。
+        with TemporaryDirectory(prefix="fodex_xvlog_") as workdir:
+            completed = subprocess.run(
+                [xvlog, "-sv", str(source_path)],
+                cwd=workdir,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+            )
+    except subprocess.TimeoutExpired as exc:
+        output = exc.stdout or ""
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", errors="replace")
+        return _result(False, None, output, "xvlog timed out after 120 seconds")
+    except OSError as exc:
+        return _result(False, None, "", f"Failed to run xvlog: {exc}")
+    return _result(completed.returncode == 0, completed.returncode, completed.stdout, completed.stderr)
