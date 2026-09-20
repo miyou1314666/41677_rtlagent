@@ -1,4 +1,8 @@
-"""Vivado 跨平台入口；当前只检查单个 RTL 文件的 xvlog 编译结果。"""
+"""共用 Vivado 接口，需要提交 GitHub；当前仅做单文件 xvlog 编译。
+
+各人通过 FODEX_XVLOG/PATH 配置工具路径，个人脚本放在被忽略的 adapter/local/。
+个人配置不上传，也不会自动加载；不要将个人安装路径写死在本文件中。
+"""
 
 import os
 import platform
