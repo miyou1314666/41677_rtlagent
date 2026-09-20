@@ -4,6 +4,29 @@
 
 队员接受邀请后，各自克隆（Clone）本仓库到自己的电脑。克隆会自动建立各自的本地 Git 仓库并连接 GitHub，无需再执行 `git init`。
 
+## 每个人首次拉取后要自己准备
+
+这三个目录不会随 GitHub 克隆或更新自动出现，请在自己的项目里创建：
+
+```text
+Fodex/
+├── adapter/local/     自己的 Vivado 配置脚本
+├── test/              自己下载、解压的测试资料
+└── output/            Agent 最终代码，供手动拿到 Windows 验证
+```
+
+在 Fodex 根目录的 PowerShell 终端执行以下命令可创建目录（已有目录不受影响）：
+
+```powershell
+New-Item -ItemType Directory -Force -Path adapter/local, test, output | Out-Null
+```
+
+Linux 在仓库根目录执行 `mkdir -p adapter/local test output`。
+
+Windows 用户在 `adapter/local/setup.ps1` 写自己的工具路径，然后在每次运行程序前执行 `. .\adapter\local\setup.ps1`。Linux 用户使用 `adapter/local/setup.sh` 和 `source adapter/local/setup.sh`。文件内容和验证命令见 [个人配置操作步骤](adapter/README.md#个人配置文件写在哪里)。
+
+测试资料由各人下载到 `test/`；`output/` 初始留空，用来存放 Agent 最终选定的代码，供队员手动取出，在自己的 Windows 电脑上用 Vivado 等工具验证效果。如果 Agent 在远程环境运行，由队员自行把最终代码下载或复制到本地；GitHub 不负责传输这些被忽略的文件。不要放入多轮候选代码、报错日志或阶段性试错结果。这些文件不上传 GitHub，各人自行维护和备份，不会通过 push 保存，也不会被队友的更新补齐。
+
 ## 共用接口与个人配置
 
 `adapter/adapter.py` 和 `adapter/__init__.py` 是团队共用接口，需要提交 GitHub。不要忽略整个 `adapter/`。它们没有写死个人电脑的 Vivado 安装路径；Windows 已完成真实编译验证，Linux 尚待实机验证。
@@ -15,7 +38,7 @@
 ## 本地文件与提交范围
 
 - 根目录 `test/`：各自存放公开自测题库，以及官方允许在本地使用的测试资料。
-- 根目录 `output/`：各自存放 Agent 生成的 RTL、日志和运行结果。运行程序时需将输出位置设到这里，创建目录不会自动改变程序的输出路径。
+- 根目录 `output/`：存放 Agent 最终代码，供各人手动取出或复制到本地 Windows，用 Vivado 等工具验证实际效果。这些是待人工复验的最终产物，不表示已经通过验证。Agent 多轮候选和调试日志、人工验证生成的工程中间文件与波形应另设工作目录。最终代码的写入、下载或复制由后续程序或队员执行，不会因创建此目录而自动发生。
 - 这两个目录已加入 `.gitignore`，仅由各人本地维护，不提交到 GitHub，也不放进最终参赛提交包。大家的存放内容可以不同，比较结果时须确认题库版本和测试条件一致。
 - 克隆或更新仓库不会下载这些本地文件，各人自行准备并备份；Git commit/push 不会备份被忽略的内容。
 - `.gitignore` 只控制 Git，不会自动控制 Docker 构建或手动打包范围，最终打包时仍须检查。

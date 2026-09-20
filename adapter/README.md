@@ -2,7 +2,7 @@
 
 **共享代码提交 GitHub；个人配置和数据只留本地。** `adapter.py` 与 `__init__.py` 是共用接口，不忽略；每台电脑通过 `FODEX_XVLOG` 或 `PATH` 配置自己的 Vivado 路径，不需要改源码。
 
-个人启动脚本、机器路径说明等可放在已忽略的 `adapter/local/`，自己维护并备份。adapter 不会自动加载该目录，需自行运行脚本或设置环境变量。根目录 `test/` 和 `output/` 也已忽略，分别用于本地测试资料和运行输出。
+个人启动脚本、机器路径说明等可放在已忽略的 `adapter/local/`，自己维护并备份。adapter 不会自动加载该目录，需自行运行脚本或设置环境变量。根目录 `test/` 和 `output/` 也已忽略，分别用于本地测试资料和 Agent 最终代码。队员手动从 `output/` 取出最终代码，在本地 Windows 上用 Vivado 等工具验证效果；远程生成的最终文件需自行下载或复制，GitHub 不同步它们。`output/` 不存放多轮候选代码、报错日志或阶段性试错结果。
 
 遇到个人环境问题先调整配置；共用接口有问题就在个人分支修复，再按团队流程共享。正式参赛打包不带这些个人文件，但必须保留程序运行依赖的适配代码；按约定移入 `solution/agent` 后还需验证导入和完整流程。
 
@@ -13,6 +13,46 @@
 - 工具优先使用 `FODEX_XVLOG` 指定的完整路径；未设置时从当前进程的 `PATH` 查找。
 - 每次调用使用独立临时目录，收集标准输出、错误输出和退出码；编译超时为 120 秒。
 - 运行逻辑集中在 adapter 内部；`solution/` 的业务代码调用统一接口。
+
+## 个人配置文件写在哪里
+
+以下路径都相对于 Fodex 仓库根目录。先手动创建 `adapter/local/`，它已加入 `.gitignore`，不会上传 GitHub。这里只保存个人设置，不要修改共用的 `adapter.py`。
+
+### Windows：创建 setup.ps1
+
+新建 `adapter/local/setup.ps1`，填入自己安装的 `xvlog.bat` 完整路径。下面是队长电脑的示例，其他人必须按实际位置替换：
+
+```powershell
+$env:FODEX_XVLOG = 'E:\AMD\vivado\2026.1\Vivado\bin\xvlog.bat'
+```
+
+每次准备运行时，在 Fodex 根目录的 PowerShell 终端加载配置并检查工具：
+
+```powershell
+. .\adapter\local\setup.ps1
+& $env:FODEX_XVLOG -version
+```
+
+第一个点后面有一个空格，表示把配置加载到当前终端。接下来在这个终端启动 Python 或 Agent；新开终端需再次加载。若电脑策略禁止运行 ps1，直接在当前终端粘贴脚本里的 `$env:FODEX_XVLOG = ...` 那行也可以。
+
+### Linux：创建 setup.sh
+
+新建 `adapter/local/setup.sh`，填入该环境里实际的 `xvlog` 路径：
+
+```bash
+export FODEX_XVLOG="/path/to/Vivado/bin/xvlog"
+```
+
+每次准备运行时，在 Fodex 根目录的 Bash 终端执行：
+
+```bash
+source adapter/local/setup.sh
+"$FODEX_XVLOG" -version
+```
+
+然后在同一终端启动 Python 或 Agent。使用 `source` 加载配置脚本不要求它自身有执行权限，但 `xvlog` 必须可执行。
+
+adapter 不会自动读取这些脚本。每个人只维护自己本地的脚本；下面直接设置环境变量的方式是另一种选择，不需要两套都配置。
 
 ## 每个人需要配置什么
 
