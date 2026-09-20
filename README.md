@@ -2,56 +2,105 @@
 
 2026 年全国大学生嵌入式芯片与系统设计竞赛 FPGA 赛道 AMD 选题一（RTL Track）的本地智能体工程。
 
-队员接受邀请后，各自克隆（Clone）本仓库到自己的电脑。克隆会自动建立各自的本地 Git 仓库并连接 GitHub，无需再执行 `git init`。
+> [!IMPORTANT]
+> **自己的配置、测试集和输出文件不要传到 GitHub，记得用 `.gitignore` 忽略。**
+>
+> 根目录的 **`test/`、`output/`** 和 **`adapter/local/`** 已经加好了，更新 main 后就会生效，不用重复添加。自己的文件放进对应目录，各自维护和备份。
+>
+> **共用的 `adapter.py` 要正常提交，不要忽略整个 `adapter/`。**
 
-## 每个人首次拉取后要自己准备
+## 更新 main 后，每个人按这几步做
 
-这三个目录不会随 GitHub 克隆或更新自动出现，请在自己的项目里创建：
+1. **先保存并提交自己手上的改动**，再把最新 `main` 合并到自己的 `lxm`、`lg` 或 `zyl` 分支，继续在个人分支干活。
+2. **自己创建下面三个本地目录**。它们被 Git 忽略，克隆或更新仓库不会自动带下来。
+3. **填写自己的 Vivado 配置并加载**，具体步骤就在下面，不用改共用代码。
+4. **提交前看一眼文件列表**，确认没有个人配置、测试集和输出结果。额外新建的个人文件或目录，也要自行在根目录 `.gitignore` 添加对应规则。
 
-```text
-Fodex/
-├── adapter/local/     自己的 Vivado 配置脚本
-├── test/              自己下载、解压的测试资料
-└── output/            Agent 最终代码，供本地 Windows 验证
-```
+| 自己创建的目录 | 放什么 | 上传 GitHub 吗 |
+| --- | --- | --- |
+| `adapter/local/` | 自己的 Vivado 路径、启动脚本等个人配置 | **不上传** |
+| `test/` | 自己下载、解压的公开题库或官方允许本地使用的测试资料 | **不上传** |
+| `output/` | Agent 最终选定的代码，供自己拿到 Windows 上验证效果 | **不上传** |
 
-在 Fodex 根目录的 PowerShell 终端执行以下命令可创建目录（已有目录不受影响）：
+在 **Fodex 根目录**的 PowerShell 终端执行，可一次创建目录；已存在的目录和文件会保留：
 
 ```powershell
 New-Item -ItemType Directory -Force -Path adapter/local, test, output | Out-Null
 ```
 
-Linux 在仓库根目录执行 `mkdir -p adapter/local test output`。
+Linux 使用：
 
-Windows 用户在 `adapter/local/setup.ps1` 写自己的工具路径，然后在每次运行程序前执行 `. .\adapter\local\setup.ps1`。Linux 用户使用 `adapter/local/setup.sh` 和 `source adapter/local/setup.sh`。文件内容和验证命令见 [个人配置操作步骤](adapter/README.md#个人配置文件写在哪里)。
+```bash
+mkdir -p adapter/local test output
+```
 
-测试资料由各人下载到 `test/`；`output/` 初始留空，用来存放 Agent 最终选定的代码，供队员手动取出，在自己的 Windows 电脑上用 Vivado 等工具验证效果。如果 Agent 在远程环境运行，由队员自行把最终代码下载或复制到本地；GitHub 不负责传输这些被忽略的文件。`output/` 保存最终代码；Agent 试错和验证过程产生的文件按临时文件处理，不作为最终产物保存到这里。这些文件不上传 GitHub，各人自行维护和备份，不会通过 push 保存，也不会被队友的更新补齐。
+首次加入的队员先克隆仓库，再按上面准备。克隆会自动建立本地 Git 仓库，无需再执行 `git init`。
 
-## 共用接口与个人配置
+## 自己的 Vivado 配置写在哪里
 
-`adapter/adapter.py` 和 `adapter/__init__.py` 是团队共用接口，需要提交 GitHub。不要忽略整个 `adapter/`。它们没有写死个人电脑的 Vivado 安装路径；Windows 已完成真实编译验证，Linux 尚待实机验证。
+**adapter 把 Windows、Linux 下调用工具的差别集中处理，大家共用一份代码。** 每个人只需告诉它自己电脑的 Vivado 在哪里，不要把个人安装路径写进 `adapter/adapter.py`。
 
-每个人通过 `FODEX_XVLOG` 或自己的 `PATH` 配置工具位置，详细步骤见 [adapter 使用说明](adapter/README.md)。本机路径、启动脚本等个人内容可放在 `adapter/local/`，该目录已被忽略，各自维护，不上传。此目录只是个人文件存放约定，adapter 不会自动读取或执行里面的配置，需自行加载启动脚本或设置环境变量。
+### Windows：写 setup.ps1
 
-遇到路径、安装或权限问题，先修正自己的环境配置。共用代码的问题在个人分支修复后按团队流程合并，不要把个人路径写死进共用接口。
+新建 **`adapter/local/setup.ps1`**，填写自己的 `xvlog.bat` 完整路径。下面只是队长电脑的例子，其他人按自己的实际安装位置改：
 
-## 本地文件与提交范围
+```powershell
+$env:FODEX_XVLOG = 'E:\AMD\vivado\2026.1\Vivado\bin\xvlog.bat'
+```
 
-- 根目录 `test/`：各自存放公开自测题库，以及官方允许在本地使用的测试资料。
-- 根目录 `output/`：存放 Agent 最终代码，供各人手动取出或复制到本地 Windows，用 Vivado 等工具验证实际效果。这些是待人工复验的最终产物，不表示已经通过验证。验证过程产生的中间文件、波形和日志使用临时工作目录，用完可清理，不要求放进 `output/`。当前 adapter 的 xvlog 中间文件会随临时目录自动清理；手动创建的 Vivado 验证工程由各人自行清理。Agent 自动多轮试错的候选和过程日志也不属于最终输出。最终代码的写入、下载或复制由后续程序或队员执行，不会因创建此目录而自动发生。
-- 这两个目录已加入 `.gitignore`，仅由各人本地维护，不提交到 GitHub，也不放进最终参赛提交包。大家的存放内容可以不同，比较结果时须确认题库版本和测试条件一致。
-- 克隆或更新仓库不会下载这些本地文件，各人自行准备并备份；Git commit/push 不会备份被忽略的内容。
-- `.gitignore` 只控制 Git，不会自动控制 Docker 构建或手动打包范围，最终打包时仍须检查。
+每次准备运行程序时，在 **Fodex 根目录**的 PowerShell 终端执行：
 
-## 目录说明
+```powershell
+. .\adapter\local\setup.ps1
+& $env:FODEX_XVLOG -version
+```
 
-- `solution/`：比赛方案，包含 `agent/`、`model/`、`serve/`、`skill/`、`Dockerfile`、`run.sh`、`run_baseline.sh` 和 `REPORT.md`。
-- `docs/`：学习资料和讨论记录，现有 Agent 学习资料放在 `docs/agent了解/`。
-- `adapter/`：共用的跨平台工具调用接口，配置方法见 [adapter 使用说明](adapter/README.md)。
-- `test/`、`output/`：仅本地使用，详见上面的提交范围说明。
-- 根目录 `README.md`：项目介绍、目录说明和团队协作规则。
+**第一个点后面有空格。** 看到 Vivado 版本信息后，在同一个终端启动 Python 或 Agent。新开终端要重新加载；如果系统不允许运行 ps1，直接把脚本里的 `$env:FODEX_XVLOG = ...` 那行粘贴到终端执行也可以。
 
-比赛程序和配置放入 `solution/` 对应目录；学习资料放入 `docs/`。后续容器构建以 `solution/` 为构建上下文，入口脚本也从该目录运行；目前仍是骨架，待官方镜像和程序配置完成后验证。
+### Linux：写 setup.sh
+
+新建 **`adapter/local/setup.sh`**，填写该环境实际的 `xvlog` 路径：
+
+```bash
+export FODEX_XVLOG="/path/to/Vivado/bin/xvlog"
+```
+
+在 **Fodex 根目录**的 Bash 终端执行：
+
+```bash
+source adapter/local/setup.sh
+"$FODEX_XVLOG" -version
+```
+
+然后在同一终端启动程序，新开终端要重新加载。`xvlog` 本身必须有执行权限。
+
+> [!NOTE]
+> **这些个人脚本不会自动加载，也不会通过 GitHub 同步。** 若环境已经把 `xvlog` 加入 `PATH`，也可以直接使用；显式设置的 `FODEX_XVLOG` 优先于 `PATH`。路径或安装问题先调整自己的配置，共用代码的问题在个人分支修复后再共享。
+
+## test、output 和临时文件怎么用
+
+- **`test/` 自己准备**：把测试资料下载、解压到这里。大家比较结果时，先确认题库版本和测试条件一致。
+- **`output/` 一开始留空**：后续放 Agent 最终选定的代码，自己手动拿到 Windows 上用 Vivado 验证。最终选定不代表一定通过验证。
+- **多轮试错和验证文件临时处理**：候选代码、报错日志、波形等不作为最终代码放进 `output/`。目前 adapter 会清理自己运行 xvlog 的临时目录，手动创建的验证工程由各人清理。
+- **创建目录不会自动搬文件**：后续程序要明确把最终代码写到 `output/`；如果在远程生成，就自己下载或复制到本地。
+
+> [!IMPORTANT]
+> **Git commit/push 不会备份被忽略的文件，个人配置、测试资料和结果记得自己备份。**
+>
+> `.gitignore` 对已经被 Git 跟踪的文件不会自动取消跟踪；如果发现个人文件之前已经上传，先检查再处理。
+>
+> Git 忽略不等于 Docker 或手动打包自动排除。最终提交包不要混入这些本地文件，但必须包含程序运行所需的适配代码。按约定把适配代码移入 `solution/agent` 后，还要验证导入和完整流程。
+
+## 目前做到哪一步
+
+目前 adapter 支持单个 RTL 文件的 **xvlog 编译检查**，已用 Windows + Vivado 2026.1 实测；Linux 还未做实机验证，仿真和综合也还没接完。赛题版本以组委会最新通知为准。详细改动、调用方式和返回字段见 [adapter 使用说明](adapter/README.md)。
+
+## 项目目录
+
+- `solution/`：比赛方案，含 Agent、模型说明、推理服务、技能包、容器配置、入口脚本和报告。
+- `adapter/`：共用工具调用接口和说明；其中 `local/` 是各人自己的配置。
+- `docs/`：学习资料和讨论记录。
+- `test/`、`output/`：各人自行创建、维护的本地目录，已被 Git 忽略。
 
 ## 团队协作规则
 
