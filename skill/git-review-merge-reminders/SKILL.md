@@ -1,67 +1,61 @@
 ---
 name: git-review-merge-reminders
-description: Remind the user to invite another person to review code after pushing and before creating an MR or PR, while preserving self-merge choice; after a confirmed merge, remind them to delete the source branch and pull the latest main. Use for Git push, MR/PR preparation, merge, and post-merge handoff tasks.
+description: 在 Git 推送、MR/PR 准备或合并以及合并后交接时提供评审与清理提醒。推送成功且创建 MR/PR 前提醒邀请他人审查，同时保留自行合并的选择；确认合并后提醒清理源分支并拉取最新 main。
 ---
 
-# Git Review And Merge Reminders
+# Git 评审与合并提醒
 
-Apply to any project change, including code and documentation. In this workflow,
-publishing a local branch to a remote means push; pull retrieves remote changes.
-Merge Request (MR) and Pull Request (PR) are equivalent collaboration steps here.
+本技能适用于代码、文档和配置等所有项目改动。在本流程中，将本地分支发布到远端称为 push，从远端取得更新称为 pull；Merge Request（MR）和 Pull Request（PR）视为同一种协作步骤。
 
-## Before Creating An MR Or PR
+本技能只负责提醒和状态报告，不授权执行 push、创建或合并 MR/PR、联系或指定评审人、删除分支以及更新工作区。
 
-After a successful push and before creating the MR/PR, give one explicit reminder
-for that submission to invite another person to review the changes and tests.
-If entering the workflow at MR/PR creation, give the reminder then unless it was
-already delivered for this submission. If the MR/PR already exists, give the
-missed reminder before merging. Do not infer push success from an attempted command.
+## 创建 MR/PR 前
 
-Suggested wording:
+确认 push 成功后、创建 MR/PR 之前，针对本次提交明确提醒一次：邀请另一位团队成员审查改动和验证结果，同时说明用户仍可自行完成合并。
 
-> Before creating this MR/PR, please invite a teammate to review the code and
-> verification results. You still retain the choice to merge it yourself.
+建议提醒语：
 
-The reminder is advisory. Do not require a reply, a reviewer assignment, review
-completion, or formal approval as an extra gate. Once reminded, continue any
-already authorized MR/PR creation or merge. Do not repeatedly remind for the same
-submission during retries or follow-up pushes; a new MR/PR gets a new reminder.
-Use conversation history and MR/PR identity to track this, without creating a
-persistent tracking file. If prior delivery is unknown, give a concise reminder.
+> 创建本次 MR/PR 前，请邀请一位团队成员审查代码和验证结果。是否由你自行合并仍由你决定。
 
-Self-merge remains the user's choice within their repository permissions and
-existing branch protections. This skill does not authorize bypassing protections
-or sending a review request to another person. Only contact or assign reviewers
-when the user has authorized that action.
+根据进入流程的阶段处理提醒：
 
-## After Merge
+- 如果任务从创建 MR/PR 开始，而本次提交尚未提醒，则在创建前提醒。
+- 如果 MR/PR 已存在但之前漏掉提醒，则在合并前补充提醒。
+- 只能依据托管平台状态、命令实际结果或用户明确说明确认 push 成功；不能因为执行过 push 命令就推断成功。
+- 同一个 MR/PR 或同一次提交在重试、补充推送时不重复提醒；新的 MR/PR 需要重新提醒。
+- 使用当前对话中的提醒记录和 MR/PR 标识判断是否已经提醒，不创建持久化跟踪文件。无法确认时，给出一次简短提醒。
 
-Confirm merge success from the hosting service, actual command result, or the
-user's explicit report. A closed MR/PR or successful push alone is not proof of
-merge. If status is unknown, report it as unknown rather than claiming completion.
+该提醒是建议，不是审批门槛。不得要求用户回复、指定评审人、等待评审完成或取得正式批准。提醒后，继续执行用户已经授权的 MR/PR 创建或合并操作。
 
-After a confirmed merge, remind the user once to:
+用户可以在仓库权限和分支保护规则允许的范围内自行合并。不得绕过分支保护，也不得仅凭本技能联系或指定其他人为评审人；只有用户明确授权后才能执行此类外部操作。
 
-- Delete the merged source branch locally and remotely if it still exists.
-- Switch to `main` and pull the latest remote `main` before starting new work.
+## 确认合并状态
 
-Mention the actual source branch when known; if the remote branch was already
-automatically deleted, mention only remaining cleanup. Protect uncommitted work
-and any new, unmerged commits. Do not recommend force deletion to bypass a failed
-merge check; squash/rebase merges require checking the MR/PR and remaining changes.
+发送合并后提醒之前，必须通过以下任一证据确认合并成功：
 
-Suggested wording:
+- 托管平台明确显示已合并；
+- 合并命令返回成功且结果可核实；
+- 用户明确说明已经完成合并。
 
-> The merge is complete. Remember to clean up the merged source branch locally
-> and remotely, then switch to main and pull its latest changes before new work.
+MR/PR 已关闭或分支已 push 都不能单独证明合并成功。状态无法确认时，应如实报告“合并状态未知”，不能宣称合并完成，也不能触发合并后的清理提醒。
 
-These are reminders, not instructions to automatically delete branches or update
-the working tree. Execute cleanup or synchronization only when authorized by the
-user's task or existing instructions. Check the actual repository, remote, branch,
-and worktree state first; never delete main or discard unmerged work.
+## 合并完成后
 
-## Reporting
+确认合并成功后，针对本次合并提醒一次：
 
-State which reminder was delivered and the verified push/MR/PR/merge status.
-Distinguish suggested cleanup from actions actually performed. Creating this
-skill itself does not authorize a push, MR/PR, merge, or branch deletion.
+- 如果已合并的源分支仍存在，清理本地和远端源分支。
+- 切换到 `main`，拉取远端最新的 `main` 后再开始新工作。
+
+建议提醒语：
+
+> 本次合并已完成。请清理已合并的本地和远端源分支，然后切换到 `main` 并拉取最新内容，再开始新的工作。
+
+已知源分支名称时，在提醒中写明实际名称。如果远端分支已被平台自动删除，只提醒仍需完成的清理步骤。
+
+提醒清理前应保护未提交改动以及尚未合并的新提交。不得建议通过强制删除绕过合并检查；对于 squash 或 rebase 合并，应结合 MR/PR 状态和剩余差异判断源分支是否确实可以清理。
+
+以上内容只是提醒，不会自动删除分支或更新工作区。只有用户已经授权清理或同步时，才能先检查实际仓库、远端、分支和工作区状态，再执行相应操作。任何情况下都不得删除 `main` 或丢弃未合并工作。
+
+## 结果报告
+
+说明本次发送了哪项提醒，以及已核实的 push、MR/PR 和合并状态。明确区分“建议用户执行的清理”和“已经实际执行的操作”。创建或修改本技能本身不代表已获得任何 Git 或托管平台写入权限。
