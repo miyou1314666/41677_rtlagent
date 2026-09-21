@@ -30,6 +30,7 @@ Its review state is tracked in
 
 | Skill | Invoke when | Role in this workflow |
 | --- | --- | --- |
+| `git-commit-conventions` | Creating or renaming a branch, analyzing changes, planning staged groups, writing commit messages, or committing | Derive lowercase typed branch names from the primary goal, split actual diffs into atomic tasks, and generate Chinese commit messages |
 | `git-review-merge-reminders` | Changes are pushed, an MR/PR is prepared or merged, or post-merge work begins | Give the advisory peer-review reminder before MR/PR creation and branch cleanup/main update reminder after merge |
 | `rtl-requirements-fidelity` | A problem statement is implemented, RTL is changed, tests are written, or a repair is accepted | Preserve the complete requirement contract and trace each requirement to implementation and evidence |
 | `verilog-error-memory` | At the start of every Verilog/SystemVerilog task and again on every error | Search prior experience, capture failures, extract keywords, and record verified resolutions |
@@ -80,6 +81,15 @@ its own instructions. Do not copy its detailed procedure into this workflow.
    their own acceptance criteria.
 
 ## Skill Maintenance Contract
+
+When the task includes branch creation, change grouping, or commit preparation, invoke
+[git-commit-conventions](../git-commit-conventions/SKILL.md) before choosing the
+branch name, staging strategy, or commit message. Pass the branch purpose,
+current branch, status, relevant diffs, staged groups, verification evidence,
+untracked files, and any user-requested commit scope. Require its proposed
+atomic commit order and Chinese messages before mutating the index. It does not
+authorize branch creation, renaming, staging, committing, amending, or history
+edits by itself.
 
 When the task includes publishing or merging the verified work, invoke
 [git-review-merge-reminders](../git-review-merge-reminders/SKILL.md) at that handoff.
