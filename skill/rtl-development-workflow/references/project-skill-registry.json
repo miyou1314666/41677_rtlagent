@@ -2,10 +2,16 @@
   "schema_version": 1,
   "skills": [
     {
+      "name": "git-commit-conventions",
+      "path": "git-commit-conventions/SKILL.md",
+      "sha256": "7a76674a958aed2986e0757dba8ab6be17c860a9f178d5c506191fa0fcf0e2b9",
+      "routing_review": "Required when creating or renaming branches, analyzing diffs, planning atomic staged groups, preparing commits, or writing messages; derives lowercase typed names from the primary goal and requires evidence-based Chinese commit messages without authorizing Git mutations."
+    },
+    {
       "name": "git-review-merge-reminders",
       "path": "git-review-merge-reminders/SKILL.md",
-      "sha256": "2aeb6de56aac77b7b64caa560d1f3515810f5e9c97b3d1ce110dce161e54c5ea",
-      "routing_review": "Optional Git handoff for RTL work, mandatory reminders when publishing or merging is in scope; advisory peer review preserves self-merge and post-merge reminders do not authorize cleanup."
+      "sha256": "28ad7adaee218a3660dfb236615e1775450e0402beb8f4fb09e16a0986a9ff51",
+      "routing_review": "Optional Git handoff for RTL work and required when publishing or merging is in scope; gives one advisory peer-review reminder before MR/PR creation, preserves self-merge, and triggers cleanup guidance only after confirmed merge without authorizing Git or hosting-platform mutations."
     },
     {
       "name": "rtl-requirements-fidelity",
