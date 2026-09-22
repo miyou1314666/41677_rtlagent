@@ -30,7 +30,7 @@ Its review state is tracked in
 
 | Skill | Invoke when | Role in this workflow |
 | --- | --- | --- |
-| `git-commit-conventions` | Creating or renaming a branch, analyzing changes, planning staged groups, writing commit messages, or committing | Derive lowercase typed branch names from the primary goal, split actual diffs into atomic tasks, and generate Chinese commit messages |
+| `git-commit-conventions` | Creating or renaming a branch, analyzing changes, planning staged groups, writing commit messages, or committing | Derive lowercase typed branch names from the primary goal, split actual diffs into atomic tasks, and generate Chinese commit titles with required reason, change, and verification body sections |
 | `git-review-merge-reminders` | A verified push leads to MR/PR preparation, an MR/PR is merged, or post-merge handoff begins | Inspect branch diff and every commit to draft a Chinese PR description for the user's manual web creation; give one peer-review reminder before creation and cleanup/main refresh guidance only after confirmed merge |
 | `rtl-requirements-fidelity` | A problem statement is implemented, RTL is changed, tests are written, or a repair is accepted | Preserve the complete requirement contract and trace each requirement to implementation and evidence |
 | `verilog-error-memory` | At the start of every Verilog/SystemVerilog task and again on every error | Search prior experience, capture failures, extract keywords, and record verified resolutions |
@@ -87,9 +87,9 @@ When the task includes branch creation, change grouping, or commit preparation, 
 branch name, staging strategy, or commit message. Pass the branch purpose,
 current branch, status, relevant diffs, staged groups, verification evidence,
 untracked files, and any user-requested commit scope. Require its proposed
-atomic commit order and Chinese messages before mutating the index. It does not
-authorize branch creation, renaming, staging, committing, amending, or history
-edits by itself.
+atomic commit order, Chinese titles, and reason/change/verification body sections
+before mutating the index. The commit skill does not authorize branch creation,
+renaming, staging, committing, amending, or history edits by itself.
 
 When the task includes publishing or merging the verified work, invoke
 [git-review-merge-reminders](../git-review-merge-reminders/SKILL.md) at that handoff.

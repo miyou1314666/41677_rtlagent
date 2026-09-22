@@ -4,8 +4,8 @@
     {
       "name": "git-commit-conventions",
       "path": "git-commit-conventions/SKILL.md",
-      "sha256": "7a76674a958aed2986e0757dba8ab6be17c860a9f178d5c506191fa0fcf0e2b9",
-      "routing_review": "Required when creating or renaming branches, analyzing diffs, planning atomic staged groups, preparing commits, or writing messages; derives lowercase typed names from the primary goal and requires evidence-based Chinese commit messages without authorizing Git mutations."
+      "sha256": "1c2d6fce164862caa81e549d436f436ed197daab3176fdbbb9b76c1c2ef50bc4",
+      "routing_review": "Required when creating or renaming branches, analyzing diffs, planning atomic staged groups, preparing commits, or writing messages; derives lowercase typed names from the primary goal and requires evidence-based Chinese commit titles plus reason, change, and verification body sections without authorizing Git mutations."
     },
     {
       "name": "git-review-merge-reminders",
