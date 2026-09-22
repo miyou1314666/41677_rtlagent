@@ -62,6 +62,10 @@ its own instructions. Do not copy its detailed procedure into this workflow.
    its Agent rather than reimplementing tool commands. Compile, elaborate,
    simulate, then synthesize in dependency order. Keep testbench sources out of
    synthesis and retain logs, source hashes, reports, waveforms, and checkpoints.
+   For WSL with Windows Vivado, follow `vivado-verify` to launch Windows Python
+   explicitly and keep tool execution in its Windows temporary directory. Carry
+   the interpreter, tool root and execution platform into the report; this route
+   does not establish Linux-native or container execution support.
 6. If a Vivado stage fails, preserve the original evidence before editing and
    invoke `vivado-error-repair-loop`; it coordinates `verilog-error-memory` and
    `vivado-verify` for diagnosis, correction, and fresh full-flow evidence. For

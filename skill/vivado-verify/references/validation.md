@@ -6,7 +6,7 @@
 - Windows，Python 3.11.9，Vivado 2026.1，SW Build 6511674。
 - 安装目录：`D:/myapp/mycodeapp/vivado/2026.1/Vivado`。
 - 演示器件：`xc7a35tcpg236-1`，由 `get_parts` 实际确认；不代表比赛指定器件。
-- 原生 Linux 的工具选择有隔离测试，尚未在 Linux Vivado 实机运行；WSL 调用 Windows 工具仍未实现。
+- 原生 Linux 的工具选择有隔离测试，尚未在 Linux Vivado 实机运行。WSL 启动 Windows Python 调用 Windows 工具已于 2026-09-22 验证，见下文补充；Linux Python 自动回退仍未实现。
 
 ## 复现命令
 
@@ -113,3 +113,17 @@ Skill 格式校验初次因缺少 `yaml` 失败；将 PyYAML 6.0.3 安装到独�
 - [AMD UG939：综合、检查点与报告](https://docs.amd.com/r/en-US/ug939-vivado-designing-with-ip-tutorial/Step-6-Run-Synthesis)
 
 命令行为以本机实测为依据；不同版本或目标环境仍需重新验证。
+
+## 2026-09-22：WSL 发起 Windows 工具链全量验证
+
+WSL2 Ubuntu 22.04 中的仓库通过 Windows Python 3.11 启动相同 Agent；Windows Vivado 2026.1 实际执行全部 EDA 阶段。路径配置与可复制命令见 [WSL 指南](../../../docs/WSL调用Windows-Vivado.md)，用例与需求映射见 [测试记录](../../../examples/wsl-validation/README.md)。
+
+- Windows 侧全套回归 12/12 通过（7 合同测试、5 真实工具用例），129.950 秒；WSL Linux Python 合同测试 7/7 通过。
+- 扩展测试 1,957 次检查通过，64/64 状态/控制组合覆盖；预检查、编译、展开、仿真、综合全部通过。
+- 演示器件 `xc7a35tcpg236-1`；2 LUT、4 寄存器、0 锁存器，综合 WNS=2.546 ns。
+- `success=true`、`status=passed_with_drc_findings`；保留 NSTD-1、UCIO-1、CFGBVS-1。未运行实现、位流或硬件验证，`timing_closure=not_verified`、`bitstream_ready=false`。
+- 无效器件、语法错误、通过标志后 Fatal、缺少完成标志四类故障均按预期拦截，未修改 RTL 或降低验收条件。
+- 扩展完整流程原始证据：`C:/Users/16692/AppData/Local/Temp/fodex-vivado-whptfjev/result.json`；既有计数器：`C:/Users/16692/AppData/Local/Temp/fodex-vivado-d9538fxt/result.json`。
+- 本机副本位于 `examples/wsl-validation/evidence/`，含日志、源文件快照/哈希、报告、WDB 和 DCP；该目录被 Git 忽略，其他成员需要复跑生成自己的证据。
+
+此结果验证的是 WSL interop + Windows Python + Windows Vivado，不代表 Linux Python 自动调用 Windows 批处理、Linux 原生 Vivado或 Docker 工具链已通过实测。

@@ -20,9 +20,14 @@ known limitations, and reproduction commands.
 - Locate one complete native installation via `--vivado-root`,
   `FODEX_VIVADO_ROOT`, or `PATH`. Keep executable lookup and invocation in
   `adapter/vivado_flow.py`; all four tools must belong to the same install.
-- On Linux use native Linux Vivado when available. This runner does not yet
-  implement WSL-to-Windows execution. If only Windows tools are accessible from
-  Linux, report that limitation; do not execute a `.bat` as a Linux binary.
+- On Linux use native Linux Vivado when available. On WSL with Windows-only
+  tools, explicitly launch Windows Python through WSL interop and run the same
+  Agent module from the repository root. Pass the Vivado root as a Windows path;
+  the Agent creates its tool work directory in Windows temporary storage.
+  Read [the WSL guide](../../docs/WSL调用Windows-Vivado.md) for configuration,
+  regression commands and the tested boundary. Linux Python automatic fallback
+  and Docker-to-Windows execution are not implemented/verified by this route.
+  Never execute a `.bat` as a Linux binary or use a UNC tool working directory.
 - This version accepts standalone `.v`/`.sv` sources and `.xdc` constraints.
   Includes, external memory initialization, IP and custom libraries require an
   explicit dependency-handling extension before running. XDC is executable Tcl;

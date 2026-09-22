@@ -2,10 +2,10 @@
 
 ## 完整编译、仿真和综合流程
 
-在仓库根目录执行：
+在仓库根目录执行，先将尖括号占位符替换为自己的实际安装路径：
 
 ```powershell
-$env:FODEX_VIVADO_ROOT = 'D:/myapp/mycodeapp/vivado/2026.1/Vivado'
+$env:FODEX_VIVADO_ROOT = '<盘符>:/<Vivado 安装目录>'
 python -B -m agent.vivado_agent --demo
 ```
 
@@ -14,7 +14,7 @@ python -B -m agent.vivado_agent --demo
 默认每阶段 180 秒，可通过 `--timeout` 调整到 1～3600 秒。
 
 工具从 `--vivado-root`、`FODEX_VIVADO_ROOT` 或 `PATH` 定位，四个工具必须来自同一安装目录。
-Windows 使用 `.bat`，Linux 优先使用原生可执行文件；没有 Linux 原生工具时会明确失败，目前尚未实现 WSL 到 Windows 自动回退。
+Windows Python 使用 `.bat`，Linux Python 使用原生可执行文件；没有 Linux 原生工具时会明确失败。WSL 已实测通过显式启动 Windows Python 运行同一 Agent，四个工具均由 Windows 进程调用；Linux Python 到 Windows 的自动回退仍未实现。完整步骤见 [WSL 调用 Windows Vivado](../docs/WSL调用Windows-Vivado.md)。
 完整流程不读取旧接口的 `FODEX_XVLOG`。
 
 自定义设计使用以下形式，替换为真实文件和器件；多个输入可重复传入 `--rtl`、`--tb`、`--xdc`：
@@ -42,7 +42,7 @@ Agent 失败时先查 `skill/verilog-error-memory/references/error-memory.json`�
 
 以下说明针对 `run_vivado()`；该旧接口仍只支持单文件 `xvlog`，不应替代上面的完整流程。
 
-**共享代码提交 GitHub；个人配置和数据只留本地。** `adapter.py` 与 `__init__.py` 是共用接口，不忽略；每台电脑通过 `FODEX_XVLOG` 或 `PATH` 配置 Vivado 路径，不需要改 Agent 业务代码。初期 Windows 和 Linux/WSL 均使用安装在 Windows 中的工具链；迁移后若 Linux 中存在可用 Vivado，则优先使用 Linux 本地工具链。
+**共享代码提交 GitHub；个人配置和数据只留本地。** `adapter.py` 与 `__init__.py` 是共用接口，不忽略；每台电脑通过 `FODEX_XVLOG` 或 `PATH` 配置 Vivado 路径，不需要改 Agent 业务代码。初期 Vivado 安装在 Windows 中；WSL 已验证的调用路线使用上文完整 Agent，而非本节旧接口。迁移后的 Linux 使用 Linux 本地工具链。
 
 个人 Vivado 路径通过当前终端的环境变量配置，不在仓库中创建个人配置目录或脚本。遇到个人环境问题先调整环境变量；共用接口有问题就在个人分支修复，再按团队流程共享。正式参赛打包必须同时保留根目录的 `agent/` 和程序运行依赖的适配代码，并验证导入和完整流程。
 
@@ -76,13 +76,9 @@ $env:FODEX_XVLOG = 'E:\AMD\vivado\2026.1\Vivado\bin\xvlog.bat'
 
 ### Linux / WSL
 
-初期 Linux/WSL 使用 Windows 中安装的 Vivado。在当前 Bash 终端设置 Linux 可访问到的 Windows `xvlog.bat` 路径：
+本节旧单文件接口尚未实现 Linux Python 到 Windows `.bat` 的互操作启动。仅把 `FODEX_XVLOG` 设置成 `/mnt/.../xvlog.bat` 无法完成跨系统调用。
 
-```bash
-export FODEX_XVLOG="/mnt/e/AMD/vivado/2026.1/Vivado/bin/xvlog.bat"
-```
-
-这里的 `.bat` 不是 Linux 原生可执行文件，不应在 Bash 中直接运行。adapter 的目标行为是自动识别 Linux 环境，转换路径并通过 Windows 互操作方式调用。当前版本尚未完成这条链路的实机验证，详见“当前范围与待完成项”。
+WSL 用户应使用前文完整流程，通过 Windows Python 启动 `agent.vivado_agent`；这条路线已通过编译、展开、仿真和综合实测，配置见 [WSL 指南](../docs/WSL调用Windows-Vivado.md)。不要把完整流程的验证结果归到旧接口上。
 
 ## 每个人需要配置什么
 
