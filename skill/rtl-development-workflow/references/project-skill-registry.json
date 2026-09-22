@@ -10,8 +10,8 @@
     {
       "name": "git-review-merge-reminders",
       "path": "git-review-merge-reminders/SKILL.md",
-      "sha256": "28ad7adaee218a3660dfb236615e1775450e0402beb8f4fb09e16a0986a9ff51",
-      "routing_review": "Optional Git handoff for RTL work and required when publishing or merging is in scope; gives one advisory peer-review reminder before MR/PR creation, preserves self-merge, and triggers cleanup guidance only after confirmed merge without authorizing Git or hosting-platform mutations."
+      "sha256": "f3d51213718292277f92ce28b035b1239cf38a499d5fcdab4b0719b144dea915",
+      "routing_review": "Optional Git handoff for RTL work and required when PR preparation or merging is in scope; inspects branch diff and every commit to provide a Chinese PR title and body for manual creation on the hosting website, gives one advisory peer-review reminder before creation, preserves self-merge, and triggers cleanup guidance only after confirmed merge without authorizing Git or hosting-platform mutations."
     },
     {
       "name": "rtl-requirements-fidelity",

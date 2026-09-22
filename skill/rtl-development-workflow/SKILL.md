@@ -31,7 +31,7 @@ Its review state is tracked in
 | Skill | Invoke when | Role in this workflow |
 | --- | --- | --- |
 | `git-commit-conventions` | Creating or renaming a branch, analyzing changes, planning staged groups, writing commit messages, or committing | Derive lowercase typed branch names from the primary goal, split actual diffs into atomic tasks, and generate Chinese commit messages |
-| `git-review-merge-reminders` | A verified push leads to MR/PR creation, an MR/PR is prepared or merged, or post-merge handoff begins | Give one advisory peer-review reminder before MR/PR creation and, only after confirmed merge, one source-branch cleanup/main refresh reminder |
+| `git-review-merge-reminders` | A verified push leads to MR/PR preparation, an MR/PR is merged, or post-merge handoff begins | Inspect branch diff and every commit to draft a Chinese PR description for the user's manual web creation; give one peer-review reminder before creation and cleanup/main refresh guidance only after confirmed merge |
 | `rtl-requirements-fidelity` | A problem statement is implemented, RTL is changed, tests are written, or a repair is accepted | Preserve the complete requirement contract and trace each requirement to implementation and evidence |
 | `verilog-error-memory` | At the start of every Verilog/SystemVerilog task and again on every error | Search prior experience, capture failures, extract keywords, and record verified resolutions |
 | `vivado-verify` | Compilation, elaboration, behavioral simulation, synthesis, or Vivado troubleshooting is required | Execute and judge the Vivado flow using retained evidence |
@@ -94,9 +94,11 @@ edits by itself.
 When the task includes publishing or merging the verified work, invoke
 [git-review-merge-reminders](../git-review-merge-reminders/SKILL.md) at that handoff.
 Pass the verified push result, source/target branches, MR/PR identity and status,
-merge evidence, and reminder history. Its reminders do not add a review approval
-gate or authorize Git actions; RTL-only tasks do not require publishing or merging
-to be complete.
+branch diff, complete commit list, validation evidence, merge evidence, and reminder
+history. Prepare a Chinese PR title and body with one summary per commit, then
+leave PR creation to the user on the hosting website. Its reminders do not add a
+review approval gate or authorize Git actions; RTL-only tasks do not require
+publishing or merging to be complete.
 
 This workflow must evolve with the skills it routes. Any change that adds,
 removes, renames, or materially updates a project skill must include a review and
