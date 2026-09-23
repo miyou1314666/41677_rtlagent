@@ -42,6 +42,7 @@ def audit(incidents_dir=DEFAULT_INCIDENTS, catalog_path=DEFAULT_CATALOG,
     if not incidents_dir.is_dir():
         problems.append(f"{incidents_dir}: incident directory is missing")
 
+    incident_records = {}
     for path in sorted(incidents_dir.glob("incident-*.json")):
         try:
             incident = json.loads(path.read_text(encoding="utf-8"))
@@ -50,6 +51,7 @@ def audit(incidents_dir=DEFAULT_INCIDENTS, catalog_path=DEFAULT_CATALOG,
         except (OSError, ValueError) as exc:
             problems.append(f"{path}: invalid incident JSON: {exc}")
             continue
+        incident_records[path.name] = incident
         status = incident.get("resolution_status")
         if status == "resolved":
             counts["resolved"] += 1
@@ -92,8 +94,12 @@ def audit(incidents_dir=DEFAULT_INCIDENTS, catalog_path=DEFAULT_CATALOG,
                 continue
             counts["archived_failures"] += 1
             link = (result.get("error_memory") or {}).get("incident")
-            if not _has_text(link) or not (incidents_dir / Path(link).name).is_file():
+            incident = incident_records.get(Path(link).name) if _has_text(link) else None
+            if incident is None:
                 problems.append(f"{path}: failed Vivado attempt has no local incident")
+            elif not _has_text(result.get("result_file")) \
+                    or incident.get("result_file") != result.get("result_file"):
+                problems.append(f"{path}: linked incident does not match the failed result")
     return problems, counts
 
 

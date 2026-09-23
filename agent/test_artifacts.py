@@ -60,6 +60,22 @@ class RunArtifactsTests(unittest.TestCase):
                 archive.add_vivado_result(attempt, {"success": True, "inputs": [{"role": "rtl", "sha256": "wrong"}]})
             self.assertFalse((archive.path / "final").exists())
 
+    def test_source_order_is_part_of_candidate_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "first.sv"
+            second = root / "second.sv"
+            first.write_text("package first_pkg; endpackage\n", encoding="utf-8")
+            second.write_text("module second; endmodule\n", encoding="utf-8")
+            archive = RunArtifacts(root / "runs", "ordered", {"problem": "Ordered sources"})
+            attempt = archive.add_attempt(rtl=[first, second])
+            reversed_inputs = [
+                {"role": "rtl", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                for path in (second, first)
+            ]
+            with self.assertRaisesRegex(ValueError, "do not match"):
+                archive.add_vivado_result(attempt, {"success": True, "inputs": reversed_inputs})
+
     def test_changed_archive_snapshot_cannot_be_selected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -85,6 +101,27 @@ class RunArtifactsTests(unittest.TestCase):
             archive.add_vivado_result(attempt, {"success": False, "inputs": [{"role": "rtl", "sha256": hashlib.sha256(rtl.read_bytes()).hexdigest()}]})
             with self.assertRaisesRegex(ValueError, "successful matching"):
                 archive.select_final(attempt, acceptance_note="Not actually verified")
+            self.assertFalse((archive.path / "final").exists())
+
+    def test_changed_verification_evidence_cannot_be_selected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rtl = root / "design.sv"
+            rtl.write_text("module design; endmodule\n", encoding="utf-8")
+            log = root / "compile.log"
+            log.write_text("original pass evidence\n", encoding="utf-8")
+            archive = RunArtifacts(root / "runs", "evidence", {"problem": "Preserve evidence"})
+            attempt = archive.add_attempt(rtl=[rtl])
+            archive.add_vivado_result(attempt, {
+                "success": True,
+                "inputs": [{"role": "rtl", "sha256": hashlib.sha256(rtl.read_bytes()).hexdigest()}],
+                "stages": [{"name": "compile", "log": str(log)}],
+            })
+            archived_log = (archive.path /
+                            "attempts/attempt_001/verification/logs/compile.console.log")
+            archived_log.write_text("changed evidence\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "evidence changed"):
+                archive.select_final(attempt, acceptance_note="Requirements reviewed")
             self.assertFalse((archive.path / "final").exists())
 
     def test_repair_attempt_preserves_failure_after_reopening_archive(self):

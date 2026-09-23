@@ -64,14 +64,21 @@ class CloseoutTests(unittest.TestCase):
         verification = self.runs / "case" / "attempts" / "attempt_001" / "verification"
         verification.mkdir(parents=True)
         result = verification / "vivado-result.json"
-        result.write_text(json.dumps({"success": False}), encoding="utf-8")
+        original_result = str(self.root / "original-result.json")
+        result.write_text(json.dumps({"success": False, "result_file": original_result}),
+                          encoding="utf-8")
         self.assertIn("has no local incident", " ".join(self.check()))
         incident = self.write_incident("linked", {
             "resolution_status": "resolved", "resolution_lesson": "verified-fix",
-            "validation": "fresh pass",
+            "validation": "fresh pass", "result_file": "another-result.json",
         })
         result.write_text(json.dumps({"success": False,
+                                      "result_file": original_result,
                                       "error_memory": {"incident": str(incident)}}), encoding="utf-8")
+        self.assertIn("does not match", " ".join(self.check()))
+        data = json.loads(incident.read_text(encoding="utf-8"))
+        data["result_file"] = original_result
+        incident.write_text(json.dumps(data), encoding="utf-8")
         self.assertEqual(self.check(), [])
 
     def test_failed_unittest_is_logged_and_blocks_closeout(self):

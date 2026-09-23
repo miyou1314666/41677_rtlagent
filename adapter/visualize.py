@@ -226,10 +226,39 @@ def _source_record(path: Path, run_dir: Path) -> dict[str, str]:
     return {"path": path.relative_to(run_dir).as_posix(), "sha256": sha256(path)}
 
 
+def _archived_files(run_dir: Path, verification: Path) -> dict[Path, str]:
+    try:
+        entries = json.loads((verification / "files.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Archived file manifest cannot be read: {exc}") from exc
+    if not isinstance(entries, list):
+        raise ValueError("Archived file manifest must be a list")
+    records: dict[Path, str] = {}
+    for item in entries:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            raise ValueError("Archived file manifest has an invalid path record")
+        path = (run_dir / item["path"]).resolve(strict=True)
+        if not path.is_relative_to(run_dir):
+            raise ValueError(f"Archived file escapes run directory: {item['path']}")
+        digest = item.get("sha256")
+        if not isinstance(digest, str) or path in records:
+            raise ValueError(f"Archived file manifest has an invalid or duplicate record: {item['path']}")
+        records[path] = digest
+    return records
+
+
+def _require_archived_source(path: Path, records: dict[Path, str]) -> None:
+    expected = records.get(path)
+    if expected is None:
+        raise ValueError(f"Source is not listed in archived verification files: {path}")
+    if sha256(path) != expected:
+        raise ValueError(f"Archived verification source hash changed: {path}")
+
+
 def render_archive(run_dir: Path, attempt: int | None = None, signals: list[str] | None = None,
                    zoom_end_ns: float | None = None, vcd: Path | None = None) -> tuple[Path, bool]:
     """Return (manifest path, cache hit)."""
-    run_dir = run_dir.resolve()
+    run_dir = run_dir.resolve(strict=True)
     if attempt is None:
         selection = run_dir / "final" / "selection.json"
         if not selection.is_file():
@@ -237,7 +266,17 @@ def render_archive(run_dir: Path, attempt: int | None = None, signals: list[str]
         attempt = int(json.loads(selection.read_text(encoding="utf-8"))["attempt"])
     if attempt < 1:
         raise ValueError("Attempt must be positive")
-    verification = run_dir / "attempts" / f"attempt_{attempt:03d}" / "verification"
+    attempt_dir = run_dir / "attempts" / f"attempt_{attempt:03d}"
+    verification = attempt_dir / "verification"
+    if not verification.is_dir():
+        raise FileNotFoundError(verification)
+    try:
+        result = json.loads((verification / "vivado-result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Vivado result cannot be read: {exc}") from exc
+    if not isinstance(result, dict) or result.get("success") is not True:
+        raise ValueError("A successful Vivado attempt is required for visualization")
+    archived_files = _archived_files(run_dir, verification)
     netlist = verification / "synth" / "synthesized.v"
     if not netlist.is_file():
         raise FileNotFoundError(netlist)
@@ -254,8 +293,12 @@ def render_archive(run_dir: Path, attempt: int | None = None, signals: list[str]
         kind = "trace_samples"
     if not source.is_file():
         raise FileNotFoundError(source)
-    if not source.is_relative_to(run_dir):
-        raise ValueError("VCD must be inside the run archive to retain provenance")
+    if kind == "vcd_transitions" and not source.is_relative_to(verification / "sim"):
+        raise ValueError("VCD must belong to the selected attempt's verification/sim directory")
+    if kind == "trace_samples" and source != verification / "logs" / "simulate.console.log":
+        raise ValueError("TRACE samples must belong to the selected attempt")
+    _require_archived_source(source, archived_files)
+    _require_archived_source(netlist, archived_files)
     if zoom_end_ns is not None and (not math.isfinite(zoom_end_ns) or zoom_end_ns <= 0):
         raise ValueError("--zoom-end-ns must be positive and finite")
     out_dir = run_dir / "visualizations"
@@ -266,6 +309,7 @@ def render_archive(run_dir: Path, attempt: int | None = None, signals: list[str]
     image_names = ["waveform_full.png", "synthesis_summary.png"]
     if zoom_end_ns is not None:
         image_names.insert(1, "waveform_zoom.png")
+    stale_image_names = {"waveform_zoom.png"} - set(image_names)
     manifest_path = out_dir / "manifest.json"
     renderer_record = {"path": "adapter/visualize.py", "sha256": sha256(renderer)}
     if manifest_path.is_file():
@@ -276,6 +320,8 @@ def render_archive(run_dir: Path, attempt: int | None = None, signals: list[str]
                     and old.get("options") == options and set(old.get("images", {})) == set(image_names)
                     and all((out_dir / name).is_file()
                             and sha256(out_dir / name) == old["images"][name] for name in image_names)):
+                for name in stale_image_names:
+                    (out_dir / name).unlink(missing_ok=True)
                 return manifest_path, True
         except (OSError, ValueError, TypeError, KeyError):
             pass
@@ -286,6 +332,8 @@ def render_archive(run_dir: Path, attempt: int | None = None, signals: list[str]
     if zoom_end_ns is not None:
         _plot_waveform(series, kind, out_dir / "waveform_zoom.png", zoom_end_ns)
     _plot_primitives(counts, out_dir / "synthesis_summary.png")
+    for name in stale_image_names:
+        (out_dir / name).unlink(missing_ok=True)
     manifest = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "source_attempt": attempt, "source_kind": kind,

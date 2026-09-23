@@ -9,6 +9,18 @@ from adapter.visualize import parse_trace, parse_vcd, primitive_counts, render_a
 
 
 class VisualizeTests(unittest.TestCase):
+    @staticmethod
+    def write_result(verification):
+        (verification / "vivado-result.json").write_text(
+            json.dumps({"success": True}), encoding="utf-8")
+
+    @staticmethod
+    def write_files(run, verification, paths):
+        (verification / "files.json").write_text(json.dumps([
+            {"path": path.relative_to(run).as_posix(), "sha256": sha256(path)}
+            for path in paths
+        ]), encoding="utf-8")
+
     def test_trace_accepts_other_signals_and_unknowns(self):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / "simulation.log"
@@ -55,6 +67,8 @@ class VisualizeTests(unittest.TestCase):
             log.write_text("TRACE time_ns=5 flag=0\nTRACE time_ns=10 flag=1\n", encoding="utf-8")
             netlist = verification / "synth" / "synthesized.v"
             netlist.write_text("module demo;\nLUT2 #(\n) l0 ();\nFDRE ff0 ();\nendmodule\n", encoding="utf-8")
+            self.write_result(verification)
+            self.write_files(run, verification, [log, netlist])
             self.assertEqual(primitive_counts(netlist), {"LUT2": 1, "FDRE": 1})
             manifest_path, cached = render_archive(run, zoom_end_ns=8)
             self.assertFalse(cached)
@@ -69,17 +83,49 @@ class VisualizeTests(unittest.TestCase):
             self.assertEqual(render_archive(run, zoom_end_ns=8), (manifest_path, True))
             log.write_text(log.read_text(encoding="utf-8") + "TRACE time_ns=15 flag=0\n",
                            encoding="utf-8")
+            self.write_files(run, verification, [log, netlist])
             self.assertEqual(render_archive(run, zoom_end_ns=8), (manifest_path, False))
             (verification / "sim").mkdir()
-            (verification / "sim" / "simulation.vcd").write_text(
+            vcd = verification / "sim" / "simulation.vcd"
+            vcd.write_text(
                 "$timescale 1 ns $end\n$scope module tb $end\n"
                 "$var wire 1 ! flag $end\n$upscope $end\n"
                 "$enddefinitions $end\n#0\n0!\n#10\n1!\n", encoding="utf-8")
+            self.write_files(run, verification, [log, netlist, vcd])
             self.assertEqual(render_archive(run, signals=["flag"]), (manifest_path, False))
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             self.assertEqual(manifest["source_kind"], "vcd_transitions")
             self.assertEqual(manifest["sources"]["waveform"]["path"],
                              "attempts/attempt_001/verification/sim/simulation.vcd")
+            self.assertFalse((manifest_path.parent / "waveform_zoom.png").exists())
+
+    def test_archive_render_rejects_cross_attempt_and_changed_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory) / "case"
+            verifications = []
+            for number in (1, 2):
+                verification = run / "attempts" / f"attempt_{number:03d}" / "verification"
+                (verification / "logs").mkdir(parents=True)
+                (verification / "sim").mkdir()
+                (verification / "synth").mkdir()
+                log = verification / "logs" / "simulate.console.log"
+                log.write_text("TRACE time_ns=0 flag=0\n", encoding="utf-8")
+                netlist = verification / "synth" / "synthesized.v"
+                netlist.write_text("module demo;\nLUT1 l0 ();\nendmodule\n", encoding="utf-8")
+                vcd = verification / "sim" / "simulation.vcd"
+                vcd.write_text("$timescale 1 ns $end\n$scope module tb $end\n"
+                               "$var wire 1 ! flag $end\n$upscope $end\n"
+                               "$enddefinitions $end\n#0\n0!\n", encoding="utf-8")
+                self.write_result(verification)
+                self.write_files(run, verification, [log, netlist, vcd])
+                verifications.append((verification, log, netlist, vcd))
+
+            with self.assertRaisesRegex(ValueError, "selected attempt"):
+                render_archive(run, attempt=2, signals=["flag"], vcd=verifications[0][3])
+            verifications[1][2].write_text("module changed;\nLUT1 l0 ();\nendmodule\n",
+                                           encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "source hash changed"):
+                render_archive(run, attempt=2, signals=["flag"])
 
 
 if __name__ == "__main__":

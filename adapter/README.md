@@ -48,9 +48,13 @@ python -B -m adapter.visualize --run-dir runs/mod10_pulse_codex_20260922 --attem
 
 工具优先读取该轮 `verification/sim/` 中唯一的 `.vcd`，此时必须用重复的
 `--signal` 指定要画的信号；同名信号有歧义时用完整层级名。多个 VCD 时用
-`--vcd <归档内文件>` 明确选择。新运行的 Vivado 流程会自动导出 VCD；旧归档没有 VCD 时，工具从 `simulate.console.log` 读取测试台打印的
+`--vcd <本轮 verification/sim 内文件>` 明确选择。绘图前会对照本轮
+`verification/files.json` 校验 VCD、TRACE 日志和综合网表，拒绝跨轮次或被改写的来源。
+新运行的 Vivado 流程会自动导出 VCD；旧归档没有 VCD 时，工具从 `simulate.console.log` 读取测试台打印的
 `TRACE time_ns=... signal=value ...` 行。TRACE 图片仅显示采样点，不代表
 完整信号变化；没有 TRACE 行时会明确报错。WDB、网表和 DCP 仍以 Vivado 原件为准。
+不带 `--zoom-end-ns` 重绘时会移除旧的 `waveform_zoom.png`，避免把过期局部图
+误认为当前清单的输出。
 综合网表图片只统计识别出的 Xilinx 单元实例，不显示真实连线，也不等同于
 Vivado GUI 导出的 RTL 图。
 
