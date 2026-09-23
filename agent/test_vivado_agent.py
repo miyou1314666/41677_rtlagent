@@ -1,6 +1,7 @@
 """Contract tests plus opt-in real-tool fault injection; no external packages."""
 
 import os
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -8,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from adapter.vivado_flow import discover_tools, read_drc, run_flow, run_stage
-from agent.error_memory import consult_error_memory
+from agent.error_memory import consult_error_memory, remember_failure
 
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "counter"
@@ -89,17 +90,52 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(result["error_memory"]["lessons"], [])
             self.assertEqual(result["error_memory"]["keywords"], ["configuration", "unclassified_failure"])
 
+    def test_timeout_cleanup_diagnostic_reaches_incident(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log = root / "preflight.console.log"
+            log.write_text("", encoding="utf-8")
+            result = {"success": False, "error": "preflight failed", "current_stage": "preflight",
+                      "result_file": str(root / "result.json"),
+                      "test_context": {"test_id": "fault-injection", "intentional_fault_injection": True},
+                      "stages": [{"log": str(log), "timed_out": True,
+                                  "cleanup_error": "taskkill returned 1: ERROR: Access denied"}]}
+            consult_error_memory(result, incidents_dir=root / "incidents")
+            incident = json.loads(Path(result["error_memory"]["incident"]).read_text(encoding="utf-8"))
+            self.assertIn("windows-timeout-wrapper-cleanup",
+                          [lesson["id"] for lesson in result["error_memory"]["lessons"]])
+            self.assertIn("taskkill returned 1", incident["diagnostic_tail"])
+            self.assertTrue(incident["test_context"]["intentional_fault_injection"])
+
 
 @unittest.skipUnless(os.environ.get("FODEX_TEST_VIVADO_ROOT"), "Set FODEX_TEST_VIVADO_ROOT to run real Vivado")
 class RealVivadoTests(unittest.TestCase):
-    def execute(self, **overrides):
+    def execute(self, *, expected_failure=False, **overrides):
         settings = dict(rtl=[EXAMPLE / "counter.v"], testbench=[EXAMPLE / "tb_counter.sv"],
                         constraints=[EXAMPLE / "counter.xdc"], top="counter", tb_top="tb_counter",
                         part="xc7a35tcpg236-1", vivado_root=os.environ["FODEX_TEST_VIVADO_ROOT"])
         settings.update(overrides)
         result = run_flow(**settings)
+        result["test_context"] = {"test_id": self.id(),
+                                  "intentional_fault_injection": expected_failure}
+        remember_failure(result)
+        if not result["success"]:
+            self.assertIn("error_memory", result, result.get("error_memory_error"))
+            self.assertTrue(Path(result["error_memory"]["incident"]).is_file())
         print(f"\n{self.id()}: {result['result_file']}", flush=True)
         return result
+
+    def confirm_expected_failure(self, result):
+        """Classify a fault injection only after the test's assertions passed."""
+        path = Path(result["error_memory"]["incident"])
+        incident = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(incident["test_context"]["test_id"], self.id())
+        self.assertTrue(incident["test_context"]["intentional_fault_injection"])
+        incident["resolution_status"] = "expected_fault_injection"
+        incident["classification_evidence"] = (
+            f"{self.id()} assertions passed against {result['result_file']}")
+        path.write_text(json.dumps(incident, indent=2, ensure_ascii=False) + "\n",
+                        encoding="utf-8")
 
     def test_counter_full_flow(self):
         result = self.execute()
@@ -111,37 +147,41 @@ class RealVivadoTests(unittest.TestCase):
         self.assertIn("CHECKS=67", log.read_text())
 
     def test_bad_part_stops_before_compilation(self):
-        result = self.execute(part="not_a_real_part")
+        result = self.execute(expected_failure=True, part="not_a_real_part")
         self.assertFalse(result["success"])
         self.assertEqual(result["current_stage"], "preflight")
         self.assertEqual(len(result["stages"]), 1)
+        self.confirm_expected_failure(result)
 
     def test_syntax_error_stops_before_simulation(self):
         with tempfile.TemporaryDirectory(prefix="fodex source with spaces ") as folder:
             rtl = Path(folder) / "bad.v"
             rtl.write_text("module counter( this is invalid Verilog; endmodule\n", encoding="utf-8")
-            result = self.execute(rtl=[rtl])
+            result = self.execute(expected_failure=True, rtl=[rtl])
         self.assertFalse(result["success"])
         self.assertEqual(result["current_stage"], "compile")
+        self.confirm_expected_failure(result)
 
     def test_fatal_even_after_pass_marker_blocks_synthesis(self):
         with tempfile.TemporaryDirectory() as folder:
             tb = Path(folder) / "tb.sv"
             tb.write_text('module tb_counter; initial begin $display("FODEX_TB_PASS"); '
                           '$fatal(1, "intentional failure"); end endmodule\n', encoding="utf-8")
-            result = self.execute(testbench=[tb])
+            result = self.execute(expected_failure=True, testbench=[tb])
         self.assertFalse(result["success"])
         self.assertEqual(result["current_stage"], "simulate")
         self.assertNotIn("synthesize", [s["name"] for s in result["stages"]])
+        self.confirm_expected_failure(result)
 
     def test_finish_without_checks_cannot_pass(self):
         with tempfile.TemporaryDirectory() as folder:
             tb = Path(folder) / "tb.sv"
             tb.write_text("module tb_counter; initial begin #1; $finish; end endmodule\n", encoding="utf-8")
-            result = self.execute(testbench=[tb])
+            result = self.execute(expected_failure=True, testbench=[tb])
         self.assertFalse(result["success"])
         self.assertEqual(result["current_stage"], "simulate")
         self.assertFalse(result["stages"][-1]["marker_found"])
+        self.confirm_expected_failure(result)
 
 
 if __name__ == "__main__":

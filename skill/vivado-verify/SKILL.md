@@ -62,7 +62,7 @@ for a measured workload (default 180 seconds per stage, maximum 3600).
 4. Inspect `result.json`, every failed-stage log, warnings, DRC findings and the
    generated reports. A stage succeeds only with exit code 0, no timeout or
    fatal/error/critical-warning console lines, and its required marker/artifacts.
-   Simulation requires a WDB and final pass marker. Synthesis requires a nonempty
+   Simulation requires a WDB, a VCD of testbench top-level signals, and the final pass marker. Synthesis requires a nonempty
    design without black boxes or inferred latches, a DCP, netlist and reports.
 5. For failures, first use `error_memory.lessons` and `previous_incidents` in the
    result. Match keywords against the shared error memory before changing code.
@@ -74,6 +74,17 @@ for a measured workload (default 180 seconds per stage, maximum 3600).
    keywords, cause, concrete actions and verification. New incident records are
    `unreviewed`; do not label a guessed solution as verified. Preserve the
    failure record and successful run link when recording the resolution.
+7. When the task requires a native RTL or synthesis schematic, archive a
+   successful attempt and invoke
+   [vivado-schematic-export](../vivado-schematic-export/SKILL.md). For archived
+   waveform or primitive-count PNGs, invoke
+   [verification-plots](../verification-plots/SKILL.md). Judge each visual stage
+   from its own manifest and actual output files.
+8. At regression closeout, run `python -B -m agent.closeout run`. Set
+   `FODEX_TEST_VIVADO_ROOT` and use `--require-vivado` when real-tool tests are
+   required. This checks test failures, incident disposition, verified lesson
+   links, and archived failed attempts; see the Verilog error-memory skill for
+   the record contract.
 
 ## Reporting Contract
 
@@ -86,6 +97,12 @@ for a measured workload (default 180 seconds per stage, maximum 3600).
 - A synthesized timing report is an estimate, not post-route timing closure.
   The agent always marks `timing_closure=not_verified`, `bitstream_ready=false`.
   No implementation, bitstream generation or hardware programming is included.
+- When a stage times out, inspect `cleanup_error` in its stage record. A failed
+  Windows process-tree kill followed by direct-process fallback does not prove
+  that every descendant stopped; preserve the diagnostic and report this limit.
+- Schematic SVGs are separate GUI exports. Report their source attempt and
+  whether both native views were actually produced; simulation/synthesis success
+  alone does not imply schematic export.
 - Instructions guide the AI; deterministic checks enforce only the measurable
   workflow contract. They cannot prove arbitrary testbench coverage or prevent
   an AI with unrestricted file access from changing the checks. Keep tests and

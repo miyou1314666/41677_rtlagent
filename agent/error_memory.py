@@ -24,6 +24,8 @@ def consult_error_memory(result, catalog_path=DEFAULT_CATALOG, incidents_dir=DEF
             text += "\nsimulation completion marker missing"
         if last.get("timed_out"):
             text += "\nwall clock timeout"
+        if last.get("cleanup_error"):
+            text += "\nprocess cleanup error: " + last["cleanup_error"]
     normalized = text.lower()
     lessons = []
     for lesson in catalog["lessons"]:
@@ -60,6 +62,8 @@ def consult_error_memory(result, catalog_path=DEFAULT_CATALOG, incidents_dir=DEF
         "error": result.get("error"), "result_file": result["result_file"],
         "diagnostic_tail": text[-12000:],
     }
+    if result.get("test_context"):
+        incident["test_context"] = result["test_context"]
     path.write_text(json.dumps(incident, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     result["error_memory"] = {"catalog": str(catalog_path), "incident": str(path),
                               "keywords": keywords, "lessons": lessons,

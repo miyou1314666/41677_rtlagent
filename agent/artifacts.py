@@ -1,0 +1,287 @@
+"""Archive one RTL task's candidates and Vivado evidence with provenance."""
+
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+
+
+TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+TESTBENCH_ORIGINS = {"provided", "human", "model", "unknown"}
+
+
+def _sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _write_json(path, value):
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+class RunArtifacts:
+    """Own a new task directory; never replace an existing run."""
+
+    def __init__(self, root, task_id, task):
+        if not TASK_ID.fullmatch(task_id):
+            raise ValueError("task_id must contain only ASCII letters, digits, '-' or '_'")
+        if not isinstance(task, dict) or not task:
+            raise ValueError("task must be a nonempty dictionary describing the original problem")
+        self.path = Path(root).expanduser().resolve() / task_id
+        self.path.mkdir(parents=True, exist_ok=False)
+        _write_json(self.path / "task.json", {**task, "schema_version": 1, "task_id": task_id})
+        self.summary = {"schema_version": 1, "task_id": task_id, "attempts": [],
+                        "selected_attempt": None}
+        _write_json(self.path / "result.json", self.summary)
+
+    @classmethod
+    def open(cls, root, task_id):
+        """Resume a task to append a later repair attempt in another process."""
+        if not TASK_ID.fullmatch(task_id):
+            raise ValueError("Invalid task_id")
+        archive = cls.__new__(cls)
+        archive.path = Path(root).expanduser().resolve() / task_id
+        task = json.loads((archive.path / "task.json").read_text(encoding="utf-8"))
+        archive.summary = json.loads((archive.path / "result.json").read_text(encoding="utf-8"))
+        if any(record.get("task_id") != task_id or record.get("schema_version") != 1
+               for record in (task, archive.summary)):
+            raise ValueError("Archive metadata does not match the requested task")
+        return archive
+
+    def _attempt(self, number):
+        if not isinstance(number, int) or number < 1 or number > len(self.summary["attempts"]):
+            raise ValueError("Unknown attempt number")
+        return self.summary["attempts"][number - 1]
+
+    def _check_snapshot(self, attempt):
+        for item in attempt["inputs"]:
+            source = (self.path / item["path"]).resolve()
+            if not source.is_relative_to(self.path):
+                raise ValueError("Archived candidate path escapes the task directory")
+            if not source.is_file() or _sha256(source) != item["sha256"]:
+                raise ValueError("Archived candidate changed after its hash was recorded")
+
+    @staticmethod
+    def _input_signature(items):
+        if not isinstance(items, list):
+            raise ValueError("Vivado result inputs must be a list")
+        signature = []
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("role"), str) \
+                    or not isinstance(item.get("sha256"), str):
+                raise ValueError("Vivado result has an invalid input record")
+            signature.append((item["role"], item["sha256"]))
+        return signature
+
+    def _check_verification(self, attempt):
+        verification = attempt.get("verification")
+        if not isinstance(verification, dict):
+            raise ValueError("Attempt has no archived Vivado verification")
+        number = attempt.get("number")
+        if not isinstance(number, int) or number < 1 or not isinstance(attempt.get("directory"), str):
+            raise ValueError("Attempt metadata is invalid")
+        attempt_dir = (self.path / attempt["directory"]).resolve()
+        canonical_dir = (self.path / "attempts" / f"attempt_{number:03d}").resolve()
+        if attempt_dir != canonical_dir:
+            raise ValueError("Attempt metadata points outside its canonical directory")
+        base = attempt_dir / "verification"
+        expected_result = (base / "vivado-result.json").relative_to(self.path).as_posix()
+        expected_files = (base / "files.json").relative_to(self.path).as_posix()
+        if verification.get("path") != expected_result or verification.get("files") != expected_files:
+            raise ValueError("Vivado verification metadata points outside its attempt")
+        result_path = self.path / expected_result
+        files_path = self.path / expected_files
+        if not result_path.is_file() or _sha256(result_path) != verification.get("sha256"):
+            raise ValueError("Archived Vivado result changed after its hash was recorded")
+        if not files_path.is_file() or _sha256(files_path) != verification.get("files_sha256"):
+            raise ValueError("Archived verification manifest changed after its hash was recorded")
+        try:
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+            files = json.loads(files_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Archived verification metadata cannot be read: {exc}") from exc
+        if not isinstance(result, dict) or not isinstance(files, list):
+            raise ValueError("Archived verification metadata has an invalid shape")
+        records = {}
+        for item in files:
+            if not isinstance(item, dict) or not isinstance(item.get("path"), str) \
+                    or not isinstance(item.get("sha256"), str):
+                raise ValueError("Archived verification has an invalid file record")
+            path = (self.path / item["path"]).resolve()
+            if not path.is_relative_to(self.path) or path in records:
+                raise ValueError("Archived verification has an escaping or duplicate file path")
+            if not path.is_file() or _sha256(path) != item["sha256"]:
+                raise ValueError(f"Archived verification evidence changed: {path}")
+            records[path] = item["sha256"]
+        required = set()
+        stages = result.get("stages", [])
+        artifacts = result.get("artifacts", {})
+        if not isinstance(stages, list) or not isinstance(artifacts, dict):
+            raise ValueError("Archived Vivado result has invalid stages or artifacts")
+        for stage in stages:
+            name = stage.get("name") if isinstance(stage, dict) else None
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+                raise ValueError("Archived Vivado result has an invalid stage")
+            required.add((base / "logs" / f"{name}.console.log").resolve())
+        for name in artifacts:
+            if not isinstance(name, str) or not name or "/" in name or "\\" in name or name in (".", ".."):
+                raise ValueError("Archived Vivado result has an invalid artifact name")
+            category = "sim" if name.endswith((".wdb", ".vcd")) else "synth"
+            required.add((base / category / name).resolve())
+        if not required.issubset(records):
+            raise ValueError("Archived verification manifest omits result evidence")
+        expected_inputs = self._input_signature(attempt["inputs"])
+        observed_inputs = self._input_signature(result.get("inputs", []))
+        source_match = bool(observed_inputs) and observed_inputs == expected_inputs
+        if verification.get("source_match") != source_match:
+            raise ValueError("Archived Vivado source-match status is inconsistent")
+        if verification.get("success") != bool(result.get("success")):
+            raise ValueError("Archived Vivado success status is inconsistent")
+        return verification
+
+    def add_attempt(self, *, rtl, testbench=(), constraints=(), testbench_origin="unknown",
+                    generation=None):
+        """Snapshot the exact files to be checked and the model's generation record."""
+        rtl, testbench, constraints = tuple(rtl), tuple(testbench), tuple(constraints)
+        origins = ([testbench_origin] * len(testbench) if isinstance(testbench_origin, str)
+                   else list(testbench_origin))
+        if len(origins) != len(testbench) or any(origin not in TESTBENCH_ORIGINS for origin in origins):
+            raise ValueError(f"testbench_origin must match each testbench and use {sorted(TESTBENCH_ORIGINS)}")
+        if not rtl:
+            raise ValueError("At least one RTL file is required")
+        if generation is not None:
+            if not isinstance(generation, dict) or not all(
+                    key in generation for key in ("model_name", "model_version", "parameters")):
+                raise ValueError("generation needs model_name, model_version and parameters")
+            if not all(isinstance(generation[key], str) and generation[key].strip()
+                       for key in ("model_name", "model_version")):
+                raise ValueError("generation model_name and model_version must be nonempty strings")
+            if not isinstance(generation["parameters"], dict):
+                raise ValueError("generation parameters must be a dictionary")
+            if not generation.get("prompt") and not generation.get("prompt_ref"):
+                raise ValueError("generation needs prompt or prompt_ref")
+        number = len(self.summary["attempts"]) + 1
+        folder = self.path / "attempts" / f"attempt_{number:03d}"
+        if folder.exists():
+            raise ValueError("Attempt directory already exists; inspect an interrupted archive")
+        inputs = []
+        for role, paths in (("rtl", rtl), ("tb", testbench), ("xdc", constraints)):
+            for index, source in enumerate(paths):
+                source = Path(source).expanduser().resolve(strict=True)
+                destination = folder / "inputs" / role / f"{index}_{source.name}"
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
+                entry = {"role": role, "path": destination.relative_to(self.path).as_posix(),
+                         "source": str(source), "sha256": _sha256(destination)}
+                if role == "tb":
+                    entry["origin"] = origins[index]
+                inputs.append(entry)
+        record = dict(generation or {"origin": "external", "model_name": None,
+                                     "model_version": None, "parameters": {}, "prompt_ref": None})
+        record["candidate_number"] = number
+        if "prompt" in record:
+            prompt = record.pop("prompt")
+            prompt_path = folder / "prompt.txt"
+            prompt_path.write_text(prompt, encoding="utf-8")
+            record["prompt_path"] = prompt_path.relative_to(self.path).as_posix()
+        _write_json(folder / "generation.json", record)
+        _write_json(folder / "inputs.json", inputs)
+        attempt = {"number": number, "directory": folder.relative_to(self.path).as_posix(),
+                   "inputs": inputs, "generation": (folder / "generation.json").relative_to(self.path).as_posix(),
+                   "verification": None}
+        self.summary["attempts"].append(attempt)
+        _write_json(self.path / "result.json", self.summary)
+        return number
+
+    def add_vivado_result(self, number, result):
+        """Retain stage logs and artifacts; reject a result for different source files."""
+        attempt = self._attempt(number)
+        self._check_snapshot(attempt)
+        if attempt["verification"] is not None:
+            raise ValueError("This attempt already has a Vivado result")
+        observed = result.get("inputs", [])
+        expected_inputs = self._input_signature(attempt["inputs"])
+        observed_inputs = self._input_signature(observed)
+        if observed and observed_inputs != expected_inputs:
+            raise ValueError("Vivado result inputs do not match the archived candidate")
+        folder = self.path / attempt["directory"] / "verification"
+        if folder.exists():
+            raise ValueError("Verification directory already exists")
+        to_retain = []
+        for stage in result.get("stages", []):
+            name = stage["name"]
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+                raise ValueError("Invalid Vivado stage name")
+            to_retain.append((stage["log"], "logs", f"{name}.console.log"))
+        for name, source in result.get("artifacts", {}).items():
+            if not name or "/" in name or "\\" in name or name in (".", ".."):
+                raise ValueError("Invalid Vivado artifact name")
+            category = "sim" if name.endswith((".wdb", ".vcd")) else "synth"
+            to_retain.append((source, category, name))
+        workdir = Path(result.get("workdir", ""))
+        if result.get("workdir"):
+            for name in ("preflight.tcl", "simulate.tcl", "synthesize.tcl"):
+                script = workdir / name
+                if script.is_file():
+                    to_retain.append((script, "scripts", name))
+        for source, _, _ in to_retain:
+            if not Path(source).is_file():
+                raise FileNotFoundError(source)
+        folder.mkdir(parents=True)
+        _write_json(folder / "vivado-result.json", result)
+        files = []
+
+        def retain(source, destination):
+            source = Path(source)
+            if not source.is_file():
+                raise FileNotFoundError(source)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
+            files.append({"path": destination.relative_to(self.path).as_posix(),
+                          "sha256": _sha256(destination)})
+
+        for source, category, name in to_retain:
+            retain(source, folder / category / name)
+        _write_json(folder / "files.json", files)
+        result_path = folder / "vivado-result.json"
+        files_path = folder / "files.json"
+        attempt["verification"] = {"path": result_path.relative_to(self.path).as_posix(),
+                                   "sha256": _sha256(result_path),
+                                   "success": bool(result.get("success")),
+                                   "source_match": bool(observed),
+                                   "files": files_path.relative_to(self.path).as_posix(),
+                                   "files_sha256": _sha256(files_path)}
+        _write_json(self.path / "result.json", self.summary)
+
+    def select_final(self, number, *, acceptance_note):
+        """Publish a verified candidate only after an explicit requirement review."""
+        attempt = self._attempt(number)
+        self._check_snapshot(attempt)
+        verification = self._check_verification(attempt)
+        if not verification or not verification["success"] or not verification["source_match"]:
+            raise ValueError("Final candidate needs a successful matching Vivado result")
+        if not acceptance_note.strip():
+            raise ValueError("Record why the candidate meets the task requirements")
+        if self.summary["selected_attempt"] is not None:
+            raise ValueError("A final candidate has already been selected")
+        folder = self.path / "final"
+        folder.mkdir()
+        exported = []
+        for item in attempt["inputs"]:
+            source = self.path / item["path"]
+            destination = folder / {"rtl": "rtl", "tb": "testbench", "xdc": "constraints"}[item["role"]] / source.name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
+            exported.append({"role": item["role"], "path": destination.relative_to(self.path).as_posix(),
+                             "sha256": _sha256(destination), **({"origin": item["origin"]} if item["role"] == "tb" else {})})
+        _write_json(folder / "selection.json", {"attempt": number, "acceptance_note": acceptance_note,
+                                                 "files": exported,
+                                                 "vivado_result": verification["path"],
+                                                 "vivado_result_sha256": verification["sha256"],
+                                                 "verification_files_sha256": verification["files_sha256"],
+                                                 "selected_at_utc": datetime.now(timezone.utc).isoformat()})
+        self.summary["selected_attempt"] = number
+        _write_json(self.path / "result.json", self.summary)

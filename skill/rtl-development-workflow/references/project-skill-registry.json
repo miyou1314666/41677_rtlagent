@@ -20,10 +20,16 @@
       "routing_review": "Required before RTL implementation and repair acceptance; carries requirement traceability into tests and the completion gate."
     },
     {
+      "name": "verification-plots",
+      "path": "verification-plots/SKILL.md",
+      "sha256": "36095275a26501ff22c198b106f0a828656bcac04ccc7fb80bda5813bfd113ea",
+      "routing_review": "After an attempt is archived, generate source-labelled VCD-transition or TRACE-sample waveform PNGs and synthesized primitive-count charts with one adapter.visualize call; verify manifest provenance and never call the resource chart a native RTL schematic."
+    },
+    {
       "name": "verilog-error-memory",
       "path": "verilog-error-memory/SKILL.md",
-      "sha256": "56cc4ed36b17a1332297ef5f9a94768c1537d6913564e60a125362536adb2872",
-      "routing_review": "Required at the start of every RTL task and after every error."
+      "sha256": "de3f5425884fa3d3f4de36acff60549786514230ca8894c2688fe1fd72f3ebc9",
+      "routing_review": "Required at RTL start, on every error, and at regression closeout; capture failed tests, classify passed fault injections only after assertions, link resolved incidents to verified catalog lessons and evidence, and enforce agent.closeout."
     },
     {
       "name": "vivado-error-repair-loop",
@@ -32,10 +38,16 @@
       "routing_review": "Required when Vivado diagnostics must drive bounded source or environment repair attempts followed by a fresh complete flow."
     },
     {
+      "name": "vivado-schematic-export",
+      "path": "vivado-schematic-export/SKILL.md",
+      "sha256": "3a38d907da06a0fa5fb49b10189699bb6f76d4d9e4332f8e94a5c3810ae10d44",
+      "routing_review": "After successful Vivado verification and archive, export the final or explicitly chosen attempt's native RTL and synthesis SVG schematics in a GUI-capable environment; confirm attempt, RTL/DCP/output hashes, Tcl and console log without conflating primitive-count plots with connectivity."
+    },
+    {
       "name": "vivado-verify",
       "path": "vivado-verify/SKILL.md",
-      "sha256": "81a089cac6e0a514cf2cff41cc15faeb6c8a47c4d4f6b918f4b762036851e97a",
-      "routing_review": "Required for Vivado compilation, elaboration, simulation, synthesis, and troubleshooting."
+      "sha256": "8115a7eabd00c5c5ce540dbb22ba4a413a9bf50197deb91a273fd26cc360b732",
+      "routing_review": "Required for Vivado compilation, elaboration, simulation, synthesis and troubleshooting; retain stage and timeout evidence, hand off plots and native schematics, and run agent.closeout with real Vivado regression when required."
     }
   ]
 }
