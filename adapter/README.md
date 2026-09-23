@@ -27,7 +27,57 @@ RTL 和测试台分别传入，综合只读取 RTL。当前支持独立 `.v`/`.s
 测试台必须有参考检查和有限看门狗，失败使用 `$fatal`，所有检查通过后才打印 `FODEX_TB_PASS`。
 
 每次运行复制源码到独立系统临时目录并记录 SHA-256，不修改原文件。目录默认保留，终端 JSON 的 `result_file` 指向当次结果。
-产物包括波形 `simulation.wdb`、`synthesized.dcp`、`synthesized.v`、资源/时序/DRC 报告和各阶段日志。
+产物包括波形 `simulation.wdb` 和 `simulation.vcd`、`synthesized.dcp`、`synthesized.v`、资源/时序/DRC 报告和各阶段日志。仿真脚本从测试台顶层记录一级信号变化到 VCD；WDB 保留 Vivado 的完整波形数据。
+
+## 从归档生成辅助图片
+
+Agent 执行这一流程时使用 [波形与资源统计图 Skill](../skill/verification-plots/SKILL.md)。
+
+归档完成后，可选装 `matplotlib` 并从仓库根目录运行通用绘图工具：
+
+```powershell
+python -m pip install matplotlib
+python -B -m adapter.visualize --run-dir runs/mod10_pulse_codex_20260922 --attempt 3 --signal tb_mod10_pulse.clk --signal tb_mod10_pulse.rst --signal tb_mod10_pulse.clear --signal tb_mod10_pulse.en --signal tb_mod10_pulse.count --signal tb_mod10_pulse.tick --zoom-end-ns 260
+```
+
+默认读取 `final/selection.json` 指向的轮次；未选最终版本时用 `--attempt 1` 指定轮次。
+输出到该运行目录的 `visualizations/`：完整波形 `waveform_full.png`、可选局部波形
+`waveform_zoom.png`、综合网表单元数量图 `synthesis_summary.png`、来源和 SHA-256
+记录 `manifest.json`。更换题目时只需更换运行目录、信号和缩放时间，不创建新的 Python 脚本。
+输入和选项未变且输出哈希一致时会显示 `cached`，跳过绘图。
+
+工具优先读取该轮 `verification/sim/` 中唯一的 `.vcd`，此时必须用重复的
+`--signal` 指定要画的信号；同名信号有歧义时用完整层级名。多个 VCD 时用
+`--vcd <归档内文件>` 明确选择。新运行的 Vivado 流程会自动导出 VCD；旧归档没有 VCD 时，工具从 `simulate.console.log` 读取测试台打印的
+`TRACE time_ns=... signal=value ...` 行。TRACE 图片仅显示采样点，不代表
+完整信号变化；没有 TRACE 行时会明确报错。WDB、网表和 DCP 仍以 Vivado 原件为准。
+综合网表图片只统计识别出的 Xilinx 单元实例，不显示真实连线，也不等同于
+Vivado GUI 导出的 RTL 图。
+
+VCD 导出命令采用 AMD [Vivado 2026.1 仿真文档](https://docs.amd.com/r/en-US/ug900-vivado-logic-simulation/Using-the-Value-Change-Dump-Feature)中的 `open_vcd`、`log_vcd`、`close_vcd` 流程。
+
+## 导出 Vivado 原生 RTL 和综合电路图
+
+Agent 执行这一流程时使用 [Vivado 原生电路图 Skill](../skill/vivado-schematic-export/SKILL.md)。
+
+Vivado 验证结果归档后，在有图形桌面的机器上运行：
+
+```powershell
+python -B -m adapter.schematic_export --run-dir runs/mod10_pulse_codex_20260922 --vivado-root 'D:/myapp/mycodeapp/vivado/2026.1/Vivado'
+```
+
+工具先用本轮归档 RTL 执行 `synth_design -rtl`，导出 `visualizations/rtl_schematic.svg`；
+再打开同轮 `synthesized.dcp`，导出 `visualizations/synthesis_schematic.svg`。
+默认使用 `final/selection.json` 选中的轮次；也可用 `--attempt <number>` 指定其他成功轮次。
+两张 SVG 都由 Vivado IDE 的 `show_schematic` 和 `write_schematic` 生成，包含真实连线。
+`schematic_manifest.json` 记录来源及哈希，`schematic_export.tcl` 和
+`schematic_export.console.log` 保留执行证据。输入、工具脚本和输出均未变化时显示
+`cached`，不再启动 Vivado。导出前会校验本轮 RTL 和 DCP 与归档哈希一致。
+
+该导出步骤需要 Vivado GUI 环境；纯批处理模式不能创建示意图窗口。
+`synthesis_summary.png` 仍是单元数量统计图，不能代替上述 Vivado 原生电路图。
+详见 AMD [show_schematic](https://docs.amd.com/r/en-US/ug835-vivado-tcl-commands/show_schematic)
+和 [write_schematic](https://docs.amd.com/r/en-US/ug835-vivado-tcl-commands/write_schematic) 文档。
 
 `success=true` 仅表示行为仿真和综合通过。`NSTD-1`、`UCIO-1`、`CFGBVS-1` 板级告警会保留在 `drc_findings`，不能解释为 DRC 全通过。
 其他严重 DRC 问题、无法解析的 DRC 报告都会阻止成功。综合时序报告是估计值，结果中的 `timing_closure=not_verified`、`bitstream_ready=false`。
@@ -88,7 +138,7 @@ export FODEX_XVLOG="/mnt/e/AMD/vivado/2026.1/Vivado/bin/xvlog.bat"
 
 先将最新 `main` 合并到自己的工作分支，再配置本机环境。以下操作在自己机器上完成，环境变量不会通过 GitHub 自动同步。
 
-需要可用的 Python 和 Vivado。adapter 只用 Python 标准库，无需额外 pip 安装。比赛版本以组委会更正后的 2026 系列通知为准，具体小版本按通知统一；本次 Windows 实测用的是 Vivado 2026.1。
+需要可用的 Python 和 Vivado。核心 Vivado adapter 只用 Python 标准库；可选绘图工具另需 `matplotlib`。比赛版本以组委会更正后的 2026 系列通知为准，具体小版本按通知统一；本次 Windows 实测用的是 Vivado 2026.1。
 
 ### Windows / PowerShell
 

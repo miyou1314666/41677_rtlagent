@@ -1,0 +1,126 @@
+"""Meaningful provenance checks for task archives, without running Vivado."""
+
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from agent.artifacts import RunArtifacts
+
+
+class RunArtifactsTests(unittest.TestCase):
+    def test_verified_candidate_and_testbench_origin_reach_final(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rtl = root / "design.sv"
+            tb = root / "tb_design.sv"
+            model_tb = root / "tb_extra.sv"
+            rtl.write_text("module design; endmodule\n", encoding="utf-8")
+            tb.write_text("module tb_design; endmodule\n", encoding="utf-8")
+            model_tb.write_text("module tb_extra; endmodule\n", encoding="utf-8")
+            archive = RunArtifacts(root / "runs", "task_1", {"problem": "Example requirement"})
+            attempt = archive.add_attempt(rtl=[rtl], testbench=[tb, model_tb],
+                                          testbench_origin=["provided", "model"],
+                                          generation={"model_name": "example", "model_version": "1",
+                                                      "parameters": {"temperature": 0}, "prompt": "Generate RTL"})
+            evidence = root / "evidence"
+            evidence.mkdir()
+            log = evidence / "compile.log"
+            log.write_text("pass\n", encoding="utf-8")
+            wave = evidence / "simulation.wdb"
+            wave.write_bytes(b"waveform")
+            vcd = evidence / "simulation.vcd"
+            vcd.write_text("$timescale 1 ns $end\n", encoding="utf-8")
+            inputs = [{"role": role, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                      for role, path in (("rtl", rtl), ("tb", tb), ("tb", model_tb))]
+            archive.add_vivado_result(attempt, {"success": True, "inputs": inputs,
+                                               "stages": [{"name": "compile", "log": str(log)}],
+                                               "artifacts": {"simulation.wdb": str(wave),
+                                                             "simulation.vcd": str(vcd)},
+                                               "workdir": str(evidence)})
+            archive.select_final(attempt, acceptance_note="Requirement reviewed against the supplied testbench")
+            selected = json.loads((archive.path / "final" / "selection.json").read_text(encoding="utf-8"))
+            self.assertEqual(selected["attempt"], 1)
+            self.assertEqual([item["origin"] for item in selected["files"] if item["role"] == "tb"],
+                             ["provided", "model"])
+            self.assertTrue((archive.path / "attempts" / "attempt_001" / "verification" / "sim" / "simulation.wdb").is_file())
+            self.assertEqual((archive.path / "attempts" / "attempt_001" / "verification" / "sim" / "simulation.vcd").read_bytes(),
+                             vcd.read_bytes())
+            self.assertEqual((archive.path / "final" / "rtl" / "0_design.sv").read_bytes(), rtl.read_bytes())
+
+    def test_wrong_source_hash_cannot_be_linked_to_candidate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rtl = root / "design.sv"
+            rtl.write_text("module design; endmodule\n", encoding="utf-8")
+            archive = RunArtifacts(root / "runs", "task_2", {"problem": "Another requirement"})
+            attempt = archive.add_attempt(rtl=[rtl])
+            with self.assertRaisesRegex(ValueError, "do not match"):
+                archive.add_vivado_result(attempt, {"success": True, "inputs": [{"role": "rtl", "sha256": "wrong"}]})
+            self.assertFalse((archive.path / "final").exists())
+
+    def test_changed_archive_snapshot_cannot_be_selected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rtl = root / "design.v"
+            rtl.write_text("module design; endmodule\n", encoding="utf-8")
+            archive = RunArtifacts(root / "runs", "tampered", {"problem": "Preserve checked source"})
+            attempt = archive.add_attempt(rtl=[rtl])
+            archive.add_vivado_result(attempt, {"success": True,
+                                               "inputs": [{"role": "rtl", "sha256": hashlib.sha256(rtl.read_bytes()).hexdigest()}]})
+            snapshot = archive.path / "attempts/attempt_001/inputs/rtl/0_design.v"
+            snapshot.write_text("module changed; endmodule\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "changed after its hash"):
+                archive.select_final(attempt, acceptance_note="Requirements reviewed")
+            self.assertFalse((archive.path / "final").exists())
+
+    def test_failed_attempt_cannot_be_selected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rtl = root / "design.sv"
+            rtl.write_text("module design; endmodule\n", encoding="utf-8")
+            archive = RunArtifacts(root / "runs", "task_3", {"problem": "A requirement"})
+            attempt = archive.add_attempt(rtl=[rtl])
+            archive.add_vivado_result(attempt, {"success": False, "inputs": [{"role": "rtl", "sha256": hashlib.sha256(rtl.read_bytes()).hexdigest()}]})
+            with self.assertRaisesRegex(ValueError, "successful matching"):
+                archive.select_final(attempt, acceptance_note="Not actually verified")
+            self.assertFalse((archive.path / "final").exists())
+
+    def test_repair_attempt_preserves_failure_after_reopening_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rtl = root / "design.v"
+            rtl.write_text("module design; invalid endmodule\n", encoding="utf-8")
+            archive = RunArtifacts(root / "runs", "repair_task", {"problem": "Original requirement"})
+            first = archive.add_attempt(rtl=[rtl], generation={
+                "model_name": "local-model", "model_version": "v1", "parameters": {"temperature": 0},
+                "prompt_ref": "prompts/design.txt"})
+            failed_log = root / "compile.log"
+            failed_log.write_text("ERROR: syntax\n", encoding="utf-8")
+            archive.add_vivado_result(first, {"success": False,
+                                              "inputs": [{"role": "rtl", "sha256": hashlib.sha256(rtl.read_bytes()).hexdigest()}],
+                                              "stages": [{"name": "compile", "log": str(failed_log)}]})
+
+            rtl.write_text("module design; endmodule\n", encoding="utf-8")
+            reopened = RunArtifacts.open(root / "runs", "repair_task")
+            second = reopened.add_attempt(rtl=[rtl], generation={
+                "model_name": "local-model", "model_version": "v1", "parameters": {"temperature": 0},
+                "prompt_ref": "prompts/repair.txt"})
+            reopened.add_vivado_result(second, {"success": True,
+                                               "inputs": [{"role": "rtl", "sha256": hashlib.sha256(rtl.read_bytes()).hexdigest()}]})
+            reopened.select_final(second, acceptance_note="Reviewed against the original requirement")
+
+            self.assertEqual(reopened.summary["selected_attempt"], 2)
+            self.assertEqual((reopened.path / "attempts/attempt_001/inputs/rtl/0_design.v").read_text(encoding="utf-8"),
+                             "module design; invalid endmodule\n")
+            self.assertIn("ERROR: syntax", (reopened.path / "attempts/attempt_001/verification/logs/compile.console.log")
+                          .read_text(encoding="utf-8"))
+            generation = json.loads((reopened.path / "attempts/attempt_002/generation.json")
+                                    .read_text(encoding="utf-8"))
+            self.assertEqual(generation["candidate_number"], 2)
+            self.assertEqual(generation["prompt_ref"], "prompts/repair.txt")
+
+
+if __name__ == "__main__":
+    unittest.main()

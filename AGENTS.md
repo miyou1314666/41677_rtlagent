@@ -50,7 +50,20 @@ repair loop until the required flow passes or its stopping condition is reached.
 On failure, consult `skill/verilog-error-memory/references/error-memory.json`
 and the result's matched lessons and previous incidents before attempting a fix.
 After a verified fix, record its keywords, cause, steps and validation evidence
-in that shared catalog. Keep unverified observations labeled as such.
+in that shared catalog. Set the local incident's `resolution_lesson` to the
+verified catalog entry and link fresh validation evidence. Classify an
+intentional fault injection as `expected_fault_injection` only after its test
+assertions pass. Keep unverified observations labeled as such.
+
+Before reporting RTL, Vivado, or related adapter regression work complete, run
+`python -B -m agent.closeout run` from the repository root. This runs the
+maintained tests and audits local incidents and archived failed Vivado results.
+Use `python -B -m agent.closeout check` only to audit existing records; it does
+not run tests. When real Vivado regression is required, set
+`FODEX_TEST_VIVADO_ROOT` and use `run --require-vivado`. Report skipped real-tool
+tests and any nonzero closeout result; do not claim completion while an
+unexpected incident remains pending. For tests run outside the closeout runner,
+record unexpected failures and their original output before repair.
 
 For Git push, MR/PR creation, merge, or post-merge work, read
 `skill/git-review-merge-reminders/SKILL.md`. Remind the user once to invite peer
@@ -60,4 +73,8 @@ merge, remind them to clean up the source branch and pull the latest main.
 Keep tool execution in `adapter/`, orchestration in `agent/`, reusable procedures
 in their respective `skill/` directories. Keep example RTL, testbenches and
 constraints in `examples/`, outside the skill directory.
+The current `run.sh` and `run_baseline.sh` are placeholders, not working contest
+submission flows; `agent.vivado_agent` and `agent.artifacts` are separate
+verification and archive interfaces. Do not infer an end-to-end model-driven
+agent from their presence.
 Use the actual stage results to report completion. Preserve unrelated user edits.
