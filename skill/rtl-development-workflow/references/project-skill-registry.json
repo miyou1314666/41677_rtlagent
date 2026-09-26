@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {
+      "name": "git-commit-conventions",
+      "path": "git-commit-conventions/SKILL.md",
+      "sha256": "1c2d6fce164862caa81e549d436f436ed197daab3176fdbbb9b76c1c2ef50bc4",
+      "routing_review": "Required when creating or renaming branches, analyzing diffs, planning atomic staged groups, preparing commits, or writing messages; derives lowercase typed names from the primary goal and requires evidence-based Chinese commit titles plus reason, change, and verification body sections without authorizing Git mutations."
+    },
+    {
+      "name": "git-review-merge-reminders",
+      "path": "git-review-merge-reminders/SKILL.md",
+      "sha256": "f3d51213718292277f92ce28b035b1239cf38a499d5fcdab4b0719b144dea915",
+      "routing_review": "Optional Git handoff for RTL work and required when PR preparation or merging is in scope; inspects branch diff and every commit to provide a Chinese PR title and body for manual creation on the hosting website, gives one advisory peer-review reminder before creation, preserves self-merge, and triggers cleanup guidance only after confirmed merge without authorizing Git or hosting-platform mutations."
+    },
+    {
+      "name": "rtl-requirements-fidelity",
+      "path": "rtl-requirements-fidelity/SKILL.md",
+      "sha256": "1bd8d7106f3b78cd06807ffe4cb6087a0e6b2612ca7ed797d02401c6a8bc536d",
+      "routing_review": "Required before RTL implementation and repair acceptance; carries requirement traceability into tests and the completion gate."
+    },
+    {
+      "name": "verification-plots",
+      "path": "verification-plots/SKILL.md",
+      "sha256": "36095275a26501ff22c198b106f0a828656bcac04ccc7fb80bda5813bfd113ea",
+      "routing_review": "After an attempt is archived, generate source-labelled VCD-transition or TRACE-sample waveform PNGs and synthesized primitive-count charts with one adapter.visualize call; verify manifest provenance and never call the resource chart a native RTL schematic."
+    },
+    {
+      "name": "verilog-error-memory",
+      "path": "verilog-error-memory/SKILL.md",
+      "sha256": "de3f5425884fa3d3f4de36acff60549786514230ca8894c2688fe1fd72f3ebc9",
+      "routing_review": "Required at RTL start, on every error, and at regression closeout; capture failed tests, classify passed fault injections only after assertions, link resolved incidents to verified catalog lessons and evidence, and enforce agent.closeout."
+    },
+    {
+      "name": "vivado-error-repair-loop",
+      "path": "vivado-error-repair-loop/SKILL.md",
+      "sha256": "0f929070a93fe9f92aacd9985b82610d67316f2a7a3740e83e121db51703260c",
+      "routing_review": "Required when Vivado diagnostics must drive bounded source or environment repair attempts followed by a fresh complete flow."
+    },
+    {
+      "name": "vivado-schematic-export",
+      "path": "vivado-schematic-export/SKILL.md",
+      "sha256": "3a38d907da06a0fa5fb49b10189699bb6f76d4d9e4332f8e94a5c3810ae10d44",
+      "routing_review": "After successful Vivado verification and archive, export the final or explicitly chosen attempt's native RTL and synthesis SVG schematics in a GUI-capable environment; confirm attempt, RTL/DCP/output hashes, Tcl and console log without conflating primitive-count plots with connectivity."
+    },
+    {
+      "name": "vivado-verify",
+      "path": "vivado-verify/SKILL.md",
+      "sha256": "8115a7eabd00c5c5ce540dbb22ba4a413a9bf50197deb91a273fd26cc360b732",
+      "routing_review": "Required for Vivado compilation, elaboration, simulation, synthesis and troubleshooting; retain stage and timeout evidence, hand off plots and native schematics, and run agent.closeout with real Vivado regression when required."
+    }
+  ]
+}
