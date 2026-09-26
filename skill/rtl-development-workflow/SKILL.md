@@ -33,8 +33,10 @@ Its review state is tracked in
 | `git-commit-conventions` | Creating or renaming a branch, analyzing changes, planning staged groups, writing commit messages, or committing | Derive lowercase typed branch names from the primary goal, split actual diffs into atomic tasks, and generate Chinese commit titles with required reason, change, and verification body sections |
 | `git-review-merge-reminders` | A verified push leads to MR/PR preparation, an MR/PR is merged, or post-merge handoff begins | Inspect branch diff and every commit to draft a Chinese PR description for the user's manual web creation; give one peer-review reminder before creation and cleanup/main refresh guidance only after confirmed merge |
 | `rtl-requirements-fidelity` | A problem statement is implemented, RTL is changed, tests are written, or a repair is accepted | Preserve the complete requirement contract and trace each requirement to implementation and evidence |
-| `verilog-error-memory` | At the start of every Verilog/SystemVerilog task and again on every error | Search prior experience, capture failures, extract keywords, and record verified resolutions |
-| `vivado-verify` | Compilation, elaboration, behavioral simulation, synthesis, or Vivado troubleshooting is required | Execute and judge the Vivado flow using retained evidence |
+| `verilog-error-memory` | At the start of every Verilog/SystemVerilog task, on every error, and at regression closeout | Search prior experience, capture failures, classify passed fault injections after assertions, record verified resolutions, and run the executable closeout audit |
+| `verification-plots` | Archived waveform PNGs, zoomed waveforms, or synthesized primitive-count charts are requested | Use the shared renderer once for both PNG types; distinguish VCD transitions from TRACE samples and check source and image hashes |
+| `vivado-verify` | Compilation, elaboration, behavioral simulation, synthesis, native schematic export, or Vivado troubleshooting is required | Execute and judge the Vivado flow using retained logs, WDB/VCD waveforms, timeout cleanup diagnostics, native schematic evidence when requested, and synthesis reports |
+| `vivado-schematic-export` | A native Vivado RTL or synthesized connectivity diagram is requested | Export both GUI schematic SVGs from a successful archived attempt and verify its RTL, DCP, script, log, and output hashes |
 | `vivado-error-repair-loop` | A Vivado failure requires one or more evidence-driven source or environment corrections | Map Vivado diagnostics to original inputs, bound iterative repairs, rerun the full flow, and close verified incidents |
 
 When a runtime-provided skill is relevant, integrate it at the stage described by
@@ -71,18 +73,36 @@ its own instructions. Do not copy its detailed procedure into this workflow.
    `vivado-verify` for diagnosis, correction, and fresh full-flow evidence. For
    errors outside Vivado, invoke `verilog-error-memory` directly. Classify the
    cause before editing, make the smallest evidence-supported correction, and do
-   not weaken checks or change requirements to obtain a pass.
+   not weaken checks or change requirements to obtain a pass. For tool timeouts,
+   inspect process-cleanup diagnostics before treating the delay as a design or
+   testbench failure.
 7. Rerun the failed stage and every dependent later stage with fresh evidence.
    After three unsuccessful corrections for the same blocker, stop automatic
    repair, retain the incident as unresolved, and report the evidence and needed
    external decision or environment change.
-8. Apply the `rtl-requirements-fidelity` completion gate: every mandatory
+8. After a successful attempt is archived, invoke
+   [verification-plots](../verification-plots/SKILL.md) for requested waveform
+   or primitive-count PNGs. One renderer invocation produces both image types.
+   Invoke [vivado-schematic-export](../vivado-schematic-export/SKILL.md) for
+   requested native RTL or synthesis diagrams; its GUI export follows
+   `vivado-verify` and produces two SVGs. Carry the selected attempt, source
+   hashes, manifest, and any testbench-origin limitation into reporting.
+9. Apply the `rtl-requirements-fidelity` completion gate: every mandatory
    requirement must have implementation and current supporting evidence; tool
    success alone is insufficient. Complete only when every user-required stage has current passing evidence.
    Report warnings and deferred checks explicitly. Behavioral simulation and
    synthesis do not imply implementation, timing closure, bitstream readiness,
    or hardware validation unless those stages were separately executed and met
    their own acceptance criteria.
+   Requested images require their own verified outputs and provenance; do not
+   infer a native circuit diagram from a primitive-count chart or a waveform
+   from testbench samples between observed points.
+10. Run `python -B -m agent.closeout run` for regression closeout. When real
+    Vivado regression is required, set `FODEX_TEST_VIVADO_ROOT` and pass
+    `--require-vivado`; otherwise report that those tests were skipped. Resolve
+    or report every pending incident and link each verified fix to its shared
+    lesson and fresh evidence. A nonzero closeout result prevents claiming the
+    workflow is complete.
 
 ## Skill Maintenance Contract
 

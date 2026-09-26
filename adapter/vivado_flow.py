@@ -93,7 +93,7 @@ def _write(path, text):
 
 def _command(executable, args):
     command = [executable, *args]
-    if platform.system() == "Windows":
+    if platform.system() == "Windows" and Path(executable).suffix.lower() in (".bat", ".cmd"):
         # cmd expands percent/bang and interprets metacharacters even in batch calls.
         if any(any(c in str(arg) for c in '%!^&|<>"\r\n') for arg in command):
             raise ValueError("Unsupported cmd metacharacter in command/path")
@@ -109,6 +109,7 @@ def run_stage(name, executable, args, workdir, timeout):
     log = workdir / f"{name}.console.log"
     started = time.monotonic()
     timed_out = False
+    cleanup_error = None
     with log.open("wb") as output:
         proc = subprocess.Popen(command, cwd=workdir, stdout=output, stderr=subprocess.STDOUT,
                                 start_new_session=platform.system() != "Windows")
@@ -117,16 +118,27 @@ def run_stage(name, executable, args, workdir, timeout):
         except subprocess.TimeoutExpired:
             timed_out = True
             if platform.system() == "Windows":
-                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                try:
+                    killed = subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                                            capture_output=True, text=True, timeout=5)
+                    if killed.returncode != 0:
+                        cleanup_error = (f"taskkill returned {killed.returncode}: "
+                                         f"{(killed.stderr or killed.stdout).strip()}")
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    cleanup_error = f"taskkill failed: {exc}"
+                if proc.poll() is None:
+                    proc.kill()
+                    if cleanup_error is None:
+                        cleanup_error = "taskkill returned success but the direct process was still running"
             else:
                 os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait(timeout=30)
+            proc.wait(timeout=5)
             returncode = proc.returncode
     content = log.read_text(encoding="utf-8", errors="replace")
     return {
         "name": name, "command": command, "cwd": str(workdir), "log": str(log),
         "returncode": returncode, "timed_out": timed_out,
+        "cleanup_error": cleanup_error,
         "duration_seconds": round(time.monotonic() - started, 3),
         "success": returncode == 0 and not timed_out and not ERROR_LINE.search(content),
         "warnings": [line for line in content.splitlines() if "WARNING:" in line],
@@ -217,9 +229,13 @@ exit 0
         report["vivado_version"] = version_match.group(1).strip() if version_match else "unknown"
         stage("compile", "xvlog", ["-sv", *staged["rtl"], *staged["tb"]])
         stage("elaborate", "xelab", [tb_top, "-s", "fodex_sim", "-debug", "typical"])
-        _write(workdir / "simulate.tcl", "log_wave -r /\nrun all\nquit\n")
+        _write(workdir / "simulate.tcl", f"log_wave -r /\n"
+               f"open_vcd simulation.vcd\n"
+               f"log_vcd -level 1 /{tb_top}/*\n"
+               f"run all\nclose_vcd\nquit\n")
         stage("simulate", "xsim", ["fodex_sim", "-tclbatch", "simulate.tcl", "-onerror", "quit",
-                                   "-wdb", "simulation.wdb"], pass_marker, ["simulation.wdb"])
+                                   "-wdb", "simulation.wdb"], pass_marker,
+              ["simulation.wdb", "simulation.vcd"])
 
         reads = "\n".join(f"read_verilog -sv {_tcl(p)}" for p in staged["rtl"])
         reads += "\n" + "\n".join(f"read_xdc {_tcl(p)}" for p in staged["xdc"])
@@ -250,7 +266,7 @@ exit 0
         if blocking:
             report["stages"][-1]["success"] = False
             raise RuntimeError(f"Blocking synthesis DRC findings: {blocking}")
-        report["artifacts"] = {p: str(workdir / p) for p in ["simulation.wdb", *artifacts]}
+        report["artifacts"] = {p: str(workdir / p) for p in ["simulation.wdb", "simulation.vcd", *artifacts]}
         report["success"] = True
         report["status"] = "passed_with_drc_findings" if report["drc_findings"] else "passed"
         report["timing_closure"] = "not_verified"

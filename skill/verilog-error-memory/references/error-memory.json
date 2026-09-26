@@ -25,6 +25,18 @@
       "verification": "Observed while updating adapter/README.md; a single Update File patch subsequently succeeded."
     },
     {
+      "id": "python-contract-test-bracket-syntax",
+      "stage": "contract_test_import",
+      "keywords": ["SyntaxError", "closing parenthesis does not match opening parenthesis", "test_timeout_cleanup_diagnostic_reaches_incident"],
+      "cause": "A Python test's assertIn list comprehension was missing its closing square bracket, so unittest failed while importing the test module and ran no tests.",
+      "actions": [
+        "Read the import traceback and inspect the complete expression at the reported line.",
+        "Close the list comprehension before the assertIn call parenthesis; rerun the test module to ensure tests actually execute."
+      ],
+      "verification": "After closing the missing bracket in agent/test_vivado_agent.py, python -B -m unittest agent.test_vivado_agent.ContractTests -v ran all 8 tests successfully in 1.116 seconds.",
+      "limitations": "This is a Python test-authoring error, not a Vivado or RTL compiler diagnostic."
+    },
+    {
       "id": "version-command-exit-code",
       "stage": "version_probe",
       "keywords": ["Tool Version Limit", "vivado -version"],
@@ -119,7 +131,32 @@
         "Require a finite testbench watchdog; inspect whether the runner terminated the child process tree.",
         "Only adjust the timeout for a measured legitimate workload; do not remove time limits."
       ],
-      "verification": "The contract test starts a sleeping process and verifies timeout and unsuccessful completion."
+      "verification": "The contract test starts a sleeping process and verifies timeout and unsuccessful completion; after the Windows cleanup correction, all 8 ContractTests passed and the timeout probe finished in 1.063 seconds."
+    },
+    {
+      "id": "windows-timeout-wrapper-cleanup",
+      "keywords": ["test_timeout_kills_process", "taskkill returned 1", "ERROR: Access denied", "timeout.console.log", "WinError 32"],
+      "cause": "On Windows, the runner launched even .exe tools through cmd.exe. In the restricted test environment taskkill /T /F was denied; its return code was discarded, so the runner waited for the Python child to finish naturally. Killing only cmd.exe left that child holding the console log open.",
+      "actions": [
+        "Capture taskkill's return code and stderr instead of discarding them; retain cleanup_error in the stage record.",
+        "Use cmd.exe only for .bat/.cmd tools and launch ordinary .exe tools directly, so direct-process fallback can terminate the actual child when taskkill is denied.",
+        "After a failed taskkill, terminate the direct process and wait for it to exit. Do not claim the entire descendant tree was killed when taskkill failed."
+      ],
+      "verification": "On Windows, taskkill returned ERROR: Access denied in a six-second process probe. Before correction test_timeout_kills_process failed at duration_seconds=30.047; a cmd-only fallback then exposed WinError 32 on timeout.console.log. After direct .exe launch and checked cleanup, all 8 ContractTests passed; a repeat timeout probe returned duration_seconds=1.063, cleanup_error recorded the denial, and TemporaryDirectory cleaned successfully. A combined 17-test regression passed; local evidence: agent/error-memory/verification-20260922-timeout-cleanup.log.",
+      "limitations": "For a .bat/.cmd wrapper with descendants, direct-process fallback alone cannot prove that every descendant was terminated if taskkill is denied; inspect cleanup_error and the process environment."
+    },
+    {
+      "id": "netlist-primitives-versus-utilization",
+      "stage": "visualization",
+      "keywords": ["synthesized primitive count", "Slice LUT utilization", "LUT instances", "synthesis_summary.png"],
+      "cause": "The exported structural netlist's primitive instance declarations and Vivado's utilization report count different quantities; equating them made a correct seven-instance plot appear inconsistent with a five-Slice-LUT report.",
+      "actions": [
+        "Count and label the primitive declarations in the archived synthesized.v when making the instance-summary chart.",
+        "Use utilization.rpt when reporting physical resource utilization, and name the source and metric explicitly.",
+        "Keep the summary chart separate from native RTL and synthesis connectivity schematics."
+      ],
+      "verification": "For mod10_pulse attempt_002, adapter.visualize.primitive_counts found seven LUT declarations in synthesized.v while utilization.rpt reports five Slice LUTs. The current visualization manifest labels synthesis_summary.png as primitive instance counts sourced from synthesized.v and records the source/image hashes.",
+      "limitations": "The exact difference depends on the design and Vivado output; the figures are not interchangeable."
     },
     {
       "id": "board-constraints-missing",
