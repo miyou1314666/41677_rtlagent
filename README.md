@@ -13,23 +13,33 @@
 
 ## 自己的 Vivado 配置写在哪里
 
-**adapter 把 Windows、Linux 下调用工具的差别集中处理，大家共用一份代码。** 完整流程当前可在 Windows 直接调用 Vivado 2026.1；在 Linux 会优先查找原生 Vivado，尚不能从 WSL 自动调用 Windows 安装。个人安装路径不要写进 `adapter/adapter.py`。
+**adapter 把 Windows、Linux 下调用工具的差别集中处理，大家共用一份代码。** 初期 Vivado 统一安装在 Windows 中：Windows 直接调用；WSL 通过互操作启动 Windows Python，由相同的 Agent 和 adapter 调用 Windows 工具链。迁移到目标 Linux 环境后，如果系统中存在可用的 Linux Vivado，adapter 应优先调用本地工具链。个人安装路径不要写进 `adapter/adapter.py`。
 
 ### Windows / PowerShell
 
 赛题当前要求 Vivado 2026.1。在仓库根目录配置完整安装目录，然后运行内置计数器验证：
 
 ```powershell
-$env:FODEX_VIVADO_ROOT = 'D:/myapp/mycodeapp/vivado/2026.1/Vivado'
+$env:FODEX_VIVADO_ROOT = '<盘符>:/<Vivado 安装目录>'
 python -B -m agent.vivado_agent --demo
 ```
 
-这是当前机器实测路径，其他成员按自己的安装位置修改。变量对当前终端及子进程生效，新终端需要重新设置。
+尖括号内容为占位符，每位成员按自己的实际安装路径替换，不要原样执行。变量对当前终端及子进程生效，新终端需要重新设置。
 Agent 会依次检查版本和器件，执行编译、仿真和综合，并输出 JSON 结果。每次运行的源码副本、日志、波形、检查点和报告保存在独立系统临时目录，其位置见 `result_file`。
 
 ### Linux / WSL
 
-初期 Linux/WSL 调用 Windows 工具链仍是待实现目标；当前完整流程不支持从 Linux 直接执行 Windows `.bat`。目前在 Windows 端执行上述命令。
+WSL2 调用 Windows Vivado 已于 2026-09-22 完成实测。在 WSL 仓库根目录运行，先将下面两个路径替换为本机安装位置：
+
+```bash
+WIN_PY='/mnt/<盘符>/<Windows Python 安装目录>/python.exe'
+VIVADO_WIN='<盘符>:/<Vivado 安装目录>'
+"$WIN_PY" -B -m agent.vivado_agent --vivado-root "$VIVADO_WIN" --demo
+```
+
+`WIN_PY` 是 WSL 可访问的 Windows Python 可执行文件；`VIVADO_WIN` 是传给 Windows 进程的盘符路径。代码仍在 WSL，Vivado 产物在 Windows 临时目录。Linux Python 自动回退到 Windows `.bat` 尚未实现；这条已验证路线需要显式启动 Windows Python，也不代表 Docker 容器已经接通 Windows 工具。
+
+配置、全量回归、自定义测试和排障步骤见 [WSL 调用 Windows Vivado](docs/WSL调用Windows-Vivado.md)。
 
 迁移后的 Linux 若存在本地 Vivado，可将 `FODEX_VIVADO_ROOT` 指向 Linux 安装目录，或将同一套 `vivado`、`xvlog`、`xelab`、`xsim` 加入 `PATH`，运行相同 Agent 命令。原生 Linux 选择逻辑已有测试，实际 Linux 仿真和综合尚未验证。
 
@@ -38,7 +48,7 @@ Agent 会依次检查版本和器件，执行编译、仿真和综合，并输�
 
 ## 目前做到哪一步
 
-Windows + Vivado 2026.1 下已实际完成计数器的编译、行为仿真和综合，67 次自检查通过，生成 WDB/VCD、DCP、综合网表及资源、时序、DRC 报告。示例器件为 `xc7a35tcpg236-1`，不代表比赛最终型号。`mod10_pulse` 示例还验证了逐轮归档、阶梯波形、资源统计图和 Vivado 原生 RTL/综合电路图的导出。
+Windows + Vivado 2026.1 下已完成计数器的编译、行为仿真和综合。2026-09-22 从 WSL 发起的 12 项回归全部通过，新增测试完成 1,957 次自检查和 64/64 状态/控制组合覆盖；WSL 原生 Python 的 7 项合同测试也全部通过。生成了 WDB、DCP、综合网表及资源、时序、DRC 报告。示例器件为 `xc7a35tcpg236-1`，不代表比赛最终型号。
 
 这些示例没有完整的开发板引脚及电平约束，DRC 板级告警会保留在结果中；本流程不包含布局布线、位流生成或上板验证。`run.sh` 和 `run_baseline.sh` 目前为空占位，尚不能作为赛事提交入口。详见 [adapter 使用说明](adapter/README.md) 和 [实测记录](skill/vivado-verify/references/validation.md)。
 
@@ -99,9 +109,8 @@ Fodex/
 │  ├─ test_*.py            # Agent 契约、归档与收尾检查
 │  └─ error-memory/       # 本机失败现场与测试日志，不提交
 ├─ examples/
-│  ├─ counter/            # 计数器、测试台、时序约束
-│  ├─ error-repair/       # 报错修复示例
-│  └─ mod10_pulse/        # 模十脉冲示例
+│  ├─ counter/            # 独立示例：计数器、测试台、时序约束
+│  └─ wsl-validation/     # WSL 实测扩展测试、复现和本机证据
 ├─ model/                 # 模型说明与相关文件
 ├─ serve/                 # 模型推理服务占位，接口尚未实现
 ├─ skill/

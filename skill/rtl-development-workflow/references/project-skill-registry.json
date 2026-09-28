@@ -46,8 +46,8 @@
     {
       "name": "vivado-verify",
       "path": "vivado-verify/SKILL.md",
-      "sha256": "8115a7eabd00c5c5ce540dbb22ba4a413a9bf50197deb91a273fd26cc360b732",
-      "routing_review": "Required for Vivado compilation, elaboration, simulation, synthesis and troubleshooting; retain stage and timeout evidence, hand off plots and native schematics, and run agent.closeout with real Vivado regression when required."
+      "sha256": "514a2020a6f0c2b48572ea0458e45222dc94f38ad4342d91964cc105a1074812",
+      "routing_review": "Required for Vivado stages and troubleshooting; WSL Windows-only installations route through explicit Windows Python interop with Windows tool workdirs. Preserve native Linux preference and report that automatic Linux-to-Windows fallback and container execution remain unsupported/unverified. Retain WDB/VCD evidence, timeout cleanup diagnostics, native schematic and plot skill handoffs, and the regression closeout audit from main."
     }
   ]
 }
