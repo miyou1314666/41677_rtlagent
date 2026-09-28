@@ -5,6 +5,9 @@ description: Diagnose Vivado failures from retained result.json and stage logs, 
 
 # Vivado Error Repair Loop
 
+Audience: coding agents developing Fodex. This legacy location is not a
+competition skill package; see [skill ownership](../../docs/skills.md).
+
 Use this skill when a Vivado compile, elaboration, behavioral simulation, or
 synthesis failure must be diagnosed and repaired. It coordinates
 [Vivado Verification](../vivado-verify/SKILL.md) and

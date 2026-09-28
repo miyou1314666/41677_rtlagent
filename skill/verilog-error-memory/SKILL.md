@@ -5,6 +5,9 @@ description: Capture, match, apply, and maintain verified error experience for a
 
 # Verilog Error Memory
 
+Audience: coding agents developing Fodex. This legacy location is not a
+competition skill package; see [skill ownership](../../docs/skills.md).
+
 Use this skill for every Verilog/SystemVerilog editing, execution, compilation,
 simulation, synthesis, or EDA-tool task. Read
 [the shared experience catalog](references/error-memory.json) before diagnosing

@@ -4,50 +4,50 @@
     {
       "name": "git-commit-conventions",
       "path": "git-commit-conventions/SKILL.md",
-      "sha256": "1c2d6fce164862caa81e549d436f436ed197daab3176fdbbb9b76c1c2ef50bc4",
-      "routing_review": "Required when creating or renaming branches, analyzing diffs, planning atomic staged groups, preparing commits, or writing messages; derives lowercase typed names from the primary goal and requires evidence-based Chinese commit titles plus reason, change, and verification body sections without authorizing Git mutations."
+      "sha256": "0c94582a9ddc27a67602d4c990a76631fc14b6e51ef7c7c57704b1ac94b0ccde",
+      "routing_review": "Developer-only branch and atomic-commit procedure; collaboration applies independently of RTL routing. No runtime skill loading or Git authorization is implied."
     },
     {
       "name": "git-review-merge-reminders",
       "path": "git-review-merge-reminders/SKILL.md",
-      "sha256": "f3d51213718292277f92ce28b035b1239cf38a499d5fcdab4b0719b144dea915",
-      "routing_review": "Optional Git handoff for RTL work and required when PR preparation or merging is in scope; inspects branch diff and every commit to provide a Chinese PR title and body for manual creation on the hosting website, gives one advisory peer-review reminder before creation, preserves self-merge, and triggers cleanup guidance only after confirmed merge without authorizing Git or hosting-platform mutations."
+      "sha256": "e4dfd69e73dcca7917c2a254a4a4563a6d48eac48fce2700b22f38ac315e4dfc",
+      "routing_review": "Developer-only PR preparation and merge handoff; preserves manual PR creation and existing team policy. Not a competition runtime dependency."
     },
     {
       "name": "rtl-requirements-fidelity",
       "path": "rtl-requirements-fidelity/SKILL.md",
-      "sha256": "1bd8d7106f3b78cd06807ffe4cb6087a0e6b2612ca7ed797d02401c6a8bc536d",
-      "routing_review": "Required before RTL implementation and repair acceptance; carries requirement traceability into tests and the completion gate."
+      "sha256": "34aa8787e9347b39ea2b839bffd2c20054760fdd68f37cd2eea5879a3543e0da",
+      "routing_review": "Developer requirement/evidence review before implementation and repair acceptance. Runtime principles require separate curation; no development procedure is loaded automatically by the solving runtime."
     },
     {
       "name": "verification-plots",
       "path": "verification-plots/SKILL.md",
-      "sha256": "36095275a26501ff22c198b106f0a828656bcac04ccc7fb80bda5813bfd113ea",
-      "routing_review": "After an attempt is archived, generate source-labelled VCD-transition or TRACE-sample waveform PNGs and synthesized primitive-count charts with one adapter.visualize call; verify manifest provenance and never call the resource chart a native RTL schematic."
+      "sha256": "37525ba0a26926c1d799276949d65959818cf08ba7c006cb44e52407928a1737",
+      "routing_review": "Developer archive visualization on request. Existing adapter.visualize command remains valid; its location no longer prescribes tool ownership. Preserve source-kind and provenance checks."
     },
     {
       "name": "verilog-error-memory",
       "path": "verilog-error-memory/SKILL.md",
-      "sha256": "de3f5425884fa3d3f4de36acff60549786514230ca8894c2688fe1fd72f3ebc9",
-      "routing_review": "Required at RTL start, on every error, and at regression closeout; capture failed tests, classify passed fault injections only after assertions, link resolved incidents to verified catalog lessons and evidence, and enforce agent.closeout."
+      "sha256": "d2da6549f9ba82fb9c108e2721d3dcf461d42332ea513b1d802737e19bd128d3",
+      "routing_review": "Developer diagnosis and regression evidence procedure. Keep current catalog consumers intact; separate task observations from developer incidents in the planned migration."
     },
     {
       "name": "vivado-error-repair-loop",
       "path": "vivado-error-repair-loop/SKILL.md",
-      "sha256": "0f929070a93fe9f92aacd9985b82610d67316f2a7a3740e83e121db51703260c",
-      "routing_review": "Required when Vivado diagnostics must drive bounded source or environment repair attempts followed by a fresh complete flow."
+      "sha256": "c1311b11e48d2022b7fd18f0e7660fb9bc0059b854c8cd368cda6d8542447739",
+      "routing_review": "Bounded developer Vivado repair, preserving requirement and evidence checks. Its incident procedure and retry count are not the competition runtime policy."
     },
     {
       "name": "vivado-schematic-export",
       "path": "vivado-schematic-export/SKILL.md",
-      "sha256": "3a38d907da06a0fa5fb49b10189699bb6f76d4d9e4332f8e94a5c3810ae10d44",
-      "routing_review": "After successful Vivado verification and archive, export the final or explicitly chosen attempt's native RTL and synthesis SVG schematics in a GUI-capable environment; confirm attempt, RTL/DCP/output hashes, Tcl and console log without conflating primitive-count plots with connectivity."
+      "sha256": "9d281c2476b034a1e9ebfd7f94f7fcd36049c960cc8a43a65d6fe05e55b3e032",
+      "routing_review": "Developer GUI export on request with retained provenance; not a competition solving dependency. Current command path remains unchanged."
     },
     {
       "name": "vivado-verify",
       "path": "vivado-verify/SKILL.md",
-      "sha256": "514a2020a6f0c2b48572ea0458e45222dc94f38ad4342d91964cc105a1074812",
-      "routing_review": "Required for Vivado stages and troubleshooting; WSL Windows-only installations route through explicit Windows Python interop with Windows tool workdirs. Preserve native Linux preference and report that automatic Linux-to-Windows fallback and container execution remain unsupported/unverified. Retain WDB/VCD evidence, timeout cleanup diagnostics, native schematic and plot skill handoffs, and the regression closeout audit from main."
+      "sha256": "6d4e53fb2d72ca90905a24ed765934098b39714f532fa4b68f43fd29ed5681dc",
+      "routing_review": "Developer Vivado verification, including documented explicit Windows Python interop. Existing command and evidence checks remain; core tool ownership follows the architecture rather than the legacy adapter path."
     }
   ]
 }
