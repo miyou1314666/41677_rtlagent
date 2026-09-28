@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "routes": [
+    {
+      "name": "git-commit-conventions",
+      "trigger": "Create or rename a branch; group diffs for staging; plan, write, or execute commits.",
+      "exclude": "Push, MR/PR, merge, or post-merge work without branch, staging, or commit changes.",
+      "path": "skill/git-commit-conventions/SKILL.md"
+    },
+    {
+      "name": "git-review-merge-reminders",
+      "trigger": "Handle a verified push, prepare an MR/PR, confirm a merge, or perform post-merge handoff.",
+      "exclude": "Branch naming, staging, commit splitting, or commit-message-only work.",
+      "path": "skill/git-review-merge-reminders/SKILL.md"
+    },
+    {
+      "name": "rtl-development-workflow",
+      "trigger": "Directly create, change, run, verify, or fix Verilog, SystemVerilog, or RTL; select as the domain route.",
+      "exclude": "Documentation-only, Git-only, route maintenance without RTL lifecycle changes, or unapplied generic HDL discussion.",
+      "path": "skill/rtl-development-workflow/SKILL.md"
+    },
+    {
+      "name": "rtl-requirements-fidelity",
+      "trigger": "Within the RTL domain, implement or change RTL outside a retained-failure repair loop, or design acceptance tests.",
+      "exclude": "Iterative repair after a retained Vivado failure; read-only tool status; or artifact export with no RTL behavior implementation or test design.",
+      "path": "skill/rtl-requirements-fidelity/SKILL.md"
+    },
+    {
+      "name": "vivado-verify",
+      "trigger": "Within the RTL domain, run or judge Vivado compilation, elaboration, behavioral simulation, or synthesis with retained result evidence.",
+      "exclude": "Non-Vivado authoring, image-only export from archived success, or iterative repair of a retained Vivado failure.",
+      "path": "skill/vivado-verify/SKILL.md"
+    },
+    {
+      "name": "verilog-error-memory",
+      "trigger": "An RTL/EDA error was observed and needs compact shared-experience matching or causal current-incident capture; audit an incident; resolve a closeout failure.",
+      "exclude": "Error-free work, successful verification without incidents, or a sibling route beside vivado-error-repair-loop.",
+      "path": "skill/verilog-error-memory/SKILL.md"
+    },
+    {
+      "name": "vivado-error-repair-loop",
+      "trigger": "Within the RTL domain, a retained Vivado failure must drive correction and rerun through the self-contained repair leaf.",
+      "exclude": "First or successful Vivado run, or failure reporting with no requested correction and rerun.",
+      "path": "skill/vivado-error-repair-loop/SKILL.md"
+    },
+    {
+      "name": "verification-plots",
+      "trigger": "Produce archived waveform, zoomed-waveform, or synthesized primitive-count PNGs.",
+      "exclude": "Native RTL or post-synthesis connectivity schematics.",
+      "path": "skill/verification-plots/SKILL.md"
+    },
+    {
+      "name": "vivado-schematic-export",
+      "trigger": "Produce native Vivado RTL or post-synthesis connectivity SVG schematics from archived success.",
+      "exclude": "Waveform, zoomed-waveform, primitive-count, or self-drawn architecture images.",
+      "path": "skill/vivado-schematic-export/SKILL.md"
+    }
+  ]
+}

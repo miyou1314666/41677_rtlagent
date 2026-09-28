@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from agent.closeout import audit, run_suite
+from agent.closeout import audit, default_tests, run_suite
 
 
 class CloseoutTests(unittest.TestCase):
@@ -32,6 +32,16 @@ class CloseoutTests(unittest.TestCase):
         path = self.incidents / f"incident-{name}.json"
         path.write_text(json.dumps(data), encoding="utf-8")
         return path
+
+    def test_default_tests_discovers_every_test_tier(self):
+        self.assertEqual(set(default_tests()), {
+            "tests.contract.test_vivado_agent",
+            "tests.integration.test_vivado_real",
+            "tests.unit.adapter.test_schematic_export",
+            "tests.unit.adapter.test_visualize",
+            "tests.unit.agent.test_artifacts",
+            "tests.unit.agent.test_closeout",
+        })
 
     def test_resolved_incident_requires_explicit_verified_lesson(self):
         path = self.write_incident("fixed", {
@@ -82,18 +92,31 @@ class CloseoutTests(unittest.TestCase):
         self.assertEqual(self.check(), [])
 
     def test_failed_unittest_is_logged_and_blocks_closeout(self):
-        with redirect_stdout(StringIO()):
+        console = StringIO()
+        with redirect_stdout(console):
             code = run_suite(["nonexistent_closeout_test_module"], self.incidents)
         self.assertNotEqual(code, 0)
+        self.assertIn("Test suite: FAILED", console.getvalue())
+        self.assertNotIn("No module named", console.getvalue())
         incident_files = list(self.incidents.glob("incident-*.json"))
         self.assertEqual(len(incident_files), 1)
         incident = json.loads(incident_files[0].read_text(encoding="utf-8"))
         self.assertEqual(incident["resolution_status"], "unreviewed")
+        self.assertIn("No module named", incident["diagnostic_window"])
+        self.assertNotIn("diagnostic_tail", incident)
         self.assertIn("No module named", Path(incident["evidence"]).read_text(encoding="utf-8"))
         self.assertIn("pending incident", " ".join(self.check()))
 
+    def test_verbose_unittest_streams_full_output(self):
+        console = StringIO()
+        with redirect_stdout(console):
+            code = run_suite(["nonexistent_closeout_test_module"], self.incidents,
+                             verbose=True)
+        self.assertNotEqual(code, 0)
+        self.assertIn("No module named", console.getvalue())
+
     def test_real_test_marks_expected_result_after_assertions(self):
-        from agent.test_vivado_agent import RealVivadoTests
+        from tests.integration.test_vivado_real import RealVivadoTests
 
         case = RealVivadoTests("test_bad_part_stops_before_compilation")
         path = self.write_incident("real-negative", {

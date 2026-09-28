@@ -17,6 +17,8 @@ $env:FODEX_VIVADO_ROOT = 'D:/myapp/mycodeapp/vivado/2026.1/Vivado'
 python -B -m agent.vivado_agent --demo
 ```
 
+标准输出默认是紧凑 JSON 摘要，保留成败与状态、当前/已完成阶段、器件与版本、告警和 DRC 数量、时序/位流结论及 `result_file`；失败时另保留错误、失败日志、命中经验 ID 和本次现场路径。完整阶段和输入证据始终写入 `result_file`，只在确需完整终端 JSON 时使用 `--full-output`。
+
 也支持通过 `--vivado-root` 传入安装父目录，前提是其中只有一套匹配的完整工具链。
 工具运行使用非图形批处理模式；不需要启动 Vivado GUI 或连接开发板。
 
@@ -39,7 +41,7 @@ python -B -m agent.vivado_agent --demo
 C:/Users/16692/AppData/Local/Temp/fodex-vivado-ucp5_8mm/
 ```
 
-每次运行都会生成新的目录，终端 JSON 中的 `result_file` 指向当次证据；以上目录仅作为本次记录，可能被系统临时文件清理删除。
+每次运行都会生成新的目录，终端摘要中的 `result_file` 指向当次完整证据；以上目录仅作为本次记录，可能被系统临时文件清理删除。
 关键产物包括 `result.json`、各阶段 `*.console.log`、`simulation.wdb`、`synthesized.dcp`、`synthesized.v`、`utilization.rpt`、`timing_summary.rpt`、`drc.rpt`。
 
 DRC 中保留三项板级问题：`NSTD-1`（未指定 I/O 电平）、`UCIO-1`（未绑定引脚）、`CFGBVS-1`（缺少配置电压信息）。
@@ -49,8 +51,8 @@ DRC 中保留三项板级问题：`NSTD-1`（未指定 I/O 电平）、`UCIO-1`�
 
 共享经验由 [Verilog Error Memory Skill](../../verilog-error-memory/SKILL.md) 管理，保存在其
 [error-memory.json](../../verilog-error-memory/references/error-memory.json)，包含关键词、原因、处理步骤和验证依据。
-Agent 失败时先匹配此库，再查找 `agent/error-memory/` 下已有的同类记录，结果写入 `result.json` 的 `error_memory`。
-新失败会生成 `incident-*.json`，保存关键词、匹配经验、日志末尾和原始证据位置，初始状态为 `unreviewed`。
+Agent 失败时使用当前日志对共享库做确定性 Top-K 匹配，不查询 `agent/error-memory/` 下的机器本地历史记录；`result.json` 的 `error_memory` 默认只写入 3 条共享经验摘要，完整经验按 ID 展开。
+新失败会生成 `incident-*.json`，保存关键词、匹配经验、首批强诊断及其有限上下文组成的因果诊断窗口，以及完整日志证据位置，初始状态为 `unreviewed`。该记录仅用于本次失败的本机审计，不参与后续经验匹配。
 这些实际运行记录被该目录自己的 `.gitignore` 忽略；共享经验库正常提交。
 
 修复成功后，AI 应把本次成功证据和明确的处理步骤补回共享经验库，并更新对应现场记录的解决状态。
@@ -89,24 +91,21 @@ all user apps` 和 `[Common 17-39]`。相同命令在允许访问用户应用缓
 基础测试不启动 Vivado：
 
 ```powershell
-python -B -m unittest agent.test_vivado_agent.ContractTests -v
+python -B -m unittest tests.contract.test_vivado_agent -v
 ```
 
-完整测试会运行实际工具并注入故障：
+真实工具集成测试会运行实际工具并注入故障：
 
 ```powershell
 $env:FODEX_TEST_VIVADO_ROOT = 'D:/myapp/mycodeapp/vivado/2026.1/Vivado'
-python -B -m unittest agent.test_vivado_agent -v
+python -B -m unittest tests.integration.test_vivado_real -v
 ```
 
 真实工具用例覆盖正常全流程、无效器件、语法错误、先打印通过标志再触发 `$fatal`、直接 `$finish` 却没有完成标志。
-基础用例覆盖超时终止、零退出码但日志含 Fatal、Linux 原生优先、DRC 格式验证、错误经验和历史记录匹配。
-已验证 7 项基础测试和 5 项真实 Vivado 用例；完整 Agent 最终复跑成功。
-同一个无效器件连续运行两次，第二次结果实际关联了第一次失败记录，验证了跨运行经验查询。
+基础用例覆盖默认摘要/显式完整输出、失败导航字段、超时终止、零退出码但日志含 Fatal、Linux 原生优先、DRC 格式验证、共享经验 Top-K 匹配和因果诊断窗口。机器本地历史现场不参与经验查询。
+真实 Vivado 用例覆盖上述 5 类场景；完整 Agent 最终复跑成功。
 
-当前统一收尾命令为 `python -B -m agent.closeout run`：执行维护中的回归测试并
-保留日志；测试失败会生成待处理现场记录，随后检查本地现场、共享经验关联与归档
-Vivado 失败记录。仅检查现有记录可运行 `python -B -m agent.closeout check`。
+当前统一收尾命令为 `python -B -m agent.closeout run`：控制台默认只打印测试数量、状态和跳过/失败摘要，完整输出保存在命令报告的日志中；需要逐项流式输出时使用 `--verbose`。测试失败会生成带因果诊断窗口的待处理现场记录，随后检查本地现场、共享经验关联与归档 Vivado 失败记录。仅检查现有记录可运行 `python -B -m agent.closeout check`。
 需要把真实 Vivado 用例纳入收尾时，先设置 `FODEX_TEST_VIVADO_ROOT`，再运行
 `python -B -m agent.closeout run --require-vivado`。未设置该变量时真实工具用例
 会跳过，不能据此宣称已完成 Vivado 实机回归。
@@ -149,7 +148,7 @@ VCD 含 `clk`、`rst`、`clear`、`en`、`count` 和 `tick` 的实际变化，
 
 ## 2026-09-22 Windows 超时清理契约
 
-`agent.test_vivado_agent.ContractTests.test_timeout_kills_process` 最初失败：
+`tests.contract.test_vivado_agent.ContractTests.test_timeout_kills_process` 最初失败：
 配置 1 秒超时，`duration_seconds=30.047`。独立探针确认受限环境中的
 `taskkill /T /F` 返回 `ERROR: Access denied`；原适配器忽略该返回值，
 又通过 `cmd.exe` 启动普通 Python `.exe`，导致等待子进程自然结束。

@@ -1,6 +1,6 @@
 ---
 name: rtl-requirements-fidelity
-description: Preserve all specified functionality and constraints when implementing Verilog/SystemVerilog from a problem statement, changing RTL, designing tests, or repairing failures. Use to prevent silent feature omission, reduced capability, and acceptance-test weakening.
+description: Preserve specified functionality and constraints when implementing or changing RTL outside a retained-failure repair loop, or when designing acceptance tests. Use to prevent silent feature omission, reduced capability, and test weakening.
 ---
 
 # RTL Requirements Fidelity
@@ -66,10 +66,11 @@ simulation semantics; keep or strengthen the affected requirement's checks.
 Never remove assertions, skip failing cases, relax tolerances, substitute expected
 values with DUT outputs, or add a premature pass marker to hide missing behavior.
 
-Invoke [Vivado Error Repair Loop](../vivado-error-repair-loop/SKILL.md) for Vivado
-failures and [Verilog Error Memory](../verilog-error-memory/SKILL.md) for observed
-errors. Hand over requirement IDs, original expectations, and evidence along with
-the failure. Historical fixes must satisfy the current problem's contract.
+When an observed failure changes the stage, hand over requirement IDs, original
+expectations, and evidence, then re-route: use the self-contained repair leaf for
+correction and rerun, or the error-memory leaf for capture/audit without repair.
+Do not load either as a sibling dependency during this phase. Historical fixes
+must still satisfy the current problem's contract.
 
 ## Completion Gate
 

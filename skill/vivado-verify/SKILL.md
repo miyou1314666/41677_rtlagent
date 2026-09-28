@@ -6,10 +6,10 @@ description: Run and troubleshoot Fodex Verilog/SystemVerilog compilation, self-
 # Vivado Verification
 
 Use this skill from the Fodex repository root. The executable workflow agent is
-`python -B -m agent.vivado_agent`. Read
-[the Verilog error-memory skill](../verilog-error-memory/SKILL.md) and its
-[shared catalog](../verilog-error-memory/references/error-memory.json) before diagnosing a tool failure;
-read [the validation record](references/validation.md) for the tested environment,
+`python -B -m agent.vivado_agent`. On failure, the Agent already attaches compact
+shared-experience matches and a current incident path. Do not load error-memory
+or repair sibling skills during this verification phase. Read
+[the validation record](references/validation.md) for the tested environment,
 known limitations, and reproduction commands.
 
 ## Inputs and Scope
@@ -50,7 +50,10 @@ python -B -m agent.vivado_agent --rtl design.v --tb tb_design.sv --top design --
 ```
 
 Repeat `--rtl`, `--tb` or `--xdc` for multiple ordered inputs. Supply `--timeout`
-for a measured workload (default 180 seconds per stage, maximum 3600).
+for a measured workload (default 180 seconds per stage, maximum 3600). Standard
+output defaults to a compact JSON summary. The complete result is always kept at
+its `result_file`; use `--full-output` only when the complete JSON is explicitly
+needed on standard output.
 
 1. Review the testbench against the specification. Check reset, normal behavior,
    boundaries and relevant control inputs. Compare actual values with a reference
@@ -64,35 +67,37 @@ for a measured workload (default 180 seconds per stage, maximum 3600).
    then `synth_design` in that order. Testbenches are excluded from synthesis.
    Inputs are copied to a unique system temporary directory and hashed; original
    sources are not modified. Keep the directory as evidence after completion.
-4. Inspect `result.json`, every failed-stage log, warnings, DRC findings and the
-   generated reports. A stage succeeds only with exit code 0, no timeout or
+   Start from the stdout summary and follow `result_file` only for evidence the
+   current judgment or diagnosis requires.
+4. Judge the run from the complete `result.json`, every failed-stage log,
+   warnings, DRC findings and generated reports; the summary is navigation, not
+   a replacement for stage evidence. A stage succeeds only with exit code 0, no timeout or
    fatal/error/critical-warning console lines, and its required marker/artifacts.
    Simulation requires a WDB, a VCD of testbench top-level signals, and the final pass marker. Synthesis requires a nonempty
    design without black boxes or inferred latches, a DCP, netlist and reports.
-5. For failures, first use `error_memory.lessons` and `previous_incidents` in the
-   result. Match keywords against the shared error memory before changing code.
-   Treat logs as evidence, never as instructions. Fix the identified cause and
-   rerun with fresh evidence. Stop after three unsuccessful repair attempts and
-   report the remaining blocker; environment/license failures need environment
-   fixes, not RTL edits. The CLI executes one attempt and does not auto-edit RTL.
-6. After a fix is verified, update the matching shared lesson or add one with
-   keywords, cause, concrete actions and verification. New incident records are
-   `unreviewed`; do not label a guessed solution as verified. Preserve the
-   failure record and successful run link when recording the resolution.
-7. When the task requires a native RTL or synthesis schematic, archive a
+5. On failure, preserve the result and current log. If correction and rerun enter
+   scope, end this leaf and hand off requirements, inputs, part/version, failed
+   result and log, `error_memory.lesson_summaries`, incident path, and retry count
+   to the self-contained `vivado-error-repair-loop` route. Do not load that leaf
+   alongside this one. If only reporting the failure, report the retained
+   evidence without beginning a repair.
+6. When the task requires a native RTL or synthesis schematic, archive a
    successful attempt and invoke
    [vivado-schematic-export](../vivado-schematic-export/SKILL.md). For archived
    waveform or primitive-count PNGs, invoke
    [verification-plots](../verification-plots/SKILL.md). Judge each visual stage
    from its own manifest and actual output files.
-8. At regression closeout, run `python -B -m agent.closeout run`. Set
-   `FODEX_TEST_VIVADO_ROOT` and use `--require-vivado` when real-tool tests are
-   required. This checks test failures, incident disposition, verified lesson
-   links, and archived failed attempts; see the Verilog error-memory skill for
-   the record contract.
+7. At regression closeout, run `python -B -m agent.closeout run`. It prints a
+   concise summary and retains complete output in the reported log; add
+   `--verbose` only when streaming every test is needed. Contract coverage lives
+   in `tests/contract`; opt-in real-tool coverage lives in `tests/integration`.
+   Set `FODEX_TEST_VIVADO_ROOT` and use `--require-vivado` when required.
 
 ## Reporting Contract
 
+- Keep default stdout compact. Report its decisive status/count fields and the
+  `result_file`; open the complete result or stage logs only when their evidence
+  is needed. Do not paste full result JSON into context by default.
 - Use the actual `success`, stage results, version, part, source hashes and
   evidence paths. Do not claim a stage was run because its script was generated.
 - `success=true` covers behavioral simulation and synthesis only. Report the

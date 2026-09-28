@@ -14,6 +14,30 @@
       "verification": "Installed PyYAML 6.0.3 into a unique fodex-skill-validator temporary directory; the validator returned Skill is valid! with exit code 0."
     },
     {
+      "id": "skill-sync-normalized-newlines",
+      "stage": "skill_validation",
+      "keywords": ["project skill changed", "update registry", "check_skill_sync.py"],
+      "cause": "The registry was updated with the raw-file SHA-256 from Get-FileHash, while check_skill_sync.py normalizes CRLF and CR line endings to LF before hashing.",
+      "actions": [
+        "Read check_skill_sync.py before replacing a rejected registry hash.",
+        "Normalize CRLF and CR bytes to LF, compute SHA-256 from the normalized content, and update only the reviewed skill entries.",
+        "Rerun check_skill_sync.py and require a zero exit code."
+      ],
+      "verification": "After replacing the two raw-file digests with normalized-content SHA-256 values, python -B skill/rtl-development-workflow/scripts/check_skill_sync.py passed with 8 project skills reviewed."
+    },
+    {
+      "id": "powershell-native-exit-code-check",
+      "stage": "verification",
+      "keywords": ["Unexpected staged changes", "PowerShell", "native exit code"],
+      "cause": "PowerShell evaluated the empty stdout of git diff --cached --quiet as false instead of checking the native process exit code, producing a false staged-change failure.",
+      "actions": [
+        "Run the native Git command directly.",
+        "Read $LASTEXITCODE immediately after the command instead of testing captured stdout truthiness.",
+        "Treat exit code 0 as clean and nonzero as the condition requiring diagnosis."
+      ],
+      "verification": "The corrected PowerShell gate checked $LASTEXITCODE after git diff --cached --quiet, returned zero, and confirmed there were no staged changes."
+    },
+    {
       "id": "patch-duplicate-target",
       "stage": "editing",
       "keywords": ["multiple operations target", "invalid patch"],
@@ -33,7 +57,7 @@
         "Read the import traceback and inspect the complete expression at the reported line.",
         "Close the list comprehension before the assertIn call parenthesis; rerun the test module to ensure tests actually execute."
       ],
-      "verification": "After closing the missing bracket in agent/test_vivado_agent.py, python -B -m unittest agent.test_vivado_agent.ContractTests -v ran all 8 tests successfully in 1.116 seconds.",
+      "verification": "After closing the missing bracket in the then-current agent/test_vivado_agent.py, python -B -m unittest agent.test_vivado_agent.ContractTests -v ran all 8 tests successfully in 1.116 seconds. The contract suite now resides at tests/contract/test_vivado_agent.py.",
       "limitations": "This is a Python test-authoring error, not a Vivado or RTL compiler diagnostic."
     },
     {
@@ -94,7 +118,7 @@
         "Fix the original source at the reported location; leave unrelated interface and test expectations unchanged.",
         "Rerun the entire flow using a fresh work directory."
       ],
-      "verification": "Fault-injection coverage in agent.test_vivado_agent checks stage blocking. A real Vivado 2026.1 run also reported VRFC 10-4982 near end for a missing semicolon; adding only that semicolon allowed compilation and elaboration."
+      "verification": "Fault-injection coverage in tests.integration.test_vivado_real checks stage blocking. A real Vivado 2026.1 run also reported VRFC 10-4982 near end for a missing semicolon; adding only that semicolon allowed compilation and elaboration."
     },
     {
       "id": "simulation-assertion-failed",

@@ -14,10 +14,22 @@
       "routing_review": "Optional Git handoff for RTL work and required when PR preparation or merging is in scope; inspects branch diff and every commit to provide a Chinese PR title and body for manual creation on the hosting website, gives one advisory peer-review reminder before creation, preserves self-merge, and triggers cleanup guidance only after confirmed merge without authorizing Git or hosting-platform mutations."
     },
     {
+      "name": "rtl-development-workflow",
+      "path": "rtl-development-workflow/SKILL.md",
+      "sha256": "af141acca02b65beb147dcfde8452e402c202f0104de116f1c8137b703dfcc14",
+      "routing_review": "RTL domain and stage router; selects one stage leaf at a time, keeps repair self-contained, requires causal failure evidence, and consumes compact Vivado/Closeout summaries while following retained evidence paths only when needed."
+    },
+    {
       "name": "rtl-requirements-fidelity",
       "path": "rtl-requirements-fidelity/SKILL.md",
-      "sha256": "1bd8d7106f3b78cd06807ffe4cb6087a0e6b2612ca7ed797d02401c6a8bc536d",
-      "routing_review": "Required before RTL implementation and repair acceptance; carries requirement traceability into tests and the completion gate."
+      "sha256": "1f8043efdc593642b8349bb4dee1f692cd44c42883ab517d485ec2a9342667a9",
+      "routing_review": "Required for RTL implementation, modification, and acceptance-test design outside a retained-failure repair loop; hands compact requirement evidence to the self-contained repair leaf on a phase change."
+    },
+    {
+      "name": "skill-router",
+      "path": "skill-router/SKILL.md",
+      "sha256": "223364041dd1c39c281886274eff7a0e6b39ecb4f436719675ae03cf2cc72c1b",
+      "routing_review": "Mandatory lightweight control plane at task start and phase changes; reads only compact metadata, selects one domain and one current-stage leaf, and forbids implicit sibling-skill dependencies."
     },
     {
       "name": "verification-plots",
@@ -28,14 +40,14 @@
     {
       "name": "verilog-error-memory",
       "path": "verilog-error-memory/SKILL.md",
-      "sha256": "de3f5425884fa3d3f4de36acff60549786514230ca8894c2688fe1fd72f3ebc9",
-      "routing_review": "Required at RTL start, on every error, and at regression closeout; capture failed tests, classify passed fault injections only after assertions, link resolved incidents to verified catalog lessons and evidence, and enforce agent.closeout."
+      "sha256": "bbf12b083df756fba779ab2bccc2781fa827fd3977e44c9393e14204d5e71016",
+      "routing_review": "Load only for incident capture, matching, or audit without iterative repair; retain a bounded causal diagnostic window plus the full log path, and use concise Closeout output unless verbose streaming is explicitly needed."
     },
     {
       "name": "vivado-error-repair-loop",
       "path": "vivado-error-repair-loop/SKILL.md",
-      "sha256": "0f929070a93fe9f92aacd9985b82610d67316f2a7a3740e83e121db51703260c",
-      "routing_review": "Required when Vivado diagnostics must drive bounded source or environment repair attempts followed by a fresh complete flow."
+      "sha256": "6f24dc3ffc8d06d9f6db75f14a338a4ee66a835565bbd5a96a2906294ac72806",
+      "routing_review": "Standalone repair leaf for retained Vivado failures; embeds compact cross-domain invariants, consumes causal diagnostics, and follows result_file from concise rerun output only when full attempt evidence is needed."
     },
     {
       "name": "vivado-schematic-export",
@@ -46,8 +58,8 @@
     {
       "name": "vivado-verify",
       "path": "vivado-verify/SKILL.md",
-      "sha256": "514a2020a6f0c2b48572ea0458e45222dc94f38ad4342d91964cc105a1074812",
-      "routing_review": "Required for Vivado stages and troubleshooting; WSL Windows-only installations route through explicit Windows Python interop with Windows tool workdirs. Preserve native Linux preference and report that automatic Linux-to-Windows fallback and container execution remain unsupported/unverified. Retain WDB/VCD evidence, timeout cleanup diagnostics, native schematic and plot skill handoffs, and the regression closeout audit from main."
+      "sha256": "23175032c8852f60c3111336761a928d17aa18a0b91a3603cbb84ed0e41eb466",
+      "routing_review": "Required for initial or non-repair Vivado execution and judgment; default to compact stdout, retain complete result evidence at result_file, preserve causal failure navigation, and hand off before repair."
     }
   ]
 }

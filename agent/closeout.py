@@ -5,21 +5,27 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import uuid
 
-from agent.error_memory import DEFAULT_CATALOG, DEFAULT_INCIDENTS
+from agent.error_memory import (
+    DEFAULT_CATALOG,
+    DEFAULT_INCIDENTS,
+    diagnostic_window,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RUNS = ROOT / "runs"
+TESTS_ROOT = ROOT / "tests"
 
 
 def default_tests():
-    return tuple(f"{directory}.{path.stem}"
-                 for directory in ("agent", "adapter")
-                 for path in sorted((ROOT / directory).glob("test_*.py")))
+    """Return every maintained test module in deterministic tier/path order."""
+    return tuple(".".join(path.relative_to(ROOT).with_suffix("").parts)
+                 for path in sorted(TESTS_ROOT.rglob("test_*.py")))
 
 
 def _has_text(value):
@@ -103,15 +109,16 @@ def audit(incidents_dir=DEFAULT_INCIDENTS, catalog_path=DEFAULT_CATALOG,
     return problems, counts
 
 
-def run_suite(tests, incidents_dir=DEFAULT_INCIDENTS):
-    """Stream unittest output and capture any nonzero suite exit as an incident."""
+def run_suite(tests, incidents_dir=DEFAULT_INCIDENTS, verbose=False):
+    """Log full unittest output and print a concise summary by default."""
     folder = Path(incidents_dir)
     folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     suffix = uuid.uuid4().hex[:8]
     log = folder / f"verification-{stamp}-{suffix}.log"
     command = [sys.executable, "-B", "-m", "unittest", *tests, "-v"]
-    output_tail = ""
+    test_count = None
+    outcome_details = None
     with log.open("w", encoding="utf-8") as stream:
         stream.write(f"Command: {json.dumps(command, ensure_ascii=False)}\n\n")
         stream.flush()
@@ -122,24 +129,44 @@ def run_suite(tests, incidents_dir=DEFAULT_INCIDENTS):
                                        env={**os.environ, "PYTHONUNBUFFERED": "1"})
         except OSError as exc:
             returncode = 127
-            output_tail = f"Could not start test runner: {exc}"
-            print(output_tail)
-            stream.write(output_tail + "\n")
+            runner_error = f"Could not start test runner: {exc}"
+            stream.write(runner_error + "\n")
+            if verbose:
+                print(runner_error)
         else:
             with process.stdout:
                 for line in process.stdout:
-                    print(line, end="", flush=True)
+                    if verbose:
+                        print(line, end="", flush=True)
                     stream.write(line)
-                    output_tail = (output_tail + line)[-12000:]
+                    stripped = line.strip()
+                    count_match = re.match(r"^Ran (\d+) tests? in ", stripped)
+                    if count_match:
+                        test_count = int(count_match.group(1))
+                    if re.match(r"^(?:OK|FAILED)(?:\s|$)", stripped):
+                        outcome_details = stripped
             returncode = process.wait()
         stream.write(f"\nExit code: {returncode}\n")
+
+    status = "PASSED" if returncode == 0 else "FAILED"
+    summary = f"Test suite: {status}"
+    if test_count is not None:
+        summary += f"; tests={test_count}"
+    if outcome_details and "(" in outcome_details:
+        summary += "; " + outcome_details.split("(", 1)[1].rstrip(")")
     if returncode:
+        summary += f"; exit_code={returncode}"
+    print(summary)
+
+    if returncode:
+        log_text = log.read_text(encoding="utf-8", errors="replace")
         incident = {
             "time_utc": datetime.now(timezone.utc).isoformat(),
             "stage": "test_suite", "tool": "unittest", "command": command,
             "keywords": ["unittest failure"], "resolution_status": "unreviewed",
             "error": f"Test suite exited with code {returncode}",
-            "evidence": str(log), "diagnostic_tail": output_tail,
+            "evidence": str(log),
+            "diagnostic_window": diagnostic_window(log_text),
         }
         path = folder / f"incident-{stamp}-{suffix}.json"
         path.write_text(json.dumps(incident, indent=2, ensure_ascii=False) + "\n",
@@ -158,18 +185,22 @@ def main(argv=None):
     parser.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS)
     parser.add_argument("--require-vivado", action="store_true",
                         help="fail before testing unless FODEX_TEST_VIVADO_ROOT is set")
+    parser.add_argument("--verbose", action="store_true",
+                        help="stream full test output in addition to saving the log")
     args = parser.parse_args(argv)
     if args.action == "check" and args.require_vivado:
         parser.error("--require-vivado only applies to run")
+    if args.action == "check" and args.verbose:
+        parser.error("--verbose only applies to run")
     if args.action == "run" and args.require_vivado and not os.environ.get("FODEX_TEST_VIVADO_ROOT"):
         print("FODEX_TEST_VIVADO_ROOT is required for real Vivado tests", file=sys.stderr)
         return 2
     if args.action == "run":
         tests = default_tests()
         if not tests:
-            print("No agent/ or adapter/ test_*.py modules found", file=sys.stderr)
+            print("No tests/**/test_*.py modules found", file=sys.stderr)
             return 2
-        test_code = run_suite(tests, args.incidents_dir)
+        test_code = run_suite(tests, args.incidents_dir, verbose=args.verbose)
     else:
         test_code = 0
     problems, counts = audit(args.incidents_dir, args.catalog, args.runs_dir)
