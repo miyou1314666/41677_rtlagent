@@ -3,7 +3,7 @@
 2026 年全国大学生嵌入式芯片与系统设计竞赛 FPGA 赛道 AMD 选题一（RTL Track）的本地智能体工程。目前已有 Vivado 验证、逐轮归档与可视化基础设施；模型驱动的自动生成和赛事提交入口尚未接通。
 
 > [!IMPORTANT]
-> **共用的 `adapter.py` 要正常提交，不要忽略整个 `adapter/`。**
+> **`adapter/` 下的共用工具代码要正常提交，不要忽略整个目录。**
 
 ## 更新 main 后，每个人按这几步做
 
@@ -13,48 +13,35 @@
 
 ## 自己的 Vivado 配置写在哪里
 
-**adapter 把 Windows、Linux 下调用工具的差别集中处理，大家共用一份代码。** 初期 Vivado 统一安装在 Windows 中：Windows 直接调用；WSL 通过互操作启动 Windows Python，由相同的 Agent 和 adapter 调用 Windows 工具链。迁移到目标 Linux 环境后，如果系统中存在可用的 Linux Vivado，adapter 应优先调用本地工具链。个人安装路径不要写进 `adapter/adapter.py`。
+**adapter 把 Windows、Linux 下调用工具的差别集中处理，大家共用一份代码。** 完整流程当前可在 Windows 直接调用 Vivado 2026.1；在 Linux 会优先查找原生 Vivado，尚不能从 WSL 自动调用 Windows 安装。个人安装路径不要写进共用源码。
 
 ### Windows / PowerShell
 
 赛题当前要求 Vivado 2026.1。在仓库根目录配置完整安装目录，然后运行内置计数器验证：
 
 ```powershell
-$env:FODEX_VIVADO_ROOT = '<盘符>:/<Vivado 安装目录>'
+$env:FODEX_VIVADO_ROOT = 'D:/myapp/mycodeapp/vivado/2026.1/Vivado'
 python -B -m agent.vivado_agent --demo
 ```
 
-尖括号内容为占位符，每位成员按自己的实际安装路径替换，不要原样执行。变量对当前终端及子进程生效，新终端需要重新设置。
+命令默认只向终端输出紧凑 JSON 摘要，完整阶段、输入、日志和报告索引仍写入摘要中 `result_file` 指向的 `result.json`；只有确需在终端展开完整结果时才加 `--full-output`。这是当前机器实测路径，其他成员按自己的安装位置修改。变量对当前终端及子进程生效，新终端需要重新设置。
 Agent 会依次检查版本和器件，执行编译、仿真和综合，并输出 JSON 结果。每次运行的源码副本、日志、波形、检查点和报告保存在独立系统临时目录，其位置见 `result_file`。
 
 ### Linux / WSL
 
-WSL2 调用 Windows Vivado 已于 2026-09-22 完成实测。在 WSL 仓库根目录运行，先将下面两个路径替换为本机安装位置：
-
-```bash
-WIN_PY='/mnt/<盘符>/<Windows Python 安装目录>/python.exe'
-VIVADO_WIN='<盘符>:/<Vivado 安装目录>'
-"$WIN_PY" -B -m agent.vivado_agent --vivado-root "$VIVADO_WIN" --demo
-```
-
-`WIN_PY` 是 WSL 可访问的 Windows Python 可执行文件；`VIVADO_WIN` 是传给 Windows 进程的盘符路径。代码仍在 WSL，Vivado 产物在 Windows 临时目录。Linux Python 自动回退到 Windows `.bat` 尚未实现；这条已验证路线需要显式启动 Windows Python，也不代表 Docker 容器已经接通 Windows 工具。
-
-配置、全量回归、自定义测试和排障步骤见 [WSL 调用 Windows Vivado](docs/WSL调用Windows-Vivado.md)。
+初期 Linux/WSL 调用 Windows 工具链仍是待实现目标；当前完整流程不支持从 Linux 直接执行 Windows `.bat`。目前在 Windows 端执行上述命令。
 
 迁移后的 Linux 若存在本地 Vivado，可将 `FODEX_VIVADO_ROOT` 指向 Linux 安装目录，或将同一套 `vivado`、`xvlog`、`xelab`、`xsim` 加入 `PATH`，运行相同 Agent 命令。原生 Linux 选择逻辑已有测试，实际 Linux 仿真和综合尚未验证。
 
-> [!NOTE]
-> `FODEX_VIVADO_ROOT` 配置完整流程；`FODEX_XVLOG` 仅用于原有 `run_vivado()` 单文件编译接口。原接口不代表仿真或综合通过。
-
 ## 目前做到哪一步
 
-Windows + Vivado 2026.1 下已完成计数器的编译、行为仿真和综合。2026-09-22 从 WSL 发起的 12 项回归全部通过，新增测试完成 1,957 次自检查和 64/64 状态/控制组合覆盖；WSL 原生 Python 的 7 项合同测试也全部通过。生成了 WDB、DCP、综合网表及资源、时序、DRC 报告。示例器件为 `xc7a35tcpg236-1`，不代表比赛最终型号。
+Windows + Vivado 2026.1 下已实际完成计数器的编译、行为仿真和综合，67 次自检查通过，生成 WDB/VCD、DCP、综合网表及资源、时序、DRC 报告。示例器件为 `xc7a35tcpg236-1`，不代表比赛最终型号。`mod10_pulse` 示例还验证了逐轮归档、阶梯波形、资源统计图和 Vivado 原生 RTL/综合电路图的导出。
 
 这些示例没有完整的开发板引脚及电平约束，DRC 板级告警会保留在结果中；本流程不包含布局布线、位流生成或上板验证。`run.sh` 和 `run_baseline.sh` 目前为空占位，尚不能作为赛事提交入口。详见 [adapter 使用说明](adapter/README.md) 和 [实测记录](skill/vivado-verify/references/validation.md)。
 
 ### AI 使用规则与错误经验
 
-AI 进行任何 RTL 创建、修改、运行或纠错任务时，先读取 [RTL 总流程 Skill](skill/rtl-development-workflow/SKILL.md)，由它动态发现当前环境和项目内可用 Skill，并编排后续阶段。执行 Vivado 时再读取 [Vivado Skill](skill/vivado-verify/SKILL.md)，通过 Agent 获取真实执行证据；若流程失败，则使用 [Vivado 错误修复循环 Skill](skill/vivado-error-repair-loop/SKILL.md) 根据日志迭代修复。根目录 [AGENTS.md](AGENTS.md) 提供项目级宪法入口。
+AI 每次任务先使用 [Skill 路由器](skill/skill-router/SKILL.md)，只读取包含 `name`、`trigger`、`exclude` 和 `path` 的紧凑元数据；匹配完成后只加载一个领域路由和当前阶段的一个叶子 Skill。RTL 创建、修改、运行或纠错任务进入 [RTL 总流程 Skill](skill/rtl-development-workflow/SKILL.md)，并随阶段增量切换需求、Vivado 验证或修复 Skill；自包含修复 Skill 不再加载兄弟 Skill。根目录 [AGENTS.md](AGENTS.md) 提供项目级路由约束。
 归档图片分别由 [波形与资源统计图 Skill](skill/verification-plots/SKILL.md) 和
 [Vivado 原生电路图 Skill](skill/vivado-schematic-export/SKILL.md) 指导。
 Agent 是确定性工具执行器，不包含模型推理或自动修改 RTL；外部 AI 负责按 Skill 分析和修复，Agent 负责执行检查和阻止失败结果被当作成功。
@@ -63,7 +50,7 @@ Agent 是确定性工具执行器，不包含模型推理或自动修改 RTL；�
 [单题运行产物结构](docs/运行产物结构.md)；归档接口位于 `agent/artifacts.py`。
 运行时目录 `runs/` 不提交到 Git。
 
-所有 Verilog 编写、运行、编译、仿真和综合任务都使用 [Verilog 错误经验 Skill](skill/verilog-error-memory/SKILL.md)。遇错时优先查询其 [经验库](skill/verilog-error-memory/references/error-memory.json)，输出匹配关键词、处理步骤和历史记录，再将本次现场保存在 `agent/error-memory/`。新经验只有在修复并重跑验证后才补入共享库；原始现场记录仅保存在本机并被该目录的 `.gitignore` 忽略。
+只有观察到 Verilog、SystemVerilog 或 EDA 错误、审计当前现场，或收尾检查报告失败时，才加载 [Verilog 错误经验 Skill](skill/verilog-error-memory/SKILL.md)。遇错后通过 `agent.error_memory`，基于当前错误日志查询 Git 跟踪的 [共享经验库](skill/verilog-error-memory/references/error-memory.json)，默认输出 Top-K 经验摘要，确认候选后再按 ID 展开完整经验；不会查询机器本地的历史现场。本次现场保存在 `agent/error-memory/`，只作为本机审计证据。新经验只有在修复并重跑验证后才补入共享库；原始现场记录仅保存在本机并被该目录的 `.gitignore` 忽略。
 
 ## 回归与收尾检查
 
@@ -73,7 +60,7 @@ Agent 是确定性工具执行器，不包含模型推理或自动修改 RTL；�
 python -B -m agent.closeout run
 ```
 
-该命令运行 `agent/`、`adapter/` 下的 `test_*.py` 测试，保存完整日志，并检查本机失败现场和归档的 Vivado 失败尝试。测试命令失败会自动生成待处理现场；未处理的异常、缺少共享经验关联或复验依据的已解决记录、没有现场记录的归档失败都会让收尾检查返回非零。`expected_fault_injection` 只用于断言已经通过的故障注入测试。仅核对现有记录而不运行测试时使用 `python -B -m agent.closeout check`。
+该命令递归运行 `tests/` 下的 `unit/`、`contract/` 和 `integration/` 测试，控制台默认只显示测试数量、通过/失败/跳过摘要和日志路径，完整输出写入日志；需要逐项输出时使用 `python -B -m agent.closeout run --verbose`。随后检查本机失败现场和归档的 Vivado 失败尝试。测试命令失败会自动生成待处理现场；未处理的异常、缺少共享经验关联或复验依据的已解决记录、没有现场记录的归档失败都会让收尾检查返回非零。`expected_fault_injection` 只用于断言已经通过的故障注入测试。仅核对现有记录而不运行测试时使用 `python -B -m agent.closeout check`。
 
 真实 Vivado 测试默认跳过。需要将它们纳入回归时，在当前终端设置测试工具路径并明确要求运行：
 
@@ -90,11 +77,9 @@ python -B -m agent.closeout run --require-vivado
 Fodex/
 ├─ adapter/
 │  ├─ __init__.py          # adapter 包入口
-│  ├─ adapter.py           # 原有单文件编译接口
 │  ├─ vivado_flow.py       # 编译、仿真、综合及证据检查
 │  ├─ visualize.py         # 归档波形与综合单元统计图
 │  ├─ schematic_export.py  # Vivado 原生电路图导出
-│  ├─ test_*.py            # 绘图与原生电路图契约测试
 │  └─ README.md            # adapter 配置与使用说明
 ├─ docs/
 │  ├─ Git使用与协作流程.md  # Git 命令与团队协作步骤
@@ -106,14 +91,21 @@ Fodex/
 │  ├─ artifacts.py        # 单题候选、模型记录与 Vivado 证据归档
 │  ├─ error_memory.py     # 错误经验检索与失败记录
 │  ├─ closeout.py          # 运行测试并检查故障经验闭环
-│  ├─ test_*.py            # Agent 契约、归档与收尾检查
 │  └─ error-memory/       # 本机失败现场与测试日志，不提交
 ├─ examples/
-│  ├─ counter/            # 独立示例：计数器、测试台、时序约束
-│  └─ wsl-validation/     # WSL 实测扩展测试、复现和本机证据
+│  ├─ counter/            # 计数器、测试台、时序约束
+│  ├─ error-repair/       # 报错修复示例
+│  └─ mod10_pulse/        # 模十脉冲示例
 ├─ model/                 # 模型说明与相关文件
 ├─ serve/                 # 模型推理服务占位，接口尚未实现
+├─ tests/
+│  ├─ unit/               # Agent 与 adapter 的快速隔离测试
+│  ├─ contract/           # 不启动 Vivado 的跨模块契约测试
+│  └─ integration/        # 需要显式配置的真实 Vivado 集成测试
 ├─ skill/
+│  ├─ skill-router/
+│  │  ├─ SKILL.md         # 基于紧凑元数据的项目 Skill 路由
+│  │  └─ references/      # name/trigger/exclude/path 路由清单
 │  ├─ git-commit-conventions/
 │  │  └─ SKILL.md         # 分支与提交约定
 │  ├─ git-review-merge-reminders/
@@ -121,7 +113,7 @@ Fodex/
 │  ├─ rtl-requirements-fidelity/
 │  │  └─ SKILL.md         # 需求与验证证据对应
 │  ├─ rtl-development-workflow/
-│  │  ├─ SKILL.md         # RTL 全流程编排与 Skill 动态路由
+│  │  ├─ SKILL.md         # RTL 全流程编排与阶段增量路由
 │  │  ├─ references/      # 项目 Skill 同步登记
 │  │  └─ scripts/         # Skill 新增或更新检查
 │  ├─ verification-plots/
