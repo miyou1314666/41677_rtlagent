@@ -3,13 +3,23 @@
 2026 年全国大学生嵌入式芯片与系统设计竞赛 FPGA 赛道 AMD 选题一（RTL Track）的本地智能体工程。目前已有 Vivado 验证、逐轮归档与可视化基础设施；模型驱动的自动生成和赛事提交入口尚未接通。
 
 > [!IMPORTANT]
-> **共用的 `adapter.py` 要正常提交，不要忽略整个 `adapter/`。**
+> **共享源码应纳入版本管理；不要用忽略整个目录的方式隐藏个人配置。**
+
+## 设计与开发入口
+
+- [宪法](AGENTS.md)：稳定的开发规则。
+- [整体架构](docs/architecture.md)：职责、依赖、数据流和目标目录，当前为待审阅方案。
+- [迁移计划](docs/migration-plan.md)：main、已有重构分支和本地新增实现的整合顺序。
+- [技能归属](docs/skills.md)：coding agent 与参赛智能体的不同资料及当前路径。
+
+下文命令描述当前 main 的实现。目标目录尚未迁移，不能按目标路径执行命令；
+现有文件位置也不构成继续扩张旧目录职责的理由。
 
 ## 更新 main 后，每个人按这几步做
 
 1. **先保存并提交自己手上的改动**，再把最新 `main` 合并到当前任务分支；下一项任务从最新 `main` 创建新分支。
 2. **在当前终端配置 Vivado 路径**，具体步骤就在下面，不用改共用代码。
-3. **涉及功能改动时运行回归与收尾检查**；提交前核对文件列表，确认没有个人工具路径、测试资料和运行产物。
+3. **涉及功能改动时运行回归与收尾检查**；提交前核对文件列表，确认没有密钥、个人配置、私有题库和运行产物；可共享的测试与夹具应提交。
 
 ## 自己的 Vivado 配置写在哪里
 
@@ -50,14 +60,14 @@ VIVADO_WIN='<盘符>:/<Vivado 安装目录>'
 
 Windows + Vivado 2026.1 下已完成计数器的编译、行为仿真和综合。2026-09-22 从 WSL 发起的 12 项回归全部通过，新增测试完成 1,957 次自检查和 64/64 状态/控制组合覆盖；WSL 原生 Python 的 7 项合同测试也全部通过。生成了 WDB、DCP、综合网表及资源、时序、DRC 报告。示例器件为 `xc7a35tcpg236-1`，不代表比赛最终型号。
 
-这些示例没有完整的开发板引脚及电平约束，DRC 板级告警会保留在结果中；本流程不包含布局布线、位流生成或上板验证。`run.sh` 和 `run_baseline.sh` 目前为空占位，尚不能作为赛事提交入口。详见 [adapter 使用说明](adapter/README.md) 和 [实测记录](skill/vivado-verify/references/validation.md)。
+这些示例没有完整的开发板引脚及电平约束，DRC 板级告警会保留在结果中；本流程不包含布局布线、位流生成或上板验证。`run.sh` 目前为空占位，模型驱动的提交入口尚未接通；`run_baseline.sh` 已接入官方基线，见 [基线说明](docs/baseline.md)。详见 [adapter 使用说明](adapter/README.md) 和 [实测记录](skill/vivado-verify/references/validation.md)。
 
-### AI 使用规则与错误经验
+### 开发技能与错误经验
 
-AI 进行任何 RTL 创建、修改、运行或纠错任务时，先读取 [RTL 总流程 Skill](skill/rtl-development-workflow/SKILL.md)，由它动态发现当前环境和项目内可用 Skill，并编排后续阶段。执行 Vivado 时再读取 [Vivado Skill](skill/vivado-verify/SKILL.md)，通过 Agent 获取真实执行证据；若流程失败，则使用 [Vivado 错误修复循环 Skill](skill/vivado-error-repair-loop/SKILL.md) 根据日志迭代修复。根目录 [AGENTS.md](AGENTS.md) 提供项目级宪法入口。
+Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；进行 RTL 创建、修改、运行或纠错时，执行 [RTL 总流程 Skill](skill/rtl-development-workflow/SKILL.md)，由它协调本任务需要的验证阶段。执行 Vivado 时遵循 [Vivado Skill](skill/vivado-verify/SKILL.md)，通过 Agent 获取真实执行证据；若流程失败，则使用 [Vivado 错误修复循环 Skill](skill/vivado-error-repair-loop/SKILL.md) 根据日志迭代修复。根目录 [AGENTS.md](AGENTS.md) 提供项目级宪法入口。
 归档图片分别由 [波形与资源统计图 Skill](skill/verification-plots/SKILL.md) 和
 [Vivado 原生电路图 Skill](skill/vivado-schematic-export/SKILL.md) 指导。
-Agent 是确定性工具执行器，不包含模型推理或自动修改 RTL；外部 AI 负责按 Skill 分析和修复，Agent 负责执行检查和阻止失败结果被当作成功。
+当前 main 的 `agent.vivado_agent` 是确定性验证入口，不含模型推理或自动修改 RTL。现有九个 SKILL.md 是开发流程，不能直接作为参赛智能体的运行时技能包。
 
 后续总控 Agent 的单题候选、模型生成记录、逐轮 Vivado 证据及最终选择使用
 [单题运行产物结构](docs/运行产物结构.md)；归档接口位于 `agent/artifacts.py`。
@@ -73,7 +83,7 @@ Agent 是确定性工具执行器，不包含模型推理或自动修改 RTL；�
 python -B -m agent.closeout run
 ```
 
-该命令运行 `agent/`、`adapter/` 下的 `test_*.py` 测试，保存完整日志，并检查本机失败现场和归档的 Vivado 失败尝试。测试命令失败会自动生成待处理现场；未处理的异常、缺少共享经验关联或复验依据的已解决记录、没有现场记录的归档失败都会让收尾检查返回非零。`expected_fault_injection` 只用于断言已经通过的故障注入测试。仅核对现有记录而不运行测试时使用 `python -B -m agent.closeout check`。
+当前 runner 从 `agent/`、`adapter/` 发现 `test_*.py` 测试（尚未迁移，新的软件测试归 `tests/`；迁移须同步更新发现逻辑并核对用例），保存完整日志，并检查本机失败现场和归档的 Vivado 失败尝试。测试命令失败会自动生成待处理现场；未处理的异常、缺少共享经验关联或复验依据的已解决记录、没有现场记录的归档失败都会让收尾检查返回非零。`expected_fault_injection` 只用于断言已经通过的故障注入测试。仅核对现有记录而不运行测试时使用 `python -B -m agent.closeout check`。
 
 真实 Vivado 测试默认跳过。需要将它们纳入回归时，在当前终端设置测试工具路径并明确要求运行：
 
@@ -84,68 +94,22 @@ python -B -m agent.closeout run --require-vivado
 
 日志和现场保存在 `agent/error-memory/`，该目录的运行记录不提交；可复用且已验证的处理经验保存在共享 [经验库](skill/verilog-error-memory/references/error-memory.json)。收尾检查只验证记录与证据的关联，不能代替对题目要求、测试覆盖和根因的人工审查。
 
-## 项目目录
+## 当前实现与目标归属
 
-```text
-Fodex/
-├─ adapter/
-│  ├─ __init__.py          # adapter 包入口
-│  ├─ adapter.py           # 原有单文件编译接口
-│  ├─ vivado_flow.py       # 编译、仿真、综合及证据检查
-│  ├─ visualize.py         # 归档波形与综合单元统计图
-│  ├─ schematic_export.py  # Vivado 原生电路图导出
-│  ├─ test_*.py            # 绘图与原生电路图契约测试
-│  └─ README.md            # adapter 配置与使用说明
-├─ docs/
-│  ├─ Git使用与协作流程.md  # Git 命令与团队协作步骤
-│  ├─ 团队工作路线.md      # 阶段目标与开发路线
-│  ├─ 开发环境安装说明.md  # WSL 与 Docker 环境安装
-│  └─ 运行产物结构.md      # 每题候选、验证证据与最终版本的结构
-├─ agent/
-│  ├─ vivado_agent.py     # Vivado 工作流命令行入口
-│  ├─ artifacts.py        # 单题候选、模型记录与 Vivado 证据归档
-│  ├─ error_memory.py     # 错误经验检索与失败记录
-│  ├─ closeout.py          # 运行测试并检查故障经验闭环
-│  ├─ test_*.py            # Agent 契约、归档与收尾检查
-│  └─ error-memory/       # 本机失败现场与测试日志，不提交
-├─ examples/
-│  ├─ counter/            # 独立示例：计数器、测试台、时序约束
-│  └─ wsl-validation/     # WSL 实测扩展测试、复现和本机证据
-├─ model/                 # 模型说明与相关文件
-├─ serve/                 # 模型推理服务占位，接口尚未实现
-├─ skill/
-│  ├─ git-commit-conventions/
-│  │  └─ SKILL.md         # 分支与提交约定
-│  ├─ git-review-merge-reminders/
-│  │  └─ SKILL.md         # MR/PR 前审查提醒与合并后清理提醒
-│  ├─ rtl-requirements-fidelity/
-│  │  └─ SKILL.md         # 需求与验证证据对应
-│  ├─ rtl-development-workflow/
-│  │  ├─ SKILL.md         # RTL 全流程编排与 Skill 动态路由
-│  │  ├─ references/      # 项目 Skill 同步登记
-│  │  └─ scripts/         # Skill 新增或更新检查
-│  ├─ verification-plots/
-│  │  └─ SKILL.md         # 仿真波形与综合资源统计图
-│  ├─ vivado-schematic-export/
-│  │  └─ SKILL.md         # Vivado 原生 RTL 和综合连线图
-│  ├─ verilog-error-memory/
-│  │  ├─ SKILL.md         # Verilog 错误提取、匹配和经验沉淀规范
-│  │  └─ references/      # Verilog 共享错误经验库
-│  ├─ vivado-error-repair-loop/
-│  │  └─ SKILL.md         # Vivado 报错驱动的有界修复循环
-│  └─ vivado-verify/
-│     ├─ SKILL.md         # AI 执行与结果判定规范
-│     └─ references/      # Vivado 实测记录
-├─ Dockerfile             # 比赛容器构建文件
-├─ REPORT.md              # 项目报告
-├─ run.sh                 # 赛事运行入口占位，尚未实现
-├─ run_baseline.sh        # Baseline 入口占位，尚未实现
-├─ runs/                  # 运行时生成，不提交 Git
-├─ AGENTS.md               # AI 项目指引
-└─ README.md               # 项目总说明
-```
+| 当前入口/位置 | 当前用途 | 目标归属 |
+| --- | --- | --- |
+| `agent/vivado_agent.py` | Vivado 验证 CLI | 薄入口调用核心工具 |
+| `adapter/vivado_flow.py` | Vivado 阶段执行与结果判定 | 核心工具归 `agent/tools/`，平台机制按接口分离 |
+| `agent/artifacts.py` | 逐轮源码与证据归档 | Agent 运行数据管理 |
+| `agent/error_memory.py`、`agent/closeout.py` | 经验、开发现场和回归审计 | 分离运行时知识与开发维护 |
+| `adapter/visualize.py`、`adapter/schematic_export.py` | 归档图片及 GUI 导出 | 开发工具，不作为解题依赖 |
+| `agent/test_*.py`、`adapter/test_*.py` | 当前软件测试 | `tests/`，与 runner 一起迁移 |
+| `skill/` 内九个 SKILL.md | 现有开发流程 | `.agents/skills/`；单独整理比赛技能 |
+| `examples/` | RTL、测试台、约束及复现说明 | 继续作为公开示例 |
+| `serve/`、`model/` | 服务占位和模型说明 | 按整体架构逐步实现 |
 
-Agent 业务代码放在根目录的 `agent/` 中，Skill 放在 `skill/` 中；Vivado 等外部工具的调用差异集中由 `adapter/` 处理；开发环境和团队流程记录在 `docs/` 中。
+完整目标布局与模块依赖以 [整体架构](docs/architecture.md) 为准；
+可执行命令以本页及所链接的操作指南为准。迁移状态见 [迁移计划](docs/migration-plan.md)。
 
 ## 团队协作规则
 

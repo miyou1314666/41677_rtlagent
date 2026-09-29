@@ -5,6 +5,9 @@ description: 在 Git 推送、MR/PR 准备或合并以及合并后交接时生�
 
 # Git 评审与合并提醒
 
+Audience: coding agents developing Fodex. This legacy location is not a
+competition skill package; see [skill ownership](../../docs/skills.md).
+
 本技能适用于代码、文档和配置等所有项目改动。在本流程中，将本地分支发布到远端称为 push，从远端取得更新称为 pull；Merge Request（MR）和 Pull Request（PR）视为同一种协作步骤。
 
 本技能负责 PR 描述准备、提醒和状态报告，不授权执行 push、合并 MR/PR、联系或指定评审人、删除分支以及更新工作区。PR 必须由用户在代码托管平台网页手动创建；AI 不通过 CLI、API 或浏览器自动化创建或提交 PR。
