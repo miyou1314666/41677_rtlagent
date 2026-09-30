@@ -1,63 +1,29 @@
 # 在 WSL 中调用 Windows Vivado
 
-本项目在 2026-09-22 从 WSL2 Ubuntu 22.04 成功调用 Windows Vivado 2026.1，完成编译、展开、行为仿真、综合和当时的回归测试。第一批迁移后于 2026-09-29 用同一 Windows 安装再次完成真实工具回归；下面的命令已更新到迁移后的路径。
-
-架构融合还加入了**显式** Linux Python → Windows worker 桥接，真实测试在
-2026-09-29 通过：候选 DUT 编译/展开/综合、失败反馈修复后的完整仿真与综合，
-以及 Windows Job Object 对取消和心跳租约失效时的子进程回收。证据见
-[融合记录](fusion-record.md)。下文原有的“直接启动 Windows Python”路线仍可用；
-两种路线不能混为自动回退。
+本项目已在 2026-09-22 从 WSL2 Ubuntu 22.04 成功调用 Windows Vivado 2026.1，完成编译、展开、行为仿真、综合和全部回归测试。本指南记录已实测的调用方式，适用于 Windows 已安装 Python 和 Vivado、代码位于 WSL 工作区的开发环境。
 
 ## 项目中的调用关系
 
 ```text
 WSL Bash（仓库根目录）
   → Windows python.exe（WSL interop）
-  → scripts.vivado_verify → agent.vivado_agent（相同仓库代码）
-  → agent/tools/vivado/flow.py → agent/tools/execution/native.py
+  → agent.vivado_agent（相同仓库代码）
+  → adapter/vivado_flow.py
   → Windows Vivado / xvlog / xelab / xsim
   → Windows 临时目录中的日志、波形、检查点和报告
 ```
 
-`scripts.vivado_verify` 在确定性核心结果之外记录开发故障；保留的
-`agent.vivado_agent` 入口只执行核心流程。两者都不调用模型或自动修改 RTL。
-技能归属见 [技能说明](skills.md)，模块边界见 [整体架构](architecture.md)。
-
-显式桥接的调用关系是 `run.sh` → Linux `agent.main` → `agent.bootstrap` →
-`adapter.windows.bridge` → Windows `python -m adapter.windows.worker` →
-`agent.tools.vivado` → Vivado。桥接打包输入并校验 SHA-256，worker 在
-Job Object 中运行工具并用心跳/取消文件约束生命周期，结果包回传后再次
-核对哈希与输入来源。开发故障审计仍由 `scripts/` 显式执行。
-
-```bash
-export FODEX_VIVADO_BACKEND=windows
-export FODEX_WINDOWS_PYTHON='/mnt/<盘符>/<Windows Python>/python.exe'
-export FODEX_WINDOWS_VIVADO_ROOT='<盘符>:/<Vivado 安装目录>'
-export TMPDIR='/tmp/<本次验证专用目录>'
-python3 -B -m adapter.windows.bridge
-```
-
-工作目录由桥接保存在 `TMPDIR`，Windows EDA scratch 保存在 Windows 本地
-临时目录；两者都应在源码目录之外。真实任务还需显式配置模型服务，再运行
-`./run.sh <task_dir> <out_dir>`。上述探针仅发现工具，不证明器件、许可证或
-完整流程通过。
+以上是当前验证入口的调用链：`agent.vivado_agent` 调用 `adapter.vivado_flow` 并记录开发故障；它本身不调用模型、不自动修改 RTL。现有 `skill/` 下的流程面向 coding agent，归属见 [技能说明](skills.md)。核心工具与平台适配的目标边界见 [整体架构](architecture.md)；此处的旧文件位置不规定新增代码归属。
 
 Windows Python 通过 WSL 的 UNC 路径读取仓库。Agent 将输入复制到 Windows 本地临时目录后启动工具，避免 `cmd.exe` 把 UNC 当前目录重置到 Windows 目录。无需把整个仓库再复制到 Windows 盘。
 
-| 运行方式 | 验证状态 |
+| 运行方式 | 当前验证状态 |
 | --- | --- |
-| Windows Python + Windows Vivado | 2026-09-29 由 WSL 启动实测通过 |
-| WSL 启动 Windows Python + Windows Vivado | 2026-09-29 迁移后完整回归 34 通过、1 项 Linux 专属跳过；此前 2026-09-22 的扩展测试另属历史记录 |
+| Windows Python + Windows Vivado | 已验证 |
+| WSL 启动 Windows Python + Windows Vivado | 本次全部回归与扩展测试通过 |
 | Linux Python + Linux Vivado | 工具选择逻辑有合同测试，尚无原生工具实测 |
-| Linux Python 显式桥接到 Windows worker/Vivado | 2026-09-29 候选、完整流程与取消路径实测通过 |
 | Linux Python 自动回退到 Windows Vivado | 尚未实现 |
 | Docker 容器调用 Windows Vivado | 本次未验证 |
-
-本批实测使用 Windows Python 3.14.3、Vivado 2026.1 和明确指定的已安装器件
-`xczu3eg-sbva484-1-e`。35 项回归中 34 项通过，唯一跳过的是 Linux
-`/proc` 进程组测试；五项真实 Vivado 用例均执行。开发绘图从真实 VCD
-生成波形与统计图，Vivado GUI 从已归档的检查点导出两份 SVG。原始结果、
-故障注入和命令见 [第一批迁移记录](migration-plan.md)。
 
 ## 1. 配置当前终端
 
@@ -66,7 +32,6 @@ Windows Python 通过 WSL 的 UNC 路径读取仓库。Agent 将输入复制到 
 ```bash
 WIN_PY='/mnt/<盘符>/<Windows Python 安装目录>/python.exe'
 VIVADO_WIN='<盘符>:/<Vivado 安装目录>'
-TEST_PART='<本机已安装的演示器件>'
 "$WIN_PY" --version
 ```
 
@@ -77,32 +42,32 @@ Windows 中需要同一套完整安装下的 `vivado.bat`、`xvlog.bat`、`xelab
 ## 2. 先运行内置例子
 
 ```bash
-"$WIN_PY" -B -m scripts.vivado_verify --vivado-root "$VIVADO_WIN" --demo --part "$TEST_PART"
+"$WIN_PY" -B -m agent.vivado_agent --vivado-root "$VIVADO_WIN" --demo
 ```
 
 该命令实际执行：器件/版本预检查 → `xvlog` 编译 → `xelab` 展开 → `xsim` 仿真 → `synth_design` 综合。任一阶段失败即停止；结果不能只看某一条成功提示。
 
-`--demo` 原默认演示器件为 `xc7a35tcpg236-1`，但本机 Vivado 2026.1 未安装该型号；本批计数器实测明确传入 `xczu3eg-sbva484-1-e`。真实设计须明确传入实际目标器件，不能为通过测试而替换目标。每阶段默认超时 180 秒，可依据实际工作量用 `--timeout` 调整。
+`--demo` 使用演示器件 `xc7a35tcpg236-1`，不是比赛最终型号。真实设计须明确传入实际器件，不能为通过测试而替换目标。每阶段默认超时 180 秒，可依据实际工作量用 `--timeout` 调整。
 
 ## 3. 运行完整回归及本次生成的测试
 
-迁移前回归包含 7 项合同测试和 5 项真实工具测试。当前测试模块路径如下；在 Windows Python 内设置测试变量，避免依赖 Bash 环境变量跨系统传递。`TEST_PART` 必须是本机实际安装的器件；只对内置计数器演示使用合适的演示器件，不改变真实任务的目标器件：
+全部既有回归包含 7 项合同测试和 5 项真实工具测试。下面在 Windows Python 内设置测试变量，避免依赖 Bash 环境变量跨系统传递：
 
 ```bash
-"$WIN_PY" -B -c 'import os,runpy,sys; os.environ["FODEX_TEST_VIVADO_ROOT"]=sys.argv.pop(1); os.environ["FODEX_TEST_VIVADO_PART"]=sys.argv.pop(1); os.environ["FODEX_TEST_VIVADO_TIMEOUT"]=sys.argv.pop(1); runpy.run_module("unittest",run_name="__main__")' "$VIVADO_WIN" "$TEST_PART" 300 tests.contract.test_vivado_agent -v
+"$WIN_PY" -B -c 'import os,runpy,sys; os.environ["FODEX_TEST_VIVADO_ROOT"]=sys.argv.pop(1); runpy.run_module("unittest",run_name="__main__")' "$VIVADO_WIN" agent.test_vivado_agent -v
 ```
 
-如果没有设置 `FODEX_TEST_VIVADO_ROOT`，真实工具测试会被跳过，不能把这种结果称为全量通过。`FODEX_TEST_VIVADO_PART` 未设置时保留原演示默认值 `xc7a35tcpg236-1`；`FODEX_TEST_VIVADO_TIMEOUT` 未设置时每阶段默认 180 秒。负向测试会故意制造无效器件、语法错误、Fatal 和缺失通过标志；预期是工具流程失败、对应 unittest 用例通过。
+如果没有设置 `FODEX_TEST_VIVADO_ROOT`，真实工具测试会被跳过，不能把这种结果称为全量通过。负向测试会故意制造无效器件、语法错误、Fatal 和缺失通过标志；预期是工具流程失败、对应 unittest 用例通过。
 
 新增扩展测试复用项目现有计数器 RTL，单独传入测试台：
 
 ```bash
-"$WIN_PY" -B -m scripts.vivado_verify \
+"$WIN_PY" -B -m agent.vivado_agent \
   --vivado-root "$VIVADO_WIN" \
   --rtl examples/counter/counter.v \
   --tb examples/wsl-validation/tb_counter_extended.sv \
   --top counter --tb-top tb_counter_extended \
-  --part "$TEST_PART" \
+  --part xc7a35tcpg236-1 \
   --xdc examples/counter/counter.xdc
 ```
 
@@ -111,7 +76,7 @@ Windows 中需要同一套完整安装下的 `vivado.bat`、`xvlog.bat`、`xelab
 WSL 原生 Python 还可独立运行不需要 Vivado 的合同测试：
 
 ```bash
-python3 -B -m unittest tests.contract.test_vivado_agent.ContractTests -v
+python3 -B -m unittest agent.test_vivado_agent.ContractTests -v
 ```
 
 ## 4. 查看结果和证据
@@ -128,7 +93,7 @@ python3 -B -m unittest tests.contract.test_vivado_agent.ContractTests -v
 | `timing_summary.rpt` | 综合阶段时序估计 |
 | `drc.rpt` | 保留原始 DRC 发现 |
 
-例如 Windows 的 `C:/Users/<用户名>/AppData/Local/Temp/fodex-vivado-.../result.json`，在 WSL 中对应 `/mnt/c/Users/<用户名>/AppData/Local/Temp/fodex-vivado-.../result.json`。临时目录可能被系统清理；需要长期保留时复制证据。2026-09-22 的历史副本在 `examples/wsl-validation/evidence/`，已忽略提交，克隆仓库后不会自动获得这些文件。本批 2026-09-29 的验证产物位于工作树外，路径见 [迁移记录](migration-plan.md)。
+例如 Windows 的 `C:/Users/<用户名>/AppData/Local/Temp/fodex-vivado-.../result.json`，在 WSL 中对应 `/mnt/c/Users/<用户名>/AppData/Local/Temp/fodex-vivado-.../result.json`。临时目录可能被系统清理；需要长期保留时复制证据。本次副本在 `examples/wsl-validation/evidence/`，已忽略提交，克隆仓库后不会自动获得这些文件。
 
 ## 5. 本次实测结论
 
@@ -145,7 +110,7 @@ python3 -B -m unittest tests.contract.test_vivado_agent.ContractTests -v
 
 保留 `NSTD-1`（I/O 电平）、`UCIO-1`（引脚）和 `CFGBVS-1`（配置电压）。现有 XDC 只包含 10 ns 时钟及 1 ns 输入/输出延迟，没有实际板卡约束。本次“完整流程”指项目已有的行为仿真与综合流程；未运行布局布线、位流生成和硬件验证，`timing_closure=not_verified`、`bitstream_ready=false`。
 
-需求到用例映射、实测日志入口见 [扩展测试记录](../examples/wsl-validation/README.md)；早期 Windows 运行及错误修复证据见 [Vivado 实测记录](../.agents/skills/vivado-verify/references/validation.md)。
+需求到用例映射、实测日志入口见 [扩展测试记录](../examples/wsl-validation/README.md)；早期 Windows 运行及错误修复证据见 [Vivado 实测记录](../skill/vivado-verify/references/validation.md)。
 
 ## 6. 排障入口
 
@@ -159,6 +124,4 @@ python3 -B -m unittest tests.contract.test_vivado_agent.ContractTests -v
 | 仿真无通过标志或出现 Fatal | 先查看仿真日志和波形，检查断言、参考模型与采样时间，不增加虚假通过标志 |
 | 只有版本文字，但命令返回非零 | 使用 Agent 的批处理器件/版本预检查，不以 `vivado -version` 的文字判定可用性 |
 
-开发 CLI 的失败记录保存在工作树外的 `FODEX_INCIDENTS_DIR`。真实工具
-unittest 直接调用 `run_flow()`，并在测试中显式记录故障注入现场。判定规则见
-[Vivado 工具指南](vivado-tools.md)。
+Agent CLI 的失败记录会调用错误经验库并保存在 `agent/error-memory/`。既有真实工具 unittest 直接调用 `run_flow()`，不会自动执行 CLI 的失败记录步骤；本次已为负向用例补记现场。详细判定规则见 [adapter 文档](../adapter/README.md)。
