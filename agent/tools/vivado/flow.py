@@ -8,18 +8,24 @@ from pathlib import Path
 import platform
 import re
 import shutil
-import signal
 import subprocess
 import tempfile
 import time
 
+from agent.tools.execution import native
+from agent.tools.execution.base import CommandExecutor
 
+
+# Vivado EDA 核心套件清单与报错正则
 TOOLS = ("vivado", "xvlog", "xelab", "xsim")
 ERROR_LINE = re.compile(r"^\s*(?:ERROR|FATAL|CRITICAL WARNING)\s*:", re.MULTILINE | re.IGNORECASE)
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+# 板级特定 DRC 规则白名单：未约束引脚与电压，在无物理引脚演示时仅记录不阻断
 BOARD_CHECKS = {"NSTD-1", "UCIO-1", "CFGBVS-1"}
 
 
+# 解析 DRC 报告表格，结构化提取规则与违规计数
 def read_drc(path):
     """Read the report summary table, retaining the original report as evidence."""
     findings = []
@@ -37,6 +43,7 @@ def read_drc(path):
     return findings
 
 
+# 探测本地可用 Vivado 工具链（校验 vivado/xvlog/xelab/xsim 全部存在）
 def discover_tools(root=None):
     """Find a complete, single-install toolchain; never execute a .bat on Linux."""
     system = platform.system()
@@ -80,7 +87,7 @@ def discover_tools(root=None):
     return tools
 
 
-def _tcl(value):
+def tcl_quote(value):
     value = str(value)
     for char in ("\\", '"', "$", "[", "]"):
         value = value.replace(char, "\\" + char)
@@ -91,68 +98,39 @@ def _write(path, text):
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def _command(executable, args):
-    command = [executable, *args]
-    if platform.system() == "Windows" and Path(executable).suffix.lower() in (".bat", ".cmd"):
-        # cmd expands percent/bang and interprets metacharacters even in batch calls.
-        if any(any(c in str(arg) for c in '%!^&|<>"\r\n') for arg in command):
-            raise ValueError("Unsupported cmd metacharacter in command/path")
-        prefix = subprocess.list2cmdline([os.environ.get("COMSPEC", "cmd.exe"), "/d", "/s", "/c"])
-        # Supply a raw Windows command line: list2cmdline would backslash-escape
-        # these quotes, but cmd.exe does not use C runtime quote parsing.
-        return prefix + ' "' + " ".join('"' + str(arg) + '"' for arg in command) + '"'
-    return command
-
-
-def run_stage(name, executable, args, workdir, timeout):
-    command = _command(executable, args)
+# 单子阶段调度：执行具体命令并根据退出码、超时与报错正则判定结果
+def run_stage(name, executable, args, workdir, timeout,
+              execute_command: CommandExecutor = native.execute):
+    command = native.command(executable, args)
     log = workdir / f"{name}.console.log"
-    started = time.monotonic()
-    timed_out = False
-    cleanup_error = None
-    with log.open("wb") as output:
-        proc = subprocess.Popen(command, cwd=workdir, stdout=output, stderr=subprocess.STDOUT,
-                                start_new_session=platform.system() != "Windows")
-        try:
-            returncode = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            if platform.system() == "Windows":
-                try:
-                    killed = subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                                            capture_output=True, text=True, timeout=5)
-                    if killed.returncode != 0:
-                        cleanup_error = (f"taskkill returned {killed.returncode}: "
-                                         f"{(killed.stderr or killed.stdout).strip()}")
-                except (OSError, subprocess.TimeoutExpired) as exc:
-                    cleanup_error = f"taskkill failed: {exc}"
-                if proc.poll() is None:
-                    proc.kill()
-                    if cleanup_error is None:
-                        cleanup_error = "taskkill returned success but the direct process was still running"
-            else:
-                os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait(timeout=5)
-            returncode = proc.returncode
+    result = execute_command([executable, *args], cwd=workdir, log=log, timeout=timeout)
     content = log.read_text(encoding="utf-8", errors="replace")
     return {
         "name": name, "command": command, "cwd": str(workdir), "log": str(log),
-        "returncode": returncode, "timed_out": timed_out,
-        "cleanup_error": cleanup_error,
-        "duration_seconds": round(time.monotonic() - started, 3),
-        "success": returncode == 0 and not timed_out and not ERROR_LINE.search(content),
+        "returncode": result.returncode, "timed_out": result.timed_out,
+        "cleanup_error": result.cleanup_error,
+        "duration_seconds": round(result.elapsed_s, 3),
+        "success": result.returncode == 0 and not result.timed_out and not result.cleanup_error
+                   and not ERROR_LINE.search(content),
         "warnings": [line for line in content.splitlines() if "WARNING:" in line],
     }
 
 
+# 完整设计验证流水线：预检 -> 源码编译 -> 仿真细化 -> 行为仿真 -> 逻辑综合
 def run_flow(*, rtl, testbench, top, tb_top, part, constraints=(),
-             vivado_root=None, timeout=180, pass_marker="FODEX_TB_PASS"):
+             vivado_root=None, timeout=180, pass_marker="FODEX_TB_PASS",
+             total_timeout=None, required_version=None,
+             executor: CommandExecutor = native.execute):
     """Run preflight -> compile -> elaborate -> simulate -> synthesize, once.
 
     Source files are standalone Verilog/SystemVerilog. Include files, external
     memories, IP, and custom libraries require an explicit extension of this API.
     """
-    workdir = Path(tempfile.mkdtemp(prefix="fodex-vivado-"))
+    scratch = os.environ.get("EDA_TMP")
+    if scratch:
+        Path(scratch).mkdir(parents=True, exist_ok=True)
+    workdir = Path(tempfile.mkdtemp(prefix="fodex-vivado-", dir=scratch))
+    deadline = time.monotonic() + total_timeout if total_timeout is not None else None
     report = {"schema_version": 1, "success": False, "status": "running",
               "workdir": str(workdir), "top": top, "tb_top": tb_top, "part": part,
               "platform": platform.platform(), "stages": [], "inputs": [],
@@ -165,7 +143,11 @@ def run_flow(*, rtl, testbench, top, tb_top, part, constraints=(),
     def stage(name, tool, args, marker=None, artifacts=()):
         report["current_stage"] = name
         save()
-        record = run_stage(name, tools[tool], args, workdir, timeout)
+        allowance = min(timeout, deadline - time.monotonic()) if deadline is not None else timeout
+        if allowance <= 0:
+            raise RuntimeError("Total verification wall clock timeout")
+        record = run_stage(name, tools[tool], args, workdir, allowance,
+                           execute_command=executor)
         content = Path(record["log"]).read_text(encoding="utf-8", errors="replace")
         missing = [p for p in artifacts if not (workdir / p).is_file()
                    or (workdir / p).stat().st_size == 0]
@@ -180,12 +162,15 @@ def run_flow(*, rtl, testbench, top, tb_top, part, constraints=(),
         return content
 
     try:
+        # 输入参数合法性与命名规范严格检查
         if not all(IDENTIFIER.fullmatch(x) for x in (top, tb_top)) or top == tb_top:
             raise ValueError("Distinct simple RTL and testbench top identifiers are required")
         if not re.fullmatch(r"[A-Za-z0-9_-]+", part):
             raise ValueError("An explicit FPGA part name is required")
         if timeout <= 0 or timeout > 3600:
             raise ValueError("Per-stage timeout must be between 1 and 3600 seconds")
+        if total_timeout is not None and not 0 < total_timeout <= 3600:
+            raise ValueError("Total timeout must be positive and at most 3600 seconds")
         if not re.fullmatch(r"[A-Za-z0-9_]+", pass_marker):
             raise ValueError("Pass marker must be a nonempty alphanumeric/underscore token")
         if not rtl or not testbench:
@@ -194,6 +179,7 @@ def run_flow(*, rtl, testbench, top, tb_top, part, constraints=(),
         report["tools"] = tools
         staged = {}
         seen = set()
+        # 复制并暂存设计源码、测试台与约束文件至沙箱目录，同步记录 SHA-256 签名
         for kind, files in (("rtl", rtl), ("tb", testbench), ("xdc", constraints)):
             staged[kind] = []
             for index, filename in enumerate(files):
@@ -215,9 +201,10 @@ def run_flow(*, rtl, testbench, top, tb_top, part, constraints=(),
                 report["inputs"].append({"role": kind, "path": str(source), "staged": name,
                                          "sha256": hashlib.sha256(data).hexdigest()})
 
+        # --- 阶段 1: 预检 (preflight) - 探测 Vivado 版本并确认目标 FPGA 器件 (part) 存在 ---
         preflight = f'''if {{[catch {{
     puts "FODEX_VERSION=[version -short]"
-    if {{[llength [get_parts -quiet {_tcl(part)}]] != 1}} {{error "Requested part is not installed"}}
+    if {{[llength [get_parts -quiet {tcl_quote(part)}]] != 1}} {{error "Requested part is not installed"}}
     puts "FODEX_PREFLIGHT_PASS"
 }} message]}} {{puts stderr "ERROR: $message"; exit 1}}
 exit 0
@@ -227,8 +214,17 @@ exit 0
                             "-notrace", "-source", "preflight.tcl"], "FODEX_PREFLIGHT_PASS")
         version_match = re.search(r"^FODEX_VERSION=(.+)$", version_log, re.MULTILINE)
         report["vivado_version"] = version_match.group(1).strip() if version_match else "unknown"
+        if required_version and report["vivado_version"] != required_version:
+            raise RuntimeError("Required Vivado version is " + required_version)
+
+        # --- 阶段 2: 源码编译 (compile) - 调用 xvlog 编译 RTL 和测试台 ---
         stage("compile", "xvlog", ["-sv", *staged["rtl"], *staged["tb"]])
-        stage("elaborate", "xelab", [tb_top, "-s", "fodex_sim", "-debug", "typical"])
+
+        # --- 阶段 3: 设计细化 (elaborate) - 调用 xelab 构建仿真快照 ---
+        stage("elaborate", "xelab", [tb_top, "-s", "fodex_sim", "-debug", "typical",
+                                     "-timescale", "1ps/1ps"])
+
+        # --- 阶段 4: 行为仿真 (simulate) - 运行 xsim，导出波形，校验通过标记 ---
         _write(workdir / "simulate.tcl", f"log_wave -r /\n"
                f"open_vcd simulation.vcd\n"
                f"log_vcd -level 1 /{tb_top}/*\n"
@@ -237,12 +233,13 @@ exit 0
                                    "-wdb", "simulation.wdb"], pass_marker,
               ["simulation.wdb", "simulation.vcd"])
 
-        reads = "\n".join(f"read_verilog -sv {_tcl(p)}" for p in staged["rtl"])
-        reads += "\n" + "\n".join(f"read_xdc {_tcl(p)}" for p in staged["xdc"])
+        # --- 阶段 5: 逻辑综合 (synthesize) - 执行综合，排查锁存器、黑盒与引脚 DRC ---
+        reads = "\n".join(f"read_verilog -sv {tcl_quote(p)}" for p in staged["rtl"])
+        reads += "\n" + "\n".join(f"read_xdc {tcl_quote(p)}" for p in staged["xdc"])
         synth = f'''if {{[catch {{
     set_param general.maxThreads 2
     {reads}
-    synth_design -top {_tcl(top)} -part {_tcl(part)}
+    synth_design -top {tcl_quote(top)} -part {tcl_quote(part)}
     if {{[llength [get_cells -hierarchical -quiet]] == 0}} {{error "Synthesis produced an empty design"}}
     if {{[llength [get_cells -hierarchical -quiet -filter {{IS_BLACKBOX == 1}}]] > 0}} {{error "Unresolved black boxes"}}
     if {{[llength [get_cells -hierarchical -quiet -filter {{REF_NAME =~ LD*}}]] > 0}} {{error "Latches require explicit design review"}}
@@ -259,6 +256,7 @@ exit 0
         artifacts = ["utilization.rpt", "timing_summary.rpt", "drc.rpt", "synthesized.v", "synthesized.dcp"]
         stage("synthesize", "vivado", ["-mode", "batch", "-nojournal", "-nolog", "-notrace",
                                        "-source", "synthesize.tcl"], "FODEX_SYNTH_PASS", artifacts)
+
         report["drc_findings"] = read_drc(workdir / "drc.rpt")
         report["deferred_board_checks"] = [f for f in report["drc_findings"] if f["rule"] in BOARD_CHECKS]
         blocking = [f for f in report["drc_findings"]
