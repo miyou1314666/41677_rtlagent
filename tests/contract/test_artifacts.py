@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from agent.artifacts import RunArtifacts
+from agent.run.artifacts import RunArtifacts
 
 
 class RunArtifactsTests(unittest.TestCase):

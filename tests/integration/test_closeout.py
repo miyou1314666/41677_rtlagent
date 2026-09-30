@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from agent.closeout import audit, run_suite
+from scripts.closeout import audit, run_suite
 
 
 class CloseoutTests(unittest.TestCase):
@@ -60,14 +60,14 @@ class CloseoutTests(unittest.TestCase):
         path.write_text(json.dumps(incident), encoding="utf-8")
         return self.check()
 
-    def test_archived_failed_vivado_result_requires_incident(self):
+    def test_archived_task_failure_needs_no_incident_but_explicit_link_is_checked(self):
         verification = self.runs / "case" / "attempts" / "attempt_001" / "verification"
         verification.mkdir(parents=True)
         result = verification / "vivado-result.json"
         original_result = str(self.root / "original-result.json")
         result.write_text(json.dumps({"success": False, "result_file": original_result}),
                           encoding="utf-8")
-        self.assertIn("has no local incident", " ".join(self.check()))
+        self.assertEqual(self.check(), [])
         incident = self.write_incident("linked", {
             "resolution_status": "resolved", "resolution_lesson": "verified-fix",
             "validation": "fresh pass", "result_file": "another-result.json",
@@ -93,7 +93,7 @@ class CloseoutTests(unittest.TestCase):
         self.assertIn("pending incident", " ".join(self.check()))
 
     def test_real_test_marks_expected_result_after_assertions(self):
-        from agent.test_vivado_agent import RealVivadoTests
+        from tests.contract.test_vivado_agent import RealVivadoTests
 
         case = RealVivadoTests("test_bad_part_stops_before_compilation")
         path = self.write_incident("real-negative", {

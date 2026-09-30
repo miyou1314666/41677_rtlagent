@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from adapter.visualize import parse_trace, parse_vcd, primitive_counts, render_archive, sha256
+from scripts.visualize import parse_trace, parse_vcd, primitive_counts, render_archive, sha256
 
 
 class VisualizeTests(unittest.TestCase):

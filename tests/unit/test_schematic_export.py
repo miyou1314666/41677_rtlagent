@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from adapter.schematic_export import export_archive
-from adapter.visualize import sha256
+from scripts.schematic_export import export_archive
+from scripts.visualize import sha256
 
 
 class SchematicExportTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class SchematicExportTests(unittest.TestCase):
             (attempt / "verification" / "vivado-result.json").write_text(json.dumps({
                 "success": True, "top": "demo", "part": "xc7a35tcpg236-1", "vivado_version": "2026.1"
             }), encoding="utf-8")
-            with patch("adapter.schematic_export.discover_tools") as discover:
+            with patch("scripts.schematic_export.discover_tools") as discover:
                 rtl.write_text("module changed; endmodule\n", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "source hash changed"):
                     export_archive(run, attempt=1)

@@ -8,11 +8,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from adapter.vivado_flow import discover_tools, read_drc, run_flow, run_stage
-from agent.error_memory import consult_error_memory, remember_failure
+from agent.tools.vivado.flow import discover_tools, read_drc, run_flow, run_stage
+from scripts.incident_memory import consult_error_memory, remember_failure
 
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "counter"
+EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "counter"
 
 
 class ContractTests(unittest.TestCase):
@@ -26,11 +26,11 @@ class ContractTests(unittest.TestCase):
             for name in ("vivado", "xvlog", "xelab", "xsim"):
                 (native / name).touch()
                 (windows / (name + ".bat")).touch()
-            with patch("adapter.vivado_flow.platform.system", return_value="Linux"), \
-                 patch("adapter.vivado_flow.shutil.which", return_value=str(native / "vivado")), \
-                 patch("adapter.vivado_flow.os.access", return_value=True):
+            with patch("agent.tools.vivado.flow.platform.system", return_value="Linux"), \
+                 patch("agent.tools.vivado.flow.shutil.which", return_value=str(native / "vivado")), \
+                 patch("agent.tools.vivado.flow.os.access", return_value=True):
                 found = discover_tools(windows)
-            self.assertEqual(Path(found["vivado"]), native / "vivado")
+            self.assertEqual(Path(found["vivado"]).resolve(), (native / "vivado").resolve())
 
     def test_fatal_text_blocks_zero_exit(self):
         with tempfile.TemporaryDirectory(prefix="fodex test ") as folder:
@@ -113,7 +113,9 @@ class RealVivadoTests(unittest.TestCase):
     def execute(self, *, expected_failure=False, **overrides):
         settings = dict(rtl=[EXAMPLE / "counter.v"], testbench=[EXAMPLE / "tb_counter.sv"],
                         constraints=[EXAMPLE / "counter.xdc"], top="counter", tb_top="tb_counter",
-                        part="xc7a35tcpg236-1", vivado_root=os.environ["FODEX_TEST_VIVADO_ROOT"])
+                        part=os.environ.get("FODEX_TEST_VIVADO_PART", "xc7a35tcpg236-1"),
+                        vivado_root=os.environ["FODEX_TEST_VIVADO_ROOT"],
+                        timeout=int(os.environ.get("FODEX_TEST_VIVADO_TIMEOUT", "180")))
         settings.update(overrides)
         result = run_flow(**settings)
         result["test_context"] = {"test_id": self.id(),
