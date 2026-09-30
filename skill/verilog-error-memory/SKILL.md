@@ -5,6 +5,9 @@ description: Capture, match, resolve, and audit verified Verilog/SystemVerilog o
 
 # Verilog Error Memory
 
+Audience: coding agents developing Fodex. This legacy location is not a
+competition skill package; see [skill ownership](../../docs/skills.md).
+
 Use this skill after a Verilog/SystemVerilog or EDA failure is observed, when an
 existing incident must be audited or resolved, or when regression closeout
 reports a failure. Do not load it at the start of error-free RTL authoring or a

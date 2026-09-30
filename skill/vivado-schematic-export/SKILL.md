@@ -5,6 +5,9 @@ description: Export and verify native Vivado RTL and post-synthesis connectivity
 
 # Vivado Schematic Export
 
+Audience: coding agents developing Fodex. This legacy location is not a
+competition skill package; see [skill ownership](../../docs/skills.md).
+
 Use this skill after a successful Vivado attempt has been archived in
 `runs/<task_id>/`. Follow `vivado-verify` for the verification contract.
 The executable exporter is `adapter/schematic_export.py`; run it from the

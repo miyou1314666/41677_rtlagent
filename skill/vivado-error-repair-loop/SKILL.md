@@ -5,6 +5,9 @@ description: Run a self-contained, evidence-driven correction loop from a retain
 
 # Vivado Error Repair Loop
 
+Audience: coding agents developing Fodex. This legacy location is not a
+competition skill package; see [skill ownership](../../docs/skills.md).
+
 Use this leaf after a retained Vivado compile, elaboration, simulation, or
 synthesis failure when correction and rerun are in scope. It contains the
 compact requirements, verification, and experience contract needed for repair.

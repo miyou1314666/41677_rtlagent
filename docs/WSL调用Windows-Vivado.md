@@ -13,7 +13,7 @@ WSL Bash（仓库根目录）
   → Windows 临时目录中的日志、波形、检查点和报告
 ```
 
-`agent/` 负责流程入口与失败经验记录；`adapter/` 负责工具发现、进程执行和结果检查；`skill/` 提供 AI 的需求核对、验证和纠错规范；`examples/` 存放 RTL、测试台及约束。Agent 本身不调用模型、不自动修改 RTL。
+以上是当前验证入口的调用链：`agent.vivado_agent` 调用 `adapter.vivado_flow` 并记录开发故障；它本身不调用模型、不自动修改 RTL。现有 `skill/` 下的流程面向 coding agent，归属见 [技能说明](skills.md)。核心工具与平台适配的目标边界见 [整体架构](architecture.md)；此处的旧文件位置不规定新增代码归属。
 
 Windows Python 通过 WSL 的 UNC 路径读取仓库。Agent 将输入复制到 Windows 本地临时目录后启动工具，避免 `cmd.exe` 把 UNC 当前目录重置到 Windows 目录。无需把整个仓库再复制到 Windows 盘。
 
@@ -54,7 +54,7 @@ Windows 中需要同一套完整安装下的 `vivado.bat`、`xvlog.bat`、`xelab
 全部既有回归包含 7 项合同测试和 5 项真实工具测试。下面在 Windows Python 内设置测试变量，避免依赖 Bash 环境变量跨系统传递：
 
 ```bash
-"$WIN_PY" -B -c 'import os,runpy,sys; os.environ["FODEX_TEST_VIVADO_ROOT"]=sys.argv.pop(1); runpy.run_module("unittest",run_name="__main__")' "$VIVADO_WIN" agent.test_vivado_agent -v
+"$WIN_PY" -B -c 'import os,runpy,sys; os.environ["FODEX_TEST_VIVADO_ROOT"]=sys.argv.pop(1); runpy.run_module("unittest",run_name="__main__")' "$VIVADO_WIN" tests.contract.test_vivado_agent tests.integration.test_vivado_real -v
 ```
 
 如果没有设置 `FODEX_TEST_VIVADO_ROOT`，真实工具测试会被跳过，不能把这种结果称为全量通过。负向测试会故意制造无效器件、语法错误、Fatal 和缺失通过标志；预期是工具流程失败、对应 unittest 用例通过。
@@ -76,7 +76,7 @@ Windows 中需要同一套完整安装下的 `vivado.bat`、`xvlog.bat`、`xelab
 WSL 原生 Python 还可独立运行不需要 Vivado 的合同测试：
 
 ```bash
-python3 -B -m unittest agent.test_vivado_agent.ContractTests -v
+python3 -B -m unittest tests.contract.test_vivado_agent.ContractTests -v
 ```
 
 ## 4. 查看结果和证据

@@ -5,10 +5,14 @@ description: Generate and check archived Vivado simulation waveform PNGs and syn
 
 # Verification Plots
 
+Audience: coding agents developing Fodex. This legacy location is not a
+competition skill package; see [skill ownership](../../docs/skills.md).
+
 Use this skill after a Vivado attempt has been archived in `runs/<task_id>/`.
 Run commands from the repository root. The executable renderer is
-`adapter/visualize.py`; keep tool logic there rather than creating a new
-per-task plotting script.
+`adapter/visualize.py`. Reuse this command for existing archives. Future code
+ownership follows [the architecture](../../docs/architecture.md); this legacy
+path is not a requirement to add developer plotting code to platform adapters.
 
 1. Identify the attempt whose evidence the user wants. Omit `--attempt` to use
    `final/selection.json`, or pass a specific successful attempt. Check its

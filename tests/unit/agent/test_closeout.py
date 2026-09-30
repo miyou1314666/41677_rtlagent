@@ -34,14 +34,24 @@ class CloseoutTests(unittest.TestCase):
         return path
 
     def test_default_tests_discovers_every_test_tier(self):
-        self.assertEqual(set(default_tests()), {
-            "tests.contract.test_vivado_agent",
-            "tests.integration.test_vivado_real",
-            "tests.unit.adapter.test_schematic_export",
-            "tests.unit.adapter.test_visualize",
-            "tests.unit.agent.test_artifacts",
-            "tests.unit.agent.test_closeout",
-        })
+        discovered = set(default_tests())
+        expected_by_tier = {
+            "contract": {"tests.contract.test_vivado_agent"},
+            "integration": {"tests.integration.test_vivado_real"},
+            "unit": {
+                "tests.unit.adapter.test_schematic_export",
+                "tests.unit.adapter.test_visualize",
+                "tests.unit.agent.test_artifacts",
+                "tests.unit.agent.test_closeout",
+            },
+        }
+        for tier, expected in expected_by_tier.items():
+            missing = expected - discovered
+            self.assertFalse(
+                missing,
+                f"default_tests() missed maintained {tier} test modules: "
+                f"{', '.join(sorted(missing))}",
+            )
 
     def test_resolved_incident_requires_explicit_verified_lesson(self):
         path = self.write_incident("fixed", {

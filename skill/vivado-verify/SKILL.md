@@ -5,6 +5,9 @@ description: Run and troubleshoot Fodex Verilog/SystemVerilog compilation, self-
 
 # Vivado Verification
 
+Audience: coding agents developing Fodex. This legacy location is not a
+competition skill package; see [skill ownership](../../docs/skills.md).
+
 Use this skill from the Fodex repository root. The executable workflow agent is
 `python -B -m agent.vivado_agent`. On failure, the Agent already attaches compact
 shared-experience matches and a current incident path. Do not load error-memory
@@ -18,8 +21,10 @@ known limitations, and reproduction commands.
   part and applicable XDC constraints. A real design requires an explicit part.
   Only `--demo` defaults to `xc7a35tcpg236-1`; this is not the competition target.
 - Locate one complete native installation via `--vivado-root`,
-  `FODEX_VIVADO_ROOT`, or `PATH`. Keep executable lookup and invocation in
-  `adapter/vivado_flow.py`; all four tools must belong to the same install.
+  `FODEX_VIVADO_ROOT`, or `PATH`. The current runner uses
+  `adapter/vivado_flow.py`; this is an implementation location, not a rule for
+  new tools. Follow [the architecture](../../docs/architecture.md) for ownership.
+  All four tools must belong to the same install.
 - On Linux use native Linux Vivado when available. On WSL with Windows-only
   tools, explicitly launch Windows Python through WSL interop and run the same
   Agent module from the repository root. Pass the Vivado root as a Windows path;

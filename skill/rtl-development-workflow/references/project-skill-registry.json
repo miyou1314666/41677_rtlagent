@@ -4,62 +4,62 @@
     {
       "name": "git-commit-conventions",
       "path": "git-commit-conventions/SKILL.md",
-      "sha256": "1c2d6fce164862caa81e549d436f436ed197daab3176fdbbb9b76c1c2ef50bc4",
-      "routing_review": "Required when creating or renaming branches, analyzing diffs, planning atomic staged groups, preparing commits, or writing messages; derives lowercase typed names from the primary goal and requires evidence-based Chinese commit titles plus reason, change, and verification body sections without authorizing Git mutations."
+      "sha256": "0c94582a9ddc27a67602d4c990a76631fc14b6e51ef7c7c57704b1ac94b0ccde",
+      "routing_review": "Developer-only branch, staging, and commit procedure. It is selected only for those Git changes and is not competition runtime knowledge."
     },
     {
       "name": "git-review-merge-reminders",
       "path": "git-review-merge-reminders/SKILL.md",
-      "sha256": "f3d51213718292277f92ce28b035b1239cf38a499d5fcdab4b0719b144dea915",
-      "routing_review": "Optional Git handoff for RTL work and required when PR preparation or merging is in scope; inspects branch diff and every commit to provide a Chinese PR title and body for manual creation on the hosting website, gives one advisory peer-review reminder before creation, preserves self-merge, and triggers cleanup guidance only after confirmed merge without authorizing Git or hosting-platform mutations."
+      "sha256": "e4dfd69e73dcca7917c2a254a4a4563a6d48eac48fce2700b22f38ac315e4dfc",
+      "routing_review": "Developer-only PR preparation and merge handoff; preserves manual PR creation and team review policy without authorizing publication or cleanup."
     },
     {
       "name": "rtl-development-workflow",
       "path": "rtl-development-workflow/SKILL.md",
-      "sha256": "af141acca02b65beb147dcfde8452e402c202f0104de116f1c8137b703dfcc14",
-      "routing_review": "RTL domain and stage router; selects one stage leaf at a time, keeps repair self-contained, requires causal failure evidence, and consumes compact Vivado/Closeout summaries while following retained evidence paths only when needed."
+      "sha256": "2adfa1e2b03a1a7421d8a28c09616bc9551644533339ffec07e7f0273439ff38",
+      "routing_review": "Coding-agent RTL domain and stage router; selects one leaf at a time, keeps repair self-contained, and follows retained evidence only when needed."
     },
     {
       "name": "rtl-requirements-fidelity",
       "path": "rtl-requirements-fidelity/SKILL.md",
-      "sha256": "1f8043efdc593642b8349bb4dee1f692cd44c42883ab517d485ec2a9342667a9",
-      "routing_review": "Required for RTL implementation, modification, and acceptance-test design outside a retained-failure repair loop; hands compact requirement evidence to the self-contained repair leaf on a phase change."
+      "sha256": "87178ae091f958c99f27560f9ab43b4c0d8c95c88056a2510afa4d2087bba2bc",
+      "routing_review": "Developer requirement and evidence review for RTL implementation, modification, and acceptance-test design outside a retained-failure repair loop."
     },
     {
       "name": "skill-router",
       "path": "skill-router/SKILL.md",
       "sha256": "223364041dd1c39c281886274eff7a0e6b39ecb4f436719675ae03cf2cc72c1b",
-      "routing_review": "Mandatory lightweight control plane at task start and phase changes; reads only compact metadata, selects one domain and one current-stage leaf, and forbids implicit sibling-skill dependencies."
+      "routing_review": "Mandatory lightweight coding-agent control plane at task start and phase changes; reads compact metadata and prevents implicit sibling-skill loading."
     },
     {
       "name": "verification-plots",
       "path": "verification-plots/SKILL.md",
-      "sha256": "36095275a26501ff22c198b106f0a828656bcac04ccc7fb80bda5813bfd113ea",
-      "routing_review": "After an attempt is archived, generate source-labelled VCD-transition or TRACE-sample waveform PNGs and synthesized primitive-count charts with one adapter.visualize call; verify manifest provenance and never call the resource chart a native RTL schematic."
+      "sha256": "37525ba0a26926c1d799276949d65959818cf08ba7c006cb44e52407928a1737",
+      "routing_review": "Developer visualization procedure for archived waveform or primitive-count PNGs; verifies provenance and excludes native connectivity schematics."
     },
     {
       "name": "verilog-error-memory",
       "path": "verilog-error-memory/SKILL.md",
-      "sha256": "bbf12b083df756fba779ab2bccc2781fa827fd3977e44c9393e14204d5e71016",
-      "routing_review": "Load only for incident capture, matching, or audit without iterative repair; retain a bounded causal diagnostic window plus the full log path, and use concise Closeout output unless verbose streaming is explicitly needed."
+      "sha256": "28d9094015c0e3c23c8e4b8a52cecb6456eaa26835298403ef3e26c75f8bbda1",
+      "routing_review": "Load only for observed error matching, incident capture, resolution, or closeout audit; use compact shared summaries and keep local incidents out of matching."
     },
     {
       "name": "vivado-error-repair-loop",
       "path": "vivado-error-repair-loop/SKILL.md",
-      "sha256": "6f24dc3ffc8d06d9f6db75f14a338a4ee66a835565bbd5a96a2906294ac72806",
-      "routing_review": "Standalone repair leaf for retained Vivado failures; embeds compact cross-domain invariants, consumes causal diagnostics, and follows result_file from concise rerun output only when full attempt evidence is needed."
+      "sha256": "e543060e1c421903d64bff7180e243bf0ebc8714c1d5b2cc798baaffde6fbd3b",
+      "routing_review": "Self-contained coding-agent repair leaf for retained Vivado failures; carries compact acceptance and evidence invariants without loading sibling skills."
     },
     {
       "name": "vivado-schematic-export",
       "path": "vivado-schematic-export/SKILL.md",
-      "sha256": "3a38d907da06a0fa5fb49b10189699bb6f76d4d9e4332f8e94a5c3810ae10d44",
-      "routing_review": "After successful Vivado verification and archive, export the final or explicitly chosen attempt's native RTL and synthesis SVG schematics in a GUI-capable environment; confirm attempt, RTL/DCP/output hashes, Tcl and console log without conflating primitive-count plots with connectivity."
+      "sha256": "9d281c2476b034a1e9ebfd7f94f7fcd36049c960cc8a43a65d6fe05e55b3e032",
+      "routing_review": "Developer export procedure for native Vivado RTL or synthesis connectivity SVGs from a successful archived attempt in a GUI-capable environment."
     },
     {
       "name": "vivado-verify",
       "path": "vivado-verify/SKILL.md",
-      "sha256": "23175032c8852f60c3111336761a928d17aa18a0b91a3603cbb84ed0e41eb466",
-      "routing_review": "Required for initial or non-repair Vivado execution and judgment; default to compact stdout, retain complete result evidence at result_file, preserve causal failure navigation, and hand off before repair."
+      "sha256": "3be842fac39a19f7f1feaf6945a79c013adbb295defe9f92ff6be10453be27ab",
+      "routing_review": "Developer Vivado execution and judgment for initial or non-repair runs; preserves compact output, source provenance, complete result evidence, and failure handoff."
     }
   ]
 }

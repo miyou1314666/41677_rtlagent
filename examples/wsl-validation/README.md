@@ -24,7 +24,7 @@
 ```bash
 WIN_PY='/mnt/<盘符>/<Windows Python 安装目录>/python.exe'
 VIVADO_WIN='<盘符>:/<Vivado 安装目录>'
-"$WIN_PY" -B -c 'import os,runpy,sys; os.environ["FODEX_TEST_VIVADO_ROOT"]=sys.argv.pop(1); runpy.run_module("unittest",run_name="__main__")' "$VIVADO_WIN" agent.test_vivado_agent -v
+"$WIN_PY" -B -c 'import os,runpy,sys; os.environ["FODEX_TEST_VIVADO_ROOT"]=sys.argv.pop(1); runpy.run_module("unittest",run_name="__main__")' "$VIVADO_WIN" tests.contract.test_vivado_agent tests.integration.test_vivado_real -v
 "$WIN_PY" -B -m agent.vivado_agent \
   --vivado-root "$VIVADO_WIN" \
   --rtl examples/counter/counter.v \

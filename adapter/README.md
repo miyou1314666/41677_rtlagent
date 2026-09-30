@@ -1,11 +1,15 @@
 # Vivado adapter 使用说明
 
+本文记录现有实现的可执行接口，不规定新增代码的位置。核心工具与平台机制的
+目标边界见 [整体架构](../docs/architecture.md)，当前迁移安排见
+[迁移计划](../docs/migration-plan.md)。绘图与 GUI 导出属于开发工具。
+
 ## 完整编译、仿真和综合流程
 
-在仓库根目录执行：
+在仓库根目录执行，先将尖括号占位符替换为自己的实际安装路径：
 
 ```powershell
-$env:FODEX_VIVADO_ROOT = 'D:/myapp/mycodeapp/vivado/2026.1/Vivado'
+$env:FODEX_VIVADO_ROOT = '<盘符>:/<Vivado 安装目录>'
 python -B -m agent.vivado_agent --demo
 ```
 
@@ -68,7 +72,7 @@ Agent 执行这一流程时使用 [Vivado 原生电路图 Skill](../skill/vivado
 Vivado 验证结果归档后，在有图形桌面的机器上运行：
 
 ```powershell
-python -B -m adapter.schematic_export --run-dir runs/mod10_pulse_codex_20260922 --vivado-root 'D:/myapp/mycodeapp/vivado/2026.1/Vivado'
+python -B -m adapter.schematic_export --run-dir runs/mod10_pulse_codex_20260922 --vivado-root '<盘符>:/<Vivado 安装目录>'
 ```
 
 工具先用本轮归档 RTL 执行 `synth_design -rtl`，导出 `visualizations/rtl_schematic.svg`；
