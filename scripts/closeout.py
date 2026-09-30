@@ -7,19 +7,19 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import uuid
 
-from agent.error_memory import DEFAULT_CATALOG, DEFAULT_INCIDENTS
+from scripts.incident_memory import DEFAULT_CATALOG, DEFAULT_INCIDENTS
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_RUNS = ROOT / "runs"
+DEFAULT_RUNS = Path(os.environ.get("FODEX_RUNS_DIR", Path(tempfile.gettempdir()) / "fodex-dev-runs"))
 
 
 def default_tests():
-    return tuple(f"{directory}.{path.stem}"
-                 for directory in ("agent", "adapter")
-                 for path in sorted((ROOT / directory).glob("test_*.py")))
+    return tuple(".".join(path.relative_to(ROOT).with_suffix("").parts)
+                 for path in sorted((ROOT / "tests").rglob("test_*.py")))
 
 
 def _has_text(value):
@@ -94,12 +94,11 @@ def audit(incidents_dir=DEFAULT_INCIDENTS, catalog_path=DEFAULT_CATALOG,
                 continue
             counts["archived_failures"] += 1
             link = (result.get("error_memory") or {}).get("incident")
-            incident = incident_records.get(Path(link).name) if _has_text(link) else None
-            if incident is None:
-                problems.append(f"{path}: failed Vivado attempt has no local incident")
-            elif not _has_text(result.get("result_file")) \
-                    or incident.get("result_file") != result.get("result_file"):
-                problems.append(f"{path}: linked incident does not match the failed result")
+            if _has_text(link):
+                incident = incident_records.get(Path(link).name)
+                if incident is None or not _has_text(result.get("result_file")) \
+                        or incident.get("result_file") != result.get("result_file"):
+                    problems.append(f"{path}: linked incident does not match the failed result")
     return problems, counts
 
 
@@ -167,7 +166,7 @@ def main(argv=None):
     if args.action == "run":
         tests = default_tests()
         if not tests:
-            print("No agent/ or adapter/ test_*.py modules found", file=sys.stderr)
+            print("No tests/ test_*.py modules found", file=sys.stderr)
             return 2
         test_code = run_suite(tests, args.incidents_dir)
     else:

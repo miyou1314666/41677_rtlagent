@@ -311,7 +311,8 @@ def render_archive(run_dir: Path, attempt: int | None = None, signals: list[str]
         image_names.insert(1, "waveform_zoom.png")
     stale_image_names = {"waveform_zoom.png"} - set(image_names)
     manifest_path = out_dir / "manifest.json"
-    renderer_record = {"path": "adapter/visualize.py", "sha256": sha256(renderer)}
+    renderer_record = {"path": renderer.relative_to(Path(__file__).resolve().parents[1]).as_posix(),
+                       "sha256": sha256(renderer)}
     if manifest_path.is_file():
         try:
             old = json.loads(manifest_path.read_text(encoding="utf-8"))

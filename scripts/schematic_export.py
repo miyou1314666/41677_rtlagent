@@ -14,8 +14,8 @@ import shutil
 import tempfile
 import xml.etree.ElementTree as ET
 
-from adapter.vivado_flow import _tcl, discover_tools, run_stage
-from adapter.visualize import sha256
+from agent.tools.vivado.flow import tcl_quote, discover_tools, run_stage
+from scripts.visualize import sha256
 
 
 OUTPUTS = ("rtl_schematic.svg", "synthesis_schematic.svg",
@@ -72,15 +72,15 @@ def _validate_svg(path: Path) -> None:
 
 
 def _script(rtl: list[Path], dcp: Path, top: str, part: str) -> str:
-    rtl_reads = "\n".join(f"    read_verilog -sv {_tcl(path)}" for path in rtl)
+    rtl_reads = "\n".join(f"    read_verilog -sv {tcl_quote(path)}" for path in rtl)
     return f'''if {{[catch {{
 {rtl_reads}
-    synth_design -rtl -top {_tcl(top)} -part {_tcl(part)}
+    synth_design -rtl -top {tcl_quote(top)} -part {tcl_quote(part)}
     show_schematic -name FODEX_RTL [get_nets]
     write_schematic -name FODEX_RTL -format svg -scope all -force rtl_schematic.svg
     puts "{RTL_MARKER}"
     close_design
-    open_checkpoint {_tcl(dcp)}
+    open_checkpoint {tcl_quote(dcp)}
     show_schematic -name FODEX_SYNTH [get_nets]
     write_schematic -name FODEX_SYNTH -format svg -scope all -force synthesis_schematic.svg
     puts "{SYNTH_MARKER}"
@@ -111,7 +111,8 @@ def export_archive(run_dir: Path, attempt: int | None = None,
     sources = {"rtl": [_source(path, run_dir) for path in rtl],
                "synthesized_checkpoint": _source(dcp, run_dir)}
     exporter = Path(__file__).resolve()
-    tool_record = {"path": "adapter/schematic_export.py", "sha256": sha256(exporter)}
+    tool_record = {"path": exporter.relative_to(Path(__file__).resolve().parents[1]).as_posix(),
+                   "sha256": sha256(exporter)}
     output_dir = run_dir / "visualizations"
     manifest_path = output_dir / "schematic_manifest.json"
     identity = {"source_attempt": attempt, "vivado_version": verification.get("vivado_version"),

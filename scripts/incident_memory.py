@@ -2,13 +2,16 @@
 
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
+import tempfile
 import uuid
 
 
-DEFAULT_CATALOG = Path(__file__).resolve().parents[1] / "skill/verilog-error-memory/references/error-memory.json"
-DEFAULT_INCIDENTS = Path(__file__).resolve().parent / "error-memory"
+DEFAULT_CATALOG = (Path(__file__).resolve().parents[1]
+                   / ".agents/skills/verilog-error-memory/references/error-memory.json")
+DEFAULT_INCIDENTS = Path(os.environ.get("FODEX_INCIDENTS_DIR", Path(tempfile.gettempdir()) / "fodex-incidents"))
 
 
 def consult_error_memory(result, catalog_path=DEFAULT_CATALOG, incidents_dir=DEFAULT_INCIDENTS):
