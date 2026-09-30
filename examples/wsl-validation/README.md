@@ -19,16 +19,13 @@
 
 ## 团队复现（WSL 仓库根目录）
 
-以下命令使用迁移后的路径；下方 2026-09-22 结果仍对应当时的旧入口，
-本批尚未在 Windows 实机重跑。
-
 先将尖括号占位符替换为自己的实际安装路径，再执行：
 
 ```bash
 WIN_PY='/mnt/<盘符>/<Windows Python 安装目录>/python.exe'
 VIVADO_WIN='<盘符>:/<Vivado 安装目录>'
-"$WIN_PY" -B -c 'import os,runpy,sys; os.environ["FODEX_TEST_VIVADO_ROOT"]=sys.argv.pop(1); runpy.run_module("unittest",run_name="__main__")' "$VIVADO_WIN" tests.contract.test_vivado_agent -v
-"$WIN_PY" -B -m scripts.vivado_verify \
+"$WIN_PY" -B -c 'import os,runpy,sys; os.environ["FODEX_TEST_VIVADO_ROOT"]=sys.argv.pop(1); runpy.run_module("unittest",run_name="__main__")' "$VIVADO_WIN" agent.test_vivado_agent -v
+"$WIN_PY" -B -m agent.vivado_agent \
   --vivado-root "$VIVADO_WIN" \
   --rtl examples/counter/counter.v \
   --tb examples/wsl-validation/tb_counter_extended.sv \
