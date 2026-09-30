@@ -5,14 +5,14 @@ description: Coordinate developer RTL implementation, simulation, synthesis and 
 
 # RTL Development Workflow
 
-Audience: coding agents developing Fodex. This legacy location is not a
-competition skill package; see [skill ownership](../../docs/skills.md).
+Audience: coding agents developing Fodex. This is a repository coding skill, outside the competition runtime; see
+[skill ownership](../../../docs/skills.md).
 
 Read all repository coding skills as required by `AGENTS.md`; reading does not
 execute their procedures. Use the host's applicability rules for environment
 skills. This workflow coordinates only the RTL work requested by the task.
 It does not define the competition runtime's solving loop or code placement.
-Use [the architecture](../../docs/architecture.md) for those boundaries.
+Use [the architecture](../../../docs/architecture.md) for those boundaries.
 
 ## RTL procedures
 
@@ -62,16 +62,16 @@ Use [the architecture](../../docs/architecture.md) for those boundaries.
 repository collaboration independently of this RTL workflow. Git operations
 are not prerequisites for an RTL result, and neither skill grants authorization.
 
-The [legacy registry](references/project-skill-registry.json) and its checker
-still inventory the developer skills stored here. After a skill change, review
+The [coding-skill registry](references/project-skill-registry.json) and its checker
+inventory the developer skills. After a skill change, review
 its audience, links and conditions, then update the registry hash/review and run:
 
 ```sh
-python3 -B skill/rtl-development-workflow/scripts/check_skill_sync.py
+python3 -B .agents/skills/rtl-development-workflow/scripts/check_skill_sync.py
 ```
 
 Update this workflow's RTL table or steps when ordering, handoffs, retry rules or
 completion evidence change. A Git-only edit needs no change to RTL stages.
 The checker detects file drift; it cannot certify the meaning of a procedure.
-The two skill sets and their maintenance tooling move together in the planned
-coding-skill migration; this document does not claim that move has occurred.
+The competition runtime reads only curated knowledge under `skill/`; this
+coding-skill checker never selects runtime knowledge for the solver.

@@ -5,12 +5,12 @@ description: Export and verify native Vivado RTL and post-synthesis connectivity
 
 # Vivado Schematic Export
 
-Audience: coding agents developing Fodex. This legacy location is not a
-competition skill package; see [skill ownership](../../docs/skills.md).
+Audience: coding agents developing Fodex. This is a repository coding skill, outside the competition runtime; see
+[skill ownership](../../../docs/skills.md).
 
 Use this skill after a successful Vivado attempt has been archived in
 `runs/<task_id>/`. Follow `vivado-verify` for the verification contract.
-The executable exporter is `adapter/schematic_export.py`; run it from the
+The executable exporter is `scripts/schematic_export.py`; run it from the
 repository root in an environment that can start the Vivado IDE.
 
 1. Identify the requested attempt. By default, `final/selection.json`
@@ -18,7 +18,7 @@ repository root in an environment that can start the Vivado IDE.
    successful attempt is intended. Confirm the selected RTL source and
    `verification/synth/synthesized.dcp` belong to that attempt. Use the same
    Vivado installation/version as the verification run when available.
-2. Run `python -B -m adapter.schematic_export --run-dir runs/<task_id>`.
+2. Run `python -B -m scripts.schematic_export --run-dir runs/<task_id>`.
    Supply `--attempt <number>` when needed, and `--vivado-root <install>`
    if the install cannot be found through configuration or `PATH`.
    `--timeout` may be increased for a measured larger design.

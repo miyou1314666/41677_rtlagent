@@ -5,8 +5,8 @@ description: Diagnose Vivado failures from retained result.json and stage logs, 
 
 # Vivado Error Repair Loop
 
-Audience: coding agents developing Fodex. This legacy location is not a
-competition skill package; see [skill ownership](../../docs/skills.md).
+Audience: coding agents developing Fodex. This is a repository coding skill, outside the competition runtime; see
+[skill ownership](../../../docs/skills.md).
 
 Use this skill when a Vivado compile, elaboration, behavioral simulation, or
 synthesis failure must be diagnosed and repaired. It coordinates
@@ -22,7 +22,7 @@ authorities for execution evidence and experience maintenance.
    expectations, and required stages. Review the self-checking
    testbench before changing code. Never weaken checks or alter requirements to
    obtain a pass.
-2. Run `python -B -m agent.vivado_agent` with explicit RTL, testbench, top names,
+2. Run `python -B -m scripts.vivado_verify` with explicit RTL, testbench, top names,
    part, constraints, and Vivado root as applicable. Each attempt must use the
    Agent so it creates a fresh evidence directory and `result.json`.
 3. On failure, preserve the original files and evidence before editing. Read, in
@@ -56,7 +56,7 @@ authorities for execution evidence and experience maintenance.
   retain the latest incident as unresolved, and report the evidence and required
   external decision. A new failure at a later stage is a new blocker, but do not
   use this distinction to create an unbounded loop.
-- Every failed attempt must produce a local incident under `agent/error-memory/`.
+- Every failed attempt must produce a local incident under `$FODEX_INCIDENTS_DIR/`.
   If the Agent cannot create it, record the same core fields manually before any
   correction.
 - Search verified experience before each correction. Apply a lesson only when

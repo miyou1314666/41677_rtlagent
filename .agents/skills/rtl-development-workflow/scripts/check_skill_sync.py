@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 
@@ -40,23 +41,36 @@ def main():
         errors.append(f"new project skill is not reviewed by workflow: {path}")
     for path in sorted(expected.keys() - actual.keys()):
         errors.append(f"registered project skill is missing: {path}")
+    workflow = (WORKFLOW_DIR / "SKILL.md").read_text(encoding="utf-8")
     for path in sorted(actual.keys() & expected.keys()):
         if actual[path] != str(expected[path].get("sha256", "")).lower():
             errors.append(f"project skill changed; review workflow and update registry: {path}")
         name = expected[path].get("name")
-        if not name or name not in (WORKFLOW_DIR / "SKILL.md").read_text(encoding="utf-8"):
-            errors.append(f"workflow does not route registered skill: {name!r}")
+        route = expected[path].get("route")
+        if route not in ("rtl-workflow", "independent"):
+            errors.append(f"invalid skill route: {path}")
+        elif route == "rtl-workflow" and (not name or name not in workflow):
+            errors.append(f"RTL workflow does not route registered skill: {name!r}")
         if not expected[path].get("routing_review"):
             errors.append(f"routing review is missing: {path}")
+
+    for markdown in sorted(SKILL_ROOT.rglob("*.md")):
+        for link in re.findall(r"\]\(([^)]+)\)", markdown.read_text(encoding="utf-8")):
+            target = link.split("#", 1)[0]
+            if not target or "://" in target or target.startswith("mailto:"):
+                continue
+            if not (markdown.parent / target).exists():
+                errors.append(f"broken skill link: {markdown.relative_to(SKILL_ROOT)} -> {link}")
 
     if errors:
         print("Skill synchronization check failed:")
         for error in errors:
             print(f"- {error}")
-        print("Read the changed skill, update rtl-development-workflow/SKILL.md, then update its registry hash.")
+        print("Review audience, route and links, then update the coding-skill registry.")
         return 1
 
-    print(f"Skill synchronization check passed: {len(actual)} project skills reviewed.")
+    print(f"Skill synchronization check passed: {len(actual) + 1} coding skills "
+          f"reviewed ({len(actual)} routes plus workflow).")
     return 0
 
 

@@ -5,14 +5,15 @@ description: Capture, match, apply, and maintain verified error experience for a
 
 # Verilog Error Memory
 
-Audience: coding agents developing Fodex. This legacy location is not a
-competition skill package; see [skill ownership](../../docs/skills.md).
+Audience: coding agents developing Fodex. This is a repository coding skill, outside the competition runtime; see
+[skill ownership](../../../docs/skills.md).
 
 Use this skill for every Verilog/SystemVerilog editing, execution, compilation,
 simulation, synthesis, or EDA-tool task. Read
 [the shared experience catalog](references/error-memory.json) before diagnosing
-an error. Runtime failures recorded by the Fodex Agent are stored locally under
-`agent/error-memory/`.
+an error. Developer incidents belong under `FODEX_INCIDENTS_DIR`, which should
+point outside the source tree. Candidate failures retain evidence in their own
+task archives; they do not automatically enter the developer incident queue.
 
 ## Before Work
 
@@ -46,11 +47,11 @@ Search the catalog and local incidents before attempting a fix. If a candidate
 experience matches only by a broad word such as `error`, `failed`, or `syntax`,
 treat it as unclassified and continue diagnosis from the original evidence.
 
-Create a local incident record even when no solution is known. Use status
+For a developer test or tool defect, create a local incident record even when no solution is known. Use status
 `unreviewed` or `unresolved`, retain the original evidence path, and never invent
-a resolution. The Vivado Agent performs this automatically through
-`agent/error_memory.py`; for errors outside that runner, create a JSON record
-under `agent/error-memory/` using the same core fields:
+a resolution. The developer `scripts.vivado_verify` command performs this through
+`scripts/incident_memory.py`; for errors outside that runner, create a JSON record
+under `$FODEX_INCIDENTS_DIR/` using the same core fields:
 
 For RTL/Vivado adapter unit and contract tests, distinguish an intentional
 fault-injection result that the test *expects* from a failed test assertion or
@@ -93,11 +94,14 @@ current failure was resolved.
 
 ## Executable Closeout
 
-From the repository root, run `python -B -m agent.closeout run` after the
+From the repository root, run `python -B -m scripts.closeout run` after the
 regression work. This runs the maintained unit/contract suite, retains the full
-output under `agent/error-memory/`, and writes a pending incident if the suite
-fails. It then checks every local incident and archived failed Vivado attempt.
-Use `python -B -m agent.closeout check` to audit existing records without
+output under `FODEX_INCIDENTS_DIR`, and writes a pending incident if the suite
+fails. It then audits records under the configured developer incident/run roots.
+Archived candidate failures remain solve evidence; when an archived result
+explicitly links a developer incident, the audit checks that link and its result
+identity. An unlinked candidate failure does not require a developer incident.
+Use `python -B -m scripts.closeout check` to audit existing records without
 running tests. Set `FODEX_TEST_VIVADO_ROOT` to include real Vivado tests; use
 `run --require-vivado` when a real-tool regression is required. Without that
 setting, the real-tool tests are skipped and the closeout covers only local
@@ -105,7 +109,8 @@ unit/contract tests and retained records.
 
 The command exits nonzero for a failed suite, pending incident, resolved
 incident without an explicit verified lesson and validation reference, or an
-archived Vivado failure without an incident. Review the cited evidence and
+archived result with a missing or mismatched explicitly linked incident.
+Review the cited evidence and
 correct the record or report the unresolved blocker; do not change status just
 to make the gate pass. The audit checks traceability and required fields, not
 the truth of a root-cause explanation or coverage of arbitrary RTL behavior.

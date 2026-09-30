@@ -1,5 +1,9 @@
 # Vivado 实测与复现
 
+本页保留 2026-09-20/22 的实测与原始证据含义。第一批迁移后的开发命令见
+[Vivado 工具指南](../../../../docs/vivado-tools.md)；下文更新的测试模块路径
+仅供现在复现，不能解释为当年的测试已经在新路径复跑。
+
 ## 已验证环境
 
 - 日期：2026-09-20。
@@ -49,9 +53,10 @@ DRC 中保留三项板级问题：`NSTD-1`（未指定 I/O 电平）、`UCIO-1`�
 
 共享经验由 [Verilog Error Memory Skill](../../verilog-error-memory/SKILL.md) 管理，保存在其
 [error-memory.json](../../verilog-error-memory/references/error-memory.json)，包含关键词、原因、处理步骤和验证依据。
-Agent 失败时先匹配此库，再查找 `agent/error-memory/` 下已有的同类记录，结果写入 `result.json` 的 `error_memory`。
-新失败会生成 `incident-*.json`，保存关键词、匹配经验、日志末尾和原始证据位置，初始状态为 `unreviewed`。
-这些实际运行记录被该目录自己的 `.gitignore` 忽略；共享经验库正常提交。
+迁移前 Agent 失败时匹配此库，再查找 `agent/error-memory/` 下已有的同类记录，
+结果写入 `result.json` 的 `error_memory`。现在由 `scripts.vivado_verify` 记录
+开发现场到工作树外的 `FODEX_INCIDENTS_DIR`，核心 CLI 不自动创建开发故障。
+历史记录路径保留为来源证据。
 
 修复成功后，AI 应把本次成功证据和明确的处理步骤补回共享经验库，并更新对应现场记录的解决状态。
 库中没有匹配项时应如实记录未知错误，通过日志排查后再总结，不能凭关键词自动宣称修复成功。
@@ -89,14 +94,14 @@ all user apps` 和 `[Common 17-39]`。相同命令在允许访问用户应用缓
 基础测试不启动 Vivado：
 
 ```powershell
-python -B -m unittest agent.test_vivado_agent.ContractTests -v
+python -B -m unittest tests.contract.test_vivado_agent.ContractTests -v
 ```
 
 完整测试会运行实际工具并注入故障：
 
 ```powershell
 $env:FODEX_TEST_VIVADO_ROOT = 'D:/myapp/mycodeapp/vivado/2026.1/Vivado'
-python -B -m unittest agent.test_vivado_agent -v
+python -B -m unittest tests.contract.test_vivado_agent -v
 ```
 
 真实工具用例覆盖正常全流程、无效器件、语法错误、先打印通过标志再触发 `$fatal`、直接 `$finish` 却没有完成标志。
@@ -104,11 +109,11 @@ python -B -m unittest agent.test_vivado_agent -v
 已验证 7 项基础测试和 5 项真实 Vivado 用例；完整 Agent 最终复跑成功。
 同一个无效器件连续运行两次，第二次结果实际关联了第一次失败记录，验证了跨运行经验查询。
 
-当前统一收尾命令为 `python -B -m agent.closeout run`：执行维护中的回归测试并
+当前统一收尾命令为 `python -B -m scripts.closeout run`：执行维护中的回归测试并
 保留日志；测试失败会生成待处理现场记录，随后检查本地现场、共享经验关联与归档
-Vivado 失败记录。仅检查现有记录可运行 `python -B -m agent.closeout check`。
+Vivado 失败记录。仅检查现有记录可运行 `python -B -m scripts.closeout check`。
 需要把真实 Vivado 用例纳入收尾时，先设置 `FODEX_TEST_VIVADO_ROOT`，再运行
-`python -B -m agent.closeout run --require-vivado`。未设置该变量时真实工具用例
+`python -B -m scripts.closeout run --require-vivado`。未设置该变量时真实工具用例
 会跳过，不能据此宣称已完成 Vivado 实机回归。
 
 Skill 格式校验初次因缺少 `yaml` 失败；将 PyYAML 6.0.3 安装到独立临时目录，并仅为校验进程设置 `PYTHONPATH` 后通过。
@@ -122,7 +127,7 @@ Skill 格式校验初次因缺少 `yaml` 失败；将 PyYAML 6.0.3 安装到独�
 `FODEX_TB_PASS`。仿真脚本先 `open_vcd simulation.vcd`，对测试台顶层执行
 `log_vcd -level 1 /tb_mod10_pulse/*`，`run all` 后 `close_vcd`。
 VCD 含 `clk`、`rst`、`clear`、`en`、`count` 和 `tick` 的实际变化，
-终点为 1116 ns；`adapter.visualize` 使用这些事件生成阶梯波形，来源和哈希记录在
+终点为 1116 ns；`scripts.visualize` 使用这些事件生成阶梯波形，来源和哈希记录在
 `runs/mod10_pulse_codex_20260922/visualizations/manifest.json`。
 结果为 `passed_with_drc_findings`，仍保留 `NSTD-1`、`UCIO-1`、`CFGBVS-1`；
 布局布线时序和上板未验证。受限环境首次预检查因已知用户应用缓存权限问题失败，
@@ -142,7 +147,7 @@ VCD 含 `clk`、`rst`、`clear`、`en`、`count` 和 `tick` 的实际变化，
 `schematic_manifest.json` 记录 RTL、DCP、导出脚本和 SVG 的 SHA-256；
 `schematic_export.tcl` 与 `schematic_export.console.log` 保留了实际执行过程。
 第 2 轮 RTL 哈希与 `final/rtl/0_mod10_pulse.v` 一致，DCP 哈希与第 2 轮验证归档一致。
-使用相同输入和选项再次调用 `adapter.schematic_export` 返回 `cached`。
+使用相同输入和选项再次调用 `scripts.schematic_export` 返回 `cached`。
 官方命令依据：[synth_design -rtl](https://docs.amd.com/r/en-US/ug835-vivado-tcl-commands/synth_design)、
 [show_schematic](https://docs.amd.com/r/en-US/ug835-vivado-tcl-commands/show_schematic)、
 [write_schematic](https://docs.amd.com/r/en-US/ug835-vivado-tcl-commands/write_schematic)。
@@ -175,7 +180,7 @@ VCD 含 `clk`、`rst`、`clear`、`en`、`count` 和 `tick` 的实际变化，
 
 ## 2026-09-22：WSL 发起 Windows 工具链全量验证
 
-WSL2 Ubuntu 22.04 中的仓库通过 Windows Python 3.11 启动相同 Agent；Windows Vivado 2026.1 实际执行全部 EDA 阶段。路径配置与可复制命令见 [WSL 指南](../../../docs/WSL调用Windows-Vivado.md)，用例与需求映射见 [测试记录](../../../examples/wsl-validation/README.md)。
+WSL2 Ubuntu 22.04 中的仓库通过 Windows Python 3.11 启动相同 Agent；Windows Vivado 2026.1 实际执行全部 EDA 阶段。路径配置与可复制命令见 [WSL 指南](../../../../docs/WSL调用Windows-Vivado.md)，用例与需求映射见 [测试记录](../../../../examples/wsl-validation/README.md)。
 
 - Windows 侧全套回归 12/12 通过（7 合同测试、5 真实工具用例），129.950 秒；WSL Linux Python 合同测试 7/7 通过。
 - 扩展测试 1,957 次检查通过，64/64 状态/控制组合覆盖；预检查、编译、展开、仿真、综合全部通过。

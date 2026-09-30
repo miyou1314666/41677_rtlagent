@@ -5,8 +5,8 @@ description: 规范 Git 分支命名、变更拆分和包含原因、改动、�
 
 # Git 分支与提交规范
 
-Audience: coding agents developing Fodex. This legacy location is not a
-competition skill package; see [skill ownership](../../docs/skills.md).
+Audience: coding agents developing Fodex. This is a repository coding skill, outside the competition runtime; see
+[skill ownership](../../../docs/skills.md).
 
 依据实际改动组织提交，不要只根据文件名或用户的一句话猜测提交边界。本技能负责给出分支名、提交拆分方案和提交信息；它本身不授权创建或重命名分支，也不授权暂存、提交、修改历史或丢弃改动。
 

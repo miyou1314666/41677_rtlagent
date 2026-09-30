@@ -5,11 +5,11 @@ description: Run and troubleshoot Fodex Verilog/SystemVerilog compilation, self-
 
 # Vivado Verification
 
-Audience: coding agents developing Fodex. This legacy location is not a
-competition skill package; see [skill ownership](../../docs/skills.md).
+Audience: coding agents developing Fodex. This is a repository coding skill, outside the competition runtime; see
+[skill ownership](../../../docs/skills.md).
 
 Use this skill from the Fodex repository root. The executable workflow agent is
-`python -B -m agent.vivado_agent`. Read
+`python -B -m scripts.vivado_verify`. Read
 [the Verilog error-memory skill](../verilog-error-memory/SKILL.md) and its
 [shared catalog](../verilog-error-memory/references/error-memory.json) before diagnosing a tool failure;
 read [the validation record](references/validation.md) for the tested environment,
@@ -22,14 +22,13 @@ known limitations, and reproduction commands.
   Only `--demo` defaults to `xc7a35tcpg236-1`; this is not the competition target.
 - Locate one complete native installation via `--vivado-root`,
   `FODEX_VIVADO_ROOT`, or `PATH`. The current runner uses
-  `adapter/vivado_flow.py`; this is an implementation location, not a rule for
-  new tools. Follow [the architecture](../../docs/architecture.md) for ownership.
+  `agent/tools/vivado/flow.py`. Follow [the architecture](../../../docs/architecture.md) for ownership.
   All four tools must belong to the same install.
 - On Linux use native Linux Vivado when available. On WSL with Windows-only
   tools, explicitly launch Windows Python through WSL interop and run the same
   Agent module from the repository root. Pass the Vivado root as a Windows path;
   the Agent creates its tool work directory in Windows temporary storage.
-  Read [the WSL guide](../../docs/WSL调用Windows-Vivado.md) for configuration,
+  Read [the WSL guide](../../../docs/WSL调用Windows-Vivado.md) for configuration,
   regression commands and the tested boundary. Linux Python automatic fallback
   and Docker-to-Windows execution are not implemented/verified by this route.
   Never execute a `.bat` as a Linux binary or use a UNC tool working directory.
@@ -45,13 +44,13 @@ the skill directory. This skill contains instructions and reference material onl
 For the counter in `examples/counter/`, after configuring the install:
 
 ```sh
-python -B -m agent.vivado_agent --demo
+python -B -m scripts.vivado_verify --demo --part INSTALLED_DEMO_PART
 ```
 
 For a real design, substitute actual source paths and the actual part:
 
 ```sh
-python -B -m agent.vivado_agent --rtl design.v --tb tb_design.sv --top design --tb-top tb_design --part ACTUAL_PART --xdc timing.xdc
+python -B -m scripts.vivado_verify --rtl design.v --tb tb_design.sv --top design --tb-top tb_design --part ACTUAL_PART --xdc timing.xdc
 ```
 
 Repeat `--rtl`, `--tb` or `--xdc` for multiple ordered inputs. Supply `--timeout`
@@ -67,7 +66,7 @@ for a measured workload (default 180 seconds per stage, maximum 3600).
    not a universal coverage guarantee.
 3. Run the agent. It executes part/version preflight, `xvlog`, `xelab`, `xsim`,
    then `synth_design` in that order. Testbenches are excluded from synthesis.
-   Inputs are copied to a unique system temporary directory and hashed; original
+   Inputs are copied to a unique `EDA_TMP` directory (or system temporary directory) and hashed; original
    sources are not modified. Keep the directory as evidence after completion.
 4. Inspect `result.json`, every failed-stage log, warnings, DRC findings and the
    generated reports. A stage succeeds only with exit code 0, no timeout or
@@ -90,8 +89,10 @@ for a measured workload (default 180 seconds per stage, maximum 3600).
    waveform or primitive-count PNGs, invoke
    [verification-plots](../verification-plots/SKILL.md). Judge each visual stage
    from its own manifest and actual output files.
-8. At regression closeout, run `python -B -m agent.closeout run`. Set
-   `FODEX_TEST_VIVADO_ROOT` and use `--require-vivado` when real-tool tests are
+8. At regression closeout, run `python -B -m scripts.closeout run`. Set
+   `FODEX_TEST_VIVADO_ROOT` and, if the default demo part is absent,
+   `FODEX_TEST_VIVADO_PART`; set `FODEX_TEST_VIVADO_TIMEOUT` for a measured
+   stage limit. Use `--require-vivado` when real-tool tests are
    required. This checks test failures, incident disposition, verified lesson
    links, and archived failed attempts; see the Verilog error-memory skill for
    the record contract.

@@ -5,8 +5,8 @@ description: Preserve all specified functionality and constraints when implement
 
 # RTL Requirements Fidelity
 
-Audience: coding agents developing Fodex. This legacy location is not a
-competition skill package; see [skill ownership](../../docs/skills.md).
+Audience: coding agents developing Fodex. This is a repository coding skill, outside the competition runtime; see
+[skill ownership](../../../docs/skills.md).
 
 Treat the user's problem statement and explicitly authorized revisions as the
 acceptance contract throughout implementation, verification, optimization, and

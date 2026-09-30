@@ -1,17 +1,17 @@
 ---
 name: verification-plots
-description: Generate and check archived Vivado simulation waveform PNGs and synthesized primitive-count charts with adapter.visualize. Use for waveform, zoomed waveform, or synthesis resource-summary images; native RTL connectivity schematics use vivado-schematic-export.
+description: Generate and check archived Vivado simulation waveform PNGs and synthesized primitive-count charts with scripts.visualize. Use for waveform, zoomed waveform, or synthesis resource-summary images; native RTL connectivity schematics use vivado-schematic-export.
 ---
 
 # Verification Plots
 
-Audience: coding agents developing Fodex. This legacy location is not a
-competition skill package; see [skill ownership](../../docs/skills.md).
+Audience: coding agents developing Fodex. This is a repository coding skill, outside the competition runtime; see
+[skill ownership](../../../docs/skills.md).
 
 Use this skill after a Vivado attempt has been archived in `runs/<task_id>/`.
 Run commands from the repository root. The executable renderer is
-`adapter/visualize.py`. Reuse this command for existing archives. Future code
-ownership follows [the architecture](../../docs/architecture.md); this legacy
+`scripts/visualize.py`. Reuse this command for existing archives. Future code
+ownership follows [the architecture](../../../docs/architecture.md); this
 path is not a requirement to add developer plotting code to platform adapters.
 
 1. Identify the attempt whose evidence the user wants. Omit `--attempt` to use
@@ -27,7 +27,7 @@ path is not a requirement to add developer plotting code to platform adapters.
    unobserved transitions. If the selected attempt lacks a VCD, either use a
    clearly identified successful attempt with VCD or obtain a fresh Vivado
    simulation through `vivado-verify`.
-3. Run `python -B -m adapter.visualize --run-dir runs/<task_id>` with the
+3. Run `python -B -m scripts.visualize --run-dir runs/<task_id>` with the
    chosen `--attempt`, `--signal`, `--vcd`, and optional
    `--zoom-end-ns <positive-ns>`. Install `matplotlib` only if this environment
    lacks it. One call creates `waveform_full.png`,
