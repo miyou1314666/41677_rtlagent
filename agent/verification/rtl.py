@@ -1,0 +1,21 @@
+"""Organize core RTL text checks for candidate review."""
+
+import re
+
+from agent.tools import rtl
+
+
+# 纯文本快速完整性检查：验证 module 声明合法性与 module/endmodule 数量闭合平衡
+def complete_module_text(code: str) -> bool:
+    clean = rtl.strip_comments(code)
+    return bool(re.search(r"\bmodule\s+" + rtl.IDENT, clean) and
+                re.match(r"(?:module\b|package\b|`timescale\b|`default_nettype\b)", clean.lstrip()) and
+                len(re.findall(r"\bmodule\b", clean)) == len(re.findall(r"\bendmodule\b", clean)))
+
+
+# 候选代码分级初审：先执行独立性检查（禁主机操作），通过后再比对端口一致性
+def review_text(code: str, prompt: str, interface: str, top: str):
+    standalone = rtl.check_standalone(code)
+    if standalone.status == "failed":
+        return standalone, None
+    return standalone, rtl.check_interface(code, prompt, interface, top)

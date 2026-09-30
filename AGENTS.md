@@ -1,80 +1,129 @@
 # Project Agent Instructions
 
-## Constitution: Skill-First Routing
+## Architecture First
 
-This is the highest-priority project rule for AI execution. Before planning,
-answering, editing, running commands, or diagnosing a failure, inspect all skills
-available in the current environment and under `skill/`.
+Before implementation, review the system's main flow, module responsibilities,
+dependency directions, and data ownership. Use the architecture documentation
+and inspect the code to check that they agree. Then explain where the requested
+change belongs, whether an existing capability covers it, and which boundaries
+it affects. A local patch review alone is not a system design review.
 
-If there is even a 1% possibility that a skill is relevant, applicable, helpful,
-or contains constraints or prior experience for the task, the AI MUST invoke
-that skill immediately and read its complete `SKILL.md` before continuing. When
-several skills each meet this threshold, invoke all of them and coordinate their
-instructions. Uncertainty is a reason to invoke a skill, never a reason to skip
-it. Do not skip skill invocation because a task appears simple, familiar, urgent,
-or because the AI believes it already knows the procedure.
+Audit previous designs and development decisions. Existing placement, passing
+tests, and prior effort are not reasons to perpetuate duplication or coupling.
+Evaluate reuse against the actual requirement; avoid both copying a bad pattern
+and replacing working code for personal style preferences.
 
-After invocation, follow the skill throughout the task, including its referenced
-experience, validation, and reporting requirements. Re-evaluate available skills
-whenever the task scope changes or new errors appear.
+Extend the system through its defined modules and interfaces. Adding tools,
+models, tests, or implementations within those boundaries is normal development
+and needs no separate architecture approval. Changes to the overall architecture
+or externally supported contracts need a concrete proposal and user confirmation
+unless that design and scope are already authorized. Proposals must include
+responsibilities, dependencies, data flow, directory changes, alternatives, and
+verification. Do not substitute a directory tree for this reasoning.
 
-Any addition, removal, rename, or material update of a skill MUST review and
-update `skill/rtl-development-workflow/SKILL.md` in the same change.
-Keep its project routing table, invocation order, handoffs, retry rules, links,
-completion criteria, and project skill registry synchronized. Run
-`python -B skill/rtl-development-workflow/scripts/check_skill_sync.py`
-after every project Skill change. Skills supplied by the runtime but absent
-from `skill/` must still be discovered dynamically on every task.
+Keep architecture documentation consistent with structural changes. Review the
+complete change for duplicated entry points, circular dependencies, scattered
+configuration, hidden state, and unrelated responsibilities. Document a necessary
+exception and its consequences rather than hiding it behind another abstraction.
 
-For any task that creates, changes, runs, verifies, or fixes Verilog/SystemVerilog
-or RTL, first read `skill/rtl-development-workflow/SKILL.md` and let it
-orchestrate the applicable specialized skills.
+## Project References
 
-Before implementing an RTL problem or accepting a repair, read
-`skill/rtl-requirements-fidelity/SKILL.md`. Trace all mandatory requirements to
-implementation and verification. Never silently omit or downgrade functionality,
-or weaken tests to conceal missing behavior. Tool success alone is not task completion.
+- Team repository: https://github.com/miyou1314666/Fodex
+- Official competition repository: https://gitee.com/Vickyiii/rtlagent2026
+- Official interface: https://gitee.com/Vickyiii/rtlagent2026/blob/main/docs/API_CONTRACT.md
+- Official scoring: https://gitee.com/Vickyiii/rtlagent2026/blob/main/SCORING.md
+- Project navigation: [README.md](README.md).
+- System design: [architecture](docs/architecture.md).
+- Integration work: [migration plan](docs/migration-plan.md).
+- Skill audiences and current locations: [skill ownership](docs/skills.md).
 
-For any Verilog/SystemVerilog writing, execution, compilation, simulation,
-synthesis, or related failure, first read
-`skill/verilog-error-memory/SKILL.md`. Search its shared catalog before
-diagnosing an error, and capture every new failure as instructed there.
+Verify competition claims against the relevant official document. Historical
+phase notes and test reports describe their recorded scope; they do not approve
+future architecture. If a document conflicts with the ownership rules below,
+report the exact conflict and follow these rules for new work. Do not claim that
+existing files have been migrated merely because the policy has changed.
 
-For Vivado compilation, simulation, or synthesis, also read
-`skill/vivado-verify/SKILL.md` and follow its execution and reporting
-contract. Use `python -B -m agent.vivado_agent` from the repository root.
-When Vivado reports a failure that requires diagnosis or correction, also read
-`skill/vivado-error-repair-loop/SKILL.md` and follow its bounded evidence-driven
-repair loop until the required flow passes or its stopping condition is reached.
+## Code and Document Ownership
 
-On failure, consult `skill/verilog-error-memory/references/error-memory.json`
-and the result's matched lessons and previous incidents before attempting a fix.
-After a verified fix, record its keywords, cause, steps and validation evidence
-in that shared catalog. Set the local incident's `resolution_lesson` to the
-verified catalog entry and link fresh validation evidence. Classify an
-intentional fault injection as `expected_fault_injection` only after its test
-assertions pass. Keep unverified observations labeled as such.
+| Location | Responsibility |
+| --- | --- |
+| `agent/` | Competition agent: solving, model interaction, context, events, and runtime state. |
+| `agent/tools/` | Core tool capabilities, including RTL checks and FPGA verification. These are competition source code. |
+| `adapter/` | Replaceable environment/platform integration. No solving policy, core tool definitions, or ownership of their public contracts. |
+| `serve/` | Service transport and startup configuration. |
+| `skill/` | Skills and domain knowledge consumed by the competition RTL agent. No contributor, Git, or coding-agent workflows. |
+| `.agents/skills/` | Repository-owned skills for coding agents developing this project. Not competition runtime input. |
+| `tests/` | Python software tests and test-only fixtures; do not add tests beside production modules. |
+| `examples/` | Example RTL, testbenches, and constraints. |
+| `scripts/` | Developer and evaluation commands, not the competition solving loop. |
+| `docs/` | Architecture, contributor/operation guides, and clearly identified historical reports. |
 
-Before reporting RTL, Vivado, or related adapter regression work complete, run
-`python -B -m agent.closeout run` from the repository root. This runs the
-maintained tests and audits local incidents and archived failed Vivado results.
-Use `python -B -m agent.closeout check` only to audit existing records; it does
-not run tests. When real Vivado regression is required, set
-`FODEX_TEST_VIVADO_ROOT` and use `run --require-vivado`. Report skipped real-tool
-tests and any nonzero closeout result; do not claim completion while an
-unexpected incident remains pending. For tests run outside the closeout runner,
-record unexpected failures and their original output before repair.
+Select environment implementations at composition/configuration boundaries.
+Removing a development adapter must not remove the agent's core tools or require
+rewriting its solving logic. Keep shared runtime interfaces outside removable
+adapters. Do not import development workflows or test utilities into production.
+Store generated task data and developer test logs outside source directories.
 
-For Git push, MR/PR creation, merge, or post-merge work, read
-`skill/git-review-merge-reminders/SKILL.md`. Remind the user once to invite peer
-review before MR/PR creation, without restricting self-merge. After a confirmed
-merge, remind them to clean up the source branch and pull the latest main.
+## Coding-Agent Skills and Competition Skills
 
-Keep tool execution in `adapter/`, orchestration in `agent/`, reusable procedures
-in their respective `skill/` directories. Keep example RTL, testbenches and
-constraints in `examples/`, outside the skill directory.
-The current `run.sh` and `run_baseline.sh` are placeholders, not working contest
-submission flows; `agent.vivado_agent` and `agent.artifacts` are separate
-verification and archive interfaces. Do not infer an end-to-end model-driven
-agent from their presence.
-Use the actual stage results to report completion. Preserve unrelated user edits.
+Read every repository-owned coding-agent SKILL.md before starting project work.
+Use the ownership inventory in `docs/skills.md` to include legacy locations.
+Discover the skills supplied by the coding environment as well and follow their
+applicable instructions. Reading a skill does not mean executing every workflow
+it describes: run commands only when their conditions and the task require them.
+
+Identify a skill's audience from its contents, not just its directory name. A
+misplaced coding skill still guides development, but must not become competition
+runtime knowledge. Git, contributor review, developer regression, and maintenance
+procedures belong to the coding-agent skill set. Runtime prompts and RTL-solving
+knowledge belong to the competition skill set. Do not require coding agents to
+execute the competition agent's workflow merely to edit Python or documentation.
+
+Maintain routing and references within the affected skill set. Changes to Git
+skills must not require updating a runtime RTL workflow. Check changed links,
+registries, and loaders when moving skills; content hashes alone do not verify
+correct routing. Reusable RTL lessons may be curated for runtime use, but copying
+developer instructions, incident bookkeeping, or local paths is not curation.
+
+## Tests and Verification
+
+Organize Python tests under `tests/` by the behavior they verify. Keep fixtures
+under `tests/fixtures/`. Make unit, integration, and end-to-end scope identifiable,
+and separately identify dependencies on real models, Vivado, and operating systems.
+Live dependencies require explicit configuration; ordinary checks must not
+silently call paid APIs or start real tools.
+
+When moving tests, update discovery and compare collected test inventories before
+and after the move. Do not change frameworks merely to relocate files. Use the
+existing runner for tests that have not been migrated; its discovery paths do
+not authorize adding more tests to production directories.
+
+Test expected behavior from requirements or independent oracles. Never weaken
+assertions to conceal missing functionality. Run focused checks while iterating
+and the affected integration/regression checks before handoff. Report exact
+commands, failures, and skips. Documentation-only changes need document/link
+checks, not model or Vivado execution.
+
+Separate candidate rejection, environment failure, and software defects. Preserve
+failure evidence, verify fixes, and promote only reusable verified lessons to the
+shared knowledge base. Report test outcomes and incident-audit outcomes separately;
+do not hide failing gates or make unrelated historical incidents into new tasks.
+DUT compilation, model-generated tests, and synthesis do not prove official L2/L3.
+
+## Rules and Collaboration
+
+Propose a rule change only for a demonstrated contradiction, obsolete assumption,
+or concrete correctness/maintenance problem. Cite the exact rule and evidence,
+explain the consequence, and propose the smallest correction. Difficulty, personal
+preference, or avoiding required work is not evidence. A proposal does not suspend
+the rule; resolve material conflicts with the user before dependent changes.
+
+Preserve the official baseline and its isolation from agent tools and skills.
+Do not expose secrets in code, tests, logs, or documents. Preserve unrelated user
+changes. Follow the team's Git contributor skills; development authorization does
+not by itself authorize publishing, destructive Git actions, or messaging others.
+
+Keep this file in English and limited to durable project rules. Put temporary
+status, machine setup, investigation results, and task-specific restrictions in
+appropriate task records. Detailed tool commands belong in maintained guides or
+skills, with one authoritative definition rather than repeated conflicting copies.

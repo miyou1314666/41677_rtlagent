@@ -1,6 +1,8 @@
 # Git 使用与协作流程
 
-本文适用于本项目的代码、文档、配置和 RTL 改动。除首次克隆外，命令均在仓库根目录执行，Windows PowerShell 与 Linux/WSL 终端均可使用。WSL 环境的 Git 安装步骤见[开发环境安装说明](开发环境安装说明.md#9-git-基础配置)；实际分支与提交规范以 [Git 分支与提交 Skill](../skill/git-commit-conventions/SKILL.md) 为准，PR 交接以 [Git 评审与合并 Skill](../skill/git-review-merge-reminders/SKILL.md) 为准。
+本文适用于本项目的代码、文档、配置和 RTL 改动。除首次克隆外，命令均在仓库根目录执行，Windows PowerShell 与 Linux/WSL 终端均可使用。WSL 环境的 Git 安装步骤见[开发环境安装说明](开发环境安装说明.md#9-git-基础配置)；实际分支与提交规范以 [Git 分支与提交 Skill](../.agents/skills/git-commit-conventions/SKILL.md) 为准，PR 交接以 [Git 评审与合并 Skill](../.agents/skills/git-review-merge-reminders/SKILL.md) 为准。
+
+架构与迁移依据见 [整体架构](architecture.md) 和 [迁移计划](migration-plan.md)。共同文件的修改顺序在任务之间协调；评审针对具体提交，新增提交需复查其差异。
 
 日常流程：**更新 `main` → 创建任务分支 → 修改和验证 → 分任务提交 → 推送分支 → 用户在 GitHub 网页手动创建 PR → 审查与合并 → 清理分支并更新 `main`**。
 
@@ -36,7 +38,7 @@ git remote -v
 
 `main` 是团队共享的集成分支；开发和提交都在任务分支进行。已有未提交改动时，先弄清它们属于哪个任务，保存后再切换分支或同步代码。不要为了执行下面的示例命令丢弃改动。
 
-提交前检查是否夹带个人 Vivado 路径、测试资料、日志或运行产物。`adapter/` 中的共用代码需要正常提交，不要忽略整个目录。
+提交前检查是否夹带密钥、个人 Vivado 路径、私有题库、日志或运行产物。软件测试与可共享夹具应随实现提交。`adapter/` 中的共用代码需要正常提交，不要忽略整个目录。
 
 ## 2. 从最新 main 创建任务分支
 
@@ -49,7 +51,7 @@ git pull --ff-only origin main
 git switch -c docs/add-git-workflow-guide
 ```
 
-将示例分支名替换为本次任务名称。命名格式为 `<type>/<short-kebab-purpose>`：小写英文、数字和连字符，`/` 前为类型。一个分支对应一个主要交付目标，不直接在 `main` 上提交。详细命名要求见 [Git 分支与提交 Skill](../skill/git-commit-conventions/SKILL.md#分支命名)。
+将示例分支名替换为本次任务名称。命名格式为 `<type>/<short-kebab-purpose>`：小写英文、数字和连字符，`/` 前为类型。一个分支对应一个主要交付目标，不直接在 `main` 上提交。详细命名要求见 [Git 分支与提交 Skill](../.agents/skills/git-commit-conventions/SKILL.md#分支命名)。
 
 ### 分支与提交类型
 
@@ -81,7 +83,7 @@ git diff
 git diff --cached
 ```
 
-先按实际改动拆分提交：一个 commit 对应一个能独立理解、验证和回退的任务或模块功能。实现及其直接需要的测试、局部文档可以同组；无关改动应分开。验证按任务执行，尤其 RTL 改动要遵循项目的 [RTL 总流程 Skill](../skill/rtl-development-workflow/SKILL.md)，并保存真实结果。
+先按实际改动拆分提交：一个 commit 对应一个能独立理解、验证和回退的任务或模块功能。实现及其直接需要的测试、局部文档可以同组；无关改动应分开。验证按任务执行，尤其 RTL 改动要遵循项目的 [RTL 总流程 Skill](../.agents/skills/rtl-development-workflow/SKILL.md)，并保存真实结果。
 
 逐个选择属于当前提交的文件，复核暂存区后提交。以下以更新本文档为例，实际操作时替换文件路径：
 
