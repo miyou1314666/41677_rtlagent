@@ -1,8 +1,7 @@
 # System Architecture
 
-Status: approved ownership model; the foundation and current fusion are implemented on
-`refactor/agent-foundation`. Deployment and model selection remain later work.
-Implementation status and migration gates belong in
+Status: proposed design for review. The target layout below is not a statement
+that migration has happened. Implementation status and migration gates belong in
 [the migration plan](migration-plan.md).
 
 ## Purpose and external contracts
@@ -65,46 +64,23 @@ they are introduced with the corresponding implementation, not as empty scaffold
 
 | Owner | Responsibility | Allowed dependencies |
 | --- | --- | --- |
-| `agent/solver/` | Generation/repair decisions, budget, candidate selection | Context, run, model interface and verification interface; no concrete clients or adapters |
-| `agent/context/` | Bounded prompts and curated read-only runtime knowledge | Standard library and explicit knowledge input; no developer incident store |
-| `agent/models/` | Model interface and one sanitized OpenAI-compatible client | Model-local types; no solver, Vivado or service imports |
-| `agent/verification/` | Frozen self-tests and candidate/full-flow organization | Model interface, core tools and run; no solver decisions |
-| `agent/tools/types.py` | Shared tool observation values (`ToolResult`, `Status`) | Standard library only; no implementations |
-| `agent/tools/rtl.py`, `vivado/` | RTL text checks, tool discovery, stages, DRC and result judgment | Core execution boundary; no model, service or developer audit |
-| `agent/tools/execution/` | Result/interface types and native subprocess cleanup | OS/process primitives; no model, service or repair policy |
-| `agent/run/` | Workspace, append-only events, evidence integrity and selection | Filesystem and value types; no tool launch or developer audit |
-| `adapter/windows/` | WSL transport, portable evidence bundle, Windows worker and Job Object | Core tool execution and transport types; no solver policy |
-| `adapter.run_vivado` | Thin compatibility entry for single-file `agent.tools.vivado.single_file` | No second compiler implementation |
-| `agent/main.py`, `bootstrap.py`, `config.py` | CLI/startup composition and concrete model/backend selection | Required runtime components and selected adapters |
-| `serve/` | HTTP validation, readiness and worker supervision | Public solve API and isolated baseline invocation |
-| `scripts/` | Developer verification, regression, incident audit, plots, schematic export and batch evaluation | Public production APIs; production modules never import scripts |
+| `agent/contracts.py` | Task, model and tool boundary types; outcome and evidence vocabulary | Standard-library value types; no service, process launch, or configuration reads |
+| `agent/runtime.py` | Generation/repair decisions, budget, candidate selection | Contracts, context, artifact/event APIs, injected model and verifier capabilities |
+| `agent/context.py`, `agent/knowledge.py` | Build bounded model context and select curated runtime knowledge | Contracts and explicit runtime knowledge inputs; no developer incident store |
+| `agent/models/` | Model protocol implementation, response parsing, usage and request errors | Contracts and HTTP client; no solving decisions or FPGA execution |
+| `agent/tools/` | Source checks, verification requests, Vivado stage sequencing, diagnostic interpretation | Contracts, source/artifact helpers and an execution interface |
+| `agent/tools/execution.py` | Execution interface and native execution: deadline, process cleanup, result capture | OS/process primitives; no model, service, or repair policy |
+| `agent/artifacts.py`, `agent/events.py`, `agent/workspace.py` | Per-run snapshots, evidence integrity, call records and safe file publication | Contracts and filesystem utilities; no tool launch or developer closeout |
+| `adapter/` | Optional development/platform bridges implementing the execution interface | Contracts and execution types; no import of solver policy or service handlers |
+| `agent/main.py`, `agent/config.py` | CLI/startup composition: parse configuration, choose implementations, construct the core | The required runtime components and selected adapters |
+| `serve/` | HTTP validation/authentication, readiness, request isolation and worker supervision | Shared composition and solve API; isolated baseline invocation |
+| `scripts/` | Developer regression, incident audit, evaluation and evidence visualization commands | Public agent/tool APIs; production modules never import scripts |
 
-Solver and core tools must not import `adapter` implementations. Startup may
+`runtime` and core tools must not import `adapter` implementations. Startup may
 inject a Windows bridge; the bridge implements the interface owned by the core.
 Native competition execution remains available under `agent/tools/` when the
 optional bridge is omitted. A platform adapter translates paths, transports files
 and controls execution; it does not decide whether RTL satisfies a requirement.
-
-The active composition is `agent.main` → `agent.bootstrap` →
-`agent.solver.runtime`. The solver imports `agent.models.base`,
-`agent.context`, `agent.verification` and `agent.run`; bootstrap injects the
-concrete model client and either native or Windows verification functions.
-Verification calls `agent.tools.rtl` and `agent.tools.vivado`; core tools call
-`agent.tools.execution.native`. `adapter.windows.worker` is a separate
-Windows process that invokes those same core Vivado functions after validating
-the transport manifest. It is the platform-loading exception, not a second
-Vivado verdict implementation. `serve` starts an isolated `agent.main` or
-baseline worker and never copies the solve loop.
-
-`agent.tools.types` owns the immutable `ToolResult` observation and `Status`.
-`agent.verification.base` exposes that same value type at the solver's allowed
-verification interface; it does not define a second contract or expose concrete
-tool implementations. Native tools, verification and Windows transport results
-therefore share one type and its serialization fields.
-
-Package initializers follow their package's dependency rules. Re-exporting a
-small public interface is allowed; importing a package root does not permit a
-solver or tool to reach adapters, concrete clients or developer code.
 
 Model HTTP integration belongs to the agent's model layer: switching an API URL
 to a local inference service does not make model interaction disposable tooling.
@@ -137,8 +113,6 @@ Library defects remain visible as typed failures/exceptions until an entry-point
 boundary records and translates them. Candidate rejection is ordinary solve data.
 The transport can return a valid empty solution for an unsolved task while the
 trace retains why it stopped; it must not hide a broken service as readiness.
-A `failed` verdict rejects that candidate even when `retryable` is false.
-Retry permission controls the next attempt, not eligibility for publication.
 
 ## State and resource lifecycle
 
@@ -161,31 +135,22 @@ Retry permission controls the next attempt, not eligibility for publication.
 
 ## Target layout and tests
 
-Only present implementations are shown; future deployment and packaging work is
-not represented as completed code.
-
 ```text
-agent/
-  main.py, bootstrap.py, config.py       # composition and single-task CLI
-  solver/, context/, models/             # bounded solve, knowledge and model client
-  verification/                          # self-tests and verification organization
-  tools/
-    rtl.py                               # RTL source checks
-    execution/base.py, native.py         # native process and cleanup
-    vivado/flow.py, candidate.py,
-      single_file.py                     # full, DUT-only and legacy compile
-  run/artifacts.py, events.py,
-    workspace.py                         # archive, trace and rooted files
-adapter/windows/                         # removable Windows bridge and worker
-serve/                                   # HTTP and request supervision
-skill/rtl-knowledge/                     # curated read-only lessons
-.agents/skills/                          # repository coding procedures
+agent/                 # solving core, model clients, contracts and run state
+  models/
+  tools/               # core capabilities and native execution
+adapter/               # optional platform/development integration
+serve/                 # official service boundary and worker lifecycle
+skill/                 # curated competition knowledge and runtime skills
+.agents/skills/        # repository coding-agent procedures
 tests/
-  unit/, contract/, integration/
-  fixtures/                              # Windows Job Object probe
-examples/                                # runnable RTL/testbench/constraint examples
-scripts/                                 # implemented developer commands and checks
-docs/                                    # architecture, guides and historical evidence
+  unit/                # module behavior with controlled dependencies
+  contract/            # externally visible and cross-component contracts
+  integration/         # component wiring and lifecycle
+  fixtures/            # small, redistributable test-only inputs
+examples/              # runnable RTL/testbench/constraint examples
+scripts/               # development, evaluation and incident review commands
+docs/                  # architecture, guides and historical evidence
 ```
 
 Keep `Dockerfile`, `run.sh`, `run_baseline.sh` and the official baseline at the
@@ -200,23 +165,6 @@ platform requirements separately from unit/contract/integration scope.
 Test-discovery changes must inventory every existing test, including unmerged
 local additions. Report each removed or split test and its replacement coverage.
 
-## Extending the implemented system
-
-| Change | Implementation and wiring | Verification |
-| --- | --- | --- |
-| Model implementation | Implement `agent.models.base.Model` under `agent/models/`; select it in `bootstrap.build_runtime`. Keep provider parsing out of solver policy. | Model transport/response tests; an injected model in runtime tests |
-| RTL or FPGA tool capability | Implement under `agent/tools/` using the shared observation/execution contracts. Organize candidate or frozen-self-test use under `agent/verification/`; solver consumes that verification interface. | Tool contract tests and the affected verification/runtime behavior |
-| Environment backend | Implement transport/execution in `adapter/`; select and inject it in `bootstrap.verification_backend`. Invoke the existing core checks and verdict logic. | Backend contract, cancellation/evidence tests and native startup with the adapter omitted |
-| Solve policy | Change `agent/solver/` using injected model/verifier interfaces and run-owned state. | Prompt, retry, deadline, selection and publication behavior |
-| HTTP behavior | Change `serve/`; use the same public CLI worker and isolated baseline route. | Request parsing, authentication, isolation and worker supervision |
-| Developer command | Add under `scripts/` using production APIs; keep fixtures under `tests/fixtures/`. | Command behavior and generated-output isolation |
-
-Validate imports with `python3 -B -m scripts.check_boundaries` and guide links
-with `python3 -B -m scripts.check_docs_links`. Use the maintained test runner
-and the coding skills for the affected checks. Supply live dependencies
-explicitly and keep their evidence outside the source tree. Skill routing is
-maintained separately as described in [skill ownership](skills.md).
-
 ## Decisions and alternatives
 
 - Keep the existing root packages: this preserves official entry paths and limits
@@ -228,8 +176,8 @@ maintained separately as described in [skill ownership](skills.md).
   and permits model comparisons without assuming reliable native tool selection.
 - Keep coding skills separate from runtime knowledge. Loading the development
   library into the model exposes Git/maintenance instructions and wastes context.
-- Move tests into behavior-owned `tests/` packages and compare collected IDs.
-  Model, service and Windows tests now cover their corresponding implementations.
+- Reuse the existing remote test migration after review. Repeating it independently
+  would increase conflicts without adding coverage.
 
 The review should trace both one successful request and one timed-out request
 across these owners, and check that replacing the model endpoint or Windows bridge
