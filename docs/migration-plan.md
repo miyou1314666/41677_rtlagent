@@ -1,118 +1,98 @@
-# First Foundation Migration
+# 第一批基础迁移
 
-This section records the completed *first foundation batch* at its original
-scope. The later model/solver/service/Windows fusion is recorded in
-[the architecture fusion record](fusion-record.md). Statements below that say
-those components were "later" describe the first batch, not the current tree.
+本节按当时范围记录已经完成的*第一批基础迁移*。后续模型、求解器、服务与
+Windows 能力的融合另见[架构融合记录](fusion-record.md)。下文把这些组件称为
+“后续工作”的表述只描述第一批迁移当时的状态，不代表当前代码树现状。
 
-This is the first implementation batch of the approved [architecture](architecture.md),
-not a whole-project refactor. It starts at remote `main`
-`46b790676dfb678e5df685458ae198e6145c58bc` in
-`/home/yl/Fodex-agent-foundation` on `refactor/agent-foundation`. The original
-`/home/yl/Fodex` checkout remains the uncommitted source reference. The old
-proposal based on `8ef5d9f` was superseded when main advanced; its earlier phase
-counts are historical evidence, not this batch's acceptance.
+这是已批准[系统架构](architecture.md)的第一批实现，不是全项目重构。工作从
+远端 `main` 的 `46b790676dfb678e5df685458ae198e6145c58bc` 开始，目标工作区为
+`/home/yl/Fodex-agent-foundation`，分支为 `refactor/agent-foundation`。原始
+`/home/yl/Fodex` 工作区继续作为含未提交改动的来源参考。`main` 前进后，基于
+`8ef5d9f` 的旧方案已被替代；其中较早的阶段计数只属于历史证据，不是本批次的
+验收依据。
 
-## Scope and system flow
+## 范围与系统流程
 
-The current main has a deterministic Vivado CLI and legacy single-file xvlog
-adapter, but no model-driven solver, HTTP service, or replaceable Windows bridge.
-The CLI now calls `agent.tools.vivado.flow`. The flow discovers a native toolchain,
-uses the core execution boundary for stages, and retains logs/results in `EDA_TMP`
-or system temporary storage. `agent.run.artifacts.RunArtifacts` owns separate
-per-task snapshots and hash-checked verification archives. Developer-only commands
-in `scripts/` consume these public core APIs; production code never imports
-`scripts/`. No model, service or Windows implementation was copied from the local
-source checkout. The local `adapter.process` cleanup and local `adapter.vivado_flow`
-total-deadline and scratch behavior informed the directly related migration.
+当时的 `main` 已有确定性 Vivado 命令行入口和旧版单文件 xvlog 适配器，但没有
+模型驱动求解器、HTTP 服务或可替换的 Windows 桥接。迁移后，命令行调用
+`agent.tools.vivado.flow`。该流程发现原生工具链，通过核心执行边界运行各阶段，
+并把日志与结果保存在 `EDA_TMP` 或系统临时目录。
+`agent.run.artifacts.RunArtifacts` 管理逐题独立快照和经过哈希校验的验证归档。
+`scripts/` 中仅供开发使用的命令消费这些核心公共 API；生产代码从不导入
+`scripts/`。本批没有从本地来源工作区复制模型、服务或 Windows 实现。来源中的
+`adapter.process` 清理行为，以及 `adapter.vivado_flow` 的总截止时间和临时目录
+行为，只用于指导直接相关迁移。
 
-| Original file / symbol | New owner | Treatment | Updated callers | Behavior change | Verification |
+| 原文件或符号 | 新归属 | 处理方式 | 更新后的调用方 | 行为变化 | 验证 |
 | --- | --- | --- | --- | --- | --- |
-| `adapter/vivado_flow.py` `discover_tools`, `read_drc`, `run_flow`, `run_stage` | `agent/tools/vivado/flow.py` | Move implementation; extract process launch and quoting | `agent.vivado_agent`, schematic exporter, contract tests | `EDA_TMP`, optional total deadline and executor injection | Vivado contract/deadline tests |
-| `adapter.__init__.run_flow` and `agent.vivado_agent.main` | Same thin compatibility entries | Necessary interface adjustment | Published Python import and CLI, developer wrapper | `adapter.run_flow` forwards to core; core CLI stops creating developer incidents | Import identity and CLI checks |
-| `adapter/vivado_flow.py` `_command`, process wait/cleanup; local `adapter/process.py` `execute`, `ProcessResult` | `agent/tools/execution/native.py`, `base.py` | Merge confirmed duplicate execution paths | Vivado flow, execution tests | Cancellation and timeout kill children; managed-group mode remains | Native execution and interrupt tests |
-| `agent/artifacts.py` `RunArtifacts` | `agent/run/artifacts.py` | Move original implementation | Archive tests and developer visualizers via archive format | None | Archive contract tests |
-| `agent/closeout.py` `audit`, `run_suite`, `default_tests` | `scripts/closeout.py` | Move and update discovery | Developer CLI, closeout tests, guides | Discovers `tests/`; developer incident/run roots default outside source and are configurable | Closeout integration tests and CLI |
-| `agent/error_memory.py` `consult_error_memory`, `remember_failure` | `scripts/incident_memory.py` | Move developer incident handling | Developer Vivado CLI, real-tool tests, closeout | Candidate CLI no longer creates global developer incident; developer command still records one | Incident contract and closeout tests |
-| Developer catalog `skill/verilog-error-memory/references/error-memory.json` | `.agents/skills/verilog-error-memory/references/error-memory.json` | Move original 14-entry catalog | `scripts.incident_memory`, `scripts.closeout`, coding skill | Historical evidence kept; runtime never reads developer catalog | Reader/writer scan, incident tests |
-| Selected verified RTL/tool lessons from developer catalog | `skill/rtl-knowledge/lessons.json` | Curate eight read-only entries | Later context integration only | No runtime loader or writer in this batch | JSON and boundary checks |
-| `adapter/visualize.py`, `adapter/schematic_export.py` | `scripts/visualize.py`, `scripts/schematic_export.py` | Move original developer implementations | Developer commands and tests | Manifest records point to new renderer/exporter paths | Visualization and schematic tests |
-| Nine `skill/*/SKILL.md` plus registry/checker | `.agents/skills/` | Move, correct routing, references and checker | Coding agents, README, Git/EDA guides | Git skills independent of RTL workflow; local links checked | Coding-skill checker |
-| Five main `test_*.py` modules | `tests/unit`, `contract`, `integration` | Move and retarget imports/patches | `scripts.closeout.default_tests` | Test IDs change only by module path; live test accepts an explicitly installed part and timeout; one Windows path assertion compares resolved paths | Inventory mapping and Windows rerun below |
-| Local `adapter.test_agent_tools.FoundationTests.test_process_timeout_and_literal_arguments` | `tests/unit/test_execution.py` | Extract source test | Native executor | None | Exact behavior retained |
-| Existing README, architecture, skill, WSL, Git and archive guides | Maintained paths under `docs/`, README and coding skills | Update commands, links, ownership and historical labels | Developers | No runtime behavior | `scripts.check_docs_links` |
-| No prior checker for package boundary or maintained-guide links | `scripts/check_boundaries.py`, `scripts/check_docs_links.py` | Narrow standard-library checks | Developer validation command | No production behavior | Checkers run in worktree and clean copy |
+| `adapter/vivado_flow.py` 中的 `discover_tools`、`read_drc`、`run_flow`、`run_stage` | `agent/tools/vivado/flow.py` | 移动实现；抽取进程启动与参数引用 | `agent.vivado_agent`、电路图导出器、契约测试 | 增加 `EDA_TMP`、可选总截止时间和执行器注入 | Vivado 契约与截止时间测试 |
+| `adapter.__init__.run_flow` 和 `agent.vivado_agent.main` | 保持为薄兼容入口 | 必要的接口调整 | 已公开 Python 导入、命令行和开发包装器 | `adapter.run_flow` 转发到核心；核心命令行不再创建开发故障 | 导入身份和命令行检查 |
+| `adapter/vivado_flow.py` 中的 `_command`、进程等待/清理；本地 `adapter/process.py` 中的 `execute`、`ProcessResult` | `agent/tools/execution/native.py`、`base.py` | 合并确认重复的执行路径 | Vivado 流程、执行测试 | 取消和超时时终止子进程；保留受管进程组模式 | 原生执行与中断测试 |
+| `agent/artifacts.py` 中的 `RunArtifacts` | `agent/run/artifacts.py` | 移动原实现 | 归档测试，以及通过归档格式工作的开发可视化工具 | 无 | 归档契约测试 |
+| `agent/closeout.py` 中的 `audit`、`run_suite`、`default_tests` | `scripts/closeout.py` | 移动并更新测试发现 | 开发命令行、收尾测试和指南 | 发现 `tests/`；开发故障/运行根目录默认位于源码外且可配置 | 收尾集成测试和命令行 |
+| `agent/error_memory.py` 中的 `consult_error_memory`、`remember_failure` | `scripts/incident_memory.py` | 移动开发故障处理 | 开发 Vivado 命令行、真实工具测试和收尾检查 | 候选命令行不再创建全局开发故障；开发命令仍会显式记录 | 故障契约与收尾测试 |
+| 开发目录 `skill/verilog-error-memory/references/error-memory.json` | `.agents/skills/verilog-error-memory/references/error-memory.json` | 移动原有 14 条目录 | `scripts.incident_memory`、`scripts.closeout`、编码 Skill | 保留历史证据；运行时从不读取开发目录 | 读写路径扫描与故障测试 |
+| 从开发目录选出的已验证 RTL/工具经验 | `skill/rtl-knowledge/lessons.json` | 整理为 8 条只读记录 | 仅供后续上下文集成 | 本批没有运行时加载器或写入器 | JSON 与边界检查 |
+| `adapter/visualize.py`、`adapter/schematic_export.py` | `scripts/visualize.py`、`scripts/schematic_export.py` | 移动原有开发实现 | 开发命令与测试 | 清单记录改为指向新的渲染器/导出器路径 | 可视化与电路图测试 |
+| 9 个 `skill/*/SKILL.md` 及注册表/检查器 | `.agents/skills/` | 移动并修正路由、引用与检查器 | 编码智能体、README、Git/EDA 指南 | Git Skill 与 RTL 工作流解耦；检查本地链接 | 编码 Skill 检查器 |
+| `main` 中 5 个 `test_*.py` 模块 | `tests/unit`、`contract`、`integration` | 移动并调整导入/补丁目标 | `scripts.closeout.default_tests` | 测试 ID 只改变模块路径；实时测试接受显式安装器件和超时；一个 Windows 路径断言比较解析后路径 | 下文清单映射和 Windows 重跑 |
+| 本地 `adapter.test_agent_tools.FoundationTests.test_process_timeout_and_literal_arguments` | `tests/unit/test_execution.py` | 从来源提取测试 | 原生执行器 | 无 | 完整保留原行为 |
+| 既有 README、架构、Skill、WSL、Git 和归档指南 | `docs/`、README 和编码 Skill 下的维护路径 | 更新命令、链接、归属与历史标签 | 开发者 | 无运行时行为 | `scripts.check_docs_links` |
+| 原先没有包边界或维护文档链接检查器 | `scripts/check_boundaries.py`、`scripts/check_docs_links.py` | 增加范围明确、仅依赖标准库的检查 | 开发验证命令 | 无生产行为 | 在工作区和干净副本中运行检查器 |
 
-`adapter.run_vivado` and `adapter/adapter.py` remain the distinct legacy
-single-file xvlog capability; they do not duplicate the full flow.
-`adapter.run_flow` remains a thin `adapter.__init__` re-export because it was
-listed in the old package's public `__all__`; remove it only after downstream
-imports are inventoried and migrated. The retained
-`agent.vivado_agent` CLI is used by the main README's historical interface and
-WSL examples. It calls the new core flow and remains until those external users
-have migrated and a separate compatibility decision is made. The developer
-command is `python -B -m scripts.vivado_verify`; it invokes that same CLI with
-incident recording. The old `agent.closeout`, `adapter.visualize`, and
-`adapter.schematic_export` module commands have no remaining active repository
-callers; maintained commands and tests use `scripts.*`. Historical dated records
-keep their original paths as provenance.
+`adapter.run_vivado` 和 `adapter/adapter.py` 继续保留独立的旧版单文件 xvlog
+能力，但不会复制完整流程。`adapter.run_flow` 仍是 `adapter.__init__` 的薄重导出，
+因为它列在旧包的公共 `__all__` 中；只有清点并迁移下游导入后才能移除。保留的
+`agent.vivado_agent` 命令行用于主 README 的历史接口和 WSL 示例。它调用新的
+核心流程，并在外部使用者完成迁移、另行作出兼容性决策前继续保留。开发命令为
+`python -B -m scripts.vivado_verify`，在调用同一命令行流程时增加故障记录。旧的
+`agent.closeout`、`adapter.visualize` 和 `adapter.schematic_export` 模块命令在仓库
+中已无活跃调用方；维护中的命令和测试均使用 `scripts.*`。带日期的历史记录仍
+保留原路径作为来源证据。
 
-The required behavior changes are limited to `EDA_TMP` scratch selection, the
-optional aggregate `total_timeout`, native process cleanup on cancellation and
-service-managed process groups, external developer incident storage, and test
-selection. The archive algorithm, DRC findings, pass gates, exception-to-result
-semantics, and visual output semantics are retained. The visual manifests now
-record the new script path, so an old cached derivative will be regenerated on
-first use; its source evidence remains unchanged.
+必要行为变化仅限于：`EDA_TMP` 临时目录选择、可选总超时 `total_timeout`、取消时
+原生进程清理、服务管理的进程组、外部开发故障存储和测试选择。归档算法、DRC
+发现、通过门禁、异常到结果的转换语义和可视化输出语义均保持不变。可视化清单
+现在记录新脚本路径，因此旧缓存派生产物在首次使用时会重新生成，但其来源证据
+不变。
 
-The real-tool test's original default part `xc7a35tcpg236-1` is not installed
-on this Windows host. Its first migrated positive run failed in preflight, with
-the raw result retained outside the tree. The test now accepts
-`FODEX_TEST_VIVADO_PART` and `FODEX_TEST_VIVADO_TIMEOUT`, so this host can
-explicitly run the bundled counter against installed
-`xczu3eg-sbva484-1-e` with a 300-second stage limit. Production part matching
-and its default timeout are unchanged. A separate Windows contract test
-compares resolved paths because Windows can return a long path for a temporary
-directory that was created under its 8.3 short name; this preserves its
-same-executable assertion.
+真实工具测试原默认器件 `xc7a35tcpg236-1` 未安装在这台 Windows 主机。迁移后
+第一次正向运行在预检查阶段失败，原始结果保存在源码树外。测试现在接受
+`FODEX_TEST_VIVADO_PART` 和 `FODEX_TEST_VIVADO_TIMEOUT`，因此该主机可以显式
+使用已安装的 `xczu3eg-sbva484-1-e` 运行内置计数器，并把每阶段时限设为 300 秒。
+生产器件匹配和默认超时均未改变。另一个 Windows 契约测试比较解析后的路径，
+因为 Windows 可能对在 8.3 短路径下创建的临时目录返回长路径；这仍保持“同一
+可执行文件”的原断言。
 
-## Dependency direction and deferred interfaces
+## 依赖方向与延后接口
 
-Actual first-batch imports are `agent.vivado_agent → agent.tools.vivado.flow →
-agent.tools.execution.native/base`; `agent.run.artifacts` has no repository
-imports. `scripts.vivado_verify → agent.vivado_agent + scripts.incident_memory`,
-`scripts.closeout → scripts.incident_memory`, and `scripts.schematic_export →
-agent.tools.vivado.flow + scripts.visualize`. The legacy adapter has no import
-into the new core. The standard-library checker `python -B -m
-scripts.check_boundaries` checks these modules for forbidden dependencies and
-cycles; module imports are also exercised before handoff.
+第一批实际导入链为 `agent.vivado_agent → agent.tools.vivado.flow →
+agent.tools.execution.native/base`；`agent.run.artifacts` 不导入仓库内其他模块。
+其他导入链为 `scripts.vivado_verify → agent.vivado_agent +
+scripts.incident_memory`、`scripts.closeout → scripts.incident_memory`，以及
+`scripts.schematic_export → agent.tools.vivado.flow + scripts.visualize`。旧适配器
+不会导入新核心。仅依赖标准库的 `python -B -m scripts.check_boundaries` 检查这些
+模块是否存在禁止依赖和循环；交接前也实际导入模块。
 
-A later solver can depend on model and verification interfaces; startup will
-construct concrete model and platform clients. The future HTTP layer needs a
-public solve API and request supervisor; Windows transport can implement the
-core `CommandExecutor` contract. Those integrations, batch evaluation, model
-hosting and GPU sampling are outside this batch. The baseline remains isolated
-and unchanged.
+后续求解器可以依赖模型与验证接口；启动层负责构造具体模型和平台客户端。未来
+HTTP 层需要公共解题 API 与请求监管器；Windows 传输可以实现核心
+`CommandExecutor` 契约。这些集成、批量评估、模型托管和 GPU 采样均不在本批
+范围。官方基线继续保持隔离且不变。
 
-## Test inventory and one-to-one mapping
+## 测试清单与一一映射
 
-Before relocation, main collected 30 IDs from five modules: 24 passed and six
-were explicit environment skips (five real Vivado, one optional Matplotlib).
-The source checkout collected 47 related IDs: its first run had two local HTTP
-transport failures because proxy variables redirected loopback requests to a
-502 response. Re-running the same 47 IDs with proxy variables removed yielded
-41 passed and six skips. Only the source executor test belongs to this batch;
-its RTL candidate, model transport and workspace tests belong to later batches.
-The final collection is recorded below; the four additional behavior tests cover
-execution failure, interruption, missing tools, total deadline and scratch
-isolation. No test was split, merged, deleted or weakened. Windows rerun
-identified two test-only portability defects: a short/long path spelling
-comparison and a 5 ms wall-clock deadline that expired during Windows file
-staging. The former now compares resolved paths; the latter advances an
-injected clock after the first fake stage. Both assertions retain their
-original behavioral requirement and pass on Linux and Windows.
+迁移前，`main` 从 5 个模块收集 30 个 ID：24 项通过、6 项因环境明确跳过（5 项
+真实 Vivado、1 项可选 Matplotlib）。来源工作区收集 47 个相关 ID；第一次运行
+有 2 项本地 HTTP 传输失败，原因是代理变量把回环请求重定向到 502 响应。清除
+代理变量后重跑同样 47 项，41 项通过、6 项跳过。本批只纳入来源执行器测试；
+其中 RTL 候选、模型传输和工作区测试属于后续批次。最终清单如下；另外 4 项行为
+测试覆盖执行失败、中断、工具缺失、总截止时间和临时目录隔离。没有拆分、合并、
+删除或弱化任何测试。Windows 重跑发现两个仅存在于测试中的可移植性缺陷：一处
+比较短/长路径拼写，另一处 5 毫秒墙钟截止时间在 Windows 文件暂存期间耗尽。
+前者现比较解析后的路径；后者在第一个模拟阶段后推进注入时钟。两个断言都保留
+原行为要求，并在 Linux 和 Windows 上通过。
 
-| Old collected test ID | New collected test ID |
+| 原收集测试 ID | 新收集测试 ID |
 | --- | --- |
 | `agent.test_artifacts.RunArtifactsTests.test_changed_archive_snapshot_cannot_be_selected` | `tests.contract.test_artifacts.RunArtifactsTests.test_changed_archive_snapshot_cannot_be_selected` |
 | `agent.test_artifacts.RunArtifactsTests.test_changed_verification_evidence_cannot_be_selected` | `tests.contract.test_artifacts.RunArtifactsTests.test_changed_verification_evidence_cannot_be_selected` |
@@ -144,42 +124,45 @@ original behavioral requirement and pass on Linux and Windows.
 | `adapter.test_visualize.VisualizeTests.test_archive_render_rejects_cross_attempt_and_changed_evidence` | `tests.unit.test_visualize.VisualizeTests.test_archive_render_rejects_cross_attempt_and_changed_evidence` |
 | `adapter.test_visualize.VisualizeTests.test_trace_accepts_other_signals_and_unknowns` | `tests.unit.test_visualize.VisualizeTests.test_trace_accepts_other_signals_and_unknowns` |
 | `adapter.test_visualize.VisualizeTests.test_vcd_reads_changes_and_rejects_ambiguous_leaf` | `tests.unit.test_visualize.VisualizeTests.test_vcd_reads_changes_and_rejects_ambiguous_leaf` |
-| `adapter.test_agent_tools.FoundationTests.test_process_timeout_and_literal_arguments` (local source) | `tests.unit.test_execution.NativeExecutionTests.test_process_timeout_and_literal_arguments` |
+| `adapter.test_agent_tools.FoundationTests.test_process_timeout_and_literal_arguments`（本地来源） | `tests.unit.test_execution.NativeExecutionTests.test_process_timeout_and_literal_arguments` |
 
-New independent cases: `tests.unit.test_execution.NativeExecutionTests.test_execution_failure_retains_log`, `test_interrupt_kills_descendant`; `tests.contract.test_vivado_deadline.VivadoDeadlineTests.test_missing_tool_keeps_result_in_eda_scratch`, `test_total_deadline_stops_before_next_stage`.
+新增独立用例：`tests.unit.test_execution.NativeExecutionTests.test_execution_failure_retains_log`、
+`test_interrupt_kills_descendant`；以及
+`tests.contract.test_vivado_deadline.VivadoDeadlineTests.test_missing_tool_keeps_result_in_eda_scratch`、
+`test_total_deadline_stops_before_next_stage`。
 
-## Verification record (2026-09-29)
+## 验证记录（2026-09-29）
 
-The validation artifact root is `/home/yl/fodex-foundation-validation`. Raw
-initial proxy failures remain in `source-before/tests.log`; their controlled
-no-proxy rerun is `source-before/tests-no-proxy.log`. Main's pre-migration IDs
-and output are in `main-before/`. The final worktree result, explicit incident
-audit and before/after Git status (including ignored entries) are in
-`final-verified/`. The source checkout stayed on `f0e1ce1b7aa081119a589486a02b3ca3efc0a83a`;
-no reset, clean, stash or overlay was used there.
+验证产物根目录为 `/home/yl/fodex-foundation-validation`。第一次代理失败的原始记录
+保存在 `source-before/tests.log`，受控的无代理重跑记录为
+`source-before/tests-no-proxy.log`。迁移前 `main` 的 ID 和输出位于
+`main-before/`。最终工作区结果、显式故障审计，以及前后 Git 状态（包括忽略项）
+位于 `final-verified/`。来源工作区始终停留在
+`f0e1ce1b7aa081119a589486a02b3ca3efc0a83a`；没有在那里执行 reset、clean、stash
+或覆盖操作。
 
-| Check / exact entry command | Exit | Result |
+| 检查或准确入口命令 | 退出码 | 结果 |
 | --- | ---: | --- |
-| `python3 -B -m scripts.closeout run` with the isolated environment below | 0 | 35 collected, 29 passed, 6 skipped; developer audit pending=0, archived_failures=0 |
-| `python3 -B -m scripts.closeout check` with the same incident/run roots | 0 | Separate incident audit: resolved=0, expected_fault_injection=0, pending=0, archived_failures=0 |
-| `python3 -B -m scripts.check_boundaries` | 0 | 19 modules, zero prohibited dependencies or cycles |
-| `python3 -B .agents/skills/rtl-development-workflow/scripts/check_skill_sync.py` | 0 | Nine coding skills, eight explicit routes, local skill links valid |
-| `python3 -B -m scripts.check_docs_links` | 0 | Eleven maintained guides, zero broken local links |
-| `git diff --check` | 0 | No whitespace errors in tracked diff |
-| `for m in agent.vivado_agent scripts.vivado_verify scripts.closeout scripts.visualize scripts.schematic_export; do python3 -B -m "$m" --help; done` | 0 each | CLI parsers import and return help |
-| `python3 -B -m scripts.vivado_verify --demo` with no Vivado and isolated `EDA_TMP`/incidents | 1 expected | `success=false`, missing native installation, result and developer incident retained externally |
-| `python3 -B -m agent.vivado_agent --demo` with no Vivado and isolated `EDA_TMP` | 1 expected | Same core failure; developer incident count unchanged |
-| `python3 -B -m scripts.closeout check` with `FODEX_INCIDENTS_DIR=/home/yl/fodex-foundation-validation/cli/incidents` | 0 | Deliberate missing-tool case classified after assertions: expected_fault_injection=1, pending=0 |
-| `python3 -B -m scripts.closeout run` from reconstructed `clean-copy-verified/` with the isolated `clean-run-verified/` roots | 0 | Same 35 tests, 29 passed, 6 skipped; audit passed |
-| `python3 -B -m scripts.closeout run` from final `clean-copy-windows-final/` with isolated `clean-run-windows-final/` roots | 0 | 35 collected, 29 passed, 6 environment skips; audit pending=0 |
-| Windows Python 3.14.3 `-B -m scripts.closeout run --require-vivado` with the isolated Windows environment below | 0 | 35 collected, 34 passed, one Linux-only `/proc` test skipped; all five real Vivado tests ran on Vivado 2026.1; audit expected_fault_injection=4, pending=0 |
-| Same Windows command from `clean-copy-windows-final/`, with `clean-copy-real` external roots | 0 | 35 collected, 34 passed, one Linux-only skip; all five real-tool tests ran again; audit expected_fault_injection=4, pending=0 |
-| Windows Python `-B -m scripts.closeout check` with final Windows incident/run roots | 0 | Separate audit: expected_fault_injection=4, pending=0, archived_failures=0 |
-| Windows Python `-B -m scripts.visualize --run-dir ... --attempt 1 --signal tb_counter.clk --signal tb_counter.rst --signal tb_counter.en --signal tb_counter.count` | 0 | Real VCD waveform and synthesized primitive summary generated from a hash-checked archive |
-| Windows Python `-B -m scripts.schematic_export --run-dir ... --attempt 1 --vivado-root ... --timeout 300` | 0 | Real Vivado GUI exported and validated RTL and synthesis SVGs from the hash-checked archive |
-| Repeated plot and schematic commands against the same archive | 0 each | Both returned `cached`; output hashes still match their manifests |
+| 在下方隔离环境中运行 `python3 -B -m scripts.closeout run` | 0 | 收集 35 项、29 项通过、6 项跳过；开发审计 `pending=0`、`archived_failures=0` |
+| 使用相同故障/运行根目录执行 `python3 -B -m scripts.closeout check` | 0 | 独立故障审计：`resolved=0`、`expected_fault_injection=0`、`pending=0`、`archived_failures=0` |
+| `python3 -B -m scripts.check_boundaries` | 0 | 检查 19 个模块，禁止依赖或循环均为 0 |
+| `python3 -B .agents/skills/rtl-development-workflow/scripts/check_skill_sync.py` | 0 | 9 个编码 Skill、8 条显式路由，本地 Skill 链接有效 |
+| `python3 -B -m scripts.check_docs_links` | 0 | 11 份维护文档，本地损坏链接为 0 |
+| `git diff --check` | 0 | 跟踪差异中没有空白错误 |
+| `for m in agent.vivado_agent scripts.vivado_verify scripts.closeout scripts.visualize scripts.schematic_export; do python3 -B -m "$m" --help; done` | 各为 0 | 命令行解析器均可导入并返回帮助 |
+| 未安装 Vivado、隔离 `EDA_TMP`/故障目录时运行 `python3 -B -m scripts.vivado_verify --demo` | 符合预期的 1 | `success=false`，缺少原生安装，结果和开发故障保存在源码外 |
+| 未安装 Vivado、隔离 `EDA_TMP` 时运行 `python3 -B -m agent.vivado_agent --demo` | 符合预期的 1 | 同一核心失败；开发故障数量不变 |
+| 设置 `FODEX_INCIDENTS_DIR=/home/yl/fodex-foundation-validation/cli/incidents` 后运行 `python3 -B -m scripts.closeout check` | 0 | 刻意制造的工具缺失在断言后分类：`expected_fault_injection=1`、`pending=0` |
+| 从重建的 `clean-copy-verified/` 使用隔离的 `clean-run-verified/` 根目录运行 `python3 -B -m scripts.closeout run` | 0 | 同样 35 项测试，29 项通过、6 项跳过；审计通过 |
+| 从最终 `clean-copy-windows-final/` 使用隔离的 `clean-run-windows-final/` 根目录运行 `python3 -B -m scripts.closeout run` | 0 | 收集 35 项、29 项通过、6 项环境跳过；审计 `pending=0` |
+| 在下方隔离 Windows 环境中，用 Windows Python 3.14.3 运行 `-B -m scripts.closeout run --require-vivado` | 0 | 收集 35 项、34 项通过，1 项仅适用于 Linux 的 `/proc` 测试跳过；5 项真实 Vivado 测试全部在 Vivado 2026.1 上运行；审计 `expected_fault_injection=4`、`pending=0` |
+| 从 `clean-copy-windows-final/` 使用 `clean-copy-real` 外部根目录执行同一 Windows 命令 | 0 | 收集 35 项、34 项通过，1 项仅 Linux 测试跳过；5 项真实工具测试再次运行；审计 `expected_fault_injection=4`、`pending=0` |
+| 使用最终 Windows 故障/运行根目录执行 Windows Python `-B -m scripts.closeout check` | 0 | 独立审计：`expected_fault_injection=4`、`pending=0`、`archived_failures=0` |
+| Windows Python 运行 `-B -m scripts.visualize --run-dir ... --attempt 1 --signal tb_counter.clk --signal tb_counter.rst --signal tb_counter.en --signal tb_counter.count` | 0 | 从经过哈希校验的归档生成真实 VCD 波形和综合原语统计图 |
+| Windows Python 运行 `-B -m scripts.schematic_export --run-dir ... --attempt 1 --vivado-root ... --timeout 300` | 0 | 真实 Vivado GUI 从经过哈希校验的归档导出并验证 RTL 与综合 SVG |
+| 对同一归档重复运行绘图和电路图命令 | 各为 0 | 两者均返回 `cached`；输出哈希仍与清单一致 |
 
-For the full suite, the exact environment prefix was:
+全量套件使用的准确环境前缀如下：
 
 ```sh
 env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
@@ -194,16 +177,13 @@ env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
     python3 -B -m scripts.closeout run
 ```
 
-For the independent code copy, the same command ran after `cd
-/home/yl/fodex-foundation-validation/clean-copy-verified`, with every
-`final-verified` path above changed to `clean-run-verified` and with
-`-u PYTHONPATH` added to `env`. The copy was built from `git archive HEAD`,
-the working patch and nonignored untracked source, so it contains the whole
-uncommitted change without carrying runtime outputs.
+独立代码副本先执行 `cd /home/yl/fodex-foundation-validation/clean-copy-verified`，
+再运行同一命令；上方所有 `final-verified` 路径均替换为 `clean-run-verified`，并在
+`env` 中增加 `-u PYTHONPATH`。该副本由 `git archive HEAD`、工作区补丁和未被
+忽略的未跟踪源码构建，因此包含完整未提交改动，但不携带运行输出。
 
-The Windows final command ran from this worktree in WSL, with Windows-local
-scratch and developer records. WSLENV carries these explicitly configured
-values into Windows Python; its child test process inherits them:
+最终 Windows 命令从本工作区的 WSL 中运行，临时目录和开发记录位于 Windows
+本地。`WSLENV` 把这些显式配置值传给 Windows Python，其测试子进程继续继承：
 
 ```sh
 FODEX_TEST_VIVADO_ROOT='D:\AMD_software\2026.1\Vivado' \
@@ -217,24 +197,21 @@ WSLENV='FODEX_TEST_VIVADO_ROOT:FODEX_TEST_VIVADO_PART:FODEX_TEST_VIVADO_TIMEOUT:
     -B -m scripts.closeout run --require-vivado
 ```
 
-The raw first positive failure (old demonstration part absent) remains under
-`C:\Users\Administrator\AppData\Local\Temp\FodexFoundation20260929\eda` and
-`...\incidents`. The first full Windows run's two software-test failures and
-its closeout incident remain under `...\final-real`; they were not deleted or
-reclassified as passing. The passing rerun is separate in `...\final-real-fixed`.
-The final clean-code copy was rebuilt outside the worktree from Git's tracked
-and nonignored untracked file inventory, copying only existing files. It
-contains 81 source/documentation files, no `.git`, caches or generated tool
-outputs. Its Linux suite ran with `TMPDIR`, `EDA_TMP`, `FODEX_INCIDENTS_DIR`,
-`FODEX_RUNS_DIR`, `XDG_CACHE_HOME` and `MPLCONFIGDIR` pointed at
-`/home/yl/fodex-foundation-validation/clean-run-windows-final` and proxy
-variables unset. Its independent Windows real-tool rerun used the exact
-Windows command above from that copy, replacing each `final-real-fixed`
-component with `clean-copy-real`. Its log and incident audit are under
-`C:\Users\Administrator\AppData\Local\Temp\FodexFoundation20260929\clean-copy-real`.
+第一次正向失败（缺少旧演示器件）的原始记录仍保存在
+`C:\Users\Administrator\AppData\Local\Temp\FodexFoundation20260929\eda` 和
+`...\incidents`。第一次 Windows 全量运行的两个软件测试失败及其收尾故障仍位于
+`...\final-real`；它们没有被删除或重新分类为通过。通过的重跑结果单独位于
+`...\final-real-fixed`。最终干净代码副本依据 Git 跟踪文件与未忽略未跟踪文件
+清单，在工作区外重新构建，并且只复制实际存在的文件。副本包含 81 个源码或
+文档文件，不含 `.git`、缓存或生成的工具输出。其 Linux 套件将 `TMPDIR`、
+`EDA_TMP`、`FODEX_INCIDENTS_DIR`、`FODEX_RUNS_DIR`、`XDG_CACHE_HOME` 和
+`MPLCONFIGDIR` 指向 `/home/yl/fodex-foundation-validation/clean-run-windows-final`，
+并清除代理变量。独立 Windows 真实工具重跑从该副本执行上方准确 Windows 命令，
+把每个 `final-real-fixed` 路径段替换为 `clean-copy-real`。日志与故障审计位于
+`C:\Users\Administrator\AppData\Local\Temp\FodexFoundation20260929\clean-copy-real`。
 
-For direct reproduction from `/home/yl/fodex-foundation-validation/clean-copy-windows-final`,
-the exact final test commands were:
+若要从 `/home/yl/fodex-foundation-validation/clean-copy-windows-final` 直接复现，
+最终使用的准确测试命令如下：
 
 ```sh
 env -u PYTHONPATH -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
@@ -259,10 +236,9 @@ WSLENV='FODEX_TEST_VIVADO_ROOT:FODEX_TEST_VIVADO_PART:FODEX_TEST_VIVADO_TIMEOUT:
     -B -m scripts.closeout run --require-vivado
 ```
 
-The plot and GUI commands used a `RunArtifacts` archive made from the first
-successful migrated counter result, under the same external Windows validation
-root. The archive's input hashes and verification evidence were checked by the
-exporters. The exact export commands were:
+绘图与 GUI 命令使用 `RunArtifacts` 归档；该归档由第一个迁移成功的计数器结果
+创建，位于同一个外部 Windows 验证根目录。导出器已校验归档的输入哈希和验证
+证据。准确导出命令如下：
 
 ```sh
 WIN_PY='/mnt/c/Users/Administrator/AppData/Local/Programs/Python/Python314/python.exe'
@@ -278,45 +254,38 @@ WSLENV='TEMP:TMP' "$WIN_PY" -B -m scripts.schematic_export \
     --vivado-root 'D:\AMD_software\2026.1\Vivado' --timeout 300
 ```
 
-The archive contains `waveform_full.png` (43,830 bytes),
-`synthesis_summary.png` (32,344 bytes), `rtl_schematic.svg` (4,161 bytes)
-and `synthesis_schematic.svg` (17,181 bytes), plus the two manifests and
-the retained GUI Tcl/console evidence. The GUI exporter validated both SVG
-documents and their labels. GUI execution and all derivative files stayed
-outside the worktree.
+归档包含 `waveform_full.png`（43,830 字节）、`synthesis_summary.png`（32,344
+字节）、`rtl_schematic.svg`（4,161 字节）和 `synthesis_schematic.svg`（17,181
+字节），另有两个清单以及保留的 GUI Tcl/控制台证据。GUI 导出器验证了两份 SVG
+文档及其标签。GUI 执行与全部派生文件始终位于工作区之外。
 
-Final `git status --short --ignored` snapshots are
+最终 `git status --short --ignored` 快照为
 `/home/yl/fodex-foundation-validation/final-after-windows/status-before-final.txt`
-and `status-after-final.txt`; `cmp` returned zero and neither snapshot contains an
-ignored entry. The independent clean-code copy matches all 81 files in the
-worktree's Git file inventory byte for byte after the final documentation and
-skill updates.
+和 `status-after-final.txt`；`cmp` 返回 0，且两个快照都不包含忽略项。在最终文档
+与 Skill 更新后，独立干净代码副本中的 81 个文件与工作区 Git 文件清单逐字节
+一致。
 
-The full worktree test used `tests/` discovery; all 30 old main test IDs map
-to new IDs in the table above, with zero missing. Five additional IDs comprise
-one extracted local executor test and four new behavior tests. The clean copy
-was reconstructed outside the worktree from `git archive HEAD`, the working diff
-and nonignored untracked source; it had no `.git`, Python caches, run directories
-or generated EDA files. The final-verified `git status --short --ignored` snapshots
-were byte-identical before and after execution and showed zero ignored files.
-Raw logs, scratch, deliberate missing-tool results and fault-injection evidence
-remain under the external artifact root, not in source directories.
-The original unclassified missing-tool incident is preserved as
-`cli/missing-tool-original-incident.json`; the audited incident records the
-assertion evidence without changing the original result or console output.
+完整工作区测试使用 `tests/` 发现；旧 `main` 的全部 30 个测试 ID 均映射到上表
+新 ID，缺失为 0。新增 5 个 ID 包括 1 项从本地来源提取的执行器测试和 4 项新
+行为测试。干净副本在工作区外由 `git archive HEAD`、工作差异和未忽略未跟踪
+源码重建；其中没有 `.git`、Python 缓存、运行目录或生成的 EDA 文件。
+`final-verified` 的 `git status --short --ignored` 执行前后快照逐字节一致，且均未
+显示忽略文件。原始日志、临时数据、刻意制造的工具缺失结果和故障注入证据保留
+在外部产物根目录，不在源码目录中。原始未分类工具缺失故障保存为
+`cli/missing-tool-original-incident.json`；审计后的故障记录增加断言证据，但没有
+修改原始结果或控制台输出。
 
-The Linux suite's six skips are five explicitly unconfigured real-Vivado tests
-and one optional Matplotlib plot test (module unavailable). The Windows suite
-ran all five real-tool tests; only the Linux `/proc` cancellation test was
-inapplicable there and skipped. The successful counter result records all five
-stages, `CHECKS=67`, `success=true`, and `bitstream_ready=false`. Model/API,
-HTTP, the WSL-to-Windows bridge adapter, batch evaluation and deployment are
-later batches. A passing suite does not establish official L2/L3.
+Linux 套件跳过的 6 项包括 5 项未显式配置的真实 Vivado 测试和 1 项可选
+Matplotlib 绘图测试（模块不可用）。Windows 套件运行了全部 5 项真实工具测试；
+只有不适用于 Windows 的 Linux `/proc` 取消测试被跳过。成功计数器结果记录全部
+5 个阶段、`CHECKS=67`、`success=true` 和 `bitstream_ready=false`。模型/API、
+HTTP、WSL 到 Windows 桥接适配器、批量评估和部署属于后续批次。套件通过不能
+证明官方 L2/L3 成绩。
 
-The official repository at `afd135e7ba5f6ec4c6d77e7c927c894327537801`
-was read for the [API contract](https://gitee.com/Vickyiii/rtlagent2026/blob/main/docs/API_CONTRACT.md)
-and [scoring rules](https://gitee.com/Vickyiii/rtlagent2026/blob/main/SCORING.md).
-This batch adds no grading claim. Both `baseline.py` and `run_baseline.sh` match
-the official files byte for byte: SHA-256
+已读取官方仓库提交 `afd135e7ba5f6ec4c6d77e7c927c894327537801` 中的
+[接口契约](https://gitee.com/Vickyiii/rtlagent2026/blob/main/docs/API_CONTRACT.md)
+和[评分规则](https://gitee.com/Vickyiii/rtlagent2026/blob/main/SCORING.md)。
+本批不新增任何评分声明。`baseline.py` 和 `run_baseline.sh` 均与官方文件逐字节
+一致，其 SHA-256 分别为
 `537783e39db22079c33c19af475dbdb760a29ff1656a48c481d434131f84fb51`
-and `5c46c40d32c0cf4c4e1dc52ae12e60f8396a0deccafaa4e6f69d7316a3482e75`.
+和 `5c46c40d32c0cf4c4e1dc52ae12e60f8396a0deccafaa4e6f69d7316a3482e75`。
