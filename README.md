@@ -13,6 +13,22 @@
 - [架构融合记录](docs/fusion-record.md)：模型、求解、服务、Windows 桥接及评测脚本的来源映射和验证边界。
 - [技能归属](docs/skills.md)：coding agent 与参赛智能体的不同资料及当前路径。
 
+## 报告素材积累
+
+请在完成阶段工作、实验或问题排查后，及时更新自己的报告素材，避免最后写报告时遗漏过程和依据。
+
+- [lxm 的报告素材](docs/report-materials/lxm积累的report.md)
+- [zyl 的报告素材](docs/report-materials/zyl积累的report.md)
+- [lg 的报告素材](docs/report-materials/lg积累的report.md)
+
+三份文件均沿用根目录 [REPORT.md](REPORT.md) 的章节和表格格式。每个人主要维护自己的文件，
+按对应章节记录实际做过的工作、技能经验、实验结果和无效尝试；暂时没有材料的部分留空。
+区分已验证结果、初步判断和待验证想法，涉及实验时附上日期、代码版本、配置和原始证据位置。
+原始日志、波形等运行产物保存在工作树外，素材文件中保留必要摘要和证据位置。
+
+**三份素材文件均纳入 Git 管理，不要加入 `.gitignore`。** 请随阶段工作一起提交并推送，
+方便备份和后续汇总。项目后期，三个人共同核对素材，再统一整理到根目录的 `REPORT.md`。
+
 下文命令描述 `refactor/agent-foundation` 当前的本地实现。
 
 ## 更新 main 后，每个人按这几步做
