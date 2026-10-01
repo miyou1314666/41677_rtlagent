@@ -1,0 +1,190 @@
+"""Tests for protocol, filesystem, process, and FPGA text boundaries."""
+
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from agent.models.chat import ChatClient
+from agent.models.base import ModelError
+from agent.tools.rtl import check_interface
+from agent.solver.candidates import extract_rtl
+from agent.run.workspace import Workspace
+from agent.tools.vivado.candidate import availability
+from agent.tools.vivado.candidate import verify_candidate
+from agent.tools.execution.base import ProcessResult
+
+
+class RtlTests(unittest.TestCase):
+    def test_helper_modules_preserved_without_renaming(self):
+        code = "module Helper(); endmodule\nmodule TopModule(); Helper x(); endmodule"
+        self.assertEqual(extract_rtl("```verilog\n" + code + "\n```"), code + "\n")
+        self.assertIn("module Other", extract_rtl("module Other(); endmodule"))
+
+    def test_incomplete_module_rejected(self):
+        self.assertEqual(extract_rtl("module TopModule();"), "")
+        self.assertEqual(extract_rtl("Here is code: module TopModule(); endmodule"), "")
+
+    def test_inherited_width_and_reordered_ports(self):
+        result = check_interface("module TopModule(output [7:0] z, input [7:0] a,b); endmodule", "",
+                                 "module TopModule(input [7:0] b,a, output [7:0] z);", "TopModule")
+        self.assertEqual(result.status, "passed")
+
+    def test_explicit_mismatch_is_failure(self):
+        result = check_interface("module TopModule(input a, output [3:0] y); endmodule", "",
+                                 "module TopModule(input a, output [7:0] y);", "TopModule")
+        self.assertEqual(result.status, "failed")
+
+    def test_prompt_typo_advisory_and_buggy_module_not_authoritative(self):
+        code = "module TopModule(input d, output q); endmodule"
+        result = check_interface(code, " - input d\n - input q", "", "TopModule")
+        self.assertEqual(result.status, "unknown")
+        self.assertIn("Advisory", result.summary)
+        result = check_interface(code, "Fix module TopModule(input d, input q); endmodule", "", "TopModule")
+        self.assertEqual(result.status, "unknown")
+
+    def test_symbolic_nonansi_and_partial_prompt_are_unknown(self):
+        for code, prompt in [
+            ("module TopModule(input [W-1:0] a); endmodule", " - input a"),
+            ("module TopModule(a); input a; endmodule", " - input a"),
+            ("module TopModule(input a); endmodule", " - input a\n - output b (WIDTH bits)"),
+        ]:
+            self.assertEqual(check_interface(code, prompt, "", "TopModule").status, "unknown")
+
+    def test_missing_tools_are_not_success(self):
+        with patch("agent.tools.vivado.candidate.discover_tools", side_effect=ValueError("not installed")):
+            self.assertEqual(availability().status, "unavailable")
+
+
+class FoundationTests(unittest.TestCase):
+    def test_workspace_limits_and_symlink_escape(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            workspace = Workspace(root / "inside")
+            workspace.write("ok.txt", "1234")
+            self.assertEqual(workspace.read("ok.txt"), "1234")
+            with self.assertRaises(ValueError):
+                workspace.read("ok.txt", limit=3)
+            with self.assertRaises(ValueError):
+                workspace.write("../outside.txt", "bad")
+            if os.name != "nt":
+                (workspace.root / "link").symlink_to(root, target_is_directory=True)
+                with self.assertRaises(ValueError):
+                    workspace.write("link/outside.txt", "bad")
+
+class CandidateFlowTests(unittest.TestCase):
+    """Fake executable results verify orchestration, never actual RTL behavior."""
+
+    def run_flow(self, *, bad_stage=None, diagnostic="", missing_artifact=False):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        source = root / "source.sv"
+        source.write_text("module TopModule(input a, output y); assign y=a; endmodule")
+        calls = []
+
+        def fake_execute(argv, *, cwd, log, timeout):
+            name = log.name.split(".")[0]
+            calls.append((name, argv, timeout))
+            text = {"preflight": "FODEX_PREFLIGHT_PASS\n",
+                    "synthesize": "FODEX_SYNTH_PASS\n"}.get(name, "")
+            if name == bad_stage:
+                text = diagnostic
+            if name == "synthesize" and not missing_artifact:
+                for filename in ("synthesized.dcp", "utilization.rpt", "timing_summary.rpt"):
+                    (cwd / filename).write_text("fake contract evidence")
+            log.write_text(text)
+            return ProcessResult(0, False, 0.001, str(log))
+
+        tools = {name: name for name in ("vivado", "xvlog", "xelab", "xsim")}
+        with patch.dict(os.environ, {"EDA_TMP": str(root)}), \
+                patch("agent.tools.vivado.candidate.discover_tools", return_value=tools), \
+                patch("agent.tools.vivado.candidate.native.execute", side_effect=fake_execute):
+            result = verify_candidate(source, top="TopModule", timeout=10)
+        return result, calls
+
+    def test_success_has_no_simulation_or_official_grade(self):
+        result, calls = self.run_flow()
+        self.assertEqual(result.status, "passed")
+        self.assertEqual([item[0] for item in calls], ["preflight", "compile", "elaborate", "synthesize"])
+        self.assertIn("-timescale", calls[2][1])
+        self.assertGreaterEqual(calls[0][2], calls[-1][2])
+        self.assertEqual(result.evidence["report"]["simulation"], "not_run")
+        self.assertIsNone(result.evidence["report"]["official_level"])
+
+    def test_zero_exit_error_blocks_dependent_stages(self):
+        result, calls = self.run_flow(bad_stage="compile", diagnostic="ERROR: [VRFC 10-4982] syntax error")
+        self.assertEqual(result.status, "failed")
+        self.assertTrue(result.retryable)
+        self.assertEqual(len(calls), 2)
+
+    def test_license_error_is_environment_even_with_zero_exit(self):
+        result, _ = self.run_flow(bad_stage="synthesize", diagnostic="License checkout failed")
+        self.assertEqual(result.status, "unavailable")
+        self.assertFalse(result.retryable)
+
+    def test_success_marker_without_required_artifacts_fails(self):
+        result, _ = self.run_flow(missing_artifact=True)
+        self.assertEqual(result.status, "failed")
+
+    def test_wrong_version_stops_before_compile(self):
+        result, calls = self.run_flow(bad_stage="preflight", diagnostic="ERROR: Required Vivado version is 2026.1")
+        self.assertEqual(result.status, "unavailable")
+        self.assertEqual(len(calls), 1)
+
+
+class TransportTests(unittest.TestCase):
+    def setUp(self):
+        outer = self
+        self.status = 200
+        self.body = {"choices": [{"message": {"content": "rtl"}, "finish_reason": "stop"}],
+                     "usage": {"prompt_tokens": 12, "completion_tokens": 4}}
+        self.requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                outer.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(outer.status)
+                self.end_headers()
+                self.wfile.write(json.dumps(outer.body).encode())
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.client = ChatClient(f"http://127.0.0.1:{self.server.server_port}/v1", "test", "test-secret")
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+
+    def test_request_and_usage(self):
+        reply = self.client.complete([{"role": "user", "content": "test"}], timeout=3, max_tokens=100)
+        self.assertEqual(reply.tokens_in, 12)
+        self.assertEqual(self.requests[0]["max_tokens"], 100)
+        self.assertFalse(self.requests[0]["stream"])
+        self.assertNotIn("test-secret", repr(self.client))
+
+    def test_http_failure_has_no_retry_or_body_leak(self):
+        self.status, self.body = 401, {"error": "test-secret"}
+        with self.assertRaises(ModelError) as context:
+            self.client.complete([], timeout=3, max_tokens=10)
+        self.assertIn("401", str(context.exception))
+        self.assertNotIn("test-secret", str(context.exception))
+        self.assertEqual(len(self.requests), 1)
+
+    def test_empty_choices_are_protocol_error(self):
+        self.body = {"choices": []}
+        with self.assertRaises(ModelError):
+            self.client.complete([], timeout=3, max_tokens=10)
+
+
+if __name__ == "__main__":
+    unittest.main()

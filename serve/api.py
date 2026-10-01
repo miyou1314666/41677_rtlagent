@@ -1,0 +1,137 @@
+"""Authenticated loopback HTTP API. Start with python3 -B -m serve.api."""
+
+import argparse
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import signal
+
+from agent.models.chat import ChatClient
+from serve.health import Readiness
+from serve.service import ServiceConfig, ServiceError, SolveRequest, SolveService
+
+
+def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7860):
+    """An injectable transport; tests can bind port zero without a model or GPU."""
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(5)
+
+        def log_message(self, *args):
+            pass  # Never log Authorization headers or problem text.
+
+        def reply(self, status: int, value: dict):
+            raw = json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                pass
+
+        def authenticated(self):
+            supplied = self.headers.get("Authorization", "").encode("utf-8")
+            expected = ("Bearer " + config.token).encode("utf-8")
+            if not hmac.compare_digest(supplied, expected):
+                self.reply(401, {"error": "unauthorized"})
+                return False
+            return True
+
+        def reject_method(self):
+            if not self.authenticated():
+                return
+            self.reply(405, {"error": "method_not_allowed"})
+
+        do_PUT = do_DELETE = do_PATCH = reject_method
+
+        def do_GET(self):
+            if not self.authenticated():
+                return
+            if self.path != "/v1/health":
+                self.reply(404, {"error": "not_found"})
+                return
+            self.reply(200, service.health())
+
+        def do_POST(self):
+            if not self.authenticated():
+                return
+            if self.path != "/v1/solve":
+                self.reply(404, {"error": "not_found"})
+                return
+            if self.headers.get("Transfer-Encoding"):
+                self.reply(400, {"error": "unsupported_transfer_encoding"})
+                return
+            if self.headers.get_content_type() != "application/json":
+                self.reply(415, {"error": "json_required"})
+                return
+            try:
+                if len(self.headers.get_all("Content-Length", [])) != 1:
+                    raise ServiceError(400, "content_length_required")
+                length = int(self.headers["Content-Length"])
+                if length <= 0 or length > config.max_body_bytes:
+                    raise ServiceError(413, "request_too_large")
+                raw = self.rfile.read(length)
+                if len(raw) != length:
+                    raise ServiceError(400, "incomplete_body")
+                request = SolveRequest.parse(json.loads(raw), max_deadline_s=config.max_deadline_s)
+                response = service.solve(request)
+            except ServiceError as exc:
+                self.reply(exc.status, {"error": exc.code})
+            except (ValueError, UnicodeError, TimeoutError):
+                self.reply(400, {"error": "invalid_json_or_body"})
+            except Exception:
+                self.reply(500, {"error": "internal_error"})
+            else:
+                self.reply(200, response)
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.daemon_threads = False
+    return server
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=7860)
+    parser.add_argument("--work-root", type=Path, default=Path("/tmp/fodex-service"))
+    parser.add_argument("--telemetry-file", type=Path)
+    parser.add_argument("--max-deadline-s", type=float,
+                        default=os.environ.get("FODEX_MAX_DEADLINE_S", "360"),
+                        help="Accepted task deadline ceiling, 2..3600 seconds; "
+                             "default: FODEX_MAX_DEADLINE_S or 360")
+    args = parser.parse_args(argv)
+    if os.name != "posix":
+        parser.error("The managed HTTP service requires Linux/WSL; standalone CLI also supports Windows")
+    try:
+        client = ChatClient.from_env()
+        config = ServiceConfig(args.work_root, client.name, os.environ.get("FPGACHINA_TOKEN", ""),
+                               dict(os.environ), max_deadline_s=args.max_deadline_s)
+        service = SolveService(config, health_provider=Readiness(client, args.telemetry_file))
+        server = create_server(config, service, port=args.port)
+    except ValueError as exc:
+        parser.error(str(exc))
+    print(f"RTL service listening on 127.0.0.1:{server.server_port}", flush=True)
+
+    def stop(signum, frame):
+        raise KeyboardInterrupt
+
+    previous_term = signal.signal(signal.SIGTERM, stop)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        service.shutdown()
+        server.server_close()
+        signal.signal(signal.SIGTERM, previous_term)
+
+
+if __name__ == "__main__":
+    main()
