@@ -1,83 +1,74 @@
-# Skill Ownership
+# Skill 归属与边界
 
-Repository coding agents read the nine procedures under `.agents/skills/` and
-execute only those relevant to their task. Competition runtime workflow and
-read-only RTL knowledge belong under `skill/`; the runtime must never scan
-`.agents/skills/` or load Git, regression, incident-audit, or contributor
-instructions into a solve prompt.
+仓库编码智能体读取 `.agents/skills/` 下的九项流程，并且只执行与当前任务相关的
+流程。比赛运行时工作流与只读 RTL 知识归入 `skill/`；运行时不得扫描
+`.agents/skills/`，也不得把 Git、回归、故障审计或贡献者指令加载到解题提示词。
 
-## Competition Runtime Skill And Knowledge
+## 比赛运行时 Skill 与知识
 
-[RTL solving workflow](../skill/rtl-solving-workflow/SKILL.md) is the coordinator
-for the intended competition lifecycle. It owns stage order, handoffs,
-transitions, deadline-aware stopping and completion reporting; detailed stage
-rules belong to these runtime Skills:
+[RTL 解题工作流](../skill/rtl-solving-workflow/SKILL.md)负责协调预定的比赛解题
+生命周期，管理阶段顺序、交接、状态转换、截止时间感知的停止决策和完成报告；
+各阶段的详细规则分别归属下列运行时 Skill：
 
-| Phase | Runtime Skill | Responsibility |
+| 阶段 | 运行时 Skill | 职责 |
 | --- | --- | --- |
-| 0 | [run initialization](../skill/rtl-run-initialization/SKILL.md) | Freeze sources, limits, capabilities, storage and one read-only knowledge snapshot into `SolveState` |
-| 1 | [problem decomposition](../skill/rtl-problem-decomposition/SKILL.md) | Produce traceable, implementation-neutral `ProblemDefinition`, including supplied behavioral evidence |
-| 2 | [design-memory retrieval](../skill/rtl-design-memory-retrieval/SKILL.md) | Select only applicable promoted design patterns into bounded `DesignGuidance` |
-| 3 | [candidate generation](../skill/rtl-candidate-generation/SKILL.md) | Generate, hash and archive one complete initial `CandidateAttempt` |
-| 4 | [static check](../skill/rtl-static-check/SKILL.md) | Check archive integrity, source support, top/module structure and public interface |
-| 5 | [Vivado verification](../skill/rtl-vivado-verification/SKILL.md) | Run the frozen configured verification plan and retain scoped evidence |
-| 6 | [error-memory retrieval](../skill/rtl-error-memory-retrieval/SKILL.md) | Match promoted error lessons to one candidate-owned actionable diagnostic |
-| 7 | [candidate repair](../skill/rtl-candidate-repair/SKILL.md) | Generate and archive one complete child attempt without changing checks |
-| 8 | [candidate selection](../skill/rtl-candidate-selection/SKILL.md) | Select by evidence and atomically publish a candidate or required empty result |
-| 9 | [experience extraction](../skill/rtl-experience-extraction/SKILL.md) | Extract sanitized untrusted candidates into the completed run after publication |
-| 10 | [experience promotion](../skill/rtl-experience-promotion/SKILL.md) | Outside the solve, review and atomically publish a new immutable snapshot for future runs |
+| 0 | [运行初始化](../skill/rtl-run-initialization/SKILL.md) | 把输入来源、限制、能力、存储位置和一个只读知识快照冻结到 `SolveState` |
+| 1 | [题目拆解](../skill/rtl-problem-decomposition/SKILL.md) | 生成可追溯、与实现无关的 `ProblemDefinition`，包括题目给出的行为证据 |
+| 2 | [设计经验检索](../skill/rtl-design-memory-retrieval/SKILL.md) | 只选择适用且已晋升的设计模式，形成有界 `DesignGuidance` |
+| 3 | [候选生成](../skill/rtl-candidate-generation/SKILL.md) | 生成、计算哈希并归档一个完整的初始 `CandidateAttempt` |
+| 4 | [静态检查](../skill/rtl-static-check/SKILL.md) | 检查归档完整性、源码支持情况、顶层/模块结构和公共接口 |
+| 5 | [Vivado 验证](../skill/rtl-vivado-verification/SKILL.md) | 执行已经冻结的验证计划，并保留范围明确的证据 |
+| 6 | [错误经验检索](../skill/rtl-error-memory-retrieval/SKILL.md) | 针对一个归属于候选且可行动的诊断，匹配已晋升错误经验 |
+| 7 | [候选修复](../skill/rtl-candidate-repair/SKILL.md) | 在不改变检查条件的前提下，生成并归档一个完整子尝试 |
+| 8 | [候选选择](../skill/rtl-candidate-selection/SKILL.md) | 根据证据选择，并原子发布一个候选或规定的空结果 |
+| 9 | [经验提取](../skill/rtl-experience-extraction/SKILL.md) | 发布后把净化的不可信经验候选写入已完成运行 |
+| 10 | [经验晋升](../skill/rtl-experience-promotion/SKILL.md) | 在解题流程之外审查，并为后续运行原子发布新的不可变快照 |
 
-The shared trust, evidence and snapshot rules remain in the
-[runtime experience policy design](runtime-experience-policy.md); the dedicated
-retrieval, extraction and promotion Skills apply those rules to their own stages.
+共用的信任、证据和快照规则保存在[运行时经验策略](runtime-experience-policy.md)；
+检索、提取和晋升 Skill 在各自阶段应用这些规则。
 
-These runtime Skills are design specifications at present. The current runtime
-does not load the coordinator or any stage Skill, extract experience candidates
-or promote knowledge, so their presence must not be reported as active behavior.
-Runtime integration and tests are separate future work.
+这些运行时 Skill 当前只是设计规范。现有运行时不会加载协调器或任何阶段 Skill，
+也不会提取经验候选或晋升知识，因此不能把文件存在描述成能力已经启用。运行时
+集成与测试属于后续独立工作。
 
-| Coding skill | Purpose |
+## 编码智能体 Skill
+
+| 编码 Skill | 用途 |
 | --- | --- |
-| [git-commit-conventions](../.agents/skills/git-commit-conventions/SKILL.md) | Branch and commit procedure |
-| [git-review-merge-reminders](../.agents/skills/git-review-merge-reminders/SKILL.md) | PR and merge handoff |
-| [rtl-development-workflow](../.agents/skills/rtl-development-workflow/SKILL.md) | Developer RTL stage routing |
-| [rtl-requirements-fidelity](../.agents/skills/rtl-requirements-fidelity/SKILL.md) | Requirement and evidence review |
-| [verilog-error-memory](../.agents/skills/verilog-error-memory/SKILL.md) | Developer diagnosis and incident procedure |
-| [vivado-verify](../.agents/skills/vivado-verify/SKILL.md) | Developer Vivado verification |
-| [vivado-error-repair-loop](../.agents/skills/vivado-error-repair-loop/SKILL.md) | Bounded developer repair |
-| [verification-plots](../.agents/skills/verification-plots/SKILL.md) | Archived waveform and resource plots |
-| [vivado-schematic-export](../.agents/skills/vivado-schematic-export/SKILL.md) | GUI schematic export |
+| [git-commit-conventions](../.agents/skills/git-commit-conventions/SKILL.md) | 分支与提交流程 |
+| [git-review-merge-reminders](../.agents/skills/git-review-merge-reminders/SKILL.md) | PR 与合并交接 |
+| [rtl-development-workflow](../.agents/skills/rtl-development-workflow/SKILL.md) | 开发阶段的 RTL 流程路由 |
+| [rtl-requirements-fidelity](../.agents/skills/rtl-requirements-fidelity/SKILL.md) | 需求与证据审查 |
+| [verilog-error-memory](../.agents/skills/verilog-error-memory/SKILL.md) | 开发诊断与故障记录流程 |
+| [vivado-verify](../.agents/skills/vivado-verify/SKILL.md) | 开发阶段 Vivado 验证 |
+| [vivado-error-repair-loop](../.agents/skills/vivado-error-repair-loop/SKILL.md) | 有界开发修复循环 |
+| [verification-plots](../.agents/skills/verification-plots/SKILL.md) | 归档波形图与资源统计图 |
+| [vivado-schematic-export](../.agents/skills/vivado-schematic-export/SKILL.md) | GUI 电路图导出 |
 
-The original fourteen-entry catalog remains at
-[developer experience](../.agents/skills/verilog-error-memory/references/error-memory.json).
-Its verification fields retain dated evidence and original local paths; those
-paths do not prescribe current output directories. The separate
-[runtime lessons](../skill/rtl-knowledge/lessons.json) contain eight reviewed RTL
-and tool-diagnostic entries without contributor commands.
-`agent.context.prompts.matched_lessons` reads this curated catalog for repair
-prompts and requires explicit verified status and a nonempty evidence basis.
-The loader never reads the developer catalog or coding skills. Task failure
-evidence stays in each run; updating shared knowledge requires deliberate review.
+原有十四条经验的目录仍保存在[开发经验库](../.agents/skills/verilog-error-memory/references/error-memory.json)。
+其验证字段保留带日期的证据和原始本地路径；这些路径不代表当前输出目录要求。
+单独的[运行时经验库](../skill/rtl-knowledge/lessons.json)包含八条已经审查的 RTL
+及工具诊断经验，不含贡献者命令。
+`agent.context.prompts.matched_lessons` 为修复提示词读取这份经整理的目录，并要求
+条目具有明确的已验证状态和非空证据依据。加载器从不读取开发经验库或编码 Skill。
+任务失败证据保留在各自运行中；更新共享知识必须经过有意的人工或受控审查。
 
-The designed workflow preserves that boundary: a solve may eventually extract
-untrusted `candidate` experience under its own run only after publication is
-safe. A separate curation operation must validate and promote it before a later
-solve may retrieve it from a new immutable knowledge snapshot.
+设计中的工作流保持同一边界：一次解题以后可以在安全发布后，把不可信
+`candidate` 经验提取到自己的运行目录。只有单独的整理操作完成校验和晋升后，
+后续解题才能从新的不可变知识快照检索该经验。
 
-Developer incident records and regression logs use `FODEX_INCIDENTS_DIR` outside
-the source tree. `scripts.incident_memory` reads and writes developer records;
-`scripts.closeout` audits those records and explicitly selected developer runs.
-The core Vivado flow does not import either module. `scripts.vivado_verify`
-adds developer incident capture to the core CLI. The retained
-`agent.vivado_agent` entry executes the deterministic flow without creating a
-global developer incident from every failed candidate.
+开发故障记录和回归日志使用源码树外的 `FODEX_INCIDENTS_DIR`。
+`scripts.incident_memory` 读写开发记录；`scripts.closeout` 审计这些记录和显式选中的
+开发运行。核心 Vivado 流程不导入这两个模块。`scripts.vivado_verify` 在核心命令行
+之上增加开发故障捕获。保留的 `agent.vivado_agent` 入口只执行确定性流程，不会把
+每个失败候选都创建成全局开发故障。
 
-After a coding-skill change, review the changed procedure's audience, links and
-route. Run the coding-skill checker from the repository root:
+编码 Skill 发生变化后，应复核修改流程的使用者、链接和路由，并从仓库根目录
+运行编码 Skill 检查器：
 
 ```sh
 python3 -B .agents/skills/rtl-development-workflow/scripts/check_skill_sync.py
 ```
 
-The checker verifies the registry, route labels, hashes and local Markdown links.
-A successful check cannot establish that a procedure's instructions are correct.
+检查器验证注册表、路由标签、哈希和本地 Markdown 链接。检查通过只能说明结构
+一致，不能证明流程指令本身正确。

@@ -1,251 +1,227 @@
-# System Architecture
+# 系统架构
 
-Status: approved ownership model; the foundation and current fusion are implemented on
-`refactor/agent-foundation`. Deployment and model selection remain later work.
-Implementation status and migration gates belong in
-[the migration plan](migration-plan.md).
+状态：职责归属模型已批准；基础架构和当前融合实现在
+`refactor/agent-foundation` 分支。部署方案与模型选择仍属于后续工作。
+实现状态和迁移门禁以[迁移计划](migration-plan.md)为准。
 
-## Purpose and external contracts
+## 目标与外部契约
 
-Fodex generates RTL with a model, checks candidates, and uses bounded feedback to
-improve them. The service and command-line entry points share one solving core.
-Model selection and deployment configuration are replaceable without changing
-the solving policy. Developer diagnostics and contributor workflows are separate
-from the submitted agent.
+Fodex 使用模型生成 RTL、检查候选方案，并通过有界反馈进行改进。服务入口与
+命令行入口共用同一个解题核心。模型选择和部署配置可以替换，且不应改变解题
+策略。开发诊断与贡献者工作流必须和最终提交的参赛智能体隔离。
 
-External requirements come from the official
-[API contract](https://gitee.com/Vickyiii/rtlagent2026/blob/main/docs/API_CONTRACT.md)
-and [scoring rules](https://gitee.com/Vickyiii/rtlagent2026/blob/main/SCORING.md).
-Internal module names and the layout in this document are team design decisions.
+外部要求来自官方[接口契约](https://gitee.com/Vickyiii/rtlagent2026/blob/main/docs/API_CONTRACT.md)
+和[评分规则](https://gitee.com/Vickyiii/rtlagent2026/blob/main/SCORING.md)。
+本文中的内部模块名与目录布局属于团队设计决策。
 
-| Contract | Consequence for the design |
+| 外部契约 | 对设计的影响 |
 | --- | --- |
-| Authenticated health and synchronous solve endpoints; agent and baseline share one service/configuration | Transport validates requests and dispatches modes before constructing the agent. Health must reflect actual readiness. |
-| Single-task directory entry; RTL interface may be absent | Read the supplied problem without requiring `interface.txt`; unsupported interface inference is unknown, not a successful check. |
-| Every model/tool call is traced | Record calls and results at their invocation boundaries, including failures and unavailable tools. |
-| Per-request deadline, isolated runs, empty solution when unsolved | Own a monotonic deadline and output directory per run; reserve time for cancellation and publication. |
-| Official baseline is unchanged and bypasses agent/tools/skills | Invoke the existing baseline entry separately; share inference configuration, never solver context or repair policy. |
-| Vivado is the official evaluator; reference testbenches are not given to the agent | Keep self-test evidence distinct from official functional correctness. |
-| Final execution is offline on the specified platform; development APIs are allowed | Keep model endpoints configurable. Deployment validation is a separate acceptance task. |
-| EDA work uses local disk and the provided environment paths | Resolve installation/work roots in startup configuration; do not hard-code a developer's paths or run Vivado in the source tree. |
+| 提供鉴权健康检查与同步解题接口；智能体和基线共用一套服务与配置 | 传输层先校验请求并分发运行模式，再构造智能体。健康状态必须反映真实就绪情况。 |
+| 单题目录入口；RTL 接口文件可能缺失 | 读取给定题目时不能强制要求 `interface.txt`；无法支持的接口推断应标记为未知，不能视为检查成功。 |
+| 每次模型和工具调用都必须留痕 | 在调用边界记录请求与结果，包括失败和工具不可用的情况。 |
+| 每个请求有截止时间；各次运行相互隔离；无解时输出空方案 | 每次运行独立持有单调截止时间和输出目录，并为取消与发布预留时间。 |
+| 官方基线保持不变，且绕过智能体、工具和 Skill | 单独调用现有基线入口；只共享推理配置，不共享求解上下文或修复策略。 |
+| Vivado 是官方评测工具；参赛智能体拿不到参考测试台 | 自测证据必须与官方功能正确性结论区分开。 |
+| 最终执行在指定平台离线完成；开发阶段允许使用 API | 模型端点保持可配置；部署验证作为独立验收任务处理。 |
+| EDA 工作使用本地磁盘和给定环境路径 | 在启动配置中解析安装目录与工作目录；禁止硬编码开发者路径，也不得在源码树内运行 Vivado。 |
 
-## Main flow
+## 主流程
 
 ```mermaid
 flowchart TD
-    HTTP[HTTP request] --> Dispatch[Validate, isolate, dispatch mode]
-    Dispatch -->|baseline| Baseline[Unchanged official baseline]
-    Dispatch -->|agent| Solve[Single solving core]
-    CLI[Single-task CLI] --> Solve
-    Solve --> Context[Problem, selected knowledge, bounded feedback]
-    Context --> Model[Model client]
-    Model --> Candidate[Candidate snapshot]
-    Candidate --> Tools[Interface checks and Vivado verification]
-    Tools --> Decision{Result and remaining budget}
-    Decision -->|repair justified| Context
-    Decision -->|stop| Publish[Selected candidate or empty solution]
-    Solve --> Evidence[Trace and per-attempt evidence]
+    HTTP[HTTP 请求] --> Dispatch[校验、隔离并分发运行模式]
+    Dispatch -->|基线| Baseline[未经改动的官方基线]
+    Dispatch -->|智能体| Solve[统一解题核心]
+    CLI[单题命令行入口] --> Solve
+    Solve --> Context[题目、已选知识和有界反馈]
+    Context --> Model[模型客户端]
+    Model --> Candidate[候选快照]
+    Candidate --> Tools[接口检查与 Vivado 验证]
+    Tools --> Decision{结果与剩余预算}
+    Decision -->|有依据的修复| Context
+    Decision -->|停止| Publish[选定候选或空方案]
+    Solve --> Evidence[轨迹与逐轮证据]
     Tools --> Evidence
 ```
 
-The host controls the initial tool sequence: inexpensive source/interface checks,
-then the configured Vivado stages. The runtime decides whether another model call
-is useful; a tool never starts a repair loop. Native model tool calling can be
-evaluated later without moving tool definitions into a platform adapter.
+宿主程序控制初始工具顺序：先执行成本较低的源码与接口检查，再执行已配置的
+Vivado 阶段。运行时判断再次调用模型是否有价值；工具本身不得启动修复循环。
+以后可以评估模型原生工具调用，但无须把工具定义移入平台适配层。
 
-If self-tests are enabled, derive their expectations from the problem and record
-their origin. Freeze the testbench for a candidate-repair sequence. A suspected
-testbench defect stops that sequence or starts a separately recorded verification
-plan; it must not silently change expectations to make a candidate pass.
+启用自测时，应从题目推导预期并记录来源。一个候选—修复序列必须冻结测试台。
+如果怀疑测试台有缺陷，应停止该序列，或启动一套单独留痕的验证计划；不得为让
+候选通过而静默修改预期。
 
-## Modules and dependency direction
+## 模块职责与依赖方向
 
-The table defines owners and allowed imports. File names are target locations;
-they are introduced with the corresponding implementation, not as empty scaffolds.
+下表规定各模块的职责归属和允许依赖。文件名表示目标位置；只有在实现对应能力时
+才创建文件，不能预先放置空壳。
 
-| Owner | Responsibility | Allowed dependencies |
+| 归属模块 | 职责 | 允许的依赖 |
 | --- | --- | --- |
-| `agent/solver/` | Generation/repair decisions, budget, candidate selection | Context, run, model interface and verification interface; no concrete clients or adapters |
-| `agent/context/` | Bounded prompts and curated read-only runtime knowledge | Standard library and explicit knowledge input; no developer incident store |
-| `agent/models/` | Model interface and one sanitized OpenAI-compatible client | Model-local types; no solver, Vivado or service imports |
-| `agent/verification/` | Frozen self-tests and candidate/full-flow organization | Model interface, core tools and run; no solver decisions |
-| `agent/tools/types.py` | Shared tool observation values (`ToolResult`, `Status`) | Standard library only; no implementations |
-| `agent/tools/rtl.py`, `vivado/` | RTL text checks, tool discovery, stages, DRC and result judgment | Core execution boundary; no model, service or developer audit |
-| `agent/tools/execution/` | Result/interface types and native subprocess cleanup | OS/process primitives; no model, service or repair policy |
-| `agent/run/` | Workspace, append-only events, evidence integrity and selection | Filesystem and value types; no tool launch or developer audit |
-| `adapter/windows/` | WSL transport, portable evidence bundle, Windows worker and Job Object | Core tool execution and transport types; no solver policy |
-| `adapter.run_vivado` | Thin compatibility entry for single-file `agent.tools.vivado.single_file` | No second compiler implementation |
-| `agent/main.py`, `bootstrap.py`, `config.py` | CLI/startup composition and concrete model/backend selection | Required runtime components and selected adapters |
-| `serve/` | HTTP validation, readiness and worker supervision | Public solve API and isolated baseline invocation |
-| `scripts/` | Developer verification, regression, incident audit, plots, schematic export and batch evaluation | Public production APIs; production modules never import scripts |
+| `agent/solver/` | 生成与修复决策、预算管理、候选选择 | 上下文、运行状态、模型接口和验证接口；不得依赖具体客户端或适配器 |
+| `agent/context/` | 有界提示词和经整理的只读运行时知识 | 标准库和显式知识输入；不得依赖开发故障库 |
+| `agent/models/` | 模型接口和一个经过净化的 OpenAI 兼容客户端 | 模型层内部类型；不得导入求解器、Vivado 或服务层 |
+| `agent/verification/` | 冻结自测，并组织候选验证与完整流程 | 模型接口、核心工具和运行状态；不得包含求解决策 |
+| `agent/tools/types.py` | 共享工具观测值（`ToolResult`、`Status`） | 仅标准库；不得依赖具体实现 |
+| `agent/tools/rtl.py`、`vivado/` | RTL 文本检查、工具发现、阶段执行、DRC 与结果判定 | 核心执行边界；不得依赖模型、服务或开发审计 |
+| `agent/tools/execution/` | 结果与接口类型、原生子进程清理 | 操作系统与进程原语；不得依赖模型、服务或修复策略 |
+| `agent/run/` | 工作区、只追加事件、证据完整性与结果选择 | 文件系统和值类型；不得启动工具或执行开发审计 |
+| `adapter/windows/` | WSL 传输、可移植证据包、Windows worker 与 Job Object | 核心工具执行接口和传输类型；不得包含求解策略 |
+| `adapter.run_vivado` | 指向单文件接口 `agent.tools.vivado.single_file` 的薄兼容入口 | 不得形成第二套编译器实现 |
+| `agent/main.py`、`bootstrap.py`、`config.py` | 命令行与启动组合、具体模型和后端选择 | 必需的运行时组件和选中的适配器 |
+| `serve/` | HTTP 校验、就绪状态与 worker 监管 | 公共解题 API 和隔离的基线调用 |
+| `scripts/` | 开发验证、回归、故障审计、绘图、电路图导出和批量评估 | 只依赖生产公共 API；生产模块不得导入 `scripts` |
 
-Solver and core tools must not import `adapter` implementations. Startup may
-inject a Windows bridge; the bridge implements the interface owned by the core.
-Native competition execution remains available under `agent/tools/` when the
-optional bridge is omitted. A platform adapter translates paths, transports files
-and controls execution; it does not decide whether RTL satisfies a requirement.
+求解器和核心工具不得导入 `adapter` 的具体实现。启动层可以注入 Windows 桥接；
+该桥接实现核心层拥有的接口。即使省略可选桥接，`agent/tools/` 下仍须保留比赛
+环境的原生执行能力。平台适配器负责路径转换、文件传输和执行控制，不负责判断
+RTL 是否满足需求。
 
-The active composition is `agent.main` → `agent.bootstrap` →
-`agent.solver.runtime`. The solver imports `agent.models.base`,
-`agent.context`, `agent.verification` and `agent.run`; bootstrap injects the
-concrete model client and either native or Windows verification functions.
-Verification calls `agent.tools.rtl` and `agent.tools.vivado`; core tools call
-`agent.tools.execution.native`. `adapter.windows.worker` is a separate
-Windows process that invokes those same core Vivado functions after validating
-the transport manifest. It is the platform-loading exception, not a second
-Vivado verdict implementation. `serve` starts an isolated `agent.main` or
-baseline worker and never copies the solve loop.
+当前组合链为 `agent.main` → `agent.bootstrap` → `agent.solver.runtime`。
+求解器导入 `agent.models.base`、`agent.context`、`agent.verification` 和
+`agent.run`；`bootstrap` 注入具体模型客户端，以及原生或 Windows 验证函数。
+验证层调用 `agent.tools.rtl` 和 `agent.tools.vivado`，核心工具再调用
+`agent.tools.execution.native`。`adapter.windows.worker` 是独立 Windows
+进程，在校验传输清单后调用同一组核心 Vivado 函数。它只是平台加载的例外，
+不是第二套 Vivado 判定实现。`serve` 启动隔离的 `agent.main` 或基线 worker，
+不得复制解题循环。
 
-`agent.tools.types` owns the immutable `ToolResult` observation and `Status`.
-`agent.verification.base` exposes that same value type at the solver's allowed
-verification interface; it does not define a second contract or expose concrete
-tool implementations. Native tools, verification and Windows transport results
-therefore share one type and its serialization fields.
+`agent.tools.types` 独占不可变观测值 `ToolResult` 和 `Status` 的定义。
+`agent.verification.base` 只在求解器允许访问的验证接口上暴露同一值类型，
+既不重复定义契约，也不暴露具体工具实现。因此，原生工具、验证层和 Windows
+传输结果共享同一类型及其序列化字段。
 
-Package initializers follow their package's dependency rules. Re-exporting a
-small public interface is allowed; importing a package root does not permit a
-solver or tool to reach adapters, concrete clients or developer code.
+包初始化文件遵循所属包的依赖规则。允许重导出小型公共接口；导入包根目录并不
+意味着求解器或工具可以访问适配器、具体客户端或开发代码。
 
-Model HTTP integration belongs to the agent's model layer: switching an API URL
-to a local inference service does not make model interaction disposable tooling.
-Keep provider-specific parsing there rather than adding provider branches to the
-solver. Share abstractions only where two callers need the same semantics; avoid
-a generic plugin framework or a catch-all `utils` package.
+模型 HTTP 集成属于智能体的模型层：即使把 API 地址换成本地推理服务，模型交互
+也不会因此变成可随意丢弃的工具代码。服务商相关解析应保留在模型层，不能向
+求解器添加服务商分支。只有两个调用方确实需要相同语义时才共享抽象；避免引入
+通用插件框架或包罗万象的 `utils` 包。
 
-## Boundary contracts
+## 边界契约
 
-Use explicit values and small call interfaces; do not introduce a framework just
-to implement these boundaries. These are internal semantics, not extra fields in
-the official HTTP response.
+使用明确的值对象和小型调用接口，不要仅为实现这些边界引入框架。以下内容是
+内部语义，不是官方 HTTP 响应中的附加字段。
 
-| Boundary | Input | Output / ownership |
+| 边界 | 输入 | 输出与归属 |
 | --- | --- | --- |
-| Solve | Problem, optional interface, limits, injected model/verifier, run storage | Candidate or empty solution, stop reason, verification scope and trace |
-| Model | Messages, remaining timeout, generation configuration | Text, completion reason and reported usage; explicit request/response failure |
-| Verification | Candidate snapshot, target, optional frozen testbench and stage budget | Stage outcome, failure kind, bounded diagnostics and evidence references |
-| Execution | Argument vector, controlled environment, working directory and deadline | Exit status, timeout/cancellation state, stdout/stderr references and cleanup result |
-| Archive | Candidate/testbench snapshots, source hashes and verification result | Immutable attempt evidence and an explicit publication/selection record |
+| 求解 | 题目、可选接口、限制、注入的模型与验证器、运行存储 | 候选或空方案、停止原因、验证范围和轨迹 |
+| 模型 | 消息、剩余超时、生成配置 | 文本、完成原因和已报告用量；明确的请求或响应失败 |
+| 验证 | 候选快照、目标、可选冻结测试台和阶段预算 | 阶段结果、失败类型、有界诊断和证据引用 |
+| 执行 | 参数向量、受控环境、工作目录和截止时间 | 退出状态、超时或取消状态、标准输出/错误引用和清理结果 |
+| 归档 | 候选与测试台快照、源码哈希和验证结果 | 不可变的尝试证据，以及明确的发布或选择记录 |
 
-Keep verification outcome (`passed`, `failed`, `unavailable`, `unknown`) separate
-from failure cause (candidate, testbench, environment, cancellation, internal
-defect). Preserve this distinction through feedback and reporting. The runtime
-owns retries; a retry suggestion is not permission to exceed the remaining
-budget. Unknown usage, missing logs, or absent checks must not become zero usage
-or a passing stage.
+验证结果（`passed`、`failed`、`unavailable`、`unknown`）必须与失败原因
+（候选、测试台、环境、取消、内部缺陷）分开表示，并在反馈与报告中始终保留该
+区别。重试由运行时负责；建议重试不等于可以超过剩余预算。未知用量、缺失日志
+或未执行检查，均不得被解释为零用量或阶段通过。
 
-Library defects remain visible as typed failures/exceptions until an entry-point
-boundary records and translates them. Candidate rejection is ordinary solve data.
-The transport can return a valid empty solution for an unsolved task while the
-trace retains why it stopped; it must not hide a broken service as readiness.
-A `failed` verdict rejects that candidate even when `retryable` is false.
-Retry permission controls the next attempt, not eligibility for publication.
+库缺陷应以类型化失败或异常保持可见，直到入口边界完成记录和转换。候选被拒绝
+属于普通解题数据。对于未解出的题目，传输层可以返回合法空方案，同时在轨迹中
+保留停止原因；不能把损坏的服务伪装成就绪。即使 `retryable` 为假，`failed`
+判定仍必须淘汰该候选。是否允许重试只控制下一轮尝试，不决定候选能否发布。
 
-## State and resource lifecycle
+## 状态与资源生命周期
 
-- Configuration is resolved at startup and passed to a run. The solver does not
-  read changing global environment variables during a repair loop.
-- A request gets an internal run identifier; external task IDs and nonces remain
-  metadata, not unchecked path components. Separate repeated samples/requests.
-- The run owns its deadline, snapshots, trace and final output. Candidate attempts
-  get separate EDA directories on local disk. Retain enough evidence before any
-  temporary-directory cleanup; never delete the only copy of a failure log.
-- The outer worker supervisor owns hard cancellation. Execution backends must
-  participate in that lifecycle and report whether descendants actually stopped.
-  Normal completion, timeout and service shutdown all need cleanup evidence.
-- Runtime knowledge is read-only during a solve. Candidate failures stay with
-  their run. The designed `skill/rtl-solving-workflow/` may later support
-  extracting untrusted experience candidates into that run after publication is
-  safe, but promotion remains a separate curation operation. Active solves never
-  mutate their knowledge snapshot, shared skills or a global developer bug queue.
-- A selected answer and a verified answer are different states. Preserve the
-  current strict archive-selection checks; introduce an explicit unverified
-  publication path rather than weakening them to accept any nonempty candidate.
+- 配置在启动时解析并传入单次运行。修复循环期间，求解器不得读取可能变化的
+  全局环境变量。
+- 每个请求获得内部运行标识；外部任务 ID 和随机标记只作为元数据，不能未经
+  校验直接成为路径组成部分。重复采样和重复请求必须彼此隔离。
+- 单次运行拥有自己的截止时间、快照、轨迹和最终输出。每个候选尝试在本地磁盘
+  使用独立 EDA 目录。清理临时目录前必须保留足够证据，绝不能删除失败日志的
+  唯一副本。
+- 外层 worker 监管器负责强制取消。执行后端必须参与该生命周期，并报告后代
+  进程是否确实停止。正常完成、超时和服务关闭都要留下清理证据。
+- 解题期间运行时知识只读。候选失败保留在本次运行中。设计中的
+  `skill/rtl-solving-workflow/` 以后可以在安全发布后把不可信经验候选提取到
+  本次运行中，但经验晋升仍是独立整理操作。进行中的解题不得修改其知识快照、
+  共享 Skill 或全局开发故障队列。
+- “已选择答案”和“已验证答案”是不同状态。必须保留当前严格的归档选择检查；
+  如需发布未经验证的候选，应增加明确的未验证发布路径，而不是放宽检查以接受
+  任意非空候选。
 
-## Target layout and tests
+## 目标目录与测试
 
-Only present implementations are shown; future deployment and packaging work is
-not represented as completed code.
+下方只展示当前已有实现；尚未完成的部署与打包工作不能标成已实现代码。
 
 ```text
 agent/
-  main.py, bootstrap.py, config.py       # composition and single-task CLI
-  solver/, context/, models/             # bounded solve, knowledge and model client
-  verification/                          # self-tests and verification organization
+  main.py, bootstrap.py, config.py       # 组合入口与单题命令行
+  solver/, context/, models/             # 有界求解、知识与模型客户端
+  verification/                          # 自测与验证组织
   tools/
-    rtl.py                               # RTL source checks
-    execution/base.py, native.py         # native process and cleanup
+    rtl.py                               # RTL 源码检查
+    execution/base.py, native.py         # 原生进程执行与清理
     vivado/flow.py, candidate.py,
-      single_file.py                     # full, DUT-only and legacy compile
+      single_file.py                     # 完整流程、仅 DUT 和旧版单文件编译
   run/artifacts.py, events.py,
-    workspace.py                         # archive, trace and rooted files
-adapter/windows/                         # removable Windows bridge and worker
-serve/                                   # HTTP and request supervision
-skill/rtl-solving-workflow/              # runtime workflow specification; not yet loaded
-skill/rtl-run-initialization/            # run-state initialization leaf; not yet loaded
-skill/rtl-problem-decomposition/         # problem-definition leaf; not yet loaded
-skill/rtl-design-memory-retrieval/       # promoted design-pattern retrieval leaf; not yet loaded
-skill/rtl-candidate-generation/          # complete candidate generation leaf; not yet loaded
-skill/rtl-static-check/                  # pre-Vivado structural gate leaf; not yet loaded
-skill/rtl-vivado-verification/           # evidence-preserving Vivado verification leaf; not yet loaded
-skill/rtl-error-memory-retrieval/        # promoted error-lesson retrieval leaf; not yet loaded
-skill/rtl-candidate-repair/              # bounded complete-candidate repair leaf; not yet loaded
-skill/rtl-candidate-selection/           # evidence-based selection/publication leaf; not yet loaded
-skill/rtl-experience-extraction/         # post-publication run-local extraction leaf; not yet loaded
-skill/rtl-experience-promotion/          # authorized out-of-band promotion leaf; not yet loaded
-skill/rtl-knowledge/                     # curated read-only lessons
-.agents/skills/                          # repository coding procedures
+    workspace.py                         # 归档、轨迹与受根目录约束的文件
+adapter/windows/                         # 可移除的 Windows 桥接与 worker
+serve/                                   # HTTP 与请求监管
+skill/rtl-solving-workflow/              # 运行时工作流规范；尚未加载
+skill/rtl-run-initialization/            # 运行状态初始化阶段；尚未加载
+skill/rtl-problem-decomposition/         # 题目定义阶段；尚未加载
+skill/rtl-design-memory-retrieval/       # 已晋升设计模式检索阶段；尚未加载
+skill/rtl-candidate-generation/          # 完整候选生成阶段；尚未加载
+skill/rtl-static-check/                  # Vivado 前结构门禁阶段；尚未加载
+skill/rtl-vivado-verification/           # 保留证据的 Vivado 验证阶段；尚未加载
+skill/rtl-error-memory-retrieval/        # 已晋升错误经验检索阶段；尚未加载
+skill/rtl-candidate-repair/              # 有界完整候选修复阶段；尚未加载
+skill/rtl-candidate-selection/           # 基于证据的选择与发布阶段；尚未加载
+skill/rtl-experience-extraction/         # 发布后运行内经验提取阶段；尚未加载
+skill/rtl-experience-promotion/          # 经授权的解题外经验晋升阶段；尚未加载
+skill/rtl-knowledge/                     # 经整理的只读经验
+.agents/skills/                          # 仓库开发流程
 tests/
   unit/, contract/, integration/
-  fixtures/                              # Windows Job Object probe
-examples/                                # runnable RTL/testbench/constraint examples
-scripts/                                 # implemented developer commands and checks
-docs/                                    # architecture, guides and historical evidence
+  fixtures/                              # Windows Job Object 探针
+examples/                                # 可运行的 RTL、测试台和约束示例
+scripts/                                 # 已实现的开发命令与检查
+docs/                                    # 架构、指南和历史证据
 ```
 
-Keep `Dockerfile`, `run.sh`, `run_baseline.sh` and the official baseline at the
-root. Retain existing model/report locations until a delivery-specific change
-maps them to official packaging. No `src/` conversion or test framework change is
-needed to establish these boundaries.
+`Dockerfile`、`run.sh`、`run_baseline.sh` 和官方基线继续保留在仓库根目录。
+在面向交付的改动把模型与报告映射到官方打包要求前，保持其现有位置。建立上述
+边界不需要改成 `src/` 布局，也不需要更换测试框架。
 
-Software tests belong under `tests/`; RTL testbenches are inputs to verification,
-not Python test modules. Public examples belong in `examples/`, private evaluation
-datasets outside production packages. Identify live API, real Vivado, GUI and
-platform requirements separately from unit/contract/integration scope.
-Test-discovery changes must inventory every existing test, including unmerged
-local additions. Report each removed or split test and its replacement coverage.
+软件测试归入 `tests/`；RTL 测试台是验证输入，不是 Python 测试模块。公开示例
+归入 `examples/`，私有评测数据集放在生产包之外。实时 API、真实 Vivado、GUI
+和平台要求必须与单元、契约、集成测试范围分别说明。修改测试发现逻辑时，必须
+清点每个既有测试，包括尚未合并的本地新增项；每个被移除或拆分的测试都要说明
+替代覆盖。
 
-## Extending the implemented system
+## 扩展现有系统
 
-| Change | Implementation and wiring | Verification |
+| 变更类型 | 实现与接线位置 | 验证要求 |
 | --- | --- | --- |
-| Model implementation | Implement `agent.models.base.Model` under `agent/models/`; select it in `bootstrap.build_runtime`. Keep provider parsing out of solver policy. | Model transport/response tests; an injected model in runtime tests |
-| RTL or FPGA tool capability | Implement under `agent/tools/` using the shared observation/execution contracts. Organize candidate or frozen-self-test use under `agent/verification/`; solver consumes that verification interface. | Tool contract tests and the affected verification/runtime behavior |
-| Environment backend | Implement transport/execution in `adapter/`; select and inject it in `bootstrap.verification_backend`. Invoke the existing core checks and verdict logic. | Backend contract, cancellation/evidence tests and native startup with the adapter omitted |
-| Solve policy | Change `agent/solver/` using injected model/verifier interfaces and run-owned state. | Prompt, retry, deadline, selection and publication behavior |
-| HTTP behavior | Change `serve/`; use the same public CLI worker and isolated baseline route. | Request parsing, authentication, isolation and worker supervision |
-| Developer command | Add under `scripts/` using production APIs; keep fixtures under `tests/fixtures/`. | Command behavior and generated-output isolation |
+| 模型实现 | 在 `agent/models/` 下实现 `agent.models.base.Model`，并由 `bootstrap.build_runtime` 选择。服务商解析不得进入求解策略。 | 模型传输与响应测试；运行时测试注入模型 |
+| RTL 或 FPGA 工具能力 | 在 `agent/tools/` 下基于共享观测与执行契约实现。在 `agent/verification/` 下组织候选或冻结自测的使用方式；求解器只消费验证接口。 | 工具契约测试，以及受影响的验证与运行时行为 |
+| 环境后端 | 在 `adapter/` 中实现传输与执行，由 `bootstrap.verification_backend` 选择并注入；调用已有核心检查与判定逻辑。 | 后端契约、取消与证据测试，以及省略适配器时的原生启动 |
+| 解题策略 | 在 `agent/solver/` 中使用注入的模型/验证器接口和运行私有状态进行修改。 | 提示词、重试、截止时间、选择与发布行为 |
+| HTTP 行为 | 修改 `serve/`；继续使用同一公共命令行 worker 和隔离的基线路由。 | 请求解析、鉴权、隔离与 worker 监管 |
+| 开发命令 | 在 `scripts/` 下基于生产公共 API 添加；夹具归入 `tests/fixtures/`。 | 命令行为和生成输出隔离 |
 
-Validate imports with `python3 -B -m scripts.check_boundaries` and guide links
-with `python3 -B -m scripts.check_docs_links`. Use the maintained test runner
-and the coding skills for the affected checks. Supply live dependencies
-explicitly and keep their evidence outside the source tree. Skill routing is
-maintained separately as described in [skill ownership](skills.md).
+使用 `python3 -B -m scripts.check_boundaries` 校验导入边界，使用
+`python3 -B -m scripts.check_docs_links` 校验文档链接。按受影响范围使用维护中的
+测试运行器和编码 Skill。实时依赖必须显式提供，其证据保存在源码树之外。Skill
+路由按[技能归属](skills.md)单独维护。
 
-## Decisions and alternatives
+## 决策与备选方案
 
-- Keep the existing root packages: this preserves official entry paths and limits
-  migration to meaningful ownership changes rather than adding packaging work.
-- Keep core tools with the agent and inject platform execution. Keeping everything
-  under `adapter/` makes removal of a development backend remove contest logic;
-  putting all platform branches in the runtime makes backend replacement invasive.
-- Keep host-controlled verification initially. It fits the existing bounded loop
-  and permits model comparisons without assuming reliable native tool selection.
-- Keep coding skills separate from runtime knowledge. Loading the development
-  library into the model exposes Git/maintenance instructions and wastes context.
-- Move tests into behavior-owned `tests/` packages and compare collected IDs.
-  Model, service and Windows tests now cover their corresponding implementations.
+- 保留现有根包：这样可以维持官方入口路径，并把迁移限制在有意义的职责调整，
+  避免额外引入打包工作。
+- 核心工具归智能体所有，平台执行能力通过注入获得。若全部放入 `adapter/`，移除
+  开发后端会连同比赛逻辑一起删除；若把所有平台分支放进运行时，则替换后端会
+  侵入核心逻辑。
+- 初期由宿主控制验证。这与现有有界循环匹配，也能在不假设模型可靠选择工具的
+  前提下比较不同模型。
+- 编码 Skill 与运行时知识隔离。把开发流程库加载给模型，会暴露 Git 与维护指令，
+  还会浪费上下文。
+- 将测试移入按行为归属的 `tests/` 包，并比较收集到的测试 ID。模型、服务和
+  Windows 测试分别覆盖其对应实现。
 
-The review should trace both one successful request and one timed-out request
-across these owners, and check that replacing the model endpoint or Windows bridge
-does not change solving policy. Migration acceptance is specified separately so
-that a design document cannot stand in for working code or measured tool results.
+架构评审应跨越上述职责边界，分别追踪一次成功请求和一次超时请求，并确认替换
+模型端点或 Windows 桥接不会改变解题策略。迁移验收另行规定，避免用设计文档
+代替可工作的代码或实测工具结果。

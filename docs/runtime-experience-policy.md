@@ -1,115 +1,99 @@
-# Runtime Experience Policy Design
+# 运行时经验策略设计
 
-Status: shared policy record retained for the dedicated
-[design-pattern retrieval](../skill/rtl-design-memory-retrieval/SKILL.md),
-[error retrieval](../skill/rtl-error-memory-retrieval/SKILL.md),
-[experience extraction](../skill/rtl-experience-extraction/SKILL.md) and
-[experience promotion](../skill/rtl-experience-promotion/SKILL.md) Skills. The
-current solver does not execute those specifications or extract, validate or
-promote runtime experience.
+状态：本文是以下专用 Skill 共用的策略记录：
+[设计模式检索](../skill/rtl-design-memory-retrieval/SKILL.md)、
+[错误经验检索](../skill/rtl-error-memory-retrieval/SKILL.md)、
+[经验提取](../skill/rtl-experience-extraction/SKILL.md)和
+[经验晋升](../skill/rtl-experience-promotion/SKILL.md)。当前求解器尚未执行这些
+规范，也不会提取、验证或晋升运行时经验。
 
-## Trust States
+## 信任状态
 
-Every entry has one explicit trust state:
+每条经验必须具有唯一且明确的信任状态：
 
-- `candidate`: extracted from a run and confined to that run's evidence. It is
-  never returned by runtime retrieval.
-- `verified`: its stated cause or pattern has fresh evidence and its source
-  hashes are valid, but it has not passed curation and conflict review.
-- `promoted`: it passed scope, evidence, deduplication and safety review and may
-  be included in a versioned read-only runtime snapshot.
+- `candidate`：从一次运行中提取，只能留在该次运行的证据范围内，运行时检索
+  永远不得返回此类条目。
+- `verified`：所述原因或模式已有新证据支持，来源哈希也有效，但尚未通过整理
+  与冲突审查。
+- `promoted`：已经通过范围、证据、去重和安全审查，可以进入带版本的只读运行时
+  快照。
 
-No model statement, keyword match, `success=true` field or model-origin test by
-itself advances an entry. Promotion records who or what performed the review,
-the policy version and the evidence used.
+模型陈述、关键词命中、`success=true` 字段或模型生成的测试，任何一项都不能
+单独推动条目升级。晋升记录必须注明审查主体、策略版本和所用证据。
 
-## Error Lessons
+## 错误经验
 
-An error lesson contains:
+一条错误经验应包含：
 
-- stable ID, kind, trust state and optional tool/version scope;
-- stage, exact diagnostic codes, stable phrases and relevant design features;
-- evidence-supported cause, not merely the symptom;
-- ordered corrective actions that preserve requirements and checks;
-- applicability, counterindications and limitations;
-- failing and successful source/result hashes and verification scope.
+- 稳定 ID、类型、信任状态，以及可选的工具与版本范围；
+- 所属阶段、精确诊断代码、稳定文本片段和相关设计特征；
+- 有证据支持的原因，而非只有表面症状；
+- 保持需求和检查不变的有序修复动作；
+- 适用条件、禁用条件和局限；
+- 失败与成功源码/结果的哈希，以及验证范围。
 
-Promote an error lesson only when the original failure is retained, the cause is
-supported by its evidence, the correction is focused or other changes are
-accounted for, and a fresh rerun verifies the claimed scope. Extend an existing
-same-cause lesson instead of duplicating it. Keep different causes separate even
-when their symptoms overlap.
+只有同时满足以下条件才能晋升错误经验：保留原始失败，证据支持原因判断，修复
+改动足够聚焦或已解释其他改动，并且新的重跑验证了所声明的范围。同一原因应扩展
+既有经验，而不是创建重复条目；即使症状相似，不同原因也要分别记录。
 
-At retrieval, rank exact codes and phrases before stage/feature matches and
-semantic similarity. Broad words such as `error`, `failed` and `syntax` are not
-sufficient. Return only entries whose trust state is `promoted`, and expose only
-the minimum cause, actions, applicability and limitations needed for the repair.
+检索时，精确诊断代码和稳定文本片段的优先级高于阶段/特征匹配与语义相似度。
+`error`、`failed`、`syntax` 等宽泛词语不足以形成匹配。只返回信任状态为
+`promoted` 的条目，并且只暴露修复所需的最少原因、动作、适用条件和局限。
 
-## Design Patterns
+## 设计模式
 
-A design pattern contains:
+一条设计模式应包含：
 
-- stable ID, kind and trust state;
-- normalized problem features and required preconditions;
-- the reusable design decision and why it addresses those features;
-- implementation invariants rather than a task's complete RTL;
-- tradeoffs, alternatives, `avoid_when` conditions and known limitations;
-- verification scope, source hashes and any resource/timing context.
+- 稳定 ID、类型和信任状态；
+- 归一化题目特征和必要前提；
+- 可复用的设计决策，以及它能处理这些特征的原因；
+- 实现不变量，而不是某道题的完整 RTL；
+- 权衡、备选方案、`avoid_when` 条件和已知局限；
+- 验证范围、来源哈希，以及相关资源或时序背景。
 
-Examples include reset/control priority organization, explicit signed-width
-handling, parameterized boundary comparison, valid/data pipeline alignment and
-default assignment strategies. Do not generalize a choice merely because it is
-compact, aesthetically preferred or successful on one task.
+例如：复位/控制优先级组织、显式有符号位宽处理、参数化边界比较、有效信号与
+数据流水线对齐、默认赋值策略。不能仅因为某种写法简短、美观或在一道题上成功，
+就把它泛化为通用模式。
 
-Promote a design pattern only when it is separable from task-specific names and
-constants, preserves the original interface and behavior, has evidence suitable
-for the claim and states where it must not be applied. A model-origin self-test
-can produce a candidate pattern, but it is not independent functional evidence.
+只有当设计模式可与特定题目的名称和常量分离、保持原接口和行为、拥有足以支撑
+结论的证据，并明确列出禁用场景时，才可晋升。模型生成的自测可以产出候选模式，
+但不属于独立功能证据。
 
-At initial generation, retrieve by explicit problem features and hard
-applicability filters before semantic similarity. The problem and interface
-always override a pattern. Limit returned patterns so that memory cannot crowd
-out the original specification.
+初次生成阶段应先按明确题目特征和硬性适用条件过滤，再考虑语义相似度。题目和
+接口要求始终优先于设计模式。必须限制返回条目数量，防止经验挤占原始规格的
+上下文空间。
 
-## Extraction
+## 经验提取
 
-Extraction runs only after solution publication is safe, or later against an
-immutable archived run. Its input is the original problem and interface,
-attempts, candidate hashes, structured diagnostics, retrieved lesson IDs,
-candidate diffs and fresh verification evidence.
+只有在方案已安全发布后，或之后读取不可变运行归档时，才执行经验提取。输入包括
+原题与接口、各轮尝试、候选哈希、结构化诊断、已检索经验 ID、候选差异和新的
+验证证据。
 
-For an error candidate, identify a traceable failure, cause, focused change and
-successful rerun. For a design candidate, identify the problem features,
-decision, invariants, benefits, tradeoffs and exclusions. If evidence cannot
-support the causal or quality claim, emit no entry rather than a speculative
-lesson.
+错误经验候选必须能指出可追溯的失败、原因、聚焦改动和成功重跑。设计经验候选
+必须说明题目特征、设计决策、不变量、收益、权衡和排除条件。如果证据不足以支持
+因果或质量结论，应不生成条目，不能留下推测性经验。
 
-Remove complete answers, task identifiers, local paths, timestamps, user names,
-credentials, raw logs and hidden evaluator material. Retain only evidence
-references and hashes needed for later review. Schema or extraction failure is
-run evidence; it never changes the selected solution.
+提取结果要删除完整答案、任务标识、本地路径、时间戳、用户名、凭据、原始日志
+和隐藏评测材料，只保留后续审查所需的证据引用与哈希。模式校验或提取失败属于
+运行证据，不能改变已经选定的方案。
 
-## Promotion And Snapshots
+## 经验晋升与快照
 
-Promotion runs outside the request's solving lifecycle. It must:
+经验晋升必须在请求的解题生命周期之外执行，并完成以下工作：
 
-1. validate schema, trust transition and referenced evidence hashes;
-2. confirm that the claim does not exceed its verification scope;
-3. remove task-specific or sensitive material;
-4. check duplicate, conflicting and obsolete entries;
-5. record the promotion decision and catalog version;
-6. publish a new catalog atomically without modifying snapshots held by active
-   solves.
+1. 校验数据结构、信任状态迁移和引用证据哈希；
+2. 确认经验结论没有超过其验证范围；
+3. 删除题目特定信息和敏感内容；
+4. 检查重复、冲突和过时条目；
+5. 记录晋升决策与目录版本；
+6. 原子发布新目录，不修改正在解题的运行所持有的快照。
 
-Concurrent solves use the snapshot captured at their start. New promoted content
-is visible only to later solves. Catalog rollback remains possible by version or
-content hash.
+并发解题使用各自在启动时捕获的快照。新晋升内容只对后续运行可见。经验目录必须
+可以按版本或内容哈希回滚。
 
-## Evaluation
+## 效果评估
 
-Measure memory value on held-out tasks whose prompts and solutions did not
-produce the evaluated catalog. Compare at least no memory, promoted error memory,
-and promoted error plus design memory. Track first-candidate pass rate, final
-pass rate, repair attempts, repeated-error frequency, false matches, token/tool
-cost and regressions. Do not promote entries merely to improve the same tasks
-from which they were extracted.
+应使用未参与生成被评估经验库的保留题目测量经验价值，题目提示和答案都不得成为
+该经验库的来源。至少比较无经验、仅使用已晋升错误经验、同时使用已晋升错误与
+设计经验三种条件。跟踪首个候选通过率、最终通过率、修复次数、重复错误频率、
+错误匹配、Token/工具成本和回归。不得仅为改善经验来源题目的成绩而晋升条目。
