@@ -153,8 +153,10 @@ Retry permission controls the next attempt, not eligibility for publication.
   participate in that lifecycle and report whether descendants actually stopped.
   Normal completion, timeout and service shutdown all need cleanup evidence.
 - Runtime knowledge is read-only during a solve. Candidate failures stay with
-  their run. Developers can later curate verified reusable lessons; no automatic
-  mutation of shared skills or a global developer bug queue from every candidate.
+  their run. The designed `skill/rtl-solving-workflow/` may later support
+  extracting untrusted experience candidates into that run after publication is
+  safe, but promotion remains a separate curation operation. Active solves never
+  mutate their knowledge snapshot, shared skills or a global developer bug queue.
 - A selected answer and a verified answer are different states. Preserve the
   current strict archive-selection checks; introduce an explicit unverified
   publication path rather than weakening them to accept any nonempty candidate.
@@ -178,6 +180,18 @@ agent/
     workspace.py                         # archive, trace and rooted files
 adapter/windows/                         # removable Windows bridge and worker
 serve/                                   # HTTP and request supervision
+skill/rtl-solving-workflow/              # runtime workflow specification; not yet loaded
+skill/rtl-run-initialization/            # run-state initialization leaf; not yet loaded
+skill/rtl-problem-decomposition/         # problem-definition leaf; not yet loaded
+skill/rtl-design-memory-retrieval/       # promoted design-pattern retrieval leaf; not yet loaded
+skill/rtl-candidate-generation/          # complete candidate generation leaf; not yet loaded
+skill/rtl-static-check/                  # pre-Vivado structural gate leaf; not yet loaded
+skill/rtl-vivado-verification/           # evidence-preserving Vivado verification leaf; not yet loaded
+skill/rtl-error-memory-retrieval/        # promoted error-lesson retrieval leaf; not yet loaded
+skill/rtl-candidate-repair/              # bounded complete-candidate repair leaf; not yet loaded
+skill/rtl-candidate-selection/           # evidence-based selection/publication leaf; not yet loaded
+skill/rtl-experience-extraction/         # post-publication run-local extraction leaf; not yet loaded
+skill/rtl-experience-promotion/          # authorized out-of-band promotion leaf; not yet loaded
 skill/rtl-knowledge/                     # curated read-only lessons
 .agents/skills/                          # repository coding procedures
 tests/

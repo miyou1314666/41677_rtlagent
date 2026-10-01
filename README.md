@@ -83,6 +83,25 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 `scripts.vivado_verify` 记录失败现场。九个 SKILL.md 已迁入 `.agents/skills/`，
 不作为参赛智能体的运行时技能包。
 
+参赛智能体的目标求解状态机由
+[RTL 求解 Workflow Skill](skill/rtl-solving-workflow/SKILL.md)协调；它只规定阶段、
+交接、转移和停止条件，各阶段的具体任务由独立运行时 Skill 负责。
+[运行初始化 Skill](skill/rtl-run-initialization/SKILL.md)先建立不可变输入、运行目录、
+截止时间、尝试上限、能力配置、只读知识快照和空历史；随后
+[题目拆解 Skill](skill/rtl-problem-decomposition/SKILL.md)把题目、可选显式接口以及
+波形、真值表等行为证据转换为可追踪、与实现无关的 `ProblemDefinition`；
+[设计经验检索 Skill](skill/rtl-design-memory-retrieval/SKILL.md)只从同一只读快照选择
+适用且已晋升的设计模式，形成有界 `DesignGuidance`。后续阶段分别由
+[候选生成](skill/rtl-candidate-generation/SKILL.md)、
+[静态门禁](skill/rtl-static-check/SKILL.md)、
+[Vivado 验证](skill/rtl-vivado-verification/SKILL.md)、
+[错误经验检索](skill/rtl-error-memory-retrieval/SKILL.md)、
+[候选修复](skill/rtl-candidate-repair/SKILL.md)、
+[选择与发布](skill/rtl-candidate-selection/SKILL.md)、
+[经验提取](skill/rtl-experience-extraction/SKILL.md)及解题流程外的
+[经验晋升](skill/rtl-experience-promotion/SKILL.md)约束。这些 Skill 目前仅为设计规范，尚未接入
+求解器；现有运行时仍只读取[精选 RTL 知识](skill/rtl-knowledge/lessons.json)。
+
 单题候选、模型生成记录、逐轮 Vivado 证据及最终选择使用
 [单题运行产物结构](docs/运行产物结构.md)；归档接口位于 `agent/run/artifacts.py`。
 运行目录由调用者选在工作树外，不提交到 Git。
@@ -129,7 +148,7 @@ python -B -m scripts.closeout run --require-vivado
 | `serve/` | HTTP、健康检查和任务监管 | 已融合 |
 | `scripts/` | 开发回归、故障审计、绘图、评测 | 已迁移 |
 | `tests/` | Python 单元、合同、集成与独立真实工具测试 | 已迁移 |
-| `.agents/skills/` 与 `skill/rtl-knowledge/` | 开发技能与精选运行时知识 | 已分离 |
+| `.agents/skills/` 与 `skill/` | 开发技能、运行时 Skill 设计与精选知识 | 归属已分离；新运行时 Skill 尚未接入 |
 | `agent/vivado_agent.py` | 原有 CLI | 暂存兼容入口 |
 | `examples/` | RTL、测试台、约束及复现说明 | 继续作为公开示例 |
 | `model/` | 模型说明；模型选型与部署不在本次范围 | 保留 |

@@ -23,3 +23,18 @@ retrieval does not read that catalog.
 
 Task candidate failures and developer incidents must not write this file
 automatically. Updates require deliberate review of the evidence and scope.
+
+The designed [RTL solving workflow](../rtl-solving-workflow/SKILL.md) includes a
+[design-memory retrieval stage](../rtl-design-memory-retrieval/SKILL.md) and a
+dedicated [error-memory retrieval stage](../rtl-error-memory-retrieval/SKILL.md),
+[run-local extraction stage](../rtl-experience-extraction/SKILL.md) and authorized
+[out-of-band promotion stage](../rtl-experience-promotion/SKILL.md). The current
+catalog contains no entries explicitly typed and trusted as promoted
+`design_pattern` or `error_lesson`, so it cannot supply `DesignGuidance` or
+`ErrorGuidance` under those stage policies. Shared policy and trust-state
+rationale remain in the
+[runtime experience policy design](../../docs/runtime-experience-policy.md).
+None of these stage Skills is currently wired into the runtime.
+Even after integration, an active solve will use an immutable promoted snapshot
+and will not write this catalog; newly extracted entries remain untrusted run
+evidence until separate promotion.
