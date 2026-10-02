@@ -159,7 +159,11 @@ def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2
             continue
         selected.append({"guidance_id": f"DG{len(selected) + 1}",
                          "memory_ids": [lesson["id"]],
-                         "applies_to_requirement_ids": lesson.get("requirement_ids", []),
+                         "applies_to_requirement_ids": [
+                             item["id"] for item in problem.get("requirements", [])
+                             if any(re.search(r"\b" + re.escape(str(term)) + r"\b",
+                                              item.get("requirement", ""), re.I)
+                                    for term in lesson.get("features", []) if term)],
                          "matched_features": sorted(features & set(lesson.get("features", []))),
                          "applicability": lesson.get("applicability", []),
                          "preconditions": lesson.get("preconditions", []),
@@ -269,6 +273,10 @@ def error_guidance(observation: dict, problem: dict, catalog: dict,
                    snapshot: dict, limit: int = 2) -> dict:
     cause = observation.get("cause", {})
     diagnostic = observation.get("diagnostic", {}).get("summary", "")
+    if not diagnostic:
+        diagnostic = "\n".join(gate.get("summary", "")
+                               for gate in observation.get("gates", [])
+                               if gate.get("status") == "failed")
     if cause.get("owner") != "candidate" or not cause.get("actionable"):
         return {"schema_version": 1, "status": "skipped",
                 "attempt_id": observation.get("attempt_id"), "observation_ref": None,
@@ -308,8 +316,12 @@ def error_guidance(observation: dict, problem: dict, catalog: dict,
     return {"schema_version": 1, "status": "matched" if selected else "empty",
             "attempt_id": observation.get("attempt_id"), "observation_ref": None,
             "snapshot": snapshot,
-            "query": {"stage": next((item.get("name") for item in reversed(observation.get("stages", []))), "static"),
-                      "diagnostic_codes": [], "stable_phrases": [diagnostic[:200]],
+            "query": {"stage": next((item.get("name") for item in observation.get("stages", [])
+                                       if item.get("outcome") == "failed"), "static"),
+                      "diagnostic_codes": sorted({code for item in observation.get("stages", [])
+                                                   if item.get("outcome") == "failed"
+                                                   for code in item.get("diagnostic_codes", [])}),
+                      "stable_phrases": [diagnostic[:200]],
                       "features": problem.get("retrieval_features", []),
                       "requirement_ids": [item["id"] for item in problem.get("requirements", [])]},
             "limits": {"max_items": limit}, "guidance": selected,

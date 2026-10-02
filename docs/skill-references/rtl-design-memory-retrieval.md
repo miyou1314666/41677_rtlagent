@@ -20,7 +20,7 @@ ProblemDefinition + 本题经验快照 → DesignGuidance（设计建议）→ �
 代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-03 的代码核对。
 
 - `stages.py` 的 `design_guidance()` 按特征集合匹配前提，按目录顺序默认最多取两条。
-- 当前直接复制历史 requirement_ids，需要重新对应本题需求。
+- 当前按经验 features 在本题需求文字中匹配编号；没有文字匹配时返回空编号列表。完整语义对应仍待完善。
 - 语义匹配、相关性排序、重复合并和时间/token 预算仍需补齐。
 - 设计经验目录目前为空；后续可加入经过验证和晋升的设计经验。
 

@@ -114,6 +114,67 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(output.read("solution.v"), GOOD)
         self.assertTrue(list((output.root / "runs/test/attempts").glob("*/inputs.json")))
 
+    def test_three_rounds_route_generation_then_two_repairs(self):
+        second = BAD.replace("Wrong", "StillWrong")
+        result, output, model, calls, trace = self.run_solve(
+            [BAD, second, GOOD], [ToolResult("passed", "checked")])
+        route = [row["name"] for row in trace if row.get("tool") == "runtime_skill"]
+        self.assertEqual(route, [
+            "rtl-solving-workflow", "rtl-run-initialization",
+            "rtl-problem-decomposition", "rtl-design-memory-retrieval",
+            "rtl-candidate-generation", "rtl-static-check",
+            "rtl-error-memory-retrieval", "rtl-candidate-repair", "rtl-static-check",
+            "rtl-error-memory-retrieval", "rtl-candidate-repair", "rtl-static-check",
+            "rtl-vivado-verification", "rtl-candidate-selection", "rtl-experience-extraction"])
+        self.assertEqual(len(model.contexts), 3)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result["selected_attempt"], 3)
+        self.assertIn("name: rtl-candidate-generation", model.contexts[0][0]["content"])
+        self.assertIn("name: rtl-candidate-repair", model.contexts[1][0]["content"])
+        observation = model.contexts[1][-1]["content"].split(
+            "Current candidate observation (data):\n", 1)[1].split("\n", 1)[0]
+        self.assertEqual(json.loads(observation)["attempt_id"], "attempt_001")
+        self.assertEqual(output.read("solution.v"), GOOD)
+
+    def test_three_failed_rounds_do_not_start_a_fourth(self):
+        result, output, model, calls, trace = self.run_solve(
+            [BAD, BAD.replace("Wrong", "Wrong2"), BAD.replace("Wrong", "Wrong3")], [])
+        self.assertEqual(len(model.contexts), 3)
+        self.assertFalse(calls)
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertEqual(sum(row.get("name") == "rtl-error-memory-retrieval"
+                             for row in trace), 2)
+
+    def test_empty_repair_reply_keeps_archived_parent_for_next_round(self):
+        result, _, model, calls, _ = self.run_solve(
+            [BAD, "No code available", GOOD], [ToolResult("passed", "checked")])
+        self.assertIn(BAD, model.contexts[2][-1]["content"])
+        self.assertEqual(result["selected_attempt"], 2)
+        self.assertEqual(len(model.contexts), 3)
+
+    def test_unavailable_design_guidance_stops_before_model(self):
+        with patch("agent.solver.runtime.design_guidance", return_value={
+                "status": "unavailable", "guidance": []}):
+            result, output, model, calls, _ = self.run_solve([], [])
+        self.assertEqual(result["stop_reason"], "design_guidance_unavailable")
+        self.assertFalse(model.contexts)
+        self.assertFalse(calls)
+        self.assertEqual(output.read("solution.v"), "")
+
+    def test_nonactionable_static_failure_stops_before_repair(self):
+        from agent.solver.stages import static_observation
+
+        def nonactionable(*args):
+            value = static_observation(*args)
+            value["cause"]["actionable"] = False
+            return value
+
+        with patch("agent.solver.runtime.static_observation", side_effect=nonactionable):
+            _, _, model, calls, trace = self.run_solve([BAD], [])
+        self.assertEqual(len(model.contexts), 1)
+        self.assertFalse(calls)
+        self.assertFalse(any(row.get("name") == "rtl-error-memory-retrieval" for row in trace))
+
     def test_compile_feedback_reaches_next_generation(self):
         alternate = GOOD.replace("assign y = a", "assign y = (a)")
         result, output, model, calls, _ = self.run_solve(

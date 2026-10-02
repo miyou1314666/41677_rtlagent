@@ -81,9 +81,17 @@ class Runtime:
         observed: set[str] = set()
         parent_attempt = None
         current_guidance = None
+        repair_observation = None
 
         def remaining(hard=False):
             return (hard_deadline if hard else work_deadline) - time.monotonic()
+
+        def can_repair(observation, round_number):
+            cause = observation.get("cause", {})
+            return (observation.get("outcome", observation.get("status")) == "failed"
+                    and cause.get("owner") == "candidate"
+                    and cause.get("actionable") and cause.get("retryable")
+                    and round_number < self.limits.rounds and remaining() > 0)
 
         def use_skill(name):
             skill = self.skill_catalog.load(name)
@@ -178,7 +186,7 @@ class Runtime:
             archive.write_record("state/problem-definition.json", problem)
             state["phase"] = "problem_decomposition"
             persist_state(state)
-            if problem["status"] == "blocked":
+            if problem["status"] not in ("ready", "ready_with_assumptions"):
                 stop = "problem_blocked"
             else:
                 use_skill("rtl-design-memory-retrieval")
@@ -189,7 +197,9 @@ class Runtime:
                     memory_id for item in guidance["guidance"] for memory_id in item["memory_ids"])
                 persist_state(state)
 
-        top = problem["design_top"]["name"] if problem and problem["status"] != "blocked" else None
+        top = (problem["design_top"]["name"] if problem
+               and problem["status"] in ("ready", "ready_with_assumptions")
+               and guidance and guidance.get("status") in ("matched", "empty") else None)
         bench = None
         selftest_status = "disabled"
         if top and self.selftest_mode != "off" and remaining() <= 0:
@@ -213,12 +223,32 @@ class Runtime:
                 selftest_status = "tool_unavailable"
 
         runnable = bool(top and state["status"] == "ready" and
-                        problem["status"] != "blocked" and selftest_status != "generation_failed")
+                        problem["status"] in ("ready", "ready_with_assumptions")
+                        and guidance and guidance.get("status") in ("matched", "empty")
+                        and selftest_status != "generation_failed")
+        if guidance and guidance.get("status") not in ("matched", "empty"):
+            stop = "design_guidance_unavailable"
         rounds = range(1, self.limits.rounds + 1) if runnable else ()
         for round_number in rounds:
             if remaining() <= 0:
                 stop = "deadline"
                 break
+            if parent_attempt is not None:
+                if not repair_observation or not can_repair(repair_observation, round_number - 1):
+                    stop = "repair_blocked"
+                    break
+                if not current_guidance or current_guidance.get("status") not in ("matched", "empty"):
+                    stop = "error_guidance_unavailable"
+                    break
+                parent_record = archive.summary["attempts"][parent_attempt - 1]
+                if (repair_observation.get("attempt_id") != parent_record["attempt_id"]
+                        or repair_observation.get("candidate_hash") != "sha256:" + parent_record["candidate_hash"]
+                        or current_guidance.get("attempt_id") != parent_record["attempt_id"]
+                        or current_guidance.get("observation_ref") != repair_observation.get("archive_ref")):
+                    raise ValueError("Repair handoff does not identify the failed candidate")
+                archive.validate_stage_evidence(parent_attempt,
+                                                require_verification=parent_attempt in observations)
+                candidate = archive.attempt_path(parent_attempt).read_text(encoding="utf-8")
             stage_name = "rtl-candidate-generation" if parent_attempt is None else "rtl-candidate-repair"
             stage_skill = use_skill(stage_name)
             state["phase"] = "candidate_generation" if parent_attempt is None else "candidate_repair"
@@ -231,7 +261,8 @@ class Runtime:
                 context = messages(prompt, interface, candidate, feedback, [],
                                    self.limits.context_chars,
                                    stage_instructions=stage_skill.instructions,
-                                   problem_definition=problem, guidance=active_guidance)
+                                   problem_definition=problem, guidance=active_guidance,
+                                   observation=repair_observation)
             except ValueError:
                 stop = "context_limit"
                 break
@@ -326,7 +357,7 @@ class Runtime:
             if observation["status"] != "passed":
                 feedback = "\n".join(gate["summary"] for gate in observation["gates"]
                                      if gate["status"] != "passed")
-                if observation["cause"]["retryable"] and round_number < self.limits.rounds:
+                if can_repair(observation, round_number):
                     use_skill("rtl-error-memory-retrieval")
                     current_guidance = error_guidance(observation, problem, catalog, snapshot)
                     current_guidance["observation_ref"] = observation["archive_ref"]
@@ -339,6 +370,7 @@ class Runtime:
                     state["phase"] = "error_memory_retrieval"
                     persist_state(state)
                     parent_attempt = attempt
+                    repair_observation = observation
                     continue
                 stop = "static_" + observation["status"]
                 break
@@ -424,9 +456,7 @@ class Runtime:
                                    if bench and self.simulation_verifier else selftest_status)
                 stop = "checks_passed"
                 break
-            if vivado_observation["cause"]["owner"] == "candidate" \
-                    and vivado_observation["cause"]["retryable"] \
-                    and round_number < self.limits.rounds:
+            if can_repair(vivado_observation, round_number):
                 use_skill("rtl-error-memory-retrieval")
                 current_guidance = error_guidance(vivado_observation, problem, catalog, snapshot)
                 current_guidance["observation_ref"] = vivado_observation["archive_ref"]
@@ -440,6 +470,7 @@ class Runtime:
                 persist_state(state)
                 feedback = result.summary
                 parent_attempt = attempt
+                repair_observation = vivado_observation
                 continue
             stop = "verification_" + result.status
             verification = result.status

@@ -7,7 +7,7 @@ import unittest
 
 from agent.context.runtime_skills import RUNTIME_SKILL_IDS, RuntimeSkillCatalog
 from agent.solver.stages import (catalog_snapshot, decompose_problem, design_guidance,
-                                 extract_experience)
+                                 error_guidance, extract_experience)
 
 
 class RuntimeSkillCatalogTests(unittest.TestCase):
@@ -31,6 +31,29 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
 
 
 class StructuredStageTests(unittest.TestCase):
+    def test_static_failure_summary_reaches_error_retrieval(self):
+        observation = {"attempt_id": "attempt_001",
+                       "cause": {"owner": "candidate", "actionable": True},
+                       "gates": [{"status": "passed", "summary": "irrelevant diagnostic"},
+                                 {"status": "failed", "summary": "Required module TopModule missing"}]}
+        catalog = {"lessons": [{"id": "module-name", "kind": "error_lesson",
+                                "trust_state": "promoted", "stable_phrases": ["Required module"],
+                                "actions": ["Restore the requested module name"]}]}
+        result = error_guidance(observation, {}, catalog, {})
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["guidance"][0]["memory_ids"], ["module-name"])
+        self.assertNotIn("irrelevant", result["query"]["stable_phrases"][0])
+
+    def test_design_guidance_uses_current_requirement_text_not_historical_ids(self):
+        problem = {"retrieval_features": ["counter"], "requirements": [
+            {"id": "R1", "requirement": "Reset is synchronous."},
+            {"id": "R2", "requirement": "Implement a counter."}]}
+        lesson = {"id": "count", "kind": "design_pattern", "trust_state": "promoted",
+                  "preconditions": ["counter"], "features": ["counter"],
+                  "requirement_ids": ["R1", "R99"]}
+        result = design_guidance(problem, {"lessons": [lesson]}, {})
+        self.assertEqual(result["guidance"][0]["applies_to_requirement_ids"], ["R2"])
+
     def test_split_catalogs_freeze_sources_and_preserve_legacy_exclusion(self):
         with tempfile.TemporaryDirectory() as directory:
             design = Path(directory) / "design.json"

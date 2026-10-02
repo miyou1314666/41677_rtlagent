@@ -20,8 +20,8 @@
 代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-03 的代码核对。
 
 - `stages.py` 的 `error_guidance()` 用长度至少 8 的诊断代码或短语匹配摘要，默认最多取两条。
-- 静态结果提供 `gates[].summary`，检索却读取 `diagnostic.summary`；这是优先要接通的字段。
-- 查询阶段目前取最后一个阶段，代码数组为空；需要对应真正失败的阶段和诊断。
+- 静态失败已从 `gates[].summary` 取得检索文字；Vivado 结果使用 `diagnostic.summary`。
+- 查询使用失败阶段和该阶段已有诊断代码；更细的位置与期望/实际值仍由观察构造阶段补充。
 - 工具版本、适用前提、去重排序、冲突处理和上下文预算仍需补齐。
 - 目录中的八条历史记录仍为旧 verified 格式，当前 promoted 筛选不会选中它们。
 
