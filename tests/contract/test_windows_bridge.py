@@ -110,7 +110,9 @@ class RoutingTests(unittest.TestCase):
         with patch.dict(os.environ, {'FODEX_VIVADO_BACKEND': 'windows', 'LLM_BACKEND': 'mock'}), \
                 patch('adapter.windows.bridge.run_flow') as remote:
             runtime = bootstrap.build_runtime(Limits())
-            self.assertIs(runtime.simulation_verifier.keywords['run_design'], remote)
+            selected = runtime.simulation_verifier.keywords['run_design']
+            self.assertIs(selected.func, remote)
+            self.assertFalse(selected.keywords['read_environment'])
 
     def test_transport_failure_cannot_become_retryable_rtl_error(self):
         from adapter.windows.bridge import verify_candidate

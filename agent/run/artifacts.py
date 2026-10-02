@@ -17,6 +17,7 @@ def _sha256(path):
 
 
 def _write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temporary.replace(path)
@@ -63,6 +64,24 @@ class RunArtifacts:
                 raise ValueError("Archived candidate path escapes the task directory")
             if not source.is_file() or _sha256(source) != item["sha256"]:
                 raise ValueError("Archived candidate changed after its hash was recorded")
+
+    @staticmethod
+    def _candidate_hash(inputs):
+        rtl = [item for item in inputs if item["role"] == "rtl"]
+        if len(rtl) == 1:
+            return rtl[0]["sha256"]
+        manifest = [{"index": index, "sha256": item["sha256"]}
+                    for index, item in enumerate(rtl)]
+        encoded = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    def write_record(self, name, value):
+        """Atomically retain one JSON-compatible run record below the run root."""
+        path = (self.path / name).resolve()
+        if not path.is_relative_to(self.path):
+            raise ValueError("Run record path escapes the task directory")
+        _write_json(path, value)
+        return path.relative_to(self.path).as_posix()
 
     @staticmethod
     def _input_signature(items):
@@ -143,7 +162,8 @@ class RunArtifacts:
         return verification
 
     def add_attempt(self, *, rtl, testbench=(), constraints=(), testbench_origin="unknown",
-                    generation=None):
+                    generation=None, parent_attempt=None, origin=None, basis=None,
+                    repair=None):
         """Snapshot the exact files to be checked and the model's generation record."""
         rtl, testbench, constraints = tuple(rtl), tuple(testbench), tuple(constraints)
         origins = ([testbench_origin] * len(testbench) if isinstance(testbench_origin, str)
@@ -189,12 +209,95 @@ class RunArtifacts:
             record["prompt_path"] = prompt_path.relative_to(self.path).as_posix()
         _write_json(folder / "generation.json", record)
         _write_json(folder / "inputs.json", inputs)
-        attempt = {"number": number, "directory": folder.relative_to(self.path).as_posix(),
-                   "inputs": inputs, "generation": (folder / "generation.json").relative_to(self.path).as_posix(),
-                   "verification": None}
+        candidate_hash = self._candidate_hash(inputs)
+        attempt = {"number": number, "attempt_id": f"attempt_{number:03d}",
+                    "parent_attempt_id": (f"attempt_{parent_attempt:03d}"
+                                          if parent_attempt is not None else None),
+                    "origin": origin or ("repair" if parent_attempt is not None else "initial_generation"),
+                    "candidate_hash": candidate_hash,
+                    "directory": folder.relative_to(self.path).as_posix(),
+                    "inputs": inputs, "generation": (folder / "generation.json").relative_to(self.path).as_posix(),
+                    "basis": basis or {}, "repair": repair,
+                    "static_observation": None, "verification_observation": None,
+                    "verification": None}
+        _write_json(folder / "candidate-attempt.json", {
+            "schema_version": 1, "status": "repaired" if parent_attempt is not None else "generated",
+            "attempt_id": attempt["attempt_id"], "parent_attempt_id": attempt["parent_attempt_id"],
+            "origin": attempt["origin"], "candidate_hash": f"sha256:{candidate_hash}",
+            "sources": inputs, "generation_ref": attempt["generation"],
+            "basis": attempt["basis"], "repair": repair,
+        })
         self.summary["attempts"].append(attempt)
         _write_json(self.path / "result.json", self.summary)
         return number
+
+    def attempt_path(self, number, *, role="rtl", index=0):
+        """Return an immutable archived input after revalidating the snapshot."""
+        attempt = self._attempt(number)
+        self._check_snapshot(attempt)
+        matches = [item for item in attempt["inputs"] if item["role"] == role]
+        if index < 0 or index >= len(matches):
+            raise ValueError(f"Attempt has no {role} input at index {index}")
+        return (self.path / matches[index]["path"]).resolve()
+
+    def add_static_observation(self, number, observation):
+        attempt = self._attempt(number)
+        self._check_snapshot(attempt)
+        if attempt.get("static_observation") is not None:
+            raise ValueError("This attempt already has a static observation")
+        if observation.get("attempt_id") != attempt["attempt_id"] \
+                or observation.get("candidate_hash") != "sha256:" + attempt["candidate_hash"]:
+            raise ValueError("Static observation does not match the archived candidate")
+        path = self.path / attempt["directory"] / "observations" / "static.json"
+        _write_json(path, observation)
+        attempt["static_observation"] = {"path": path.relative_to(self.path).as_posix(),
+                                         "sha256": _sha256(path),
+                                         "status": observation.get("status")}
+        _write_json(self.path / "result.json", self.summary)
+        return attempt["static_observation"]["path"]
+
+    def add_verification_observation(self, number, observation):
+        attempt = self._attempt(number)
+        self._check_snapshot(attempt)
+        if attempt.get("verification_observation") is not None:
+            raise ValueError("This attempt already has a verification observation")
+        if observation.get("attempt_id") != attempt["attempt_id"] \
+                or observation.get("candidate_hash") != "sha256:" + attempt["candidate_hash"]:
+            raise ValueError("Verification observation does not match the archived candidate")
+        path = self.path / attempt["directory"] / "observations" / "vivado.json"
+        _write_json(path, observation)
+        attempt["verification_observation"] = {"path": path.relative_to(self.path).as_posix(),
+                                               "sha256": _sha256(path),
+                                               "outcome": observation.get("outcome")}
+        _write_json(self.path / "result.json", self.summary)
+        return attempt["verification_observation"]["path"]
+
+    def validate_stage_evidence(self, number, *, require_verification=False):
+        """Revalidate structured observations before runtime candidate selection."""
+        attempt = self._attempt(number)
+        self._check_snapshot(attempt)
+        specifications = [
+            ("static_observation", "observations/static.json", "status"),
+        ]
+        if require_verification:
+            specifications.append(
+                ("verification_observation", "observations/vivado.json", "outcome"))
+        values = {}
+        for key, suffix, state_field in specifications:
+            metadata = attempt.get(key)
+            expected = (self.path / attempt["directory"] / suffix).relative_to(self.path).as_posix()
+            if not isinstance(metadata, dict) or metadata.get("path") != expected:
+                raise ValueError(f"Attempt has no canonical {key}")
+            path = self.path / expected
+            if not path.is_file() or _sha256(path) != metadata.get("sha256"):
+                raise ValueError(f"Archived {key} changed after its hash was recorded")
+            value = json.loads(path.read_text(encoding="utf-8"))
+            if (value.get("attempt_id") != attempt["attempt_id"]
+                    or value.get("candidate_hash") != "sha256:" + attempt["candidate_hash"]
+                    or value.get(state_field) != metadata.get(state_field)):
+                raise ValueError(f"Archived {key} does not match the candidate")
+            values[key] = value
+        return values
 
     def add_vivado_result(self, number, result):
         """Retain stage logs and artifacts; reject a result for different source files."""
@@ -255,6 +358,7 @@ class RunArtifacts:
                                    "files": files_path.relative_to(self.path).as_posix(),
                                    "files_sha256": _sha256(files_path)}
         _write_json(self.path / "result.json", self.summary)
+        return attempt["verification"]["path"]
 
     def select_final(self, number, *, acceptance_note):
         """Publish a verified candidate only after an explicit requirement review."""
@@ -285,3 +389,47 @@ class RunArtifacts:
                                                  "selected_at_utc": datetime.now(timezone.utc).isoformat()})
         self.summary["selected_attempt"] = number
         _write_json(self.path / "result.json", self.summary)
+
+    def select_unverified(self, number, *, acceptance_note, allow_unverified=False):
+        """Archive an explicit unverified publication without calling it verified."""
+        if not allow_unverified:
+            raise ValueError("Unverified publication requires explicit policy")
+        attempt = self._attempt(number)
+        self._check_snapshot(attempt)
+        static = attempt.get("static_observation") or {}
+        if static.get("status") != "passed":
+            raise ValueError("Unverified publication still requires passing static gates")
+        verification = attempt.get("verification_observation") or {}
+        if verification.get("outcome") == "failed":
+            raise ValueError("A failed candidate cannot be published")
+        if not acceptance_note.strip():
+            raise ValueError("Record the unverified publication scope")
+        if self.summary["selected_attempt"] is not None:
+            raise ValueError("A final candidate has already been selected")
+        folder = self.path / "final"
+        folder.mkdir()
+        exported = []
+        for item in attempt["inputs"]:
+            if item["role"] != "rtl":
+                continue
+            source = self.path / item["path"]
+            destination = folder / "rtl" / source.name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
+            exported.append({"role": "rtl", "path": destination.relative_to(self.path).as_posix(),
+                             "sha256": _sha256(destination)})
+        _write_json(folder / "selection.json", {"attempt": number,
+                                                 "acceptance_note": acceptance_note,
+                                                 "verification_status": "unverified",
+                                                 "files": exported,
+                                                 "selected_at_utc": datetime.now(timezone.utc).isoformat()})
+        self.summary["selected_attempt"] = number
+        _write_json(self.path / "result.json", self.summary)
+
+    def record_selection(self, record):
+        """Retain the stage-8 SelectionRecord exactly once."""
+        path = self.path / "final" / "selection-record.json"
+        if path.exists():
+            raise ValueError("SelectionRecord already exists")
+        _write_json(path, record)
+        return path.relative_to(self.path).as_posix()

@@ -9,8 +9,9 @@ Audience: the competition RTL agent when checks pass or generation/repair must
 stop. This Skill is the only solve stage that chooses and publishes the final
 candidate.
 
-Status: this file specifies intended selection/publication behavior and handoff.
-The current runtime does not yet invoke it or persist its `SelectionRecord`.
+Status: the competition runtime invokes this stage for every stop path and
+persists `SelectionRecord`; unverified publication requires the explicit host
+policy flag.
 
 ## Scope
 

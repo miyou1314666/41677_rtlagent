@@ -215,6 +215,33 @@ class RuntimeSelftestTests(unittest.TestCase):
         def run_simulation(path, **kwargs):
             simulation_calls.append((Path(path).read_text(), kwargs))
             result = simulation.pop(0)
+            if result.status in ("passed", "failed") and not result.evidence.get("report"):
+                evidence = root / "fake-vivado" / str(len(simulation_calls))
+                evidence.mkdir(parents=True)
+                testbench = kwargs["testbench"]
+                stages = []
+                names = ("preflight", "compile", "elaborate", "simulate", "synthesize")
+                for index, name in enumerate(names):
+                    log = evidence / f"{name}.console.log"
+                    failed = result.status == "failed" and index == len(names) - 1
+                    log.write_text(result.summary + "\n", encoding="utf-8")
+                    stages.append({"name": name, "log": str(log),
+                                   "returncode": 1 if failed else 0,
+                                   "success": not failed, "timed_out": False})
+                report = {
+                    "success": result.status == "passed", "status": result.status,
+                    "workdir": str(evidence), "top": kwargs["top"], "part": "test-part",
+                    "inputs": [
+                        {"role": "rtl", "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest()},
+                        {"role": "tb", "sha256": testbench.sha256},
+                    ],
+                    "stages": stages,
+                    "artifacts": {},
+                }
+                result = ToolResult(result.status, result.summary, result.retryable,
+                                    {**result.evidence, "report": report,
+                                     "testbench_origin": "model",
+                                     "coverage": "model_proposed_unreviewed"})
             return result
 
         availability = ToolResult(availability_status, "injected availability")
@@ -248,7 +275,7 @@ class RuntimeSelftestTests(unittest.TestCase):
         self.assertEqual(output.read("solution.v"), RTL_A)
 
     def test_full_simulation_report_and_frozen_inputs_are_archived(self):
-        def simulation_verifier(source, *, testbench, top, timeout):
+        def simulation_verifier(source, *, testbench, top, timeout, allow_latches=False):
             evidence_temp = tempfile.TemporaryDirectory(prefix="fodex-fake-vivado-")
             self.addCleanup(evidence_temp.cleanup)
             evidence = Path(evidence_temp.name)

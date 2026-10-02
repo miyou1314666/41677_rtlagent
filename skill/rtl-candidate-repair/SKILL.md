@@ -9,8 +9,9 @@ Audience: the competition RTL agent after a static or Vivado failure has been
 classified as candidate-owned, actionable and retryable and optional error
 guidance has been retrieved.
 
-Status: this file specifies intended repair behavior and handoff. The current
-runtime does not yet invoke it or persist repaired `CandidateAttempt` output.
+Status: the competition runtime invokes this stage within the bounded retry
+loop, supplies the current observation, and archives a distinct child attempt
+with a bounded change summary.
 
 ## Scope
 

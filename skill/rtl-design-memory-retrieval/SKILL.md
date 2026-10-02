@@ -9,8 +9,9 @@ Audience: the competition RTL agent after problem decomposition and before the
 first candidate-generation stage. This is runtime task knowledge, not a
 repository-development or catalog-curation procedure.
 
-Status: this file specifies the intended retrieval behavior and handoff. The
-current runtime does not yet invoke it or persist its `DesignGuidance` output.
+Status: the competition runtime invokes this stage against its frozen catalog
+hash and persists `DesignGuidance`; only explicitly promoted typed entries are
+eligible.
 
 ## Scope
 

@@ -41,7 +41,8 @@ def serve_request(folder):
     request = json.loads((folder / 'request.json').read_text(encoding='utf-8'))
     timeout = request['timeout']
     if (request.get('schema_version') != 1 or type(timeout) not in (int, float)
-            or not math.isfinite(timeout) or not 0 < timeout <= 3600):
+            or not math.isfinite(timeout) or not 0 < timeout <= 3600
+            or not isinstance(request.get('allow_latches', False), bool)):
         raise ValueError('Invalid bridge request')
     mode = request['mode']
     if mode not in ('probe', 'candidate', 'full'):
@@ -75,7 +76,9 @@ def serve_request(folder):
             raise ValueError('Candidate mode requires one RTL source')
         from agent.tools.vivado.candidate import verify_candidate
         from dataclasses import asdict
-        result = verify_candidate(groups['rtl'][0], top=request['top'], timeout=timeout)
+        result = verify_candidate(groups['rtl'][0], top=request['top'], timeout=timeout,
+                                  part=request['part'],
+                                  required_version=request['required_version'])
         response = {'observation': {k: v for k, v in asdict(result).items() if k != 'evidence'}}
         report = result.evidence.get('report')
         if report is not None:
@@ -85,7 +88,8 @@ def serve_request(folder):
                       top=request['top'], tb_top=request['tb_top'], part=request['part'],
                       vivado_root=request['vivado_root'], timeout=min(timeout, request['stage_timeout']),
                       total_timeout=timeout, pass_marker=request['pass_marker'],
-                      required_version=request['required_version'])
+                      required_version=request['required_version'],
+                      allow_latches=request.get('allow_latches', False))
     return export_report(report, folder / 'bundle')
 
 

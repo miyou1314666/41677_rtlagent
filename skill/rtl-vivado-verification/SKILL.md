@@ -9,8 +9,8 @@ Audience: the competition RTL agent after static gates pass for an archived
 candidate. This Skill governs one configured verification invocation; the
 coordinator owns retries and repair decisions.
 
-Status: this file specifies intended verification behavior and handoff. The
-current runtime does not yet invoke it or persist its `VerificationObservation`.
+Status: the competition runtime invokes this stage only after static eligibility,
+archives the structured tool evidence, and persists `VerificationObservation`.
 
 ## Scope
 

@@ -1,0 +1,98 @@
+"""Competition runtime Skill loading and structured handoff contracts."""
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from agent.context.runtime_skills import RUNTIME_SKILL_IDS, RuntimeSkillCatalog
+from agent.solver.stages import (catalog_snapshot, decompose_problem, design_guidance,
+                                 extract_experience)
+
+
+class RuntimeSkillCatalogTests(unittest.TestCase):
+    def test_fixed_runtime_allowlist_loads_without_host_paths(self):
+        catalog = RuntimeSkillCatalog()
+        identities = [catalog.load(name).identity() for name in RUNTIME_SKILL_IDS]
+        self.assertEqual([item["name"] for item in identities], list(RUNTIME_SKILL_IDS))
+        self.assertTrue(all(item["path"] == f"skill/{item['name']}/SKILL.md"
+                            for item in identities))
+        with self.assertRaisesRegex(ValueError, "Unknown competition runtime Skill"):
+            catalog.load("rtl-development-workflow")
+
+    def test_wrong_audience_cannot_enter_runtime_context(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "rtl-solving-workflow" / "SKILL.md"
+            path.parent.mkdir()
+            path.write_text("---\nname: rtl-solving-workflow\n---\nAudience: coding agent\n")
+            with self.assertRaisesRegex(ValueError, "wrong audience"):
+                RuntimeSkillCatalog(root).load("rtl-solving-workflow")
+
+
+class StructuredStageTests(unittest.TestCase):
+    def test_missing_top_blocks_without_inventing_topmodule(self):
+        problem = decompose_problem("Create a small combinational circuit.", "")
+        self.assertEqual(problem["status"], "blocked")
+        self.assertIsNone(problem["design_top"]["name"])
+
+    def test_explicit_inline_signature_is_traceable(self):
+        problem = decompose_problem(
+            "Implement module Demo(input logic a, output logic y). Assign y to a.", "")
+        self.assertEqual(problem["status"], "ready_with_assumptions")
+        self.assertEqual(problem["design_top"]["name"], "Demo")
+        self.assertEqual([port["name"] for port in problem["ports"]], ["a", "y"])
+
+    def test_latch_exception_requires_positive_problem_evidence(self):
+        required = decompose_problem(
+            "Design a D latch as module Hold(input d, input en, output q).", "")
+        forbidden = decompose_problem(
+            "Implement module Logic(input a, output y). Avoid unintended latches.", "")
+        self.assertIn("level_sensitive_storage", required["retrieval_features"])
+        self.assertNotIn("level_sensitive_storage", forbidden["retrieval_features"])
+
+    def test_snapshot_exposes_only_typed_promoted_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "lessons.json"
+            path.write_text(json.dumps({"lessons": [
+                {"id": "legacy", "verification": {"status": "verified"}},
+                {"id": "promoted", "kind": "design_pattern",
+                 "trust_state": "promoted", "preconditions": ["combinational"],
+                 "features": ["combinational"], "design_decision": "Use direct logic."},
+            ]}), encoding="utf-8")
+            catalog, snapshot = catalog_snapshot(path)
+        self.assertEqual([item["id"] for item in catalog["lessons"]], ["promoted"])
+        self.assertEqual(snapshot["promoted_entry_count"], 1)
+        problem = decompose_problem("Implement module Demo(input a, output y).", "")
+        problem["retrieval_features"].append("combinational")
+        guidance = design_guidance(problem, catalog, snapshot)
+        self.assertEqual(guidance["guidance"][0]["memory_ids"], ["promoted"])
+
+    def test_extraction_requires_failed_focused_repair_then_fresh_pass(self):
+        attempts = [
+            {"attempt_id": "attempt_001", "parent_attempt_id": None,
+             "candidate_hash": "a" * 64, "repair": None},
+            {"attempt_id": "attempt_002", "parent_attempt_id": "attempt_001",
+             "candidate_hash": "b" * 64,
+             "repair": {"change_summary": "--- attempt_001\n+++ attempt_002\n-old\n+new\n",
+                        "change_summary_truncated": False}},
+        ]
+        observations = {
+            1: {"outcome": "failed", "cause": {"owner": "candidate", "actionable": True},
+                "stages": [{"name": "compile", "outcome": "failed",
+                            "diagnostic_codes": ["[VRFC 10-4982]"]}],
+                "archive_ref": "attempts/attempt_001/observations/vivado.json"},
+            2: {"outcome": "passed", "scope": {"established": ["compile", "synthesize"]},
+                "archive_ref": "attempts/attempt_002/observations/vivado.json"},
+        }
+        candidates = extract_experience(
+            {"retrieval_features": ["combinational"]}, attempts, observations, 2, True, [])
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["trust_state"], "candidate")
+        self.assertIn("[VRFC 10-4982]", candidates[0]["claim"])
+        self.assertNotIn("old", json.dumps(candidates))
+        self.assertEqual(extract_experience({}, attempts, observations, 2, False, []), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

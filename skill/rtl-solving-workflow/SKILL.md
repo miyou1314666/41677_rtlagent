@@ -8,9 +8,9 @@ description: Route the competition RTL agent through problem decomposition, read
 Audience: the competition RTL agent. This Skill coordinates the solve; it does
 not define the detailed behavior of each stage.
 
-Status: this file specifies the intended orchestration and handoffs. The current
-runtime does not yet load or execute it. Stage Skills and code integration are
-implemented and verified separately before their behavior is considered active.
+Status: the competition runtime loads this coordinator at solve start, records
+its identity, and routes each implemented stage through the corresponding Skill.
+The host code still enforces transitions, budgets and evidence contracts.
 
 ## Coordinator Responsibilities
 

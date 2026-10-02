@@ -13,14 +13,18 @@ from agent.verification.vivado import check_design
 # 调度 Vivado 对候选 RTL 与冻结自测试台联合执行编译、行为仿真与轻量综合
 def verify_selftest(source: Path, *, testbench: TestbenchArtifact,
                     top: str, timeout: float, run_design=check_design,
-                    check_availability=availability) -> ToolResult:
+                    check_availability=availability,
+                    part: str = native_candidate.PART,
+                    required_version: str = "2026.1",
+                    allow_latches: bool = False) -> ToolResult:
     testbench.check_integrity()
     capability = check_availability()
     if capability.status != "passed":
         return capability
     report = run_design(rtl=[source], testbench=[testbench.path], top=top,
-                          tb_top=testbench.top, part=native_candidate.PART, timeout=min(timeout, 180),
-                          total_timeout=timeout, required_version="2026.1")
+                          tb_top=testbench.top, part=part, timeout=min(timeout, 180),
+                          total_timeout=timeout, required_version=required_version,
+                          allow_latches=allow_latches)
     testbench.check_integrity()
     evidence = {"report": report, "result_file": report["result_file"],
                 "testbench_origin": "model", "testbench_sha256": testbench.sha256,
