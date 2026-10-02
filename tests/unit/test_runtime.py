@@ -327,6 +327,15 @@ class RuntimeTests(unittest.TestCase):
 
 
 
+    def test_verification_failure_survives_later_model_error(self):
+        result, _, _, calls, _ = self.run_solve(
+            [GOOD, ModelError("mock request failure")], [ToolResult("failed", "syntax error", True)])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result["stop_reason"], "model_error")
+        self.assertEqual(result["verification"], "failed")
+
+
+
 class EntryTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX SIGTERM contract")
     def test_sigterm_during_model_request_exits_with_trace(self):

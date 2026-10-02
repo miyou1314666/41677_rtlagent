@@ -447,6 +447,7 @@ class Runtime:
             vivado_observation["archive_ref"] = archive.add_verification_observation(
                 attempt, vivado_observation)
             observations[attempt] = vivado_observation
+            verification = vivado_observation["outcome"]
             persist_state(state)
             for stage in (report or {}).get("stages", []):
                 events.emit(stage.get("name", "vivado_stage"), "result",
