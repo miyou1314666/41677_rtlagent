@@ -42,7 +42,8 @@ class SequenceModel:
 
 
 class RuntimeTests(unittest.TestCase):
-    def run_solve(self, replies, outcomes, *, limits=None, allow_unverified=False):
+    def run_solve(self, replies, outcomes, *, limits=None, allow_unverified=False,
+                  hard_deadline=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -83,7 +84,8 @@ class RuntimeTests(unittest.TestCase):
         archive = RunArtifacts(root / "runs", "test", {"problem": PROMPT})
         result = Runtime(model, verify, limits or Limits(),
                          allow_unverified=allow_unverified).solve(
-            prompt=PROMPT, interface=INTERFACE, output=output, events=events, archive=archive)
+            prompt=PROMPT, interface=INTERFACE, output=output, events=events, archive=archive,
+            hard_deadline=hard_deadline)
         trace = [json.loads(line) for line in (root / "trace.jsonl").read_text().splitlines()]
         return result, output, model, verifier_calls, trace
 
@@ -267,6 +269,62 @@ class RuntimeTests(unittest.TestCase):
         for kwargs in ({"rounds": 0}, {"rounds": 5}, {"deadline_s": 4}, {"max_tokens": 0}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 Limits(**kwargs)
+
+
+    def test_elapsed_entry_budget_blocks_new_model_calls(self):
+        with patch("agent.solver.runtime.time.monotonic", return_value=356.0):
+            result, output, model, calls, _ = self.run_solve([], [], hard_deadline=360.0)
+        self.assertEqual(result["stop_reason"], "deadline")
+        self.assertFalse(model.contexts)
+        self.assertFalse(calls)
+        state = json.loads((output.root / "runs/test/state/solve-state.json").read_text(encoding="utf-8"))
+        self.assertEqual(state["time_budget"]["hard_deadline"], 360.0)
+        self.assertEqual(state["time_budget"]["work_deadline"], 355.0)
+
+
+    def test_entry_passes_deadline_from_before_startup(self):
+        from agent.main import main
+        from unittest.mock import Mock
+
+        clock = [100.0]
+        runtime = Mock()
+        runtime.availability.return_value = ToolResult("passed", "mock")
+
+        def build(limits):
+            clock[0] += 8.0
+            return runtime
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, output = root / "input", root / "out"
+            source.mkdir()
+            (source / "prompt.txt").write_text(PROMPT, encoding="utf-8")
+            with patch("agent.main.time.monotonic", side_effect=lambda: clock[0]), \
+                    patch("agent.main.config.limits_from_env", return_value=Limits()), \
+                    patch("agent.main.bootstrap.build_runtime", side_effect=build), \
+                    patch("agent.main.signal.setitimer", create=True), \
+                    patch("agent.main.signal.SIGALRM", 14, create=True), \
+                    patch("agent.main.signal.ITIMER_REAL", 0, create=True), \
+                    patch("agent.main.signal.signal"):
+                self.assertEqual(main(["--input", str(source), "--output", str(output)]), 0)
+        self.assertEqual(runtime.solve.call_args.kwargs["hard_deadline"], 460.0)
+
+
+    def test_context_assembly_cannot_start_model_after_work_deadline(self):
+        from agent.context.prompts import messages
+        clock = [0.0]
+
+        def slow_messages(*args, **kwargs):
+            clock[0] = 356.0
+            return messages(*args, **kwargs)
+
+        with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \
+                patch("agent.solver.runtime.messages", side_effect=slow_messages):
+            result, _, model, calls, _ = self.run_solve([], [])
+        self.assertEqual(result["stop_reason"], "deadline")
+        self.assertFalse(model.contexts)
+        self.assertFalse(calls)
+
 
 
 class EntryTests(unittest.TestCase):

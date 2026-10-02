@@ -64,9 +64,11 @@ class Runtime:
         self.verifier_identity = verifier_identity
 
     def solve(self, *, prompt: str, interface: str, output: Workspace,
-              events: Events, archive: RunArtifacts) -> dict:
+              events: Events, archive: RunArtifacts,
+              hard_deadline: float | None = None) -> dict:
         started = time.monotonic()
-        hard_deadline = started + self.limits.deadline_s
+        hard_deadline = (started + self.limits.deadline_s if hard_deadline is None
+                         else min(hard_deadline, started + self.limits.deadline_s))
         work_deadline = hard_deadline - self.limits.reserve_s
         candidate = ""
         feedback = ""
@@ -207,7 +209,9 @@ class Runtime:
         elif top and self.selftest_mode != "off":
             available = self.availability()
             events.result("selftest_capability", available)
-            if self.selftest_mode == "generate" or available.status == "passed":
+            if remaining() <= 0:
+                stop = "deadline"
+            elif self.selftest_mode == "generate" or available.status == "passed":
                 try:
                     bench = generate_testbench(self.model, prompt=prompt, interface=interface,
                                                design_top=top, archive=archive.path, events=events,
@@ -265,6 +269,9 @@ class Runtime:
                                    observation=repair_observation)
             except ValueError:
                 stop = "context_limit"
+                break
+            if remaining() <= 0:
+                stop = "deadline"
                 break
             events.emit("llm", "started", round=round_number, stage=stage_name)
             call_started = time.monotonic()
@@ -399,6 +406,9 @@ class Runtime:
             verification_plan["plan_id"] = "sha256:" + plan_digest[:16]
             archive.write_record(
                 f"attempts/attempt_{attempt:03d}/verification-plan.json", verification_plan)
+            if remaining() <= 0:
+                stop = "deadline"
+                break
             events.emit("verify_candidate", "started", round=round_number)
             if bench and self.simulation_verifier:
                 result = self.simulation_verifier(archived_source, testbench=bench,

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import time
 import uuid
 
 from agent import bootstrap, config
@@ -45,12 +46,13 @@ def main(argv=None):
     try:
         # 读取环境变量预算限制并注册高精度硬超时闹钟
         limits = config.limits_from_env()
+        hard_deadline = time.monotonic() + limits.deadline_s
         for name in ("SIGTERM", "SIGINT"):
             number = getattr(signal, name)
             previous_handlers[number] = signal.signal(number, _cancel)
         if hasattr(signal, "setitimer"):
             previous_handlers[signal.SIGALRM] = signal.signal(signal.SIGALRM, _cancel)
-            signal.setitimer(signal.ITIMER_REAL, limits.deadline_s)
+            signal.setitimer(signal.ITIMER_REAL, max(hard_deadline - time.monotonic(), 0.001))
             alarm_armed = True
 
         # 读取题目要求并初始化模型客户端与工具链
@@ -68,7 +70,8 @@ def main(argv=None):
         archive = RunArtifacts(destination / "runs", uuid.uuid4().hex,
                                {"problem": prompt, "interface": interface})
         runtime.solve(
-            prompt=prompt, interface=interface, output=output, events=events, archive=archive)
+            prompt=prompt, interface=interface, output=output, events=events, archive=archive,
+            hard_deadline=hard_deadline)
 
     # 异常安全兜底与比赛契约保护
     except Cancelled:
