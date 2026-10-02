@@ -11,7 +11,7 @@ GUIDES = (
     "docs/baseline.md", "docs/团队工作路线.md", "docs/开发环境安装说明.md",
     "docs/运行产物结构.md", "docs/WSL调用Windows-Vivado.md",
     "docs/Git使用与协作流程.md", "examples/wsl-validation/README.md",
-    "skill/rtl-knowledge/README.md", "skill/rtl-solving-workflow/SKILL.md",
+    "skill/rtl-solving-workflow/SKILL.md",
     "skill/rtl-run-initialization/SKILL.md",
     "skill/rtl-design-memory-retrieval/SKILL.md",
     "skill/rtl-candidate-generation/SKILL.md", "skill/rtl-static-check/SKILL.md",

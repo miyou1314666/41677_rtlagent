@@ -1,177 +1,130 @@
 ---
 name: rtl-problem-decomposition
-description: Decompose a competition RTL problem, optional explicit interface, and supplied behavioral evidence such as waveforms or truth tables into a traceable, implementation-neutral ProblemDefinition for downstream memory retrieval, RTL generation and verification planning. Do not generate RTL, tests, repairs or tool commands.
+description: Read an RTL problem and its supplied interface, tables and waveforms before code generation. Produce a ProblemDefinition containing the required interface, behavior, timing, constraints and unresolved questions.
 ---
 
 # RTL Problem Decomposition
 
 Audience: the competition RTL agent during the problem-decomposition stage.
-This is runtime task knowledge, not a repository-development procedure.
 
-Status: the competition runtime invokes this stage and persists a conservative
-`ProblemDefinition`; unresolved top identity blocks candidate generation.
+Read the supplied RTL problem and produce a concise, complete ProblemDefinition
+for code generation. Extract the requested behavior, exact interface, timing,
+constraints and relevant boundaries. Use the same procedure for every input task.
 
-## Scope
+## Inputs and Output
 
-Transform the complete problem statement, optional explicit interface and any
-supplied behavioral evidence into one structured, implementation-neutral problem
-definition. Preserve every stated requirement and make ambiguity visible before
-candidate generation begins.
+Read the complete prompt, any explicit interface, and supplied tables, waveforms
+or diagrams. A prompt may contain the entire interface in prose. Use the current
+run's environment constraints when interpreting tool or target requirements.
 
-Do not:
+Return the existing ProblemDefinition below. Describe what the RTL must do and
+any structure explicitly required by the task. Leave other implementation choices
+open. Derive task requirements from the supplied sources rather than task IDs or
+remembered benchmark solutions.
 
-- choose an RTL architecture or coding style;
-- generate RTL, a testbench, assertions or tool commands;
-- retrieve design/error memories or copy a remembered solution;
-- reinterpret a tool diagnostic or propose a repair;
-- reduce functionality to make later implementation easier;
-- add conventional behavior that the inputs do not require.
+## Reading Procedure
 
-## Authority And Precedence
+### 1. Establish the Requested Circuit
 
-Use the supplied sources with these responsibilities:
+Identify which module or part of a larger circuit the task asks to implement.
+Identify which signals belong to this module and which belong to other modules.
+Read examples and final paragraphs before resolving the meaning of earlier rules.
 
-1. The explicit interface, when present, is authoritative for module name,
-   ports, directions, widths and signedness.
-2. The problem statement is authoritative for observable behavior, timing,
-   control priority, supported modes, parameters and stated restrictions.
-3. A supplied waveform, truth table, state table or trace is authoritative for
-   the observations it contains. Generalize only behavior supported by all rows,
-   and record observationally equivalent alternatives when the evidence cannot
-   identify a unique internal mechanism.
-4. An example illustrates a requirement only when the wording makes that scope
-   explicit; it does not silently replace a general rule.
-5. Common RTL conventions are not requirements. Do not invent a reset type,
-   active level, latency, overflow rule, priority or handshake behavior.
-6. When sources conflict, record the exact conflict and impact. Do not silently
-   rewrite either source to make them agree.
+Classify the requested circuit as combinational, sequential, mixed or ambiguous.
+A transition-equation task with current state as an input can be combinational;
+a latch has state even without an edge-triggered clock.
 
-## Decomposition Procedure
+### 2. Extract the Interface and Constraints
 
-### 1. Inventory The Inputs
+Preserve the exact top name and port declaration order, directions, widths,
+range direction and signedness. Apply explicit scalar defaults and width
+exceptions in prose lists. Retain parameter names, defaults and allowed values.
+Use the supplied interface for port declarations and the prompt for behavior.
+If they disagree, record where and how the disagreement affects the design.
 
-Confirm which sources are present and whether each is complete enough to use,
-including waveform tables, timing diagrams, truth tables, state tables and
-example sequences embedded in the problem. Retain the original inputs as
-immutable run evidence. Reference source locations in the output instead of
-copying long passages into every requirement.
+Extract stated clock, device, language and structural requirements. Keep physical
+clock periods separate from cycle latency. Interpret language restrictions using
+the configured SystemVerilog tool capabilities. Exact reset semantics and timing
+come from the task, not from a preferred coding template.
 
-### 2. Normalize The Interface
+Use [interface normalization](references/interface.md) for prose declarations,
+local names and mapping facts into the existing schema.
 
-Record the top module and every port in declaration order with direction, width,
-signedness and semantic role. Identify clocks, resets and protocol/control
-signals only when supported by the inputs. Mark each structural fact as
-`explicit`, `inferred`, `ambiguous` or `missing` and include its source.
+### 3. Extract Functional and Numeric Behavior
 
-If no separate interface is supplied, infer only declarations stated clearly in
-the problem. Do not invent ports to make verification convenient. An unresolved
-module or port contract is blocking when downstream generation cannot produce a
-compatible design without guessing observable structure.
+For each output, record how its value depends on inputs or stored state, and
+when that value must be correct. List the operating modes, allowed inputs,
+special cases and any required response to invalid inputs. Preserve the stated
+number format, sign, encoding, range, truncation, rounding and overflow behavior.
 
-### 3. Classify The Required Behavior
+Distinguish byte order from bit order, population count from parity, and output
+validity from a value required at all times. Preserve explicit support for
+simultaneously active state bits even when the encoding is described as one-hot.
 
-Classify the task as combinational, sequential or mixed and identify required
-operations, modes and externally visible state. Break compound prose into
-independent requirements without losing conditions or interactions. Preserve
-special cases, simultaneous events and priority relations.
+### 4. Extract Events, Priority and Duration
 
-### 4. Extract Timing And Control Semantics
+Record clock edges, reset polarity/synchrony/value, initial state, enable, clear,
+load and hold behavior. Keep initial-state requirements distinct from reset ports.
+Resolve simultaneous controls using the stated priority. Attach words such as
+"only", "until", "unless" and "otherwise" to the conditions they qualify.
 
-Record clock edges, reset synchrony and polarity, reset values, enable/clear/load
-behavior, control priority, handshake timing, latency and throughput only when
-specified. Express sequential observations relative to clock or protocol events,
-not vague ordering words. Mark unspecified timing rather than selecting a
-convenient interpretation.
+For each phase of a transaction, record entry, accepted or ignored inputs,
+duration, output validity, completion and restart. Preserve exact duration
+expressions and units. Relate updates to the specified clock or acceptance event.
+Check consecutive operations, transitions and relevant terminal values.
 
-### 5. Extract Data Semantics
+### 5. Interpret Supplied Evidence
 
-Record widths, signedness, numeric representation, precision, ranges, parameter
-relationships, arithmetic rules, truncation/rounding, overflow/underflow and
-encoding requirements. Distinguish input domain restrictions from required DUT
-handling of boundary or invalid inputs.
+Associate each table, waveform or equation with the correct module and output.
+For truth tables and Karnaugh maps, preserve printed axis labels, order and cell
+meanings. Resolve local symbols from their legend: a don't-care marker and a
+same-named input can have different meanings. Distinguish present-state columns
+from next-state columns, and complete tables from illustrative samples.
 
-### 6. Enumerate Boundaries And Interactions
+For waveforms, inspect input changes, relevant edges and level-sensitive windows.
+Identify output changes and holds, compare current and previous values, and check
+each inferred rule against every supplied observation. Retain startup unknowns
+as observations and separate them from permitted don't-care values. Where the
+trace supports several internal implementations, capture their common observable
+behavior and any remaining uncertainty about required behavior.
 
-Identify reset entry/exit, minimum and maximum values, wrap or saturation points,
-mode transitions, back-to-back transactions, simultaneous controls, idle/hold
-behavior and other stated boundaries. Do not add generic edge cases that have no
-connection to the supplied requirements.
+Use [behavior cases](references/behavior.md) for conditional detail on maps,
+framing, counters, spatial updates and timing.
 
-### 7. Analyze Supplied Behavioral Evidence
+### 6. Resolve Meaning and Record Real Gaps
 
-When the problem includes a waveform, truth table, state table or input/output
-trace, treat it as behavioral evidence rather than as environment metadata.
-Normalize each observation by time or event and distinguish input stimulus,
-clock/control phase, output value and unknown (`x`) state.
+Use the whole statement, examples and evidence to resolve local terminology and
+clear typographical inconsistencies. Distinguish implementation freedom from
+missing behavior. The implementation can choose an internal encoding when the
+task leaves it open. An output marked don't-care outside a valid window needs
+no extra rule there. A circuit without a requested reset needs no new reset port.
 
-For waveform evidence:
+For each unresolved issue, record what is missing or conflicting, the affected
+behavior, a minimal consistent assumption if available, and confidence. Mark an
+issue blocking when writing a compatible module requires guessing its interface
+or choosing between conflicting required behaviors. Continue recording the parts
+of the task that are clear.
 
-1. Partition the trace at input changes, relevant clock edges and control-level
-   windows. Do not assume only edges matter when an output changes while a clock
-   or enable remains at one level.
-2. For each output, identify when it follows a current input, when it retains a
-   previous value and when it changes only at an event boundary.
-3. Compare current and prior input/output values to distinguish combinational,
-   edge-triggered, level-sensitive and state-dependent behavior.
-4. Test every proposed behavioral rule against every supplied row. A rule that
-   explains only selected samples is not an accepted inference.
-5. Preserve startup `x` values as evidence of unknown initial state when no reset
-   or initialization is supplied. Do not add a reset or initial value to make the
-   trace look cleaner.
-6. Separate direct observations from derived behavior and from unresolved
-   alternatives. Sampling resolution or an upstream signal that remains stable
-   can make different internal implementations observationally equivalent.
+### 7. Build and Review the Handoff
 
-For the representative `clock`, `a`, `p`, `q` waveform in which `p` follows `a`
-while `clock` is high and retains its value while `clock` is low, record that
-external behavior as a high-level-transparent storage requirement for `p`.
-When `q` holds during the high phase and adopts the retained `p` value at the
-high-to-low transition, record the observable update and hold behavior. Because
-`p` cannot change during the low phase, that trace alone does not distinguish a
-low-level-transparent second latch from a falling-edge capture of `p`; do not
-claim a unique internal implementation unless other evidence resolves it. The
-initial `x` values indicate unspecified storage state, not an implicit reset.
+Assign stable requirement IDs in source order. Join wrapped sentences and retain
+table context. Give independently checkable behavior separate IDs; combine
+repeated statements of the same obligation. Use conditions and dependencies for
+shared control relationships rather than repeating paragraphs.
 
-For truth or state tables, preserve don't-care and unknown symbols, distinguish
-present-state from next-state columns and confirm whether the table is complete
-or only illustrative. Convert evidence into requirements and downstream
-behavioral obligations; do not generate a testbench in this stage.
+Check that every required part of the prompt appears in the result, and that
+each recorded requirement has a source or a stated assumption. For each output, check
+its value, validity and update event; for each control, verify active, inactive
+and simultaneous behavior. Reconcile formulas with examples and table rows.
 
-### 8. Resolve Or Surface Ambiguity
-
-For each missing, conflicting or ambiguous fact, record:
-
-- the affected requirement or interface field;
-- the competing interpretations or missing information;
-- whether observable behavior or compatibility changes;
-- whether generation can proceed without choosing;
-- the smallest non-contradictory assumption when one is necessary;
-- confidence and downstream verification consequences.
-
-Use `blocking` when no compatible candidate can be generated without guessing a
-public contract. Use `nonblocking` for an implementation choice that preserves
-all stated observable behavior. Never label a scope reduction as an assumption.
-
-### 9. Build Traceable Requirements
-
-Assign stable IDs in source order. Each mandatory requirement contains one
-testable obligation, its source, conditions, expected behavior, dependencies and
-status. Separate interface, behavior, timing/control, data, boundary and
-evidence-derived requirements so downstream stages can map decisions and
-verification results back to their basis.
-
-### 10. Derive Downstream Features
-
-Produce normalized features for later design-memory retrieval, such as reset
-kind, arithmetic, state machine, counter, pipeline, handshake, buffering,
-parameterization, edge-triggered storage and level-sensitive storage. Produce
-behavioral obligations that state what must be observed and cite the requirement
-or supplied-evidence basis, but do not design a testbench or invent expectations
-beyond the inputs.
+Summarize the task features used to find relevant experience. List what later
+verification must check, using requirement IDs that exist in this result.
+Keep the result proportional to the task while retaining every mandatory detail.
 
 ## ProblemDefinition Handoff
 
-Return one structured object with this logical shape:
+See [a complete example](references/example.md) for the expected level of detail
+on a small problem. Scale the requirements to the task while keeping this format.
 
 ```json
 {
@@ -241,19 +194,17 @@ Return one structured object with this logical shape:
 }
 ```
 
-Use JSON-compatible values even when the host stores the object in another
-representation. Do not include chain-of-thought, proposed RTL or complete task
-answers in the handoff.
+Use the existing fields and enum values. Record parameter domains and structural
+restrictions in requirements; record unresolved facts in ambiguities. Keep source
+references concise and consistent with the source vocabulary. All dependency and
+verification requirement IDs must resolve within this object.
 
-## Completion Gate
+## Completion
 
-Return `ready` only when the public interface, supplied behavioral evidence and
-every mandatory requirement needed for generation are explicit and
-non-conflicting. Return
-`ready_with_assumptions` only when recorded assumptions are minimal,
-non-contradictory and do not reduce stated behavior. Return `blocked` when an
-unresolved conflict or missing public contract prevents compatible generation.
+- `ready`: the required public contract is complete and consistent.
+- `ready_with_assumptions`: recorded assumptions allow progress while preserving
+  every stated obligation.
+- `blocked`: missing or conflicting public requirements prevent compatible
+  generation without an unsupported choice.
 
-The downstream workflow receives the immutable original sources plus this
-`ProblemDefinition`. It must not replace the original specification with the
-decomposition or silently discard blocking/ambiguous entries.
+Deliver the ProblemDefinition together with its original input sources.

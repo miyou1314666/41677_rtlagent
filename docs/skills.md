@@ -47,11 +47,17 @@
 
 原有十四条经验的目录仍保存在[开发经验库](../.agents/skills/verilog-error-memory/references/error-memory.json)。
 其验证字段保留带日期的证据和原始本地路径；这些路径不代表当前输出目录要求。
-单独的[运行时经验库](../skill/rtl-knowledge/lessons.json)包含八条历史上已经审查的
+[错误经验目录](../skill/rtl-error-memory-retrieval/experiences/lessons.json)包含八条历史上已经审查的
 RTL 及工具诊断经验，不含贡献者命令。它们仍是旧 `verified` 格式，并未经过新
 策略要求的类型化 `promoted` 晋升，因此当前快照会把它们视为不可检索；不能用
 旧状态绕过阶段 10。加载器从不读取开发经验库或编码 Skill。任务失败证据保留在
 各自运行中；更新共享知识必须经过有意的独立审查。
+
+[设计经验目录](../skill/rtl-design-memory-retrieval/experiences/lessons.json)当前为空。
+初始化一次读取两份目录，以有长度边界的原始内容计算组合哈希，再按原有晋升规则
+形成只读快照。设计与错误检索各自按类型和适用条件选择少量条目，不增加模型调用。
+任一目录缺失或损坏时，沿用经验不可用的处置；不会静默只加载另一份。
+不再维护独立的 `rtl-knowledge` 目录或自动加载通用教程。单文件注入接口仍兼容。
 
 工作流保持同一边界：一次解题以后在安全发布后写入带哈希的运行内经验处置；
 证据不足时明确记录 `empty`，不猜测经验。只有单独的整理操作完成校验和晋升后，
@@ -72,3 +78,10 @@ python3 -B .agents/skills/rtl-development-workflow/scripts/check_skill_sync.py
 
 检查器验证注册表、路由标签、哈希和本地 Markdown 链接。检查通过只能说明结构
 一致，不能证明流程指令本身正确。
+
+## 运行时 Skill 内容与交接审查
+
+[全流程关系与接口说明](skill-references/workflow.md)汇总每个阶段的输入输出、修复回路、
+经验流转及当前代码的接入差距。`docs/skill-references/` 下的同名中文文件记录各项 skill
+的参考资料和适配依据；英文执行规则保留在 `skill/`。这些内容说明不代表新增了 Python
+路由或工具能力。

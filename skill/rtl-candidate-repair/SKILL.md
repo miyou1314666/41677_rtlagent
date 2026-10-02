@@ -1,178 +1,125 @@
 ---
 name: rtl-candidate-repair
-description: Repair one archived RTL candidate from a candidate-owned actionable diagnostic and bounded ErrorGuidance, producing a new complete hashed CandidateAttempt that preserves all original requirements. Do not alter tests, overwrite attempts, verify the repair or loop without coordinator approval.
+description: Produce one complete corrected RTL candidate from the original task, previous source, current candidate-owned diagnostic and optional ErrorGuidance. Preserve the interface and required behavior, then return the source for a fresh static and Vivado check.
 ---
 
 # RTL Candidate Repair
 
-Audience: the competition RTL agent after a static or Vivado failure has been
-classified as candidate-owned, actionable and retryable and optional error
-guidance has been retrieved.
+Audience: the competition RTL agent after the coordinator admits a repair for an
+actionable candidate-owned failure.
 
-Status: the competition runtime invokes this stage within the bounded retry
-loop, supplies the current observation, and archives a distinct child attempt
-with a bounded change summary.
+Repair the current RTL using the supplied diagnostic and the original task.
+The host calls the model once, archives the new source as a child attempt and
+routes it through the checks again.
 
-## Scope
+## Inputs and Output
 
-Use one trustworthy current diagnostic to generate one complete replacement RTL
-source set while preserving the original interface and every unaffected
-requirement. Archive it as a child attempt; later stages decide whether it works.
+Use the original problem and interface, ProblemDefinition, complete previous RTL,
+current feedback and any selected ErrorGuidance. The coordinator supplies feedback
+for the archived parent candidate. Empty ErrorGuidance is sufficient for a
+correction supported by the task and diagnostic.
 
-Do not:
-
-- repair a testbench-, configuration-, tool-, environment-, license-,
-  invocation-, cancellation-, input- or internal-owned failure;
-- modify a frozen testbench, expected value, assertion or acceptance threshold;
-- optimize unrelated code or reduce supported behavior to remove a failure;
-- apply error memory as proof of the current cause;
-- return only a patch, explanation or partial module;
-- overwrite the failed attempt or claim the repair passed;
-- make more than one model call per invocation.
-
-## Required Inputs
-
-Require:
-
-- ready `SolveState`, positive work budget and unused repair/candidate allowance;
-- immutable original problem/interface/evidence sources;
-- unchanged `ProblemDefinition` and its complete requirements/ambiguities;
-- the archived failed `CandidateAttempt` and its source hashes;
-- a same-candidate `StaticObservation` or `VerificationObservation` with
-  candidate ownership, actionable evidence and `retryable=true`;
-- `ErrorGuidance` in `matched`, `empty`, or coordinator-approved memoryless
-  fallback state;
-- injected model configuration, prior candidate hashes and run-owned storage.
-
-Stop without a model call when provenance does not agree, the diagnostic is not
-candidate-owned, the repair limit is exhausted or publication reserve has begun.
+Return one complete `verilog` code fence containing the DUT and all required
+helper modules. The host saves the source as `candidate.sv`, using the same
+single-file output convention as
+[candidate generation](../rtl-candidate-generation/SKILL.md). The response
+contains RTL only; hashes, diffs, repair records and verification verdicts are
+produced by the host.
 
 ## Repair Procedure
 
-### 1. Revalidate Failure And Candidate
+### 1. Locate the Fault
 
-Recompute the failed candidate's source/manifest hashes and resolve the retained
-diagnostic evidence. Confirm the observation belongs to this exact attempt and
-that no later observation already supersedes it. Preserve failure outcome and
-cause; repair permission does not make the old candidate eligible.
+Read the diagnostic alongside the affected source and requirement. For compiler
+errors, start at the first causal message and inspect the surrounding declaration
+or statement. Several later messages can come from one earlier syntax error.
 
-### 2. Define The Repair Objective
+For elaboration, trace the reported name through module definitions, helper
+connections, port widths and parameter values. For a behavioral mismatch, work
+backward from the failing output to its expression, registers, update condition
+and relevant inputs.
 
-State the smallest evidence-supported objective using diagnostic code/stage,
-source location, expected/actual behavior and affected requirement IDs. Also
-list every interface field and unaffected requirement that must remain unchanged.
+Use the values actually present in feedback. Reasoning about an internal value
+does not make it a measured value. Interpret each diagnostic in its recorded
+stage and tool context.
 
-Do not infer a root cause solely from an error lesson. If current evidence
-supports multiple causes, request a solution that addresses the observation
-without claiming an unsupported diagnosis, or return `unsupported` when a safe
-bounded repair cannot be described.
+### 2. Choose a Correction from the Evidence
 
-### 3. Build A Bounded Repair Context
+Identify the behavior or construct that disagrees with the task or configured
+tool support, then make a focused correction. Apply ErrorGuidance only when its
+conditions fit the current source. Keep original requirements as the reference
+when a historical action differs.
 
-Include the original sources, `ProblemDefinition`, complete previous RTL,
-structured diagnostic, retained evidence references and only eligible
-`ErrorGuidance`. Do not include unrelated raw logs, hidden evaluator material or
-complete historical answers.
+Use the failure type to choose what to inspect:
 
-Tell the model to return one complete supported RTL source set with the exact
-public interface. The model may restructure code when necessary for the supported
-cause, but it must explain the intended change in bounded metadata rather than
-embedding prose in source.
+| Observed issue | Repair focus |
+| --- | --- |
+| Parse or declaration error | Statement boundaries, declaration order, legal types, constant syntax and the first reported source region |
+| Missing module or port binding | Exact top and helper names, supplied definitions, named connections, dimensions and parameter overrides |
+| Width or signed arithmetic | Operand width before evaluation, sign extension, comparisons, shifts and the required overflow/truncation behavior |
+| Multiple procedural drivers | Give stored state one owner and express the required control priority in that owner |
+| Incomplete combinational assignment | Cover each required path while preserving deliberately requested latch or X/Z behavior |
+| Wrong state or output cycle | Reset, pre-edge values, enable/load priority, terminal comparison, output latency and pulse duration |
+| Memory or indexed access | Legal address range, depth-one declarations, non-power-of-two wrap, read latency and collision behavior |
+| Unsupported synthesis construct | Use a supported equivalent that preserves the specified function, latency and interface |
 
-### 4. Invoke The Model Once
+Treat a resource or timing finding through the actual report and run constraints.
+Preserve the required latency and throughput when changing logic structure.
+Board pin configuration, tool installation and license issues belong to the
+coordinator's environment handling.
 
-Cap timeout/output by the repair-stage and work deadlines. Record sanitized model
-identity, parameters, finish reason, usage and request reference. A transport
-failure, timeout or incomplete finish produces no child candidate.
+### 3. Preserve the Rest of the Design
 
-### 5. Extract And Compare Complete RTL
+Keep the exact public module, port order, directions, widths, signedness,
+parameter defaults and allowed parameter values. Preserve specified clock edge,
+reset polarity, reset synchrony, initialization, control priority and every
+supported operating mode.
 
-Apply the same completeness rules as initial generation. Compute per-file and
-canonical manifest hashes. Reject unchanged output and any hash already present
-in run history as `repeated`, even when model prose or filename ordering differs.
+Use the supplied SystemVerilog and Vivado configuration. The project requests
+Vivado 2026.1; target part and clock values come from the run. A repair keeps the
+same constraints and frozen test expectations as its parent.
 
-Derive a bounded source diff between the parent and proposed child. Use it to
-identify changed files/regions and detect unexpected public-interface changes;
-the diff is evidence of change, not evidence that the cause was fixed.
+Preserve unrelated logic. Restructure an affected block when several assignments
+share the fault, and carry every original branch and hold condition into the
+replacement. Source change size is useful for review; requirement coverage
+determines whether the correction is complete.
 
-### 6. Archive A Child Attempt
+### 4. Review the Changed Behavior
 
-Create a new immutable attempt directory and atomically retain:
+Trace the reported failure through the proposed correction using the original
+expected behavior. Check neighboring conditions affected by that change:
+reset with disabled updates, simultaneous controls, terminal transitions, signed
+boundaries, legal parameter extremes and the next accepted transaction as relevant.
 
-- new attempt ID and `parent_attempt_id`;
-- complete source set, per-file hashes and canonical candidate hash;
-- diagnostic/observation reference and affected requirement IDs;
-- used error-guidance IDs;
-- bounded diff/change summary;
-- model provenance and generation result;
-- explicit `origin = repair` and repair index.
+For sequential logic, follow pre-edge state through nonblocking updates and
+check when outputs become visible. For combinational logic, check every affected
+branch and selection priority. Confirm helper connections still match the public
+interface.
 
-Never replace the parent. If archival verification fails, return
-`archive_failed` and do not run checks against mutable repair output.
+Use this review to find omissions before returning the source. Fresh static and
+Vivado observations establish whether the revised candidate passes the configured
+checks. When feedback reveals a conflict in the frozen test or task interpretation,
+the coordinator handles that conflict as a separate verification decision.
 
-### 7. Return For Full Rechecking
+### 5. Return the Complete Replacement
 
-Return `repaired` only after re-reading the archived child and verifying hashes.
-Set all static/Vivado eligibility and verification fields to undecided. The
-coordinator must route the child to static gates, not directly to the failed
-stage and never directly to selection as verified.
+Return the entire revised implementation, including unchanged modules needed by
+the DUT, in one `verilog` code fence. Keep explanatory text to useful source
+comments. The correction must change the source relevant to the supported fault;
+rephrased comments alone do not resolve a diagnostic.
 
-## RepairAttempt Handoff
+The host compares hashes with previous attempts, retains the parent, creates a
+new child and records the source difference. The next stage is
+[static checking](../rtl-static-check/SKILL.md), followed by the configured
+Vivado plan when its gate passes.
 
-Return one JSON-compatible object with this logical shape:
+## Stage Handoff
 
-```json
-{
-  "schema_version": 1,
-  "status": "repaired | unsupported | incomplete | repeated | model_unavailable | deadline | archive_failed",
-  "attempt_id": "attempt_002_or_null",
-  "parent_attempt_id": "attempt_001",
-  "origin": "repair",
-  "repair_index": 1,
-  "candidate_hash": "sha256:..._or_null",
-  "sources": [
-    {
-      "role": "rtl",
-      "filename": "candidate.sv",
-      "content_hash": "sha256:...",
-      "archive_ref": "run_owned_reference"
-    }
-  ],
-  "repair_basis": {
-    "observation_ref": "run_owned_reference",
-    "diagnostic_codes": [],
-    "affected_requirement_ids": [],
-    "preserved_requirement_ids": [],
-    "error_guidance_ids": []
-  },
-  "change": {
-    "changed_files": [],
-    "diff_ref": "run_owned_reference_or_null",
-    "summary": "bounded claimed intent, not a verification result"
-  },
-  "generation": {
-    "model_identity": "configured_model",
-    "finish_reason": "provider_finish_reason",
-    "usage": {"input": null, "output": null, "unit": "tokens"},
-    "request_ref": "sanitized_run_owned_reference"
-  },
-  "failure": null
-}
-```
+The [RepairAttempt record](references/handoff.md) describes the host result.
+`repaired` means a distinct complete child was archived and is ready for checks.
+It leaves correctness and selection eligibility to the new observations.
 
-For any status other than `repaired`, do not emit a new attempt ID or claim a
-child was archived.
-
-## Stop Conditions
-
-Return without repair when the deadline/reserve or attempt limits are reached,
-the same candidate repeats, the diagnostic is unknown/nonactionable, the failure
-is not candidate-owned, a safe complete repair cannot be formulated or the model
-cannot return a complete source set. The coordinator records the exact stop
-reason and proceeds to selection/publication policy.
-
-## Completion Gate
-
-Complete with `repaired` only when a distinct complete child source set is
-immutably archived and linked to its parent and diagnostic. No correctness claim
-is made until the child passes new static and configured Vivado observations.
+The coordinator owns admission, context limits, one model call, stopping and
+publication reserve. It uses the existing failure states when a complete distinct
+child cannot be produced. The current loader includes this main file only;
+essential repair instructions remain here.

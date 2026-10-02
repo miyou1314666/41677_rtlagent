@@ -31,6 +31,43 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
 
 
 class StructuredStageTests(unittest.TestCase):
+    def test_split_catalogs_freeze_sources_and_preserve_legacy_exclusion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            design = Path(directory) / "design.json"
+            error = Path(directory) / "error.json"
+            design.write_text(json.dumps({"lessons": [
+                {"id": "design", "kind": "design_pattern", "trust_state": "promoted",
+                 "preconditions": ["combinational"], "features": ["combinational"],
+                 "design_decision": "Use direct logic."}]}))
+            error.write_text(json.dumps({"lessons": [
+                {"id": "legacy", "verification": {"status": "verified"}},
+                {"id": "error", "kind": "error_lesson", "trust_state": "promoted"}]}))
+            catalog, snapshot = catalog_snapshot((design, error))
+            self.assertEqual([item["id"] for item in catalog["lessons"]], ["design", "error"])
+            problem = decompose_problem("Implement module Demo(input a, output y).", "")
+            problem["retrieval_features"].append("combinational")
+            guidance = design_guidance(problem, catalog, snapshot)
+            self.assertEqual(guidance["guidance"][0]["memory_ids"], ["design"])
+            error.write_text('{"lessons": []}')
+            _, changed = catalog_snapshot((design, error))
+            self.assertNotEqual(snapshot["catalog_hash"], changed["catalog_hash"])
+            self.assertEqual(len(catalog["lessons"]), 2)
+            error.unlink()
+            with self.assertRaises(FileNotFoundError):
+                catalog_snapshot((design, error))
+            error.write_text('invalid JSON')
+            with self.assertRaises(ValueError):
+                catalog_snapshot((design, error))
+            error.write_text(design.read_text())
+            with self.assertRaisesRegex(ValueError, "unique"):
+                catalog_snapshot((design, error))
+
+    def test_default_experience_sources_keep_legacy_records_ineligible(self):
+        from agent.context.prompts import DEFAULT_CATALOGS
+        catalog, snapshot = catalog_snapshot(DEFAULT_CATALOGS)
+        self.assertEqual(catalog["lessons"], [])
+        self.assertTrue(snapshot["empty"])
+
     def test_missing_top_blocks_without_inventing_topmodule(self):
         problem = decompose_problem("Create a small combinational circuit.", "")
         self.assertEqual(problem["status"], "blocked")

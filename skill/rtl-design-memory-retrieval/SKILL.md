@@ -1,158 +1,133 @@
 ---
 name: rtl-design-memory-retrieval
-description: Retrieve a small, traceable set of promoted RTL design patterns from the immutable knowledge snapshot for a ready ProblemDefinition, producing bounded DesignGuidance before candidate generation. Do not retrieve error lessons, copy prior solutions, generate RTL, or modify memory.
+description: Before initial RTL generation, select approved design experiences that fit the current ProblemDefinition. Return DesignGuidance with useful decisions, their conditions and the current requirements they address.
 ---
 
 # RTL Design Memory Retrieval
 
 Audience: the competition RTL agent after problem decomposition and before the
-first candidate-generation stage. This is runtime task knowledge, not a
-repository-development or catalog-curation procedure.
+first candidate-generation stage.
 
-Status: the competition runtime invokes this stage against its frozen catalog
-hash and persists `DesignGuidance`; only explicitly promoted typed entries are
-eligible.
+Select a small set of applicable design experiences that helps produce a correct
+first RTL candidate. Return concise DesignGuidance tied to the current problem's
+requirements. The original interface and behavior remain the basis for generation.
 
-## Scope
+## Inputs
 
-Use the `ProblemDefinition` to select only applicable, promoted design patterns
-from the immutable knowledge snapshot captured in `SolveState`. Return concise
-guidance that improves initial RTL generation without displacing the original
-requirements or deciding an unresolved observable behavior by popularity.
-
-Do not:
-
-- read coding-agent Skills, developer incident records or a different snapshot;
-- retrieve error/repair lessons, run-local candidates or merely verified entries;
-- search for a prior task's complete answer or copy complete historical RTL;
-- invent a missing requirement, interface field, reset, priority or timing rule;
-- generate RTL, a testbench, tool commands, diagnostics or repairs;
-- mutate, promote, deduplicate or otherwise maintain the knowledge catalog;
-- exceed the current run's deadline or configured retrieval/context limits.
-
-## Required Inputs
-
-Require:
-
-- a `SolveState` whose status is `ready`, whose work deadline has not passed and
-  whose knowledge snapshot ID and catalog hash are fixed;
-- a valid `ProblemDefinition` with status `ready` or
-  `ready_with_assumptions`;
-- read-only access to that exact promoted-memory snapshot;
-- configured maximum item, context-size and retrieval-time limits.
-
-Do not invoke this stage for `ProblemDefinition.status = blocked`. Treat an
-explicit empty snapshot as a valid input that produces empty guidance.
+Use the ready SolveState, a ProblemDefinition with status `ready` or
+`ready_with_assumptions`, the frozen promoted experience snapshot, and configured
+item, context and time limits. A snapshot is the fixed copy of the experience
+catalog used for this solve. The design catalog is
+[experiences/lessons.json](experiences/lessons.json); retrieval uses its captured
+snapshot rather than rereading files during a solve.
 
 ## Retrieval Procedure
 
-### 1. Validate The Handoff
+### 1. Establish the Available Experience
 
-Confirm schema compatibility, positive remaining work budget and exact snapshot
-identity/hash agreement with `SolveState`. Verify that the retrieval limits are
-finite and fit within the remaining work budget. Never switch to a newer catalog
-or silently use mutable global memory.
+Confirm the snapshot identity and hash against SolveState. Consider entries of
+kind `design_pattern` with trust state `promoted`, retained evidence and valid
+source identity. Here, `promoted` means the entry has passed the project's review
+for shared use. Read entries as they are; this step selects experience rather
+than editing or approving it.
 
-When the snapshot is empty, return `empty` immediately. When the configured
-snapshot is missing, corrupt or mismatched, return `unavailable` with no guidance
-instead of falling back to untracked memory.
+A valid empty catalog returns `empty` immediately. The first candidate can be
+written from the problem without experience. Snapshot failures return
+`unavailable`; deliberate omission under coordinator policy returns `skipped`.
 
-### 2. Build A Requirement-Derived Query
+### 2. Describe the Current Need
 
-Construct the query from normalized, traceable fields in `ProblemDefinition`:
+Build the query from requirement IDs, retrieval features, interface behavior,
+control priorities, numeric behavior, timing and relevant boundaries. Describe
+what a pattern would help implement, rather than matching module names or task
+IDs. Use only the requirements affected by that decision.
 
-- classification and `retrieval_features`;
-- explicit interface roles, widths, signedness and parameters when relevant;
-- timing/control, data, boundary and interaction requirements;
-- recorded assumptions, ambiguities and behavioral-evidence inferences;
-- requirement and evidence IDs that a pattern would affect.
+For example, separate counter wrap from saturation, combinational state equations
+from registered state, and signed arithmetic from unsigned magnitude operations.
+Check whether the task establishes each condition the experience needs. If a
+condition depends on a recorded assumption, keep that assumption visible and
+use it only as stated. For examples, see [matching](references/matching.md).
 
-Prefer semantic roles and normalized features over task-specific module, port or
-signal names. Do not use hidden evaluator data. An `ambiguous` or `missing` fact
-cannot satisfy a pattern's hard precondition. A recorded assumption may satisfy
-a precondition only when the assumption is nonblocking and the pattern does not
-strengthen it into a public requirement.
+### 3. Check Whether the Experience Fits
 
-### 3. Apply Hard Eligibility Filters
+For every candidate entry:
 
-An entry is eligible only when all of these conditions hold:
+- find the current requirement that supports each required condition;
+- check `avoid_when`, limitations and interactions with other required behavior;
+- preserve interface, reset, control priority, latency and supported input domain;
+- check that the relationships the pattern must preserve fit this task and its evidence;
+- check any language, tool, primitive, device or clock restrictions against the
+  run's declared capabilities.
 
-1. it belongs to the captured snapshot and passes its recorded content hash;
-2. `kind` is `design_pattern` and `trust_state` is `promoted`;
-3. its stable ID, schema, evidence basis, applicability, preconditions,
-   invariants, limitations and `avoid_when` conditions are present;
-4. every required precondition is supported by the `ProblemDefinition`;
-5. no `avoid_when` condition, stated limitation or problem ambiguity makes the
-   pattern unsafe or misleading;
-6. its claimed benefit does not exceed its recorded verification scope;
-7. it contains reusable design knowledge rather than a complete task answer,
-   sensitive data, local paths or task-specific identifiers.
+For each required condition, decide whether the task confirms it, contradicts it,
+or leaves it unknown. Select an entry only when all required conditions are met.
+Check that the task's widths and allowed parameter values fall within the range
+supported by the experience.
 
-Reject error lessons even when their keywords overlap the problem. Reject
-`candidate` and `verified` design entries: only separately curated `promoted`
-patterns are runtime-retrievable.
+A broad feature such as `counter` is a search hint, not sufficient applicability
+proof. Empty preconditions do not make unrelated advice relevant. There must be
+at least one concrete requirement that the design decision helps address.
 
-### 4. Rank Applicable Patterns
+Match portable behavioral patterns by their semantic conditions. For a
+primitive-specific or timing-dependent pattern, also require the relevant target
+and tool context. Keep measured resource/timing claims within their recorded
+scope. Use the configured SystemVerilog capabilities; experience from a
+Verilog-2005-only project does not restrict the task's language or public ports.
 
-Rank only the eligible set. Use this order:
+### 4. Select Useful, Compatible Decisions
 
-1. exact required-feature and precondition coverage;
-2. coverage of interacting requirements or stated boundary cases;
-3. specificity to the relevant control/data semantics;
-4. strength and scope of retained verification evidence;
-5. semantic similarity as a final secondary signal.
+Prefer patterns that match the required behavior, address control interactions
+or boundary cases, and have evidence for that use. Similar wording can help find
+entries, but the behavior checks decide whether they fit. State the decision the
+entry adds beyond the prompt and the guidance already selected. Omit entries
+that merely repeat requirements or offer generic advice such as "write correct RTL".
 
-Broad words such as `sequential`, `counter`, `state` or `pipeline` are not enough
-on their own. Record the matched features and requirement IDs so every selected
-entry has an explainable selection basis.
+Combine entries giving the same advice under the same conditions into one item,
+retaining supporting memory IDs. Keep distinct complementary decisions only when
+each adds useful information. Check their combined effect: individually suitable
+patterns must still preserve the task's timing, priority and interface together.
 
-### 5. Resolve Duplication And Conflict
+Keep valid implementation alternatives clearly identified as alternatives, not
+simultaneous obligations. If requirements cannot resolve incompatible advice,
+omit that advice and continue with the remaining applicable set. Use stable
+memory-ID order to break otherwise equivalent ties for reproducible selection.
+When several patterns address the same need, prefer one well-supported decision;
+include an alternative only when its tradeoff matters for the current task.
 
-Collapse entries that describe the same decision under the same applicability
-conditions, retaining provenance IDs when multiple entries support the result.
-Do not combine patterns whose preconditions, priorities or externally observable
-behavior conflict.
+### 5. Fit the Generation Budget
 
-When two equally supported patterns are valid implementation alternatives,
-return them as alternatives without declaring one a requirement. When a conflict
-cannot be resolved from `ProblemDefinition`, exclude the conflicting guidance
-and record the reason. The original problem and interface always override memory.
+Keep the number of entries, output length and retrieval time within the given
+limits. Keep each decision's conditions, required relationships and limitations;
+remove background first, then omit a lower-value item if needed. Return fewer
+items, including zero, when they cover the useful decisions. At the deadline,
+return only validated items. Use the supplied snapshot without another model
+call or external search.
 
-### 6. Bound The Result
+### 6. Write Guidance for This Task
 
-Select no more than the configured item limit and never exceed the retrieval-time
-or context-size budget. Prefer a smaller set that covers distinct high-value
-requirements over several near-duplicate entries. Stop retrieval at its stage
-deadline and return only fully validated items selected before the cutoff.
+Bind each selected decision to requirement IDs from this ProblemDefinition.
+Historical requirement IDs belong to their original tasks and cannot be copied
+as current references. Assign guidance IDs `DG1`, `DG2`, and so on in result order.
 
-Returning zero items is valid. Do not lower eligibility rules merely to fill the
-limit, and do not treat absence of guidance as a solve failure.
+Return the reusable decision, why it applies, matched features, conditions,
+invariants, tradeoffs, alternatives and evidence scope using the existing fields.
+Use this task's width, reset value and period within the experience's supported
+range. Retain the source memory's limitations even
+when the current task uses different signal names.
 
-### 7. Produce Generation Guidance
+Expose only the content needed to use the decision. Complete prior solutions,
+raw logs and unrelated catalog metadata are outside DesignGuidance. A short
+idiom is useful only when its promoted scope supports the present use. See
+[guidance construction](references/guidance.md) for field mapping and compression.
 
-For each selected pattern expose only:
+### 7. Review the Result
 
-- stable memory ID and run-local guidance ID;
-- affected requirement IDs and matched normalized features;
-- applicability and required preconditions;
-- the reusable design decision, rationale and implementation invariants;
-- alternatives, tradeoffs, `avoid_when` conditions and known limitations;
-- verification-evidence scope and the reason this pattern was selected.
-
-Do not expose complete historical RTL, unrelated catalog metadata or raw source
-artifacts. Generic pseudocode or a small idiom is allowed only when the promoted
-entry explicitly contains it and it cannot reconstruct a prior task answer.
-
-### 8. Record Retrieval Provenance
-
-Return the captured snapshot identity/hash, applied limits, normalized query
-features, selected memory IDs, bounded rejection counts and any retrieval
-failure. The coordinator records the selected memory IDs in run state. Do not
-rewrite `ProblemDefinition` or the snapshot.
+Confirm that every returned memory belongs to the frozen snapshot, every
+requirement ID resolves, and all selected decisions are mutually compatible.
+Record query features, ambiguity IDs, limits, selection reasons and rejection
+counts. Preserve ProblemDefinition and snapshot contents.
 
 ## DesignGuidance Handoff
-
-Return one JSON-compatible object with this logical shape:
 
 ```json
 {
@@ -207,25 +182,15 @@ Return one JSON-compatible object with this logical shape:
 }
 ```
 
-Use `matched` only when `guidance` contains at least one fully eligible item. Use
-`empty` for a valid empty snapshot or a completed search with no eligible match.
-Use `skipped` when the coordinator's bounded policy intentionally spends no time
-on retrieval. Use `unavailable` for snapshot integrity, schema or retrieval
-failure. The last three states have an empty `guidance` array.
+Use the existing schema and enum values. `matched` requires at least one fully
+eligible item. `empty` means a valid empty snapshot or no applicable result;
+`skipped` means intentional omission; `unavailable` means retrieval could not
+establish a valid result. The latter three statuses have an empty guidance array.
 
-## Downstream Rules
+## Completion
 
-Candidate generation receives the immutable original inputs, the unchanged
-`ProblemDefinition` and this `DesignGuidance`. It must treat guidance as advice,
-not specification: any conflict, unsupported assumption or reduced behavior is
-discarded in favor of the original requirements.
-
-`matched` and `empty` may proceed directly to candidate generation. `skipped` or
-`unavailable` may proceed without memory only under the coordinator's configured
-memory-failure policy; neither state may be represented as a successful match.
-
-## Completion Gate
-
-Complete only after every returned item passes trust, applicability, exclusion,
-conflict and budget checks and the provenance record matches `SolveState`.
-Return no speculative guidance when those checks cannot be established.
+Return bounded, traceable guidance whose conditions match the current task.
+`matched` and `empty` can proceed to candidate generation. For `skipped` or
+`unavailable`, follow the existing coordinator policy for proceeding without
+experience. Generation receives the original inputs, unchanged ProblemDefinition
+and this DesignGuidance.

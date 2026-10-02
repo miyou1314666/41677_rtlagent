@@ -10,12 +10,26 @@ def sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def catalog_snapshot(path: Path) -> tuple[dict, dict]:
-    """Read and identify one immutable catalog view for the duration of a solve."""
-    data = Path(path).read_bytes()
-    value = json.loads(data)
-    if not isinstance(value, dict) or not isinstance(value.get("lessons"), list):
-        raise ValueError("Runtime knowledge catalog must contain a lessons array")
+def catalog_snapshot(path: Path | tuple[Path, ...]) -> tuple[dict, dict]:
+    """Freeze catalog sources once; preserve the existing single-file contract."""
+    paths = path if isinstance(path, tuple) else (path,)
+    if not paths:
+        raise ValueError("At least one experience catalog is required")
+    contents = [Path(source).read_bytes() for source in paths]
+    values = [json.loads(data) for data in contents]
+    for value in values:
+        if not isinstance(value, dict) or not isinstance(value.get("lessons"), list):
+            raise ValueError("Runtime knowledge catalog must contain a lessons array")
+    value = {**values[0], "lessons": [item for source in values for item in source["lessons"]]}
+    if len(paths) > 1:
+        ids = [item.get("id") for item in value["lessons"] if isinstance(item, dict)]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Experience catalog IDs must be unique across sources")
+    # Length framing prevents ambiguous concatenation and binds every source,
+    # including empty or currently ineligible catalogs, into the frozen identity.
+    data = (contents[0] if len(contents) == 1 else
+            b"fodex-experience-catalogs-v1\0" + b"".join(
+                len(content).to_bytes(8, "big") + content for content in contents))
     promoted = [item for item in value["lessons"]
                 if isinstance(item, dict) and item.get("trust_state") == "promoted"]
     digest = hashlib.sha256(data).hexdigest()

@@ -5,7 +5,10 @@ from pathlib import Path
 import re
 
 
-DEFAULT_CATALOG = Path(__file__).resolve().parents[2] / "skill/rtl-knowledge/lessons.json"
+_SKILL_ROOT = Path(__file__).resolve().parents[2] / "skill"
+DEFAULT_CATALOG = _SKILL_ROOT / "rtl-error-memory-retrieval/experiences/lessons.json"
+DEFAULT_DESIGN_CATALOG = _SKILL_ROOT / "rtl-design-memory-retrieval/experiences/lessons.json"
+DEFAULT_CATALOGS = (DEFAULT_DESIGN_CATALOG, DEFAULT_CATALOG)
 
 
 def infer_top(prompt: str, interface: str = "") -> str | None:

@@ -1,5 +1,8 @@
 # 架构融合记录
 
+路径维护说明：下文经验目录路径已更新为当前错误经验目录，方便定位；这次路径更新
+不改变当时的验证结论。当前双目录快照机制见 [skill 归属](skills.md)。
+
 本次融合在 `refactor/agent-foundation` 分支上继续扩展
 [第一批基础迁移](migration-plan.md)，远端 `main` 基线为
 `46b790676dfb678e5df685458ae198e6145c58bc`。源码参考工作区
@@ -14,7 +17,7 @@
 | `adapter/adapter.py` 中的 `run_vivado`、`_find_xvlog` | `agent/tools/vivado/single_file.py` | `adapter.run_vivado` 薄转发；单文件契约测试 |
 | `adapter/process.py` 的执行行为 | 第一批基础迁移中的 `agent/tools/execution/native.py`，扩展为可选的独立标准错误日志 | Vivado 完整流程、仅 DUT 流程和单文件流程；超时/中断测试与真实 Windows 桥接 |
 | `adapter/chat.py` 中的 `Model`、`Completion`、`ModelError`、`ChatClient`、`MockModel` | `agent/models/base.py`、`chat.py` | 启动组合、求解器和健康检查；模型传输/响应/错误测试 |
-| `agent/context.py` 中的 `messages`、`matched_lessons` | `agent/context/prompts.py` | 求解器；上下文与反馈测试；只读取 `skill/rtl-knowledge/lessons.json` |
+| `agent/context.py` 中的 `messages`、`matched_lessons` | `agent/context/prompts.py` | 求解器；上下文与反馈测试；只读取 `skill/rtl-error-memory-retrieval/experiences/lessons.json` |
 | `agent/runtime.py` 中的 `Limits`、`Runtime` | `agent/solver/runtime.py` | 经启动组合连接 `agent.main`；生成、修复、重复候选与预算测试 |
 | `adapter/rtl.py` 的提取、顶层推断和文本检查 | `agent/solver/candidates.py`、`agent/context/prompts.py`、`agent/tools/rtl.py`；由 `agent/verification/rtl.py` 组织审查 | 求解器与自测；RTL 契约测试 |
 | `adapter/workspace.py`、`agent/events.py` | `agent/run/workspace.py`、`events.py` | 命令行、求解器、服务和自测；根目录约束文件与脱敏测试 |
@@ -48,7 +51,7 @@ RTL 与 Vivado 工具；工具使用原生执行层。Windows 传输只在独立
 | 变更 | 原因与影响 | 验证 |
 | --- | --- | --- |
 | 候选失败留在运行证据中，不自动创建开发故障 | 失败的 RTL 候选是解题数据，不是编码智能体缺陷。开发命令行仍可通过 `scripts.incident_memory` 显式记录；只有存在明确故障链接时，收尾检查才审计它。 | Windows 失败→修复完整流程；开发故障与收尾契约 |
-| 运行时经验读取经整理的 `skill/rtl-knowledge/lessons.json` | 防止开发故障与 `.agents/skills/` 成为比赛输入。 | 上下文反馈测试与读取路径扫描 |
+| 运行时经验读取经整理的 `skill/rtl-error-memory-retrieval/experiences/lessons.json` | 防止开发故障与 `.agents/skills/` 成为比赛输入。 | 上下文反馈测试与读取路径扫描 |
 | Windows worker 通过 `python -m adapter.windows.worker` 启动 | 移除 `sys.path.insert`；模块解析以明确的仓库工作目录为根。 | 真实 WSL worker 探针与完整桥接测试 |
 | 单文件编译使用共享进程清理和可选 `EDA_TMP` | 保留标准输出/错误分离及旧版返回字典，同时报告后代进程清理失败。 | 成功/失败/超时契约、原生中断、真实 Windows 执行路径 |
 | 完整流程接受 `required_version`，并显式使用 `xelab -timescale 1ps/1ps` | 保留来源自测要求，而不替换基础 Vivado 实现。 | 完整流程与真实 Windows 自测 |

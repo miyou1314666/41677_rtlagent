@@ -9,7 +9,7 @@ from pathlib import Path
 import time
 from typing import Callable
 
-from agent.context.prompts import DEFAULT_CATALOG, messages
+from agent.context.prompts import DEFAULT_CATALOGS, messages
 from agent.context.runtime_skills import RuntimeSkillCatalog
 from agent.models.base import Model, ModelError
 from agent.run.artifacts import RunArtifacts
@@ -47,7 +47,7 @@ class Runtime:
     def __init__(self, model: Model, verifier: Callable[..., ToolResult], limits: Limits,
                  *, selftest_mode: str = "off", simulation_verifier=None,
                  availability=None, skill_catalog: RuntimeSkillCatalog | None = None,
-                 knowledge_catalog: Path = DEFAULT_CATALOG,
+                 knowledge_catalog: Path | tuple[Path, ...] = DEFAULT_CATALOGS,
                  allow_unverified: bool = False,
                  verifier_identity: str = "injected-verifier"):
         self.model, self.verifier, self.limits = model, verifier, limits
@@ -57,7 +57,9 @@ class Runtime:
         self.simulation_verifier = simulation_verifier
         self.availability = availability or (lambda: ToolResult("unavailable", "No verification backend configured"))
         self.skill_catalog = skill_catalog or RuntimeSkillCatalog()
-        self.knowledge_catalog = Path(knowledge_catalog)
+        self.knowledge_catalog = (tuple(Path(path) for path in knowledge_catalog)
+                                  if isinstance(knowledge_catalog, tuple)
+                                  else Path(knowledge_catalog))
         self.allow_unverified = bool(allow_unverified)
         self.verifier_identity = verifier_identity
 

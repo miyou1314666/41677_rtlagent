@@ -172,7 +172,8 @@ skill/rtl-candidate-repair/              # 已接入的有界完整候选修复
 skill/rtl-candidate-selection/           # 已接入的证据选择与发布
 skill/rtl-experience-extraction/         # 已接入的运行内提取处置
 skill/rtl-experience-promotion/          # 仅解题外授权流程，不自动加载
-skill/rtl-knowledge/                     # 冻结哈希的只读经验源
+skill/rtl-design-memory-retrieval/experiences/ # 只读设计经验源
+skill/rtl-error-memory-retrieval/experiences/  # 只读错误经验源
 .agents/skills/                          # 仓库开发流程
 tests/
   unit/, contract/, integration/
