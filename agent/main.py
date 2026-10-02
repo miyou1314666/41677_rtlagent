@@ -1,6 +1,7 @@
 """Single-task competition entry point. Run with python3 -B -m agent.main."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,12 +15,29 @@ from agent.run.artifacts import RunArtifacts
 from agent.run.events import Events
 
 # 任务超时与外部中断信号处理
-class Cancelled(Exception):
+class Cancelled(BaseException):
     """The caller cancelled, or the solve wall-clock timer expired."""
 
 
 def _cancel(signum, frame):
     raise Cancelled("Solve cancelled or deadline reached")
+
+
+def _published_selection(output: Workspace, archive: RunArtifacts | None) -> dict | None:
+    """Recognize only this run's completed publication when handling an error."""
+    if archive is None:
+        return None
+    try:
+        record = json.loads((archive.path / "final/selection-record.json").read_text(encoding="utf-8"))
+        publication = record.get("publication", {})
+        digest = hashlib.sha256(output.path("solution.v").read_bytes()).hexdigest()
+        if (record.get("status") in ("published", "published_empty")
+                and publication.get("output_ref") == "solution.v"
+                and publication.get("output_hash") == "sha256:" + digest):
+            return record
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return None
 
 
 def main(argv=None):
@@ -43,6 +61,7 @@ def main(argv=None):
     events = Events(trace)
     previous_handlers = {}
     alarm_armed = False
+    archive = None
     try:
         # 读取环境变量预算限制并注册高精度硬超时闹钟
         limits = config.limits_from_env()
@@ -80,9 +99,14 @@ def main(argv=None):
     except Exception as exc:
         # Exception text can contain credentials or server response bodies.
         events.emit("agent", "error", exception_type=type(exc).__name__)
-        output.write("solution.v", "")
-        output.write("solve-result.json", json.dumps({"stop_reason": "error",
-                                                      "exception_type": type(exc).__name__}))
+        publication = _published_selection(output, archive)
+        if publication is None:
+            output.write("solution.v", "")
+        output.write("solve-result.json", json.dumps({
+            "stop_reason": "post_publication_error" if publication else "error",
+            "exception_type": type(exc).__name__,
+            "publication_preserved": publication is not None,
+            "selection_record": str(archive.path / "final/selection-record.json") if publication else None}))
 
     # 恢复系统信号与清理运行资源
     finally:

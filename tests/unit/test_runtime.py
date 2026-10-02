@@ -43,7 +43,7 @@ class SequenceModel:
 
 class RuntimeTests(unittest.TestCase):
     def run_solve(self, replies, outcomes, *, limits=None, allow_unverified=False,
-                  hard_deadline=None):
+                  hard_deadline=None, through_entry=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -82,10 +82,21 @@ class RuntimeTests(unittest.TestCase):
                               {**result.evidence, "report": report})
 
         archive = RunArtifacts(root / "runs", "test", {"problem": PROMPT})
-        result = Runtime(model, verify, limits or Limits(),
-                         allow_unverified=allow_unverified).solve(
-            prompt=PROMPT, interface=INTERFACE, output=output, events=events, archive=archive,
-            hard_deadline=hard_deadline)
+        runtime = Runtime(model, verify, limits or Limits(), allow_unverified=allow_unverified)
+        if through_entry:
+            from agent.main import main
+            with tempfile.TemporaryDirectory() as source_directory:
+                source = Path(source_directory)
+                (source / "prompt.txt").write_text(PROMPT, encoding="utf-8")
+                (source / "interface.txt").write_text(INTERFACE, encoding="utf-8")
+                with patch("agent.main.bootstrap.build_runtime", return_value=runtime), \
+                        patch("agent.main.config.limits_from_env", return_value=limits or Limits()):
+                    self.assertEqual(main(["--input", str(source), "--output", str(root)]), 0)
+            result = json.loads(output.read("solve-result.json"))
+        else:
+            result = runtime.solve(
+                prompt=PROMPT, interface=INTERFACE, output=output, events=events, archive=archive,
+                hard_deadline=hard_deadline)
         trace = [json.loads(line) for line in (root / "trace.jsonl").read_text().splitlines()]
         return result, output, model, verifier_calls, trace
 
@@ -270,6 +281,47 @@ class RuntimeTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 Limits(**kwargs)
 
+    def test_verification_failure_survives_later_model_error(self):
+        result, _, _, calls, _ = self.run_solve(
+            [GOOD, ModelError("mock request failure")], [ToolResult("failed", "syntax error", True)])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result["stop_reason"], "model_error")
+        self.assertEqual(result["verification"], "failed")
+
+    def test_extraction_exception_keeps_published_solution(self):
+        with patch("agent.solver.runtime.extract_experience", side_effect=RuntimeError("mock extraction failure")):
+            result, output, _, _, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertEqual(result["stop_reason"], "checks_passed")
+        self.assertEqual(result["experience_extraction"]["status"], "failed")
+        record = json.loads((Path(result["archive"]) / "experience/candidates.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["failure"]["exception_type"], "RuntimeError")
+        self.assertEqual(record["candidates"], [])
+
+    def test_extraction_archive_failure_keeps_published_solution(self):
+        write_record = RunArtifacts.write_record
+
+        def fail_extraction_write(archive, name, value):
+            if name == "experience/candidates.json":
+                raise OSError("mock archive write failure")
+            return write_record(archive, name, value)
+
+        with patch.object(RunArtifacts, "write_record", fail_extraction_write):
+            result, output, _, _, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertEqual(result["stop_reason"], "post_publication_error")
+        self.assertTrue(result["publication_preserved"])
+
+    def test_cancelled_extraction_reaches_entry_cancellation_handler(self):
+        from agent.main import Cancelled
+        with patch("agent.solver.runtime.extract_experience", side_effect=Cancelled()):
+            result, output, _, _, trace = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(result["stop_reason"], "cancelled")
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertEqual(trace[-1]["event"], "cancelled")
 
     def test_elapsed_entry_budget_blocks_new_model_calls(self):
         with patch("agent.solver.runtime.time.monotonic", return_value=356.0):
@@ -280,7 +332,6 @@ class RuntimeTests(unittest.TestCase):
         state = json.loads((output.root / "runs/test/state/solve-state.json").read_text(encoding="utf-8"))
         self.assertEqual(state["time_budget"]["hard_deadline"], 360.0)
         self.assertEqual(state["time_budget"]["work_deadline"], 355.0)
-
 
     def test_entry_passes_deadline_from_before_startup(self):
         from agent.main import main
@@ -309,7 +360,6 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(main(["--input", str(source), "--output", str(output)]), 0)
         self.assertEqual(runtime.solve.call_args.kwargs["hard_deadline"], 460.0)
 
-
     def test_context_assembly_cannot_start_model_after_work_deadline(self):
         from agent.context.prompts import messages
         clock = [0.0]
@@ -324,16 +374,6 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "deadline")
         self.assertFalse(model.contexts)
         self.assertFalse(calls)
-
-
-
-    def test_verification_failure_survives_later_model_error(self):
-        result, _, _, calls, _ = self.run_solve(
-            [GOOD, ModelError("mock request failure")], [ToolResult("failed", "syntax error", True)])
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(result["stop_reason"], "model_error")
-        self.assertEqual(result["verification"], "failed")
-
 
 
 class EntryTests(unittest.TestCase):

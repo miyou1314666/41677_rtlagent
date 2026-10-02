@@ -22,7 +22,7 @@
 - `stages.py` 的 `extract_experience()` 目前最多提取一条 error_lesson。
 - 条件包括：选中的修复版通过验证、父版是可修复的候选失败、有观察引用与诊断代码、完整差异不超过 20 行。
 - 当前记录的是小范围修改后通过的过程；根因归纳、design_pattern 提取和完整去重仍需补充。
-- 当前输出 extracted 或 empty；skipped、failed 的处理路径还未完整接入。
+- 当前输出 extracted 或 empty；发布后提取异常记录为 failed，预算已耗尽时记录 skipped，保留已发布答案。
 - `content_hash` 对应按排序键、紧凑格式序列化的 candidates 数组，接入时沿用这个计算对象。
 
 详细规则：[evidence.md](../../skill/rtl-experience-extraction/references/evidence.md)、[handoff.md](../../skill/rtl-experience-extraction/references/handoff.md)。

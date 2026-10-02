@@ -559,23 +559,35 @@ class Runtime:
         state["phase"] = "selected"
         persist_state(state)
 
-        use_skill("rtl-experience-extraction")
-        state["phase"] = "experience_extraction"
-        persist_state(state)
-        experience = extract_experience(
-            problem or {}, archive.summary["attempts"], observations,
-            selected_number, selected_verified, state["retrieved_memory_ids"])
+        experience = []
+        extraction_status = "skipped"
+        extraction_failure = None
+        if remaining(hard=True) > 0:
+            try:
+                use_skill("rtl-experience-extraction")
+                state["phase"] = "experience_extraction"
+                persist_state(state)
+                experience = extract_experience(
+                    problem or {}, archive.summary["attempts"], observations,
+                    selected_number, selected_verified, state["retrieved_memory_ids"])
+                extraction_status = "extracted" if experience else "empty"
+            except Exception as exc:
+                extraction_status = "failed"
+                extraction_failure = {"kind": "extraction_error", "exception_type": type(exc).__name__}
+                events.emit("experience_extraction", "failed", **extraction_failure)
         candidate_payload = json.dumps(
             experience, sort_keys=True, separators=(",", ":")).encode()
         extraction = {"schema_version": 1,
-                      "status": "extracted" if experience else "empty",
+                      "status": extraction_status,
                       "run_id": archive.path.name,
                       "selection_ref": "final/selection-record.json",
                       "policy_version": "runtime-skill-v1", "candidates": experience,
                       "storage_ref": "experience/candidates.json",
                       "content_hash": "sha256:" + hashlib.sha256(candidate_payload).hexdigest(),
-                      "failure": None,
-                      "disposition": ("Sanitized candidate retained for out-of-band review"
+                      "failure": extraction_failure,
+                      "disposition": ("Extraction failed; published solution retained" if extraction_failure else
+                                      "No remaining extraction budget" if extraction_status == "skipped" else
+                                      "Sanitized candidate retained for out-of-band review"
                                       if experience else
                                       "No sanitized reusable claim met the strict evidence-chain threshold")}
         archive.write_record("experience/candidates.json", extraction)
