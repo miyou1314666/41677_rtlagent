@@ -1,6 +1,7 @@
 """Behavioral contracts for a network-free agent loop and its shell entry."""
 
 import json
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
@@ -41,7 +42,7 @@ class SequenceModel:
 
 
 class RuntimeTests(unittest.TestCase):
-    def run_solve(self, replies, outcomes, *, limits=None):
+    def run_solve(self, replies, outcomes, *, limits=None, allow_unverified=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -54,23 +55,55 @@ class RuntimeTests(unittest.TestCase):
 
         def verify(path, **kwargs):
             verifier_calls.append(path.read_text())
-            return next(outcomes)
+            result = next(outcomes)
+            if result.status not in ("passed", "failed") or "report" in result.evidence:
+                return result
+            evidence = root / "fake-vivado" / str(len(verifier_calls))
+            evidence.mkdir(parents=True)
+            stages = []
+            names = ("preflight", "compile", "elaborate", "synthesize")
+            for index, name in enumerate(names):
+                log = evidence / f"{name}.console.log"
+                failed = result.status == "failed" and index == len(names) - 1
+                log.write_text(result.summary + "\n", encoding="utf-8")
+                stages.append({"name": name, "log": str(log),
+                               "returncode": 1 if failed else 0,
+                               "success": not failed, "timed_out": False})
+            report = {
+                "success": result.status == "passed", "status": result.status,
+                "workdir": str(evidence), "top": kwargs["top"], "part": "test-part",
+                "inputs": [{"role": "rtl",
+                            "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest()}],
+                "stages": stages,
+                "artifacts": {},
+            }
+            return ToolResult(result.status, result.summary, result.retryable,
+                              {**result.evidence, "report": report})
 
         archive = RunArtifacts(root / "runs", "test", {"problem": PROMPT})
-        result = Runtime(model, verify, limits or Limits()).solve(
+        result = Runtime(model, verify, limits or Limits(),
+                         allow_unverified=allow_unverified).solve(
             prompt=PROMPT, interface=INTERFACE, output=output, events=events, archive=archive)
         trace = [json.loads(line) for line in (root / "trace.jsonl").read_text().splitlines()]
         return result, output, model, verifier_calls, trace
 
-    def test_missing_tool_preserves_unverified_candidate_without_retry(self):
+    def test_missing_tool_does_not_publish_without_explicit_policy(self):
         result, output, model, calls, trace = self.run_solve(
             [GOOD], [ToolResult("unavailable", "no native toolchain")])
-        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertEqual(output.read("solution.v"), "")
         self.assertEqual(result["verification"], "unavailable")
+        self.assertFalse(result["unverified_publication"])
         self.assertIsNone(result["official_level"])
         self.assertEqual(len(model.contexts), 1)
         self.assertEqual(len(calls), 1)
         self.assertEqual([row["seq"] for row in trace], list(range(1, len(trace) + 1)))
+
+    def test_missing_tool_publishes_only_with_explicit_unverified_policy(self):
+        result, output, _, _, _ = self.run_solve(
+            [GOOD], [ToolResult("unavailable", "no native toolchain")],
+            allow_unverified=True)
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertTrue(result["unverified_publication"])
 
     def test_wrong_module_repaired_before_tool_call(self):
         result, output, model, calls, trace = self.run_solve(
@@ -90,41 +123,61 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(output.read("solution.v"), alternate)
         self.assertEqual(result["stop_reason"], "checks_passed")
 
-    def test_verified_history_reaches_repair_prompt(self):
+    def test_unpromoted_history_does_not_reach_repair_prompt(self):
         alternate = GOOD.replace("assign y = a", "assign y = (a)")
-        for diagnostic, lesson_id, action in (
-                ("syntax error", "rtl-syntax-error",
-                 "Read the first VRFC error and map the staged filename to result.json inputs."),
-                ("wall clock timeout", "wall-clock-timeout",
-                 "Only adjust the timeout for a measured legitimate workload; do not remove time limits.")):
-            with self.subTest(diagnostic=diagnostic):
-                result, _, model, calls, trace = self.run_solve(
-                    [GOOD, alternate], [ToolResult("failed", diagnostic, True),
-                                       ToolResult("passed", "checked")])
-                marker = "Verified historical guidance (check applicability):\n"
-                self.assertNotIn(marker, model.contexts[0][-1]["content"])
-                repair_prompt = model.contexts[1][-1]["content"]
-                self.assertIn(diagnostic, repair_prompt)
-                self.assertIn(marker, repair_prompt)
-                guidance = json.loads(repair_prompt.split(marker, 1)[1])
-                self.assertEqual([lesson["id"] for lesson in guidance], [lesson_id])
-                self.assertIn(action, guidance[0]["actions"])
-                self.assertTrue(guidance[0]["cause"])
-                self.assertTrue(any(row.get("ids") == [lesson_id] for row in trace))
-                self.assertEqual(len(calls), 2)
-                self.assertEqual(result["stop_reason"], "checks_passed")
+        result, _, model, calls, trace = self.run_solve(
+            [GOOD, alternate], [ToolResult("failed", "syntax error", True),
+                               ToolResult("passed", "checked")])
+        marker = "Bounded stage guidance:\n"
+        self.assertNotIn(marker, model.contexts[0][-1]["content"])
+        repair_prompt = model.contexts[1][-1]["content"]
+        self.assertIn("syntax error", repair_prompt)
+        self.assertNotIn(marker, repair_prompt)
+        self.assertTrue(any(row.get("ids") == [] for row in trace))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result["stop_reason"], "checks_passed")
+
+    def test_verified_focused_repair_extracts_only_run_local_candidate_experience(self):
+        alternate = GOOD.replace("assign y = a", "assign y = (a)")
+        result, output, _, _, _ = self.run_solve(
+            [GOOD, alternate],
+            [ToolResult("failed", "ERROR: [VRFC 10-4982] syntax error", True),
+             ToolResult("passed", "checked")])
+        extracted = json.loads(
+            (output.root / "runs/test/experience/candidates.json").read_text())
+        self.assertEqual(result["experience_extraction"]["status"], "extracted")
+        self.assertEqual(extracted["candidates"][0]["trust_state"], "candidate")
+        self.assertIn("[VRFC 10-4982]", extracted["candidates"][0]["claim"])
+        self.assertNotEqual(extracted["candidates"][0]["trust_state"], "promoted")
+
+    def test_timeout_is_not_misclassified_as_candidate_repair(self):
+        result, _, model, calls, _ = self.run_solve(
+            [GOOD], [ToolResult("failed", "wall clock timeout", True)])
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result["stop_reason"], "verification_failed")
 
     def test_repeated_bad_candidate_stops(self):
         result, output, model, calls, _ = self.run_solve([BAD, BAD], [])
         self.assertEqual(result["stop_reason"], "repeated_candidate")
         self.assertEqual(output.read("solution.v"), "")
         self.assertFalse(calls)
+        archive_result = json.loads((output.root / "runs/test/result.json").read_text())
+        self.assertEqual(len(archive_result["attempts"]), 1)
 
     def test_known_failed_rtl_not_published(self):
         result, output, _, _, _ = self.run_solve(
             [GOOD], [ToolResult("failed", "syntax error", True)], limits=Limits(rounds=1))
         self.assertEqual(output.read("solution.v"), "")
         self.assertIsNone(result["selected_attempt"])
+
+    def test_claimed_pass_without_structured_evidence_is_not_selected(self):
+        result, output, _, _, _ = self.run_solve(
+            [GOOD], [ToolResult("passed", "unsupported success claim",
+                                evidence={"report": {}})], limits=Limits(rounds=1))
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertIsNone(result["selected_attempt"])
+        self.assertEqual(result["verification"], "unknown")
 
     def test_nonretryable_rejection_is_not_published(self):
         result, output, model, calls, _ = self.run_solve(

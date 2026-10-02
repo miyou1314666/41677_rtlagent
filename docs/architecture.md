@@ -134,9 +134,9 @@ RTL 是否满足需求。
   唯一副本。
 - 外层 worker 监管器负责强制取消。执行后端必须参与该生命周期，并报告后代
   进程是否确实停止。正常完成、超时和服务关闭都要留下清理证据。
-- 解题期间运行时知识只读。候选失败保留在本次运行中。设计中的
-  `skill/rtl-solving-workflow/` 以后可以在安全发布后把不可信经验候选提取到
-  本次运行中，但经验晋升仍是独立整理操作。进行中的解题不得修改其知识快照、
+- 解题期间运行时知识只读。候选失败保留在本次运行中。当前
+  `skill/rtl-solving-workflow/` 在安全发布后写入运行内经验提取处置，证据不足时
+  记录 `empty`；经验晋升仍是独立整理操作。进行中的解题不得修改其知识快照、
   共享 Skill 或全局开发故障队列。
 - “已选择答案”和“已验证答案”是不同状态。必须保留当前严格的归档选择检查；
   如需发布未经验证的候选，应增加明确的未验证发布路径，而不是放宽检查以接受
@@ -160,19 +160,19 @@ agent/
     workspace.py                         # 归档、轨迹与受根目录约束的文件
 adapter/windows/                         # 可移除的 Windows 桥接与 worker
 serve/                                   # HTTP 与请求监管
-skill/rtl-solving-workflow/              # 运行时工作流规范；尚未加载
-skill/rtl-run-initialization/            # 运行状态初始化阶段；尚未加载
-skill/rtl-problem-decomposition/         # 题目定义阶段；尚未加载
-skill/rtl-design-memory-retrieval/       # 已晋升设计模式检索阶段；尚未加载
-skill/rtl-candidate-generation/          # 完整候选生成阶段；尚未加载
-skill/rtl-static-check/                  # Vivado 前结构门禁阶段；尚未加载
-skill/rtl-vivado-verification/           # 保留证据的 Vivado 验证阶段；尚未加载
-skill/rtl-error-memory-retrieval/        # 已晋升错误经验检索阶段；尚未加载
-skill/rtl-candidate-repair/              # 有界完整候选修复阶段；尚未加载
-skill/rtl-candidate-selection/           # 基于证据的选择与发布阶段；尚未加载
-skill/rtl-experience-extraction/         # 发布后运行内经验提取阶段；尚未加载
-skill/rtl-experience-promotion/          # 经授权的解题外经验晋升阶段；尚未加载
-skill/rtl-knowledge/                     # 经整理的只读经验
+skill/rtl-solving-workflow/              # 已加载的运行时工作流协调规范
+skill/rtl-run-initialization/            # 已接入的运行状态初始化阶段
+skill/rtl-problem-decomposition/         # 已接入的题目定义阶段
+skill/rtl-design-memory-retrieval/       # 已接入的 promoted-only 设计检索
+skill/rtl-candidate-generation/          # 已接入的完整候选生成阶段
+skill/rtl-static-check/                  # 已接入的 Vivado 前静态门禁
+skill/rtl-vivado-verification/           # 已接入的证据保留验证阶段
+skill/rtl-error-memory-retrieval/        # 已接入的 promoted-only 错误检索
+skill/rtl-candidate-repair/              # 已接入的有界完整候选修复
+skill/rtl-candidate-selection/           # 已接入的证据选择与发布
+skill/rtl-experience-extraction/         # 已接入的运行内提取处置
+skill/rtl-experience-promotion/          # 仅解题外授权流程，不自动加载
+skill/rtl-knowledge/                     # 冻结哈希的只读经验源
 .agents/skills/                          # 仓库开发流程
 tests/
   unit/, contract/, integration/

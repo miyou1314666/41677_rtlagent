@@ -44,13 +44,14 @@ def read_drc(path):
 
 
 # 探测本地可用 Vivado 工具链（校验 vivado/xvlog/xelab/xsim 全部存在）
-def discover_tools(root=None):
+def discover_tools(root=None, *, use_environment=True, search_path=None):
     """Find a complete, single-install toolchain; never execute a .bat on Linux."""
     system = platform.system()
     if system not in ("Windows", "Linux"):
         raise ValueError(f"Unsupported system: {system}")
     suffix = ".bat" if system == "Windows" else ""
-    supplied = root or os.environ.get("FODEX_VIVADO_ROOT")
+    supplied = root if root is not None else (
+        os.environ.get("FODEX_VIVADO_ROOT") if use_environment else None)
     candidates = []
     if supplied:
         base = Path(supplied).expanduser().resolve()
@@ -73,7 +74,7 @@ def discover_tools(root=None):
     else:
         selected = None
     if selected is None:
-        executable = shutil.which("vivado" + suffix)
+        executable = shutil.which("vivado" + suffix, path=search_path)
         if executable:
             selected = Path(executable).resolve().parent
         if selected is None or not all((selected / (n + suffix)).is_file() for n in TOOLS):
@@ -120,13 +121,16 @@ def run_stage(name, executable, args, workdir, timeout,
 def run_flow(*, rtl, testbench, top, tb_top, part, constraints=(),
              vivado_root=None, timeout=180, pass_marker="FODEX_TB_PASS",
              total_timeout=None, required_version=None,
+             allow_latches=False, use_environment=True, search_path=None,
+             scratch=None,
              executor: CommandExecutor = native.execute):
     """Run preflight -> compile -> elaborate -> simulate -> synthesize, once.
 
     Source files are standalone Verilog/SystemVerilog. Include files, external
     memories, IP, and custom libraries require an explicit extension of this API.
     """
-    scratch = os.environ.get("EDA_TMP")
+    if scratch is None and use_environment:
+        scratch = os.environ.get("EDA_TMP")
     if scratch:
         Path(scratch).mkdir(parents=True, exist_ok=True)
     workdir = Path(tempfile.mkdtemp(prefix="fodex-vivado-", dir=scratch))
@@ -134,7 +138,8 @@ def run_flow(*, rtl, testbench, top, tb_top, part, constraints=(),
     report = {"schema_version": 1, "success": False, "status": "running",
               "workdir": str(workdir), "top": top, "tb_top": tb_top, "part": part,
               "platform": platform.platform(), "stages": [], "inputs": [],
-              "scope": "behavioral simulation and synthesis only; no implementation/bitstream"}
+              "scope": "behavioral simulation and synthesis only; no implementation/bitstream",
+              "policy": {"allow_latches": bool(allow_latches)}}
     summary = workdir / "result.json"
 
     def save():
@@ -173,9 +178,12 @@ def run_flow(*, rtl, testbench, top, tb_top, part, constraints=(),
             raise ValueError("Total timeout must be positive and at most 3600 seconds")
         if not re.fullmatch(r"[A-Za-z0-9_]+", pass_marker):
             raise ValueError("Pass marker must be a nonempty alphanumeric/underscore token")
+        if not isinstance(allow_latches, bool):
+            raise ValueError("allow_latches must be an explicit boolean policy")
         if not rtl or not testbench:
             raise ValueError("Separate RTL and testbench sources are required")
-        tools = discover_tools(vivado_root)
+        tools = discover_tools(vivado_root, use_environment=use_environment,
+                               search_path=search_path)
         report["tools"] = tools
         staged = {}
         seen = set()
@@ -236,13 +244,15 @@ exit 0
         # --- 阶段 5: 逻辑综合 (synthesize) - 执行综合，排查锁存器、黑盒与引脚 DRC ---
         reads = "\n".join(f"read_verilog -sv {tcl_quote(p)}" for p in staged["rtl"])
         reads += "\n" + "\n".join(f"read_xdc {tcl_quote(p)}" for p in staged["xdc"])
+        latch_gate = "" if allow_latches else '''
+    if {[llength [get_cells -hierarchical -quiet -filter {REF_NAME =~ LD*}]] > 0} {error "Latches require explicit design review"}'''
         synth = f'''if {{[catch {{
     set_param general.maxThreads 2
     {reads}
     synth_design -top {tcl_quote(top)} -part {tcl_quote(part)}
     if {{[llength [get_cells -hierarchical -quiet]] == 0}} {{error "Synthesis produced an empty design"}}
     if {{[llength [get_cells -hierarchical -quiet -filter {{IS_BLACKBOX == 1}}]] > 0}} {{error "Unresolved black boxes"}}
-    if {{[llength [get_cells -hierarchical -quiet -filter {{REF_NAME =~ LD*}}]] > 0}} {{error "Latches require explicit design review"}}
+    {latch_gate}
     report_utilization -file utilization.rpt
     report_timing_summary -file timing_summary.rpt
     report_drc -file drc.rpt

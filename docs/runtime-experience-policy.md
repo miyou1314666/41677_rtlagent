@@ -4,8 +4,9 @@
 [设计模式检索](../skill/rtl-design-memory-retrieval/SKILL.md)、
 [错误经验检索](../skill/rtl-error-memory-retrieval/SKILL.md)、
 [经验提取](../skill/rtl-experience-extraction/SKILL.md)和
-[经验晋升](../skill/rtl-experience-promotion/SKILL.md)。当前求解器尚未执行这些
-规范，也不会提取、验证或晋升运行时经验。
+[经验晋升](../skill/rtl-experience-promotion/SKILL.md)。当前求解器已经冻结知识
+视图并执行 promoted-only 检索，也会在安全发布后保留带哈希的运行内提取处置；
+它不会在活动求解中验证、晋升或修改共享经验。阶段 10 仍需独立授权实现。
 
 ## 信任状态
 

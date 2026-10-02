@@ -9,8 +9,9 @@ Audience: the competition RTL agent after problem decomposition and optional
 design-memory retrieval. This Skill creates one initial candidate attempt per
 invocation; the coordinator owns retries and stopping.
 
-Status: this file specifies intended generation behavior and handoff. The current
-runtime does not yet invoke it or persist its `CandidateAttempt` output.
+Status: the competition runtime invokes this stage, includes these instructions
+in the bounded model context, and archives each new `CandidateAttempt` before
+checks run.
 
 ## Scope
 

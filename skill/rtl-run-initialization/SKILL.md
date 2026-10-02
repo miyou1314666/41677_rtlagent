@@ -8,8 +8,8 @@ description: Initialize one competition RTL solve from immutable task inputs, bo
 Audience: the competition RTL agent at the first stage of one solve.
 This is runtime task knowledge, not a repository-development procedure.
 
-Status: this file specifies the intended initialization behavior and handoff. The
-current runtime does not yet invoke it or persist its `SolveState` output.
+Status: the competition runtime invokes this stage and persists its `SolveState`
+under the run-owned `state/` archive before problem decomposition.
 
 ## Scope
 

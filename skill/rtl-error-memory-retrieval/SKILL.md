@@ -8,8 +8,8 @@ description: Retrieve a small, traceable set of promoted RTL error lessons for o
 Audience: the competition RTL agent after a static or Vivado failure has already
 been structured and classified as candidate-owned, actionable and retryable.
 
-Status: this file specifies intended error-memory retrieval and handoff. The
-current runtime does not yet invoke it or persist its `ErrorGuidance` output.
+Status: the competition runtime invokes this stage only for candidate-owned,
+actionable, retryable observations and persists strict promoted-only guidance.
 
 ## Scope
 

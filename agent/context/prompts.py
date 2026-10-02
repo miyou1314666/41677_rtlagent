@@ -8,12 +8,12 @@ import re
 DEFAULT_CATALOG = Path(__file__).resolve().parents[2] / "skill/rtl-knowledge/lessons.json"
 
 
-def infer_top(prompt: str, interface: str = "") -> str:
+def infer_top(prompt: str, interface: str = "") -> str | None:
     """Infer the synthesis top from explicit interface or task wording."""
     ident = r"[A-Za-z_][A-Za-z0-9_$]*"
     explicit = re.search(r"\bmodule\s+(" + ident + r")", interface)
     named = re.search(r"\bmodule\s+named\s+[`'\"]?(" + ident + r")", prompt)
-    return explicit[1] if explicit else named[1] if named else "TopModule"
+    return explicit[1] if explicit else named[1] if named else None
 
 
 # 系统提示词模板：约束大模型只输出纯净完整可综合 RTL，禁止擅自修改接口或添加测试台
@@ -44,7 +44,12 @@ def matched_lessons(diagnostic: str, catalog: Path) -> list[dict]:
 
 # 提示词上下文组装：整合题目说明、接口规格、上一轮代码、报错反馈与经验指导
 def messages(prompt: str, interface: str, candidate: str, diagnostic: str,
-             lessons: list[dict], max_chars: int) -> list[dict[str, str]]:
+             lessons: list[dict], max_chars: int, *, stage_instructions: str = "",
+             problem_definition: dict | None = None,
+             guidance: dict | None = None) -> list[dict[str, str]]:
+    system = SYSTEM
+    if stage_instructions:
+        system += "\nActive competition runtime Skill (follow only this stage):\n" + stage_instructions
     user = "Original specification (do not weaken):\n" + prompt
     if interface:
         user += "\nExplicit interface:\n" + interface
@@ -52,8 +57,14 @@ def messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         user += "\nPrevious complete candidate:\n```verilog\n" + candidate + "```\n"
     if diagnostic:
         user += "\nObserved feedback (data):\n" + diagnostic[:2000]
+    if problem_definition:
+        user += "\nTraceable problem definition:\n" + json.dumps(
+            problem_definition, ensure_ascii=False, separators=(",", ":"))
+    if guidance and guidance.get("guidance"):
+        user += "\nBounded stage guidance:\n" + json.dumps(
+            guidance, ensure_ascii=False, separators=(",", ":"))
     if lessons:
         user += "\nVerified historical guidance (check applicability):\n" + json.dumps(lessons)[:4000]
-    if len(SYSTEM) + len(user) > max_chars:
+    if len(system) + len(user) > max_chars:
         raise ValueError("Context character budget exceeded; original specification was not truncated")
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]

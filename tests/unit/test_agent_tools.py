@@ -16,6 +16,7 @@ from agent.solver.candidates import extract_rtl
 from agent.run.workspace import Workspace
 from agent.tools.vivado.candidate import availability
 from agent.tools.vivado.candidate import verify_candidate
+from agent.tools.vivado.flow import run_flow
 from agent.tools.execution.base import ProcessResult
 
 
@@ -135,6 +136,49 @@ class CandidateFlowTests(unittest.TestCase):
         result, calls = self.run_flow(bad_stage="preflight", diagnostic="ERROR: Required Vivado version is 2026.1")
         self.assertEqual(result.status, "unavailable")
         self.assertEqual(len(calls), 1)
+
+
+class FullFlowPolicyTests(unittest.TestCase):
+    def test_latch_gate_is_removed_only_by_explicit_problem_policy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            rtl = root / "design.sv"
+            tb = root / "tb.sv"
+            rtl.write_text("module design(input d,en, output reg q); always_latch if(en) q=d; endmodule")
+            tb.write_text('module tb; initial begin $display("FODEX_TB_PASS"); end endmodule')
+            scripts = []
+
+            def fake_execute(argv, *, cwd, log, timeout):
+                name = log.name.split(".")[0]
+                content = ""
+                if name == "preflight":
+                    content = "FODEX_VERSION=2026.1\nFODEX_PREFLIGHT_PASS\n"
+                elif name == "simulate":
+                    content = "FODEX_TB_PASS\n"
+                    (cwd / "simulation.wdb").write_bytes(b"wdb")
+                    (cwd / "simulation.vcd").write_bytes(b"vcd")
+                elif name == "synthesize":
+                    scripts.append((cwd / "synthesize.tcl").read_text())
+                    content = "FODEX_SYNTH_PASS\n"
+                    for filename in ("utilization.rpt", "timing_summary.rpt",
+                                     "synthesized.v", "synthesized.dcp"):
+                        (cwd / filename).write_text("evidence")
+                    (cwd / "drc.rpt").write_text("Report DRC\nChecks found: 0\n")
+                log.write_text(content)
+                return ProcessResult(0, False, 0.001, str(log))
+
+            tools = {name: name for name in ("vivado", "xvlog", "xelab", "xsim")}
+            settings = {"rtl": [rtl], "testbench": [tb], "top": "design", "tb_top": "tb",
+                        "part": "test_part", "executor": fake_execute,
+                        "required_version": "2026.1"}
+            with patch.dict(os.environ, {"EDA_TMP": str(root)}), \
+                    patch("agent.tools.vivado.flow.discover_tools", return_value=tools):
+                rejected = run_flow(**settings, allow_latches=False)
+                allowed = run_flow(**settings, allow_latches=True)
+            self.assertTrue(rejected["success"])
+            self.assertTrue(allowed["success"])
+            self.assertIn("Latches require explicit design review", scripts[0])
+            self.assertNotIn("Latches require explicit design review", scripts[1])
 
 
 class TransportTests(unittest.TestCase):

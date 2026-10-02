@@ -37,29 +37,39 @@ class WindowsConfig:
     vivado_root: str
 
     @classmethod
-    def from_env(cls, root=None):
+    def from_env(cls, root=None, python=None, *, read_environment=True):
         if not shutil.which('wslpath'):
             raise BridgeError('Windows backend requires WSL with Windows interoperability')
-        python = Path(os.environ.get('FODEX_WINDOWS_PYTHON', '/mnt/c/Windows/py.exe'))
-        if not python.is_file() or python.suffix.lower() != '.exe':
+        configured_python = (python if python is not None else
+                             os.environ.get('FODEX_WINDOWS_PYTHON', '/mnt/c/Windows/py.exe')
+                             if read_environment else '/mnt/c/Windows/py.exe')
+        python_path = Path(configured_python)
+        if not python_path.is_file() or python_path.suffix.lower() != '.exe':
             raise BridgeError('Set FODEX_WINDOWS_PYTHON to a WSL-accessible Windows Python executable')
-        configured = root or os.environ.get('FODEX_WINDOWS_VIVADO_ROOT')
+        configured = (root if root is not None else
+                      os.environ.get('FODEX_WINDOWS_VIVADO_ROOT') if read_environment else None)
         if not configured:
             raise BridgeError('Set FODEX_WINDOWS_VIVADO_ROOT to the Windows Vivado installation')
         windows = translate(Path(configured).resolve(), 'w') if str(configured).startswith('/') else str(configured)
         if not re.match(r'^[A-Za-z]:[\\/]', windows):
             raise BridgeError('Vivado installation must be on a Windows local drive')
-        return cls(python, windows)
+        return cls(python_path, windows)
 
     def command(self, folder):
         selector = ['-3'] if self.python.name.lower() == 'py.exe' else []
-        return [str(self.python), *selector, '-B', '-m', 'adapter.windows.worker',
-                translate(folder, 'w')]
+        executable = str(self.python)
+        if executable.startswith('\\mnt\\'):
+            executable = executable.replace('\\', '/')
+        translated = translate(folder, 'w')
+        if translated.startswith(('\\tmp\\', '\\mnt\\')):
+            translated = translated.replace('\\', '/')
+        return [executable, *selector, '-B', '-m', 'adapter.windows.worker', translated]
 
 
-def availability():
+def availability(*, vivado_root=None, windows_python=None, read_environment=True):
     try:
-        WindowsConfig.from_env()
+        WindowsConfig.from_env(vivado_root, windows_python,
+                               read_environment=read_environment)
         return ToolResult('passed', 'Windows bridge configured; run a probe/full flow to verify tools and license',
                           evidence={'backend': 'windows', 'verification': 'not_run'})
     except (BridgeError, OSError, subprocess.SubprocessError) as exc:
@@ -68,12 +78,16 @@ def availability():
 
 def invoke(mode, *, rtl=(), testbench=(), constraints=(), top='', tb_top='', part='',
            vivado_root=None, timeout=180, total_timeout=None, pass_marker='FODEX_TB_PASS',
-           required_version=None):
+           required_version=None, allow_latches=False, windows_python=None,
+           read_environment=True):
     """Supervise one request. Retain evidence even after failure or cancellation."""
     budget = total_timeout if total_timeout is not None else timeout
     if type(budget) not in (int, float) or not math.isfinite(budget) or not 0 < budget <= 3600:
         raise ValueError('Bridge timeout must be finite, positive and at most 3600 seconds')
-    config = WindowsConfig.from_env(vivado_root)
+    if not isinstance(allow_latches, bool):
+        raise ValueError('allow_latches must be an explicit boolean policy')
+    config = WindowsConfig.from_env(vivado_root, windows_python,
+                                    read_environment=read_environment)
     folder = Path(tempfile.mkdtemp(prefix='fodex-windows-'))
     (folder / 'inputs').mkdir()
     inputs, transmitted = [], []
@@ -93,7 +107,8 @@ def invoke(mode, *, rtl=(), testbench=(), constraints=(), top='', tb_top='', par
     request = {'schema_version': 1, 'request_id': request_id, 'mode': mode,
                'inputs': transmitted, 'vivado_root': config.vivado_root, 'timeout': budget,
                'stage_timeout': timeout, 'top': top, 'tb_top': tb_top, 'part': part,
-               'pass_marker': pass_marker, 'required_version': required_version}
+               'pass_marker': pass_marker, 'required_version': required_version,
+               'allow_latches': allow_latches}
     write_json(folder / 'request.json', request)
     heartbeat = folder / 'heartbeat'
     heartbeat.write_text('0')
@@ -133,9 +148,14 @@ def invoke(mode, *, rtl=(), testbench=(), constraints=(), top='', tb_top='', par
                 # Never claim Linux kill alone terminated a Windows process tree.
 
 
-def verify_candidate(source, *, top, timeout):
+def verify_candidate(source, *, top, timeout, part='xczu3eg-sbva484-1-e',
+                     required_version='2026.1', vivado_root=None,
+                     windows_python=None, read_environment=True):
     try:
-        response = invoke('candidate', rtl=[source], top=top, timeout=timeout)
+        response = invoke('candidate', rtl=[source], top=top, timeout=timeout,
+                          part=part, required_version=required_version,
+                          vivado_root=vivado_root, windows_python=windows_python,
+                          read_environment=read_environment)
         observation = response['observation']
         report = response.get('report')
         evidence = {'report': report, 'result_file': report['result_file']} if report else {}
