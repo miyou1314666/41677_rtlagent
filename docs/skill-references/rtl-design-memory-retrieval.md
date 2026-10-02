@@ -1,72 +1,35 @@
-# rtl-design-memory-retrieval 参考来源与适配说明
+# 设计经验检索
 
-整理日期：2026-10-02。对应[设计经验检索 skill](../../skill/rtl-design-memory-retrieval/SKILL.md)。
-本轮完善检索规则及两个英文参考文件，不修改 agent、路由、交接结构或经验条目。
+对应 skill：[`rtl-design-memory-retrieval`](../../skill/rtl-design-memory-retrieval/SKILL.md)。[返回流程总览](workflow.md)。
 
-## 目标与项目适配
+## 做什么
 
-从当前题目的 `ProblemDefinition` 和冻结经验快照中选少量适用设计经验，输出
-`DesignGuidance` 给初版生成。重点是语义条件匹配、当前需求 ID 绑定、兼容性和长度。
-空目录或没有适用经验时，直接返回空指导，继续依据题目生成。
+根据本题要求选少量适用的设计经验，帮助生成第一版代码。没有匹配经验时，继续按题目生成。
 
-规则沿用[经验策略](../runtime-experience-policy.md)的 `design_pattern`、`promoted`
-和冻结快照约束。参考资料不会因写进 skill 而成为已晋升经验。
-`experiences/lessons.json` 保持为空，没有填入虚构成功记录。
+## 前后怎么接
 
-## 资料及取舍
+ProblemDefinition + 本题经验快照 → DesignGuidance（设计建议）→ 初版生成。
 
-| 来源 | 适用内容 | 项目适配 |
-| --- | --- | --- |
-| [rtl-skills DesignPatterns](https://github.com/phamcuong21478/rtl-skills/blob/main/skills/shared/DesignPatterns.md) | 按具体问题识别模式，记录决定、不变量和适用条件 | 采用先核对条件再选择的思路；不继承其单时钟、同步复位、固定库和命名约定。 |
-| [AMD ROSS RTL lint skill](https://github.com/Xilinx/ross-ai-assistant/blob/main/skills/vivado-rtl-lint/SKILL.md) | 证据应对应实际工具观察，保持工具用途明确 | 经验中的工具结论限定在已有证据范围；不在检索阶段执行 lint 或 MCP。 |
-| [rtl-agent-team SystemVerilog skill](https://github.com/babyworm/rtl-agent-team/blob/main/skills/systemverilog/SKILL.md) | 按主题组织技术信息，保留接口与类型语义 | 参考文件按匹配和输出拆分，不照搬完整编码流程或固定复位策略。 |
+- 选择 `promoted` 状态的 `design_pattern`，先检查条件，再决定是否使用。
+- 核对计数方式、状态更新、复位、优先级、参数范围；工具相关经验还要核对运行配置。
+- 每条建议对应本题的需求编号，保留具体设计决定和适用条件。
+- 合并重复建议，控制条数和上下文长度。
 
-来源为技术规则参考，未复制完整第三方 RTL 或模板；上游分支链接未固定提交。
-没有为了增加来源数量引入与经验检索无关的通用 agent 工作流。
+## 当前实现与接入待办
 
-## 本项目的具体匹配规则
+代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-03 的代码核对。
 
-- counter 不能同时代表回绕、饱和和 BCD；先核对范围、接受条件、优先级和时刻。
-- 状态机题可能只需组合方程，不能命中后自动加状态寄存器。
-- 组合完整赋值规则不能覆盖题目要求的 latch。
-- 模式不能带入额外流水级、默认复位、旧题位宽或未声明的库。
-- 工具相关经验使用当前运行环境核对；当前 SystemVerilog 路径使用 `-sv`，
-  不继承其他项目的 Verilog-2005-only 限制。
-- 器件、版本和时钟条件影响时序/资源经验适用性；通用语义规则与器件专属结论分别判断。
-- 同一经验的历史 R1 不等于当前题目的 R1；必须重新绑定当前需求。
+- `stages.py` 的 `design_guidance()` 按特征集合匹配前提，按目录顺序默认最多取两条。
+- 当前直接复制历史 requirement_ids，需要重新对应本题需求。
+- 语义匹配、相关性排序、重复合并和时间/token 预算仍需补齐。
+- 设计经验目录目前为空；后续可加入经过验证和晋升的设计经验。
 
-这些规则对应前一阶段审查出的题目语义，未读取答案、未按题号建立经验索引。
+## 参考资料
 
-## 与实际实现对照
+下表保留前期整理采用的资料和方法，便于队友回看。
 
-依据 [design_guidance](../../agent/solver/stages.py) 和
-[runtime](../../agent/solver/runtime.py) 静态检查：
-
-| 项目 | 当前代码 | 本轮 skill 完善的要求 |
-| --- | --- | --- |
-| 类型和信任状态 | 筛选 promoted 的 design_pattern | 保留现有规则。 |
-| 前提匹配 | 集合包含，前提与特征精确比较 | 增加需求语义、否定条件、工具能力的完整匹配说明；尚未实现。 |
-| 相关性 | 空前提可能使无关条目进入结果 | 至少对应一个实际受益的当前需求。 |
-| 排序 | 按目录顺序，默认最多 2 条 | 先按适用性和增量价值排序，同等条件稳定排序；尚未实现。 |
-| 去重及兼容 | 没有完整实现 | 说明同义决策合并和组合后行为检查。 |
-| 需求 ID | 读取经验中 requirement_ids | 必须绑定当前任务 ID；这是后续实现缺口，本轮不改 Python。 |
-| 预算 | 当前主要有数量上限 | skill 保留原契约中的上下文与时间边界；不宣称代码已落实。 |
-| 内容完整性 | 快照哈希与基本加载已存在 | 逐条证据、来源和完整 schema 检查仍需接入时核对。 |
-| 参考文件 | 加载器只加载 SKILL.md | 两份 references 为细节说明，未自动接入模型。 |
-
-后续验证应覆盖精确命中、只有宽泛词、错误前提、相反优先级、重复决策、预算不足、
-空目录和历史 ID 不适用等情况。文档校验只能证明结构一致，不能证明经验提高通过率。
-
-## 本轮精简与后续微调评测
-
-补充前提的“支持、矛盾、未知”三种判断，以及参数合法域检查；只有得到题目支持的
-硬性前提才算满足。选择时要求说清经验新增了什么具体设计决定，去掉重复题意和
-泛泛建议。预算步骤压缩为保留必要条件、删除背景、舍弃低价值条目。
-
-微调模型不需要改变这个 skill 的交接接口。模型更新后，用相同的保留题目分别比较
-关闭和启用设计经验的首轮正确率、最终正确率、耗时及 token 消耗；固定工具、器件、
-时钟、修复预算和采样配置。保留题目与微调数据、经验来源分开。若使用多个模型版本，
-分别记录经验收益，不把一次测得的提升当成所有模型的通用效果。
-
-这些是后续开发评测建议，不增加运行时步骤、模型调用或新的经验评分字段。本轮未
-改动 agent、路由和经验目录，也未进行模型评测。
+| 资料 | 采用的内容 |
+| --- | --- |
+| [rtl-skills DesignPatterns](https://github.com/phamcuong21478/rtl-skills/blob/main/skills/shared/DesignPatterns.md) | 按具体问题识别模式，记录决定、不变量和适用条件 |
+| [AMD ROSS RTL lint skill](https://github.com/Xilinx/ross-ai-assistant/blob/main/skills/vivado-rtl-lint/SKILL.md) | 证据应对应实际工具观察，保持工具用途明确 |
+| [rtl-agent-team SystemVerilog skill](https://github.com/babyworm/rtl-agent-team/blob/main/skills/systemverilog/SKILL.md) | 按主题组织技术信息，保留接口与类型语义 |
