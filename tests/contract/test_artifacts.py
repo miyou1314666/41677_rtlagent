@@ -103,6 +103,43 @@ class RunArtifactsTests(unittest.TestCase):
                 archive.select_final(attempt, acceptance_note="Not actually verified")
             self.assertFalse((archive.path / "final").exists())
 
+    def test_unverified_selection_requires_policy_and_intact_static_observation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rtl = root / "design.sv"
+            rtl.write_text("module design; endmodule\n", encoding="utf-8")
+            archive = RunArtifacts(root / "runs", "unverified", {"problem": "A requirement"})
+            attempt = archive.add_attempt(rtl=[rtl])
+            candidate_hash = archive.summary["attempts"][0]["candidate_hash"]
+            observation = {"attempt_id": "attempt_001",
+                           "candidate_hash": "sha256:" + candidate_hash,
+                           "status": "passed"}
+            archive.add_static_observation(attempt, observation)
+            with self.assertRaisesRegex(ValueError, "explicit policy"):
+                archive.select_unverified(attempt, acceptance_note="scope recorded")
+            archive.validate_stage_evidence(attempt)
+            archive.select_unverified(attempt, acceptance_note="scope recorded",
+                                      allow_unverified=True)
+            selected = json.loads((archive.path / "final/selection.json").read_text())
+            self.assertEqual(selected["verification_status"], "unverified")
+
+    def test_changed_structured_observation_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rtl = root / "design.sv"
+            rtl.write_text("module design; endmodule\n", encoding="utf-8")
+            archive = RunArtifacts(root / "runs", "observation", {"problem": "A requirement"})
+            attempt = archive.add_attempt(rtl=[rtl])
+            candidate_hash = archive.summary["attempts"][0]["candidate_hash"]
+            archive.add_static_observation(attempt, {
+                "attempt_id": "attempt_001", "candidate_hash": "sha256:" + candidate_hash,
+                "status": "passed",
+            })
+            path = archive.path / "attempts/attempt_001/observations/static.json"
+            path.write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "changed after its hash"):
+                archive.validate_stage_evidence(attempt)
+
     def test_changed_verification_evidence_cannot_be_selected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

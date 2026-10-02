@@ -8,8 +8,8 @@ description: Apply bounded, non-mutating static gates to an archived RTL Candida
 Audience: the competition RTL agent after each initial or repaired candidate is
 archived and before any dependent Vivado verification.
 
-Status: this file specifies intended static-gate behavior and handoff. The current
-runtime does not yet invoke it or persist its `StaticObservation` output.
+Status: the competition runtime invokes this stage on immutable archived source
+and persists a same-hash `StaticObservation` before any Vivado invocation.
 
 ## Scope
 

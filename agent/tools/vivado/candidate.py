@@ -29,9 +29,12 @@ def license_failure(log: str) -> bool:
 
 
 # 探测本机 Vivado 工具链可用性（自动识别 Linux 原生环境或 Windows 桥接）
-def availability() -> ToolResult:
+def availability(*, vivado_root=None, use_environment=True, search_path=None) -> ToolResult:
     try:
-        tools = discover_tools(os.environ.get("FODEX_VIVADO_ROOT") or os.environ.get("XILINX_VIVADO"))
+        configured = vivado_root
+        if configured is None and use_environment:
+            configured = os.environ.get("FODEX_VIVADO_ROOT") or os.environ.get("XILINX_VIVADO")
+        tools = discover_tools(configured, use_environment=False, search_path=search_path)
         return ToolResult("passed", "Native tools found; version, part and license not yet verified",
                           evidence={"tools": tools})
     except ValueError as exc:
@@ -47,17 +50,24 @@ def summarize(log: str, limit: int = 2000) -> str:
 
 
 # 调度 Vivado 对候选代码执行语法预检、xvlog 编译、xelab 分析与轻量综合
-def verify_candidate(source: Path, *, top: str, timeout: float) -> ToolResult:
+def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART,
+                     required_version: str = "2026.1", vivado_root=None,
+                     use_environment=True, search_path=None, scratch=None) -> ToolResult:
     """Use a shared deadline across preflight, compile, elaborate and synthesis."""
-    capability = availability()
+    if (not isinstance(top, str) or not IDENTIFIER.fullmatch(top) or timeout <= 0
+            or not isinstance(required_version, str) or not isinstance(part, str)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+", required_version)
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", part)):
+        raise ValueError("Simple top/version/part identifiers and positive timeout required")
+    capability = availability(vivado_root=vivado_root, use_environment=use_environment,
+                              search_path=search_path)
     if capability.status != "passed":
         return capability
-    if not IDENTIFIER.fullmatch(top) or timeout <= 0:
-        raise ValueError("Simple top identifier and positive timeout required")
     code = source.read_text(encoding="utf-8")
     if re.search(r'`include\b|\$readmem[bh]\b', code):
         return ToolResult("unknown", "External RTL dependencies require an explicit manifest")
-    scratch = os.environ.get("EDA_TMP")
+    if scratch is None and use_environment:
+        scratch = os.environ.get("EDA_TMP")
     if scratch:
         Path(scratch).mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="fodex-candidate-", dir=scratch))
@@ -66,7 +76,7 @@ def verify_candidate(source: Path, *, top: str, timeout: float) -> ToolResult:
     tools = capability.evidence["tools"]
     records = []
     report = {"schema_version": 1, "success": False, "stages": records,
-              "current_stage": "preflight", "part": PART, "top": top,
+              "current_stage": "preflight", "part": part, "top": top,
               "workdir": str(work), "result_file": str(work / "result.json"),
               "inputs": [{"role": "rtl", "path": str(source), "staged": "solution.sv",
                           "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}],
@@ -83,8 +93,8 @@ def verify_candidate(source: Path, *, top: str, timeout: float) -> ToolResult:
                           {"result_file": report["result_file"], "report": report})
 
     preflight = f'''if {{[catch {{
-if {{[version -short] ne "2026.1"}} {{error "Required Vivado version is 2026.1"}}
-if {{[llength [get_parts -quiet {tcl_quote(PART)}]] != 1}} {{error "Requested part is not installed"}}
+if {{[version -short] ne {tcl_quote(required_version)}}} {{error "Required Vivado version mismatch"}}
+if {{[llength [get_parts -quiet {tcl_quote(part)}]] != 1}} {{error "Requested part is not installed"}}
 puts "FODEX_PREFLIGHT_PASS"
 }} message]}} {{puts stderr "ERROR: $message"; exit 1}}
 exit 0
@@ -92,7 +102,7 @@ exit 0
     synthesis = f'''if {{[catch {{
 set_param general.maxThreads 2
 read_verilog -sv solution.sv
-synth_design -top {tcl_quote(top)} -part {tcl_quote(PART)} -mode out_of_context
+synth_design -top {tcl_quote(top)} -part {tcl_quote(part)} -mode out_of_context
 set clocks [get_ports -quiet -filter {{DIRECTION == IN && (NAME == clk || NAME == clock)}}]
 foreach port $clocks {{create_clock -period 5.000 $port}}
 report_utilization -file utilization.rpt

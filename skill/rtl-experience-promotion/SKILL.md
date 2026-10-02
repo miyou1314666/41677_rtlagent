@@ -9,9 +9,9 @@ Audience: an explicitly authorized runtime-knowledge curator or maintenance
 process outside every active solve. This Skill is never an automatic continuation
 of candidate selection or experience extraction.
 
-Status: this file specifies intended curation and publication behavior. The
-current runtime does not invoke it and no catalog is modified merely because this
-Skill exists.
+Status: this stage remains intentionally outside the competition solve and is
+not auto-invoked. No catalog is modified merely because this Skill exists; an
+explicitly authorized curator must implement and run promotion separately.
 
 ## Scope
 

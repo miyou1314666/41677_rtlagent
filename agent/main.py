@@ -50,7 +50,7 @@ def main(argv=None):
             previous_handlers[number] = signal.signal(number, _cancel)
         if hasattr(signal, "setitimer"):
             previous_handlers[signal.SIGALRM] = signal.signal(signal.SIGALRM, _cancel)
-            signal.setitimer(signal.ITIMER_REAL, limits.deadline_s - limits.reserve_s)
+            signal.setitimer(signal.ITIMER_REAL, limits.deadline_s)
             alarm_armed = True
 
         # 读取题目要求并初始化模型客户端与工具链

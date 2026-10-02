@@ -6,16 +6,14 @@ curated from the historical developer catalog at
 catalog retains all fourteen entries, including dated validation evidence and
 machine-local paths. Those paths remain provenance, not runtime instructions.
 
-`agent.context.prompts.matched_lessons` reads this catalog as read-only input
-for the solver's next repair prompt. It matches diagnostic keywords of at least
-eight characters and selects at most two lessons, exposing only their `id`,
-`cause` and `actions` to the model. It never scans the coding-agent skills.
+The runtime hashes this catalog once at solve initialization and builds a
+read-only promoted view for design/error retrieval. It never scans the
+coding-agent skills and never rereads this file during repair iterations.
 
-Each curated entry has `verification.status: "verified"` and a nonempty
-`verification.basis` summarizing its historical evidence. This marks reviewed
-evidence for the stated lesson, not proof that it applies to every new failure
-or that a current candidate passes. Entries missing that status or evidence,
-including unreviewed entries, are not retrieved. The evidence scope varies:
+Each legacy entry has `verification.status: "verified"` and a nonempty
+`verification.basis` summarizing its historical evidence. This is not the
+typed `trust_state: "promoted"` required by the active retrieval Skills, so none
+of these entries is currently eligible for model context. The evidence scope varies:
 some lessons have real-tool observations, others have fault-injection or
 process-contract coverage, as stated in their basis. Original catalog IDs and
 evidence remain available in the developer catalog for provenance; runtime
@@ -34,7 +32,6 @@ catalog contains no entries explicitly typed and trusted as promoted
 `ErrorGuidance` under those stage policies. Shared policy and trust-state
 rationale remain in the
 [runtime experience policy design](../../docs/runtime-experience-policy.md).
-None of these stage Skills is currently wired into the runtime.
-Even after integration, an active solve will use an immutable promoted snapshot
-and will not write this catalog; newly extracted entries remain untrusted run
-evidence until separate promotion.
+These stage Skills are wired into the runtime. An active solve uses one immutable
+promoted view and does not write this catalog; newly extracted entries remain
+untrusted run evidence until separate promotion.

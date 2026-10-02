@@ -4,7 +4,9 @@ import os
 from functools import partial
 
 from agent.models import chat
+from agent import config
 from agent.solver.runtime import Runtime
+from agent.tools.vivado.candidate import PART
 from agent.verification import candidate, selftest_flow
 
 
@@ -14,23 +16,48 @@ def build_runtime(limits):
     if backend not in ("openai", "mock"):
         raise ValueError("LLM_BACKEND must be openai or mock")
     model = chat.MockModel() if backend == "mock" else chat.ChatClient.from_env()
-    availability, verify_candidate, run_flow = verification_backend()
-    return Runtime(model, verify_candidate, limits,
+    availability, verify_candidate, run_flow = verification_backend(freeze=True)
+    target_part = os.environ.get("FODEX_TARGET_PART", PART)
+    required_version = os.environ.get("FODEX_REQUIRED_VIVADO_VERSION", "2026.1")
+    execution = os.environ.get("FODEX_VIVADO_BACKEND", "native")
+    return Runtime(model, partial(verify_candidate, part=target_part,
+                                  required_version=required_version), limits,
                    selftest_mode=os.environ.get("AGENT_SELFTEST", "auto"),
                    simulation_verifier=partial(selftest_flow.verify_selftest,
                                                run_design=run_flow,
-                                               check_availability=availability),
-                   availability=availability)
+                                               check_availability=availability,
+                                               part=target_part,
+                                               required_version=required_version),
+                   availability=availability,
+                   allow_unverified=config.boolean_from_env("AGENT_ALLOW_UNVERIFIED"),
+                   verifier_identity=f"vivado-{execution}:{required_version}:{target_part}")
 
 
 # 验证执行后端选择：支持 Linux 原生工具链或 WSL-Windows 桥接（迟绑定，按需加载适配器）
-def verification_backend():
+def verification_backend(*, freeze=False):
     execution = os.environ.get("FODEX_VIVADO_BACKEND", "native")
     if execution == "native":
+        if freeze:
+            vivado_root = os.environ.get("FODEX_VIVADO_ROOT") or os.environ.get("XILINX_VIVADO")
+            search_path = os.environ.get("PATH", "")
+            discovery = {"vivado_root": vivado_root, "use_environment": False,
+                         "search_path": search_path}
+            run_config = {**discovery, "scratch": os.environ.get("EDA_TMP")}
+            return (partial(candidate.availability, **discovery),
+                    partial(candidate.verify_candidate, **run_config),
+                    partial(selftest_flow.check_design, **run_config))
         return candidate.availability, candidate.verify_candidate, selftest_flow.check_design
     if execution == "windows":
         # 仅在 windows 后端时动态导入桥接模块，保证纯 Linux 部署零额外依赖
         from adapter.windows import bridge
+        if freeze:
+            frozen = {"vivado_root": os.environ.get("FODEX_WINDOWS_VIVADO_ROOT"),
+                      "windows_python": os.environ.get("FODEX_WINDOWS_PYTHON",
+                                                       "/mnt/c/Windows/py.exe"),
+                      "read_environment": False}
+            return (partial(bridge.availability, **frozen),
+                    partial(bridge.verify_candidate, **frozen),
+                    partial(bridge.run_flow, **frozen))
         return bridge.availability, bridge.verify_candidate, bridge.run_flow
     raise ValueError("FODEX_VIVADO_BACKEND must be native or windows")
 

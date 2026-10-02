@@ -497,6 +497,7 @@ endmodule
                 "AGENT_MAX_ROUNDS": "1",
                 "AGENT_DEADLINE_S": "30",
                 "AGENT_RESERVE_S": "1",
+                "AGENT_ALLOW_UNVERIFIED": "1",
             }
             token = "http-e2e-service-token"
             config = ServiceConfig(root / "work", MODEL, token, environment,
@@ -545,6 +546,7 @@ endmodule
                                 if event.get("tool") == "agent" and event.get("event") == "finished")
             self.assertEqual(agent_finish["verification"], "unavailable")
             self.assertEqual(agent_finish["selftest"], "frozen_unverified")
+            self.assertTrue(agent_finish["unverified_publication"])
             self.assertIsNone(agent_finish["official_level"])
 
             baseline_events = [json.loads(line) for line in baseline_result["trace"].splitlines() if line]

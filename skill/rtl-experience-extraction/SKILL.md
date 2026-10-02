@@ -8,8 +8,9 @@ description: Extract evidence-linked, sanitized candidate error lessons and desi
 Audience: the competition RTL agent after final publication is safe, or an
 authorized later process reading the same immutable archived run.
 
-Status: this file specifies intended extraction behavior and handoff. The current
-runtime does not yet invoke it or persist `ExperienceCandidates`.
+Status: the competition runtime invokes this optional stage only after safe
+publication and persists a hashed run-local `ExperienceCandidates` disposition;
+it emits `empty` when no claim meets the strict evidence-chain threshold.
 
 ## Scope
 

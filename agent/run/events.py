@@ -24,7 +24,10 @@ class Events:
                       ("LLM_API_KEY", "AMD_API_KEY", "FPGACHINA_TOKEN"))
         self._secrets = tuple(sorted({value for value in (*configured, *secrets)
                                      if isinstance(value, str) and value}, key=len, reverse=True))
-        self.stream = path.open("x", encoding="utf-8")
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.open("x", encoding="utf-8").close()
+        self.closed = False
         self.sequence = 0
 
     def _safe(self, value, field=""):
@@ -49,11 +52,14 @@ class Events:
 
     # 写入单条事件记录并强制即时刷盘（flush），防止程序异常中断时丢日志
     def emit(self, tool: str, event: str, **fields):
+        if self.closed:
+            raise ValueError("Event stream is closed")
         self.sequence += 1
         record = {**fields, "schema_version": 1, "seq": self.sequence,
                   "ts": time.time(), "tool": tool, "event": event}
-        self.stream.write(json.dumps(self._safe(record), ensure_ascii=False) + "\n")
-        self.stream.flush()
+        with self.path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(self._safe(record), ensure_ascii=False) + "\n")
+            stream.flush()
 
     # 记录工具调用契约结果（自动展开 ToolResult 结构体）
     def result(self, tool: str, result, **fields):
@@ -61,4 +67,4 @@ class Events:
 
     # 安全关闭文件流
     def close(self):
-        self.stream.close()
+        self.closed = True

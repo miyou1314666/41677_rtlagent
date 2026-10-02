@@ -115,8 +115,14 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 [候选修复](skill/rtl-candidate-repair/SKILL.md)、
 [选择与发布](skill/rtl-candidate-selection/SKILL.md)、
 [经验提取](skill/rtl-experience-extraction/SKILL.md)及解题流程外的
-[经验晋升](skill/rtl-experience-promotion/SKILL.md)约束。这些 Skill 目前仅为设计规范，尚未接入
-求解器；现有运行时仍只读取[精选 RTL 知识](skill/rtl-knowledge/lessons.json)。
+[经验晋升](skill/rtl-experience-promotion/SKILL.md)约束。求解器现在按阶段加载前述
+运行时 Skill，冻结[精选 RTL 知识](skill/rtl-knowledge/lessons.json)的哈希并保留
+结构化交接；经验晋升仍只允许在活动求解之外显式执行。
+
+默认只发布具有匹配 Vivado 证据的候选。只有宿主明确设置
+`AGENT_ALLOW_UNVERIFIED=1` 时，静态门禁通过但验证不可用/未知的候选才可按
+`unverified` 发布。目标器件和所需版本可分别用 `FODEX_TARGET_PART` 与
+`FODEX_REQUIRED_VIVADO_VERSION` 配置，并在启动时冻结到本次运行。
 
 单题候选、模型生成记录、逐轮 Vivado 证据及最终选择使用
 [单题运行产物结构](docs/运行产物结构.md)；归档接口位于 `agent/run/artifacts.py`。
@@ -164,7 +170,7 @@ python -B -m scripts.closeout run --require-vivado
 | `serve/` | HTTP、健康检查和任务监管 | 已融合 |
 | `scripts/` | 开发回归、故障审计、绘图、评测 | 已迁移 |
 | `tests/` | Python 单元、合同、集成与独立真实工具测试 | 已迁移 |
-| `.agents/skills/` 与 `skill/` | 开发技能、运行时 Skill 设计与精选知识 | 归属已分离；新运行时 Skill 尚未接入 |
+| `.agents/skills/` 与 `skill/` | 开发技能、运行时 Skill 与精选知识 | 归属已分离；运行时 Skill 已按阶段接入，晋升保持解题外执行 |
 | `agent/vivado_agent.py` | 原有 CLI | 暂存兼容入口 |
 | `examples/` | RTL、测试台、约束及复现说明 | 继续作为公开示例 |
 | `model/` | 模型说明；模型选型与部署不在本次范围 | 保留 |

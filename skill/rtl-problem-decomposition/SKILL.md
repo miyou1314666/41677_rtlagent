@@ -8,8 +8,8 @@ description: Decompose a competition RTL problem, optional explicit interface, a
 Audience: the competition RTL agent during the problem-decomposition stage.
 This is runtime task knowledge, not a repository-development procedure.
 
-Status: this file specifies the intended stage behavior and handoff. The current
-runtime does not yet invoke it or persist its `ProblemDefinition` output.
+Status: the competition runtime invokes this stage and persists a conservative
+`ProblemDefinition`; unresolved top identity blocks candidate generation.
 
 ## Scope
 
