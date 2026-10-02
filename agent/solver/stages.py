@@ -214,19 +214,29 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
                              *, plan_id: str | None = None) -> dict:
     report = result.evidence.get("report") or {}
     diagnostic = result.summary or report.get("error", "")
-    lowered = diagnostic.lower()
+    # Process metadata remains reliable when tool output is empty or truncated.
+    records = report.get("stages", [])
+    stopped = any(item.get("timed_out") for item in records)
+    cleanup_failed = any(item.get("cleanup_error") for item in records)
+    deadline_messages = {"wall clock timeout", "total verification wall clock timeout",
+                         "verification deadline exhausted"}
+    stopped = stopped or any(text.strip().lower() in deadline_messages
+                             for text in (diagnostic, report.get("error", "")))
     if result.status == "passed":
         owner = "none"
-    elif "license" in lowered:
-        owner = "license"
-    elif result.status == "unknown" and "testbench" in lowered:
-        owner = "testbench"
-    elif "timeout" in lowered or "cancel" in lowered:
+    elif stopped:
         owner = "cancellation"
+    elif cleanup_failed:
+        owner = "environment"
+    elif result.status == "unknown" and diagnostic.startswith("Frozen testbench needs review;"):
+        owner = "testbench"
     elif result.status == "failed":
         owner = "candidate"
     elif result.status == "unavailable":
-        owner = "environment"
+        owner = "license" if re.search(
+            r"\blicense (?:checkout (?:failed|denied)|expired|missing)\b"
+            r"|\bflexnet licensing error\b|\bunable to obtain a license\b"
+            r"|\ba valid license was not found\b", diagnostic, re.I) else "environment"
     else:
         owner = "internal"
     actionable = owner == "candidate" and bool(result.retryable)

@@ -7,7 +7,8 @@ import unittest
 
 from agent.context.runtime_skills import RUNTIME_SKILL_IDS, RuntimeSkillCatalog
 from agent.solver.stages import (catalog_snapshot, decompose_problem, design_guidance,
-                                 error_guidance, extract_experience)
+                                 error_guidance, extract_experience, verification_observation)
+from agent.verification.base import ToolResult
 
 
 class RuntimeSkillCatalogTests(unittest.TestCase):
@@ -31,6 +32,58 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
 
 
 class StructuredStageTests(unittest.TestCase):
+    def test_rtl_identifiers_do_not_override_candidate_failure(self):
+        for name in ("timeout", "cancel", "license", "cancelled_request"):
+            with self.subTest(name=name):
+                result = ToolResult("failed", f"ERROR: [VRFC 10-2989] '{name}' is not declared", True)
+                observation = verification_observation("attempt_001", "a" * 64, result)
+                self.assertEqual(observation["cause"]["owner"], "candidate")
+                self.assertTrue(observation["cause"]["actionable"])
+
+    def test_license_notice_does_not_override_rtl_diagnostic(self):
+        result = ToolResult("failed", "INFO: A valid Vivado license has been detected.\n"
+                            "ERROR: [VRFC 10-4982] syntax error", True)
+        observation = verification_observation("attempt_001", "a" * 64, result)
+        self.assertEqual(observation["cause"]["owner"], "candidate")
+        self.assertTrue(observation["cause"]["retryable"])
+
+    def test_process_timeout_is_recognized_without_timeout_text(self):
+        result = ToolResult("unavailable", "compile failed without diagnostic output",
+                            evidence={"report": {"stages": [
+                                {"name": "compile", "success": False, "timed_out": True}]}})
+        observation = verification_observation("attempt_001", "a" * 64, result)
+        self.assertEqual(observation["cause"]["owner"], "cancellation")
+        self.assertFalse(observation["cause"]["retryable"])
+
+    def test_cleanup_failure_does_not_trigger_rtl_repair(self):
+        result = ToolResult("unavailable", "compile failed", evidence={"report": {"stages": [
+            {"name": "compile", "success": False, "cleanup_error": "child exit not confirmed"}]}})
+        observation = verification_observation("attempt_001", "a" * 64, result)
+        self.assertEqual(observation["cause"]["owner"], "environment")
+        self.assertFalse(observation["cause"]["actionable"])
+
+    def test_deadline_diagnostic_and_report_error_stop_repair(self):
+        cases = [ToolResult("failed", "wall clock timeout", True),
+                 ToolResult("unavailable", "Verification deadline exhausted"),
+                 ToolResult("unavailable", "last stage log", evidence={"report": {
+                     "error": "Total verification wall clock timeout"}})]
+        for result in cases:
+            with self.subTest(summary=result.summary):
+                observation = verification_observation("attempt_001", "a" * 64, result)
+                self.assertEqual(observation["cause"]["owner"], "cancellation")
+                self.assertFalse(observation["cause"]["actionable"])
+
+    def test_environment_and_testbench_failures_remain_nonrepairable(self):
+        cases = [(ToolResult("unavailable", "License checkout failed"), "license"),
+                 (ToolResult("unavailable", "No complete native Vivado installation"), "environment"),
+                 (ToolResult("unknown", "Frozen testbench needs review; RTL repair stopped. "
+                             "ERROR: [VRFC 10-4982] syntax error"), "testbench")]
+        for result, owner in cases:
+            with self.subTest(owner=owner):
+                observation = verification_observation("attempt_001", "a" * 64, result)
+                self.assertEqual(observation["cause"]["owner"], owner)
+                self.assertFalse(observation["cause"]["actionable"])
+
     def test_static_failure_summary_reaches_error_retrieval(self):
         observation = {"attempt_id": "attempt_001",
                        "cause": {"owner": "candidate", "actionable": True},

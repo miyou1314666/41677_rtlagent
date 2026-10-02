@@ -128,6 +128,13 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertEqual(result.status, "unavailable")
         self.assertFalse(result.retryable)
 
+    def test_license_identifier_compile_error_can_be_repaired(self):
+        result, calls = self.run_flow(
+            bad_stage="compile", diagnostic="ERROR: [VRFC 10-2989] 'license' is not declared")
+        self.assertEqual(result.status, "failed")
+        self.assertTrue(result.retryable)
+        self.assertEqual([call[0] for call in calls], ["preflight", "compile"])
+
     def test_success_marker_without_required_artifacts_fails(self):
         result, _ = self.run_flow(missing_artifact=True)
         self.assertEqual(result.status, "failed")
