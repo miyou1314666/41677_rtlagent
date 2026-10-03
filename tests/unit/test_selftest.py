@@ -194,7 +194,7 @@ class GenerateTestbenchTests(unittest.TestCase):
 
 class RuntimeSelftestTests(unittest.TestCase):
     def run_runtime(self, replies, *, mode="generate", simulation=None,
-                    availability_status="passed", rounds=2):
+                    availability_status="passed", rounds=2, skills_enabled=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -246,6 +246,7 @@ class RuntimeSelftestTests(unittest.TestCase):
 
         availability = ToolResult(availability_status, "injected availability")
         result = Runtime(model, default_verifier, Limits(rounds=rounds),
+                         skills_enabled=skills_enabled,
                          selftest_mode=mode, availability=lambda: availability,
                          simulation_verifier=run_simulation if simulation is not None else None).solve(
             prompt=PROMPT, interface=INTERFACE, output=output,

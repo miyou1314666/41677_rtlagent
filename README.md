@@ -42,6 +42,30 @@
 
 ## 自己的 Vivado 配置写在哪里
 
+### 运行时 Skill 开关
+
+`AGENT_SKILLS` 默认为 `on`，按需设为 `off` 关闭。关闭时不读取 Skill 正文和经验库，不注入 Skill 指导，
+跳过设计/错误经验检索及经验提取；所有 `skill/` 文件保留。题目解析、静态检查、
+Vivado 验证、错误反馈修复、预算和发布检查继续执行。
+
+PowerShell 中使用 `$env:AGENT_SKILLS = 'on'` 开启，使用
+`$env:AGENT_SKILLS = 'off'` 关闭；Bash 中使用 `export AGENT_SKILLS=on` 或
+`export AGENT_SKILLS=off`。配置在运行启动时固定，服务方式修改后需重启服务。
+开关只接受 `off` 和 `on`；官方 baseline 不使用此开关。
+
+`solve-result.json` 和 `state/solve-state.json` 记录 `skills_enabled`。
+关闭时 `invoked_skills` 为空，知识快照状态为 `disabled`；开启时记录实际调用与哈希。
+对照实验应固定题集、模型、采样设置、预算、自测配置和工具环境，并记录启用组的
+Skill 与经验版本。无 Skill 的 Agent 仍有工具修复能力，是独立于官方 baseline 的实验组。
+
+Agent 默认开启模型自生成测试台（`AGENT_SELFTEST=generate`）。按需设置 `off` 关闭后，继续进行 RTL 静态检查、编译和综合；这些检查不证明功能正确。
+如需根据工具可用性决定是否生成测试台，可设置 `AGENT_SELFTEST=auto`。已有环境变量会覆盖默认值。
+
+`AGENT_SKILLS` 与 `AGENT_SELFTEST` 独立配置，任一开关不会自动改变另一个。
+`auto` 在验证后端可用时生成测试台；`generate` 即使可用性检测未通过也尝试生成，
+但不保证后续工具验证可用。
+只比较 Skill 效果时，两组应使用相同的测试台配置。
+
 核心 Vivado 流程位于 `agent/tools/vivado/`，原生进程执行位于
 `agent/tools/execution/`。Windows 上可用 Windows Python 运行同一流程；
 WSL 可以显式启动 Windows Python，也可以由 Linux Python 通过
