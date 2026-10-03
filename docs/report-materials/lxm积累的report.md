@@ -91,6 +91,18 @@
 
 ### 2.1 设计依据
 
+#### 2026-10-03：补充现有运行基础设施
+
+以下为全仓源码与覆盖检查补录的项目事实，不表示这些模块均由本人开发，也不表示本轮重新完成真实环境验证。
+
+| 能力 | 当前实现与接线 | 证据与边界 |
+| --- | --- | --- |
+| 服务隔离 | `serve/service.py` 为请求创建独立工作目录，拒绝忙时请求和重复 nonce，将剩余预算传给 worker；worker 异常、超时或清理失败时返回空方案 | 服务测试位于 `tests/integration/test_service.py` 和 `test_service_edges.py`；本轮仅检查源码，未重跑 HTTP 端到端测试 |
+| 就绪检查 | `serve/health.py` 检查本地模型列表与匹配模型的外部 GPU 遥测；遥测缺失或过期不报 ready | 遥测来自部署监测文件，代码不把配置值当成测量值；最终部署仍待验证 |
+| Windows 工具适配 | `bootstrap` 选择后端，Windows worker 调用核心工具；`adapter/windows/protocol.py` 只打包声明的日志和产物，以哈希及传输大小边界检查证据 | 历史融合范围见 `docs/fusion-record.md`，测试入口为 `tests/contract/test_windows_bridge.py`；本轮未启动真实 Windows Vivado |
+| 批量评估 | `scripts/batch_eval.py` 调用指定 runner，在各题独立目录汇总；未知 token 用量保留为空，级别需与输出哈希匹配 | 此层属于评估命令，不进入求解循环；软件测试在 `tests/unit/test_batch_eval.py`，不代表已经取得全题集成绩 |
+| 交付准备 | 当前 `Dockerfile` 和 `model/MODEL.md` 尚为空；模型客户端可配置不等于离线模型和镜像已交付 | 保留待完成状态，不能用本轮 Skill 开关软件测试替代部署验收 |
+
 **这次主要沿用和调整的设计：**
 
 1. **沿用现有架构。** 队友已建立 Skill 骨架和分阶段运行时；这次重点是补充内容、核对接口、完善门禁及失败分支，没有另建一套调度框架。
