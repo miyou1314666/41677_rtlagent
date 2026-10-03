@@ -16,6 +16,7 @@ from agent.run.artifacts import RunArtifacts
 from agent.run.events import Events
 from agent.run.workspace import Workspace
 from agent.solver.candidates import extract_rtl
+from agent.solver.routing import ROUTES, can_repair, next_stage
 from agent.solver.stages import (catalog_snapshot, decompose_problem,
                                  design_guidance, error_guidance, extract_experience,
                                  static_observation, verification_observation)
@@ -88,19 +89,24 @@ class Runtime:
         def remaining(hard=False):
             return (hard_deadline if hard else work_deadline) - time.monotonic()
 
-        def can_repair(observation, round_number):
-            cause = observation.get("cause", {})
-            return (observation.get("outcome", observation.get("status")) == "failed"
-                    and cause.get("owner") == "candidate"
-                    and cause.get("actionable") and cause.get("retryable")
-                    and round_number < self.limits.rounds and remaining() > 0)
+        state = None
 
-        def use_skill(name):
-            skill = self.skill_catalog.load(name)
+        def advance(stage, result=None, round_number=0):
+            return next_stage(stage, result, round_number=round_number,
+                              round_limit=self.limits.rounds, remaining_s=remaining())
+
+        def use_stage(stage):
+            route = ROUTES[stage]
+            if route.execution == "external":
+                raise ValueError("Experience promotion runs outside the solve loop")
+            skill = self.skill_catalog.load(route.skill)
             identity = skill.identity()
-            if not any(item["name"] == name for item in invoked):
+            if not any(item["name"] == skill.name for item in invoked):
                 invoked.append(identity)
-            events.emit("runtime_skill", "invoked", **identity)
+            events.emit("runtime_skill", "invoked", **identity,
+                        phase=stage, execution=route.execution)
+            if state is not None:
+                state["phase"] = stage
             return skill
 
         def persist_state(state):
@@ -116,8 +122,8 @@ class Runtime:
             state["invoked_skills"] = [item["name"] for item in invoked]
             archive.write_record("state/solve-state.json", state)
 
-        coordinator = use_skill("rtl-solving-workflow")
-        initializer = use_skill("rtl-run-initialization")
+        coordinator = use_stage("solving_workflow")
+        initializer = use_stage(advance("solving_workflow"))
         try:
             catalog, snapshot = catalog_snapshot(self.knowledge_catalog)
         except (OSError, ValueError, TypeError) as exc:
@@ -182,26 +188,24 @@ class Runtime:
 
         problem = None
         guidance = None
-        if state["status"] == "ready":
-            use_skill("rtl-problem-decomposition")
+        if advance("initialized", state) == "problem_decomposition":
+            use_stage(advance("initialized", state))
             problem = decompose_problem(prompt, interface)
             archive.write_record("state/problem-definition.json", problem)
-            state["phase"] = "problem_decomposition"
             persist_state(state)
-            if problem["status"] not in ("ready", "ready_with_assumptions"):
+            if advance("problem_decomposition", problem) != "design_memory_retrieval":
                 stop = "problem_blocked"
             else:
-                use_skill("rtl-design-memory-retrieval")
+                use_stage(advance("problem_decomposition", problem))
                 guidance = design_guidance(problem, catalog, snapshot)
                 archive.write_record("state/design-guidance.json", guidance)
-                state["phase"] = "design_memory_retrieval"
                 state["retrieved_memory_ids"].extend(
                     memory_id for item in guidance["guidance"] for memory_id in item["memory_ids"])
                 persist_state(state)
 
         top = (problem["design_top"]["name"] if problem
-               and problem["status"] in ("ready", "ready_with_assumptions")
-               and guidance and guidance.get("status") in ("matched", "empty") else None)
+               and advance("problem_decomposition", problem) == "design_memory_retrieval"
+               and guidance and advance("design_memory_retrieval", guidance) == "candidate_generation" else None)
         bench = None
         selftest_status = "disabled"
         if top and self.selftest_mode != "off" and remaining() <= 0:
@@ -227,10 +231,10 @@ class Runtime:
                 selftest_status = "tool_unavailable"
 
         runnable = bool(top and state["status"] == "ready" and
-                        problem["status"] in ("ready", "ready_with_assumptions")
-                        and guidance and guidance.get("status") in ("matched", "empty")
+                        advance("problem_decomposition", problem) == "design_memory_retrieval"
+                        and guidance and advance("design_memory_retrieval", guidance) == "candidate_generation"
                         and selftest_status != "generation_failed")
-        if guidance and guidance.get("status") not in ("matched", "empty"):
+        if guidance and advance("design_memory_retrieval", guidance) != "candidate_generation":
             stop = "design_guidance_unavailable"
         rounds = range(1, self.limits.rounds + 1) if runnable else ()
         for round_number in rounds:
@@ -238,10 +242,12 @@ class Runtime:
                 stop = "deadline"
                 break
             if parent_attempt is not None:
-                if not repair_observation or not can_repair(repair_observation, round_number - 1):
+                if not repair_observation or not can_repair(
+                        repair_observation, round_number=round_number - 1,
+                        round_limit=self.limits.rounds, remaining_s=remaining()):
                     stop = "repair_blocked"
                     break
-                if not current_guidance or current_guidance.get("status") not in ("matched", "empty"):
+                if not current_guidance or advance("error_memory_retrieval", current_guidance) != "candidate_repair":
                     stop = "error_guidance_unavailable"
                     break
                 parent_record = archive.summary["attempts"][parent_attempt - 1]
@@ -253,9 +259,10 @@ class Runtime:
                 archive.validate_stage_evidence(parent_attempt,
                                                 require_verification=parent_attempt in observations)
                 candidate = archive.attempt_path(parent_attempt).read_text(encoding="utf-8")
-            stage_name = "rtl-candidate-generation" if parent_attempt is None else "rtl-candidate-repair"
-            stage_skill = use_skill(stage_name)
-            state["phase"] = "candidate_generation" if parent_attempt is None else "candidate_repair"
+            code_stage = (advance("design_memory_retrieval", guidance) if parent_attempt is None
+                          else advance("error_memory_retrieval", current_guidance))
+            stage_skill = use_stage(code_stage)
+            stage_name = stage_skill.name
             persist_state(state)
             active_guidance = guidance if parent_attempt is None else current_guidance
             lesson_ids = [memory_id for item in (active_guidance or {}).get("guidance", [])
@@ -264,7 +271,8 @@ class Runtime:
             try:
                 context = messages(prompt, interface, candidate, feedback, [],
                                    self.limits.context_chars,
-                                   stage_instructions=stage_skill.instructions,
+                                   stage_instructions=(stage_skill.instructions
+                                                       if ROUTES[code_stage].execution == "model" else ""),
                                    problem_definition=problem, guidance=active_guidance,
                                    observation=repair_observation)
             except ValueError:
@@ -349,8 +357,10 @@ class Runtime:
                         sha256=digest)
             persist_state(state)
 
-            use_skill("rtl-static-check")
-            state["phase"] = "static_check"
+            candidate_handoff = json.loads(
+                (archive.path / attempt_record["directory"] / "candidate-attempt.json").read_text(
+                    encoding="utf-8"))
+            use_stage(advance(code_stage, candidate_handoff))
             archived_code = archived_source.read_text(encoding="utf-8")
             standalone, interface_result = review_text(archived_code, prompt, interface, top)
             observation = static_observation(attempt_record["attempt_id"], digest,
@@ -361,11 +371,12 @@ class Runtime:
             events.result("check_standalone", standalone, round=round_number)
             if interface_result is not None:
                 events.result("check_interface", interface_result, round=round_number)
-            if observation["status"] != "passed":
+            static_next = advance("static_check", observation, round_number)
+            if static_next != "vivado_verification":
                 feedback = "\n".join(gate["summary"] for gate in observation["gates"]
                                      if gate["status"] != "passed")
-                if can_repair(observation, round_number):
-                    use_skill("rtl-error-memory-retrieval")
+                if static_next == "error_memory_retrieval":
+                    use_stage(static_next)
                     current_guidance = error_guidance(observation, problem, catalog, snapshot)
                     current_guidance["observation_ref"] = observation["archive_ref"]
                     state["retrieved_memory_ids"].extend(
@@ -374,7 +385,6 @@ class Runtime:
                     archive.write_record(
                         f"attempts/attempt_{attempt:03d}/retrieval/error-guidance.json",
                         current_guidance)
-                    state["phase"] = "error_memory_retrieval"
                     persist_state(state)
                     parent_attempt = attempt
                     repair_observation = observation
@@ -386,8 +396,7 @@ class Runtime:
                 stop = "deadline"
                 break
 
-            use_skill("rtl-vivado-verification")
-            state["phase"] = "vivado_verification"
+            use_stage(static_next)
             persist_state(state)
             allow_latches = "level_sensitive_storage" in problem["retrieval_features"]
             verification_plan = {
@@ -467,8 +476,9 @@ class Runtime:
                                    if bench and self.simulation_verifier else selftest_status)
                 stop = "checks_passed"
                 break
-            if can_repair(vivado_observation, round_number):
-                use_skill("rtl-error-memory-retrieval")
+            verification_next = advance("vivado_verification", vivado_observation, round_number)
+            if verification_next == "error_memory_retrieval":
+                use_stage(verification_next)
                 current_guidance = error_guidance(vivado_observation, problem, catalog, snapshot)
                 current_guidance["observation_ref"] = vivado_observation["archive_ref"]
                 state["retrieved_memory_ids"].extend(
@@ -477,7 +487,6 @@ class Runtime:
                 archive.write_record(
                     f"attempts/attempt_{attempt:03d}/retrieval/error-guidance.json",
                     current_guidance)
-                state["phase"] = "error_memory_retrieval"
                 persist_state(state)
                 feedback = result.summary
                 parent_attempt = attempt
@@ -487,8 +496,7 @@ class Runtime:
             verification = result.status
             break
 
-        use_skill("rtl-candidate-selection")
-        state["phase"] = "candidate_selection"
+        use_stage("candidate_selection")
         persist_state(state)
         if selected_number is None and self.allow_unverified:
             for attempt in unverified_candidates:
@@ -564,8 +572,7 @@ class Runtime:
         extraction_failure = None
         if remaining(hard=True) > 0:
             try:
-                use_skill("rtl-experience-extraction")
-                state["phase"] = "experience_extraction"
+                use_stage(advance("candidate_selection", selection))
                 persist_state(state)
                 experience = extract_experience(
                     problem or {}, archive.summary["attempts"], observations,
@@ -591,7 +598,7 @@ class Runtime:
                                       if experience else
                                       "No sanitized reusable claim met the strict evidence-chain threshold")}
         archive.write_record("experience/candidates.json", extraction)
-        state["phase"] = "complete"
+        state["phase"] = advance("experience_extraction", extraction)
         state["status"] = "complete"
         persist_state(state)
 

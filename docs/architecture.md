@@ -79,6 +79,10 @@ Vivado 阶段。运行时判断再次调用模型是否有价值；工具本身�
 RTL 是否满足需求。
 
 当前组合链为 `agent.main` → `agent.bootstrap` → `agent.solver.runtime`。
+`agent/solver/routing.py` 集中定义阶段与 Skill 的对应、结果字段和下一阶段，
+`Runtime.solve()` 读取该表，执行现有阶段函数、模型和工具调用。修复门禁由
+路由模块的 `can_repair()` 统一判断，候选身份、时间预算和归档仍由运行时负责。
+路由模块只依赖标准库；Skill 加载器继续只读 `skill/`，不依赖开发文档。
 求解器导入 `agent.models.base`、`agent.context`、`agent.verification` 和
 `agent.run`；`bootstrap` 注入具体模型客户端，以及原生或 Windows 验证函数。
 验证层调用 `agent.tools.rtl` 和 `agent.tools.vivado`，核心工具再调用

@@ -12,7 +12,7 @@
 下方完整保留 REPORT 模板的章节、编号和表格。模板中的提交要求用于最终报告，本文件作为个人过程素材保存。
 **本次记录：2026-10-03。** 范围是完善比赛用 Skill、整理经验目录、补齐显式路由，以及接入后的状态处理和小规模试跑。当前仍是供队友审查、继续细化的初稿。
 
-版本依据：`cbec25d197b0ea5b4710d23258e663de2ac8338c`，包含 `72c7790` 的路由交接改动及后续四项状态修正。下文时间均为北京时间。先看[接入交接](../skill-references/routing.md)可以快速了解主要变动；本文件保留更完整的报告素材。
+版本依据：`cbec25d197b0ea5b4710d23258e663de2ac8338c`，包含 `72c7790` 的路由交接改动及后续四项状态修正。下文时间均为北京时间。先看[接入交接](../skill-routing.md)可以快速了解主要变动；本文件保留更完整的报告素材。
 
 
 ---
@@ -513,7 +513,7 @@ git diff --check
 
 [填写]
 
-1. 先由队友审查[接入交接](../skill-references/routing.md)，核对修复条件、三轮停止、模型上下文和状态处理。
+1. 先由队友审查[接入交接](../skill-routing.md)，核对修复条件、三轮停止、模型上下文和状态处理。
 2. 固定模型与工具配置，在小批量题上分别保存裸模型首版、Agent 首版、修复后结果；记录功能、综合、耗时与调用次数，再扩大到完整题集。
 3. 重点复查模型测试台造成的误判，明确测试台错误与 RTL 错误如何识别；同时统一时钟约束。
 4. 从已完成且证据充分的修复中整理经验，补齐晋升入口后再测检索收益；避免仅增加条目数量。
@@ -523,7 +523,7 @@ git diff --check
 
 ## 11. 参考文献
 
-[1] 团队[流程与接口总览](../skill-references/workflow.md)、[路由交接](../skill-references/routing.md)、[经验策略](../runtime-experience-policy.md)。本次实现与资料入口。
+[1] 团队[流程与接口总览](../skill-references/workflow.md)、[路由交接](../skill-routing.md)、[经验策略](../runtime-experience-policy.md)。本次实现与资料入口。
 
 [2] [Agent Skills specification](https://agentskills.io/specification)。主文件元数据、职责说明及参考文件组织。
 
@@ -643,3 +643,16 @@ test_empty_repair_reply_keeps_archived_parent_for_next_round
 ```
 
 目前没有完成的真实修复成功轨迹或失败震荡案例；后续实测时继续在本节追加。以上目录是本机证据位置，未把临时运行数据加入 Git。
+
+**D. 补充实际路由表，2026-10-03：**
+
+- 队友审查指出，原来的阶段选择散在 `runtime.py` 中，没有集中路由表。新增 [routing.py](../../agent/solver/routing.py)，统一登记阶段、Skill、执行方式、结果字段、结果对应的下一阶段和收尾阶段，由现有运行时实际读取。
+- 沿用原接口：静态结果读 `status`，Vivado 结果读 `outcome`；初版与修复读正式 `candidate-attempt.json` 的 `generated/repaired`。首次回归发现运行摘要没有候选状态，改为读取正式交接记录后通过。
+- 继续使用现有执行函数、模型接口、三轮预算、候选身份检查和归档格式。生成与修复正文交给模型，其余阶段由 Python 执行。经验晋升仍是题外阶段，尚未增加执行入口。
+- `docs/skill-references/` 是丰富 Skill 时的资料来源与适配说明；原 `routing.md` 移到 [skill-routing.md](../skill-routing.md)，作为开发交接文档。比赛运行不依赖 docs。
+- 本次新增 5 项路由测试，覆盖交接字段、修复门禁、路由表改变是否影响实际执行、以及没有 docs 时的生成和修复。相关回归共 107 项，104 通过、3 项 Linux/WSL 专用测试跳过，用时 8.344 秒。没有新增真实 API 或 Vivado 调用。
+- 日志：`C:\Users\miyou\AppData\Local\Temp\fodex-routing-table-check-_xkb8nub\regression.log`。执行命令如下：
+
+```powershell
+python -X utf8 -B -m unittest tests.unit.test_runtime.RuntimeTests tests.unit.test_runtime_skills tests.unit.test_routing tests.unit.test_selftest tests.unit.test_agent_tools tests.integration.test_runtime_safety tests.contract.test_artifacts tests.contract.test_windows_bridge
+```

@@ -28,6 +28,8 @@
 检索、提取和晋升 Skill 在各自阶段应用这些规则。
 
 比赛求解器现在通过固定白名单按阶段加载这些 Skill，并在运行归档中记录 Skill
+的调用。阶段对应与跳转定义在 [routing.py](../agent/solver/routing.py)，由
+`runtime.py` 使用；固定白名单仅负责限制可加载的名称。归档保留 Skill
 哈希、`SolveState`、各阶段结构化交接、选择记录和经验提取处置。它不会扫描
 `.agents/skills/`。阶段 10 仍按设计留在活动求解之外，不会自动晋升或修改共享知识。
 
@@ -85,3 +87,6 @@ python3 -B .agents/skills/rtl-development-workflow/scripts/check_skill_sync.py
 经验流转及当前代码的接入差距。`docs/skill-references/` 下的同名中文文件记录各项 skill
 的参考资料和适配依据；英文执行规则保留在 `skill/`。这些内容说明不代表新增了 Python
 路由或工具能力。
+
+实际接入及队友审查入口见[Skill 内容完善与接入说明](skill-routing.md)。
+只有生成与修复将 Skill 正文交给模型，其余阶段按现有 Python 函数执行。
