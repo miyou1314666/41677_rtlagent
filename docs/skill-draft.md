@@ -21,6 +21,10 @@
 
 ## 2. 一道题怎么走
 
+当前默认 `AGENT_SKILLS=on`，使用下面的完整流程。按需设置 `off` 后：保留 Skill 文件，
+跳过 Skill 加载、经验检索和提取，生成/修复提示词不附加 Skill 指导；设回 `on` 即可恢复。
+两种模式共用静态检查、Vivado、修复预算和发布条件；配置见 [README](../README.md)。
+
 ```text
 初始化 → 拆题 → 查设计经验 → 生成代码 → 静态检查 → Vivado 检查
 
@@ -93,7 +97,7 @@ python -X utf8 -B -m unittest tests.unit.test_routing tests.unit.test_runtime.Ru
 <details>
 <summary>前期测试记录（供追溯）</summary>
 
-前期真实试跑使用 Qwen3.8-27B，关闭模型自生成测试台；项目默认配置仍是 `auto`。
+前期真实试跑使用 Qwen3.8-27B，关闭模型自生成测试台；当时项目默认配置为 `auto`。当前默认已改为 `generate`，显式环境变量仍可覆盖。
 
 | 项目 | 当时结果 |
 | --- | --- |

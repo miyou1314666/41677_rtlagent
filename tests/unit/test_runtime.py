@@ -43,7 +43,7 @@ class SequenceModel:
 
 class RuntimeTests(unittest.TestCase):
     def run_solve(self, replies, outcomes, *, limits=None, allow_unverified=False,
-                  hard_deadline=None, through_entry=False):
+                  hard_deadline=None, through_entry=False, skills_enabled=True):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -83,7 +83,7 @@ class RuntimeTests(unittest.TestCase):
 
         archive = RunArtifacts(root / "runs", "test", {"problem": PROMPT})
         runtime = Runtime(model, verify, limits or Limits(), allow_unverified=allow_unverified,
-                          selftest_mode="off")
+                          skills_enabled=skills_enabled, selftest_mode="off")
         if through_entry:
             from agent.main import main
             with tempfile.TemporaryDirectory() as source_directory:
