@@ -88,5 +88,5 @@ python3 -B .agents/skills/rtl-development-workflow/scripts/check_skill_sync.py
 的参考资料和适配依据；英文执行规则保留在 `skill/`。这些内容说明不代表新增了 Python
 路由或工具能力。
 
-实际接入及队友审查入口见[Skill 内容完善与接入说明](skill-routing.md)。
+初稿内容、已加入的路由及待审核事项见[Skill 初稿与路由接入（待审核）](skill-draft.md)。
 只有生成与修复将 Skill 正文交给模型，其余阶段按现有 Python 函数执行。
