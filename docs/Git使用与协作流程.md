@@ -83,7 +83,7 @@ git diff
 git diff --cached
 ```
 
-先按实际改动拆分提交：一个 commit 对应一个能独立理解、验证和回退的任务或模块功能。实现及其直接需要的测试、局部文档可以同组；无关改动应分开。验证按任务执行，尤其 RTL 改动要遵循项目的 [RTL 总流程 Skill](../.agents/skills/rtl-development-workflow/SKILL.md)，并保存真实结果。
+先按实际改动拆分提交：一个 commit 对应一个不能再安全拆分、可独立理解与检查的最小完整功能单元。同一文件的不同目的应按 hunk 拆分，同一功能直接需要的实现、测试和合同文档应同组；详细判定方法以 [Git 分支与提交 Skill](../.agents/skills/git-commit-conventions/SKILL.md#提交拆分) 为准。验证按任务执行，尤其 RTL 改动要遵循项目的 [RTL 总流程 Skill](../.agents/skills/rtl-development-workflow/SKILL.md)，并保存真实结果。
 
 逐个选择属于当前提交的文件，复核暂存区后提交。以下以更新本文档为例，实际操作时替换文件路径：
 

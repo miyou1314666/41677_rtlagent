@@ -4,8 +4,8 @@
     {
       "name": "git-commit-conventions",
       "path": "git-commit-conventions/SKILL.md",
-      "sha256": "4c0a5142da754ead16f19655ce315fcc7bb66f1e6de1b0920f43aa3657f75fa2",
-      "routing_review": "Developer-only branch and atomic-commit procedure; collaboration applies independently of RTL routing. No runtime skill loading or Git authorization is implied.",
+      "sha256": "88195b5ef325725f54671422fcda691804200ecc449ce0f0235953c40ba9c8a8",
+      "routing_review": "Developer-only branch and fine-grained atomic-commit procedure. It inventories logical hunks, orders dependency-safe minimum functional units, and keeps inseparable implementation evidence together; collaboration applies independently of RTL routing. No runtime skill loading or Git authorization is implied.",
       "route": "independent"
     },
     {
