@@ -46,7 +46,7 @@ class Runtime:
     """Inject model/tool capabilities while the host enforces stage transitions."""
 
     def __init__(self, model: Model, verifier: Callable[..., ToolResult], limits: Limits,
-                 *, selftest_mode: str = "off", simulation_verifier=None,
+                 *, selftest_mode: str = "generate", simulation_verifier=None,
                  availability=None, skill_catalog: RuntimeSkillCatalog | None = None,
                  knowledge_catalog: Path | tuple[Path, ...] = DEFAULT_CATALOGS,
                  allow_unverified: bool = False,

@@ -22,7 +22,7 @@ def build_runtime(limits):
     execution = os.environ.get("FODEX_VIVADO_BACKEND", "native")
     return Runtime(model, partial(verify_candidate, part=target_part,
                                   required_version=required_version), limits,
-                   selftest_mode=os.environ.get("AGENT_SELFTEST", "auto"),
+                   selftest_mode=os.environ.get("AGENT_SELFTEST", "generate"),
                    simulation_verifier=partial(selftest_flow.verify_selftest,
                                                run_design=run_flow,
                                                check_availability=availability,

@@ -42,6 +42,9 @@
 
 ## 自己的 Vivado 配置写在哪里
 
+Agent 默认开启模型自生成测试台（`AGENT_SELFTEST=generate`）。按需设置 `off` 关闭后，继续进行 RTL 静态检查、编译和综合；这些检查不证明功能正确。
+如需根据工具可用性决定是否生成测试台，可设置 `AGENT_SELFTEST=auto`。已有环境变量会覆盖默认值。
+
 核心 Vivado 流程位于 `agent/tools/vivado/`，原生进程执行位于
 `agent/tools/execution/`。Windows 上可用 Windows Python 运行同一流程；
 WSL 可以显式启动 Windows Python，也可以由 Linux Python 通过
