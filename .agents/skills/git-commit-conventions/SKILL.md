@@ -8,7 +8,7 @@ description: 规范 Git 分支命名、按最小完整功能单元拆分变更�
 Audience: coding agents developing Fodex. This is a repository coding skill, outside the competition runtime; see
 [skill ownership](../../../docs/skills.md).
 
-依据实际改动组织提交，不要只根据文件名或用户的一句话猜测提交边界。用户请求 Git 或 commit 相关操作时，先调用 [report-materials-capture](../report-materials-capture/SKILL.md) 检查当前单元是否包含应写入本人报告的参赛智能体素材；该技能决定只读、写入或 no-op，然后本技能再基于完整 diff 形成提交。本技能负责给出分支名、提交拆分方案和提交信息；它本身不授权创建或重命名分支，也不授权暂存、提交、修改历史或丢弃改动。
+依据实际改动组织提交，不要只根据文件名或用户的一句话猜测提交边界。用户请求 Git 或 commit 相关操作时，先调用 [report-materials-capture](../report-materials-capture/SKILL.md) 对整个仓库的参赛智能体素材做覆盖检查，而不是只检查当前提交；该技能决定只读、补漏或 no-op，然后本技能再基于完整 diff 形成提交。本技能负责给出分支名、提交拆分方案和提交信息；它本身不授权创建或重命名分支，也不授权暂存、提交、修改历史或丢弃改动。
 
 ## 分支命名
 
@@ -122,7 +122,7 @@ refactor/error-catalog: 统一错误记录的读取入口
 
 ## 执行流程
 
-1. 执行 `report-materials-capture` 的身份选择和价值门禁；如果它更新报告，将新 diff 纳入后续分析。
+1. 执行 `report-materials-capture` 的身份选择、全仓扫描、覆盖比对和价值门禁；如果它更新报告，将补漏 diff 纳入后续分析，并按其来源判断是否需要独立文档提交。
 2. 确认用户目标、当前分支和工作区状态，提出或检查合规的分支名。
 3. 阅读完整相关 diff，以任务依赖和模块职责形成提交分组，不遗漏未跟踪文件。
 4. 为每组选择最具体的类型和作用域，生成中文标题及“原因、改动、验证”三项正文。

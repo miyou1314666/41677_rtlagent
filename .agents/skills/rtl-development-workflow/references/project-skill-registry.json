@@ -4,8 +4,8 @@
     {
       "name": "git-commit-conventions",
       "path": "git-commit-conventions/SKILL.md",
-      "sha256": "eb4c955507b732247cfea1220de6e25eb498391f573c9d3693f38e162679a25d",
-      "routing_review": "Developer-only branch and fine-grained atomic-commit procedure. It invokes report-materials-capture to audit competition-agent material before final grouping, then inventories logical hunks, orders dependency-safe minimum functional units, and keeps inseparable implementation evidence together; collaboration applies independently of RTL routing. No runtime skill loading or Git authorization is implied.",
+      "sha256": "709454065ad938d321721784fb8c27e84265fe1e0c84511b506729e27a56ba9a",
+      "routing_review": "Developer-only branch and fine-grained atomic-commit procedure. It invokes report-materials-capture for a repository-wide competition-agent coverage audit before final grouping, then inventories logical hunks, orders dependency-safe minimum functional units, and keeps inseparable implementation evidence together; collaboration applies independently of RTL routing. No runtime skill loading or Git authorization is implied.",
       "route": "independent"
     },
     {
@@ -18,8 +18,8 @@
     {
       "name": "report-materials-capture",
       "path": "report-materials-capture/SKILL.md",
-      "sha256": "95994b39e688a7e5bfc96340fa90026191881b7a8d0a729e9e29ecea01ac1289",
-      "routing_review": "Developer-only report-material audit triggered by Git requests. It selects exactly one contributor report from effective Git identity and writes only evidence-backed competition-agent material, with special handling for runtime skills under skill/. It excludes coding-agent workflows, keeps read-only Git requests read-only, never enters competition runtime knowledge, and grants no Git mutations.",
+      "sha256": "34a2c2127663cf34e7f1dcc9fcf5919b45c903139ee54006dc4b881c596d4a2c",
+      "routing_review": "Developer-only repository-wide report audit triggered by Git requests. It selects exactly one contributor report from effective Git identity, inventories the full current project rather than only the active diff, and fills uncovered evidence-backed competition-agent material with special handling for runtime skills under skill/. It excludes coding-agent workflows as report content, keeps read-only Git requests read-only, never enters competition runtime knowledge, and grants no Git mutations.",
       "route": "independent"
     },
     {

@@ -30,7 +30,7 @@
 方便备份和后续汇总。项目后期，三个人共同核对素材，再统一整理到根目录的 `REPORT.md`。
 用户请求 Git 或 commit 相关操作时，coding agent 使用
 [report-materials-capture](.agents/skills/report-materials-capture/SKILL.md) 根据当前 Git 身份选择本人文件，
-仅在实际 diff、commit 或验证证据支持参赛智能体素材时填充，重点保留 `skill/` 下运行时 Skill 的设计与证据；coding-agent 流程和例行 Git 维护不写入。
+扫描整个仓库并补齐尚未覆盖的参赛智能体素材，重点保留 `skill/` 下运行时 Skill 的设计与证据；当前 diff 只作为新增证据而不是扫描边界，coding-agent 流程和例行 Git 维护本身不写入。
 
 下文命令描述 `refactor/agent-foundation` 当前的本地实现。
 

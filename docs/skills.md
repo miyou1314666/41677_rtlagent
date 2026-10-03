@@ -39,7 +39,7 @@
 | --- | --- |
 | [git-commit-conventions](../.agents/skills/git-commit-conventions/SKILL.md) | 分支与提交流程 |
 | [git-review-merge-reminders](../.agents/skills/git-review-merge-reminders/SKILL.md) | PR 与合并交接 |
-| [report-materials-capture](../.agents/skills/report-materials-capture/SKILL.md) | Git 任务中参赛智能体个人报告素材的选择与填充 |
+| [report-materials-capture](../.agents/skills/report-materials-capture/SKILL.md) | Git 任务中全仓扫描参赛智能体内容并补齐个人报告素材 |
 | [rtl-development-workflow](../.agents/skills/rtl-development-workflow/SKILL.md) | 开发阶段的 RTL 流程路由 |
 | [rtl-requirements-fidelity](../.agents/skills/rtl-requirements-fidelity/SKILL.md) | 需求与证据审查 |
 | [verilog-error-memory](../.agents/skills/verilog-error-memory/SKILL.md) | 开发诊断与故障记录流程 |
