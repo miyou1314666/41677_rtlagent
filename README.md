@@ -28,6 +28,9 @@
 
 **三份素材文件均纳入 Git 管理，不要加入 `.gitignore`。** 请随阶段工作一起提交并推送，
 方便备份和后续汇总。项目后期，三个人共同核对素材，再统一整理到根目录的 `REPORT.md`。
+用户请求 Git 或 commit 相关操作时，coding agent 使用
+[report-materials-capture](.agents/skills/report-materials-capture/SKILL.md) 根据当前 Git 身份选择本人文件，
+仅在实际 diff、commit 或验证证据支持参赛智能体素材时填充，重点保留 `skill/` 下运行时 Skill 的设计与证据；coding-agent 流程和例行 Git 维护不写入。
 
 下文命令描述 `refactor/agent-foundation` 当前的本地实现。
 
@@ -96,8 +99,9 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 归档图片分别由 [波形与资源统计图 Skill](.agents/skills/verification-plots/SKILL.md) 和
 [Vivado 原生电路图 Skill](.agents/skills/vivado-schematic-export/SKILL.md) 指导。
 `agent.vivado_agent` 保留确定性 CLI 兼容入口；开发时用
-`scripts.vivado_verify` 记录失败现场。九个 SKILL.md 已迁入 `.agents/skills/`，
-不作为参赛智能体的运行时技能包。
+`scripts.vivado_verify` 记录失败现场。原有九个 SKILL.md 已迁入 `.agents/skills/`，
+新增的报告素材捕获流程同样归属该目录；这十项 coding-agent Skill
+都不作为参赛智能体的运行时技能包。
 
 参赛智能体的目标求解状态机由
 [RTL 求解 Workflow Skill](skill/rtl-solving-workflow/SKILL.md)协调；它只规定阶段、
