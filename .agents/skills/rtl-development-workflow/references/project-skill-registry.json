@@ -4,8 +4,8 @@
     {
       "name": "git-commit-conventions",
       "path": "git-commit-conventions/SKILL.md",
-      "sha256": "4c0a5142da754ead16f19655ce315fcc7bb66f1e6de1b0920f43aa3657f75fa2",
-      "routing_review": "Developer-only branch and atomic-commit procedure; collaboration applies independently of RTL routing. No runtime skill loading or Git authorization is implied.",
+      "sha256": "709454065ad938d321721784fb8c27e84265fe1e0c84511b506729e27a56ba9a",
+      "routing_review": "Developer-only branch and fine-grained atomic-commit procedure. It invokes report-materials-capture for a repository-wide competition-agent coverage audit before final grouping, then inventories logical hunks, orders dependency-safe minimum functional units, and keeps inseparable implementation evidence together; collaboration applies independently of RTL routing. No runtime skill loading or Git authorization is implied.",
       "route": "independent"
     },
     {
@@ -13,6 +13,13 @@
       "path": "git-review-merge-reminders/SKILL.md",
       "sha256": "a8e779f15abde2b9927fcf8549641b14d22c9854dfd8a6eada2c9293b9d14312",
       "routing_review": "Developer-only PR preparation and merge handoff; preserves manual PR creation and existing team policy. Not a competition runtime dependency.",
+      "route": "independent"
+    },
+    {
+      "name": "report-materials-capture",
+      "path": "report-materials-capture/SKILL.md",
+      "sha256": "34a2c2127663cf34e7f1dcc9fcf5919b45c903139ee54006dc4b881c596d4a2c",
+      "routing_review": "Developer-only repository-wide report audit triggered by Git requests. It selects exactly one contributor report from effective Git identity, inventories the full current project rather than only the active diff, and fills uncovered evidence-backed competition-agent material with special handling for runtime skills under skill/. It excludes coding-agent workflows as report content, keeps read-only Git requests read-only, never enters competition runtime knowledge, and grants no Git mutations.",
       "route": "independent"
     },
     {

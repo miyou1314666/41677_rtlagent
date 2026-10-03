@@ -1,6 +1,6 @@
 # Skill 归属与边界
 
-仓库编码智能体读取 `.agents/skills/` 下的九项流程，并且只执行与当前任务相关的
+仓库编码智能体读取 `.agents/skills/` 下的十项流程，并且只执行与当前任务相关的
 流程。比赛运行时工作流与只读 RTL 知识归入 `skill/`；运行时不得扫描
 `.agents/skills/`，也不得把 Git、回归、故障审计或贡献者指令加载到解题提示词。
 
@@ -39,6 +39,7 @@
 | --- | --- |
 | [git-commit-conventions](../.agents/skills/git-commit-conventions/SKILL.md) | 分支与提交流程 |
 | [git-review-merge-reminders](../.agents/skills/git-review-merge-reminders/SKILL.md) | PR 与合并交接 |
+| [report-materials-capture](../.agents/skills/report-materials-capture/SKILL.md) | Git 任务中全仓扫描参赛智能体内容并补齐个人报告素材 |
 | [rtl-development-workflow](../.agents/skills/rtl-development-workflow/SKILL.md) | 开发阶段的 RTL 流程路由 |
 | [rtl-requirements-fidelity](../.agents/skills/rtl-requirements-fidelity/SKILL.md) | 需求与证据审查 |
 | [verilog-error-memory](../.agents/skills/verilog-error-memory/SKILL.md) | 开发诊断与故障记录流程 |
