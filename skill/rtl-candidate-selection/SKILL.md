@@ -1,175 +1,119 @@
 ---
 name: rtl-candidate-selection
-description: Select and atomically publish the strongest eligible archived RTL candidate, or the required empty result, from all attempt evidence under the deadline and publication policy, producing an explicit SelectionRecord. Do not repair, rerun verification or label unverified work as verified.
+description: Choose an eligible archived RTL candidate from its static and verification evidence and publish the final source or empty result under the configured policy. Record candidate identity, verification scope and the reason for selection.
 ---
 
-# RTL Candidate Selection And Publication
+# RTL Candidate Selection and Publication
 
-Audience: the competition RTL agent when checks pass or generation/repair must
-stop. This Skill is the only solve stage that chooses and publishes the final
-candidate.
+Audience: the competition RTL agent when a verification plan passes or the
+coordinator stops generation and repair.
 
-Status: the competition runtime invokes this stage for every stop path and
-persists `SelectionRecord`; unverified publication requires the explicit host
-policy flag.
+Select the best supported eligible candidate from the completed attempts and
+publish its archived source. This is a host decision based on records; selection
+requires no further model generation or tool run.
 
-## Scope
+## Inputs and Output
 
-Evaluate all immutable attempts and their observations, select the strongest
-eligible result under explicit policy and publish it before the hard deadline.
-If none is eligible, publish the required empty result and retain why.
+Use SolveState, all archived CandidateAttempt records, their StaticObservation
+and VerificationObservation records, the frozen verification plan, publication
+policy, current deadline and output location. No attempts is a valid inventory
+after initialization, decomposition or generation stops.
 
-Do not:
-
-- generate, edit, repair or rerun a candidate;
-- select the latest attempt merely because it is latest;
-- select any candidate with a retained `failed` static or verification verdict;
-- convert `unknown`, `unavailable`, missing evidence or unrun scope into passed;
-- claim official acceptance, timing closure or hardware readiness without
-  evidence that established it;
-- expose testbenches, hidden evaluator material, credentials or internal logs in
-  the official solution output;
-- begin experience extraction before publication safety is established.
-
-## Required Inputs
-
-Require `SolveState`, the immutable original-source identity, all archived
-`CandidateAttempt` records, every same-candidate static/Vivado observation,
-current remaining hard-deadline budget, publication policy, archive integrity
-capability and the official output boundary.
-
-Selection may also receive no attempts after blocked initialization/problem
-decomposition or repeated generation failure; that is a valid empty-result case.
+Produce a SelectionRecord and the externally required solution. In the current
+single-source flow, publish the selected RTL as `solution.v`; an empty result
+is an empty file. Retain diagnostics and selection metadata in the run archive.
 
 ## Selection Procedure
 
-### 1. Freeze The Selection Inventory
+### 1. Associate Each Candidate with Its Evidence
 
-Stop accepting new candidate/observation records. Enumerate attempts by immutable
-attempt ID and canonical hash, associate only observations whose attempt/hash
-matches and record the solve stop reason. Missing or conflicting associations are
-internal evidence failures, not candidate passes.
+Close the attempt inventory and preserve the solve stop reason. Match observations
+to attempt ID and source hash. Recheck archive contents and decisive evidence
+references before using them.
 
-### 2. Revalidate Archive Integrity
+Use each candidate's own results. A repair is a new source version, so a parent's
+pass or failure remains with the parent. A matching source hash alone is
+insufficient to transfer evidence from a different tool configuration, target,
+constraints or verification plan.
 
-For each candidate under consideration, recompute source and manifest hashes and
-verify required observation/artifact references. Exclude a candidate whose only
-source or decisive evidence is missing, mutable or cross-attempt. Preserve the
-integrity failure separately.
+Each attempt may have its own plan ID. Compare the required stages, frozen test
+identity and common configuration when assessing comparable evidence across
+attempts; candidate IDs and remaining time naturally differ.
 
-### 3. Determine Eligibility
+When a record claims a check ran, confirm its referenced evidence exists and
+matches the source. Missing claimed evidence or conflicting identities is an
+integrity failure. A check recorded as unrun remains unverified and is considered
+under the fallback policy below.
 
-Use these rules:
+### 2. Determine Which Candidates Are Eligible
 
-- any retained candidate-specific `StaticObservation.status = failed` rejects
-  that candidate;
-- any retained candidate-specific `VerificationObservation.outcome = failed`
-  rejects that candidate, regardless of retryability;
-- a complete configured verification plan with `outcome = passed` is verified
-  only to its recorded scope;
-- `unknown`, `unavailable`, skipped or absent verification never counts as
-  passed;
-- a structurally passing but incompletely verified candidate is eligible only
-  when `publication_policy.allow_unverified = true` and its unverified scope is
-  recorded explicitly;
-- a candidate that did not pass required static gates is never eligible through
-  the unverified path.
+| Evidence | Selection consequence |
+| --- | --- |
+| A retained static `failed` result | Reject this candidate |
+| A retained verification `failed` result | Reject this candidate, whatever its retryability |
+| Required static gates and complete configured verification plan pass | Eligible with the recorded verification scope |
+| Static gates pass, verification is incomplete, unknown, unavailable or absent | Eligible only when `publication_policy.allow_unverified` is true |
+| Required static gates lack a pass | Ineligible, including the unverified path |
+| Source or decisive evidence fails integrity checks | Ineligible |
 
-Selection eligibility and verification status are distinct fields. Unverified
-publication is a policy exception, not a weakened definition of verification.
+A retained failed result stays decisive for that candidate. Retryability controls
+whether the coordinator may create another attempt; it leaves this verdict intact.
 
-### 4. Rank Eligible Candidates
+Keep `eligible`, `verification_status` and `required_plan_complete` distinct.
+A DUT-only compile/synthesis plan can be complete while functional behavior
+remains unverified. Preserve that distinction in `verification_scope` and
+`unverified_scope`.
 
-Rank deterministically by evidence, in this order:
+### 3. Compare Eligible Candidates
 
-1. completed required verification plan over unverified publication;
-2. broader mapped coverage of mandatory requirements and configured stages;
-3. fewer unknown/unavailable observations and unresolved evidence gaps;
-4. stronger independent oracle provenance over model-proposed unreviewed tests;
-5. fewer material warnings within the same established scope;
-6. earlier attempt ID as a stable tie-break when evidence is otherwise equal.
+Use the configured evidence order:
 
-Do not rank by code aesthetics, model confidence or unsupported claims. A newer
-repair loses to an earlier candidate when its evidence is weaker.
+1. A completed required plan ahead of an unverified fallback.
+2. Broader evidence mapped to mandatory requirements and configured stages.
+3. Fewer unresolved gaps within otherwise comparable scopes.
+4. Stronger independent expected results ahead of unreviewed model-origin tests.
+5. Fewer material warnings within the same established scope.
+6. Earlier attempt ID when the evidence is otherwise equal.
 
-### 5. Build The Publication Package
+Compare coverage only when the records identify what was checked. A larger test
+count, longer simulation or model confidence alone does not establish broader
+coverage. Keep incomparable scopes explicit and use the stable tie-break when
+the earlier criteria cannot distinguish candidates.
 
-Copy the selected source from immutable archive storage into a staged publication
-location and verify hashes again. Emit only the externally required solution
-shape. Keep internal evidence, testbench and metadata in the run archive.
+Use resource and timing results only for requirements the task or configured plan
+actually imposes and only under comparable tool, device and clock settings.
+Synthesis estimates establish their reported scope; post-route timing and board
+operation require their own evidence.
 
-When no candidate is eligible, stage the exact empty-result representation
-required by the output contract. Do not publish a known failing candidate merely
-to avoid an empty answer.
+The newest candidate has no preference merely because it is a repair. An earlier
+eligible source remains available when a later attempt is rejected.
 
-### 6. Publish Atomically
+### 4. Publish the Archived Source
 
-Within the publication reserve, atomically commit the solution output and its
-selection record through the output/archive boundary. Never report success from
-a partially written package. If output publication succeeds but internal record
-publication fails, retain a typed `publication_failed` condition and do not
-claim the solve is safely complete until the boundary's recovery policy resolves
-the state.
+Copy the selected source from its archive and confirm that the output hash
+matches the selected candidate. Publish the complete DUT and helpers in the
+required source format. Keep testbenches, logs and internal JSON records in the
+archive.
 
-### 7. Record The Decision
+When no candidate is eligible, publish the configured empty representation and
+retain the reason. Stage output through the existing atomic file boundary within
+the publication reserve.
 
-Record selected attempt/hash or empty result, eligibility evidence, rejected
-attempt reasons, actual verification scope, unverified status, stop reason,
-knowledge snapshot, invoked Skill IDs, retrieved memory IDs and publication
-hash/reference. Keep diagnostics bounded and point to archived evidence.
+Write the SelectionRecord with the selected attempt and hash, rejected-attempt
+reasons, actual verification scope, stop reason, snapshot and used skill/memory
+IDs. Mark completion after both output and record are retained. If one write
+fails, retain `publication_failed` and identify the incomplete boundary.
 
-## SelectionRecord Handoff
+## Stage Handoff
 
-Return one JSON-compatible object with this logical shape:
+The [SelectionRecord contract](references/handoff.md) preserves the existing
+fields and statuses:
 
-```json
-{
-  "schema_version": 1,
-  "status": "published | published_empty | publication_failed",
-  "selected_attempt_id": "attempt_001_or_null",
-  "selected_candidate_hash": "sha256:..._or_null",
-  "selection": {
-    "eligible": true,
-    "verification_status": "passed_recorded_scope | unverified | none",
-    "required_plan_complete": true,
-    "unverified_publication": false,
-    "ranking_basis": [],
-    "requirement_coverage": [],
-    "verification_scope": [],
-    "unverified_scope": []
-  },
-  "rejected_attempts": [
-    {
-      "attempt_id": "attempt_002",
-      "reason_codes": []
-    }
-  ],
-  "solve_stop_reason": "checks_passed | deadline | attempt_limit | repeated_candidate | blocked | nonretryable_failure | other",
-  "knowledge_snapshot_id": "snapshot_id",
-  "invoked_skill_ids": [],
-  "retrieved_memory_ids": [],
-  "publication": {
-    "output_ref": "external_output_reference_or_null",
-    "output_hash": "sha256:...",
-    "archive_record_ref": "run_owned_reference_or_null"
-  },
-  "failure": null
-}
-```
+- `published`: the selected source and selection record are retained.
+- `published_empty`: the empty result and reason are retained.
+- `publication_failed`: the output or record could not be safely retained.
 
-For `published_empty`, `selected_attempt_id` and candidate hash are null,
-`eligible` is false, `verification_status` is `none`, and the publication hash
-covers the required empty representation. `publication_failed` must describe
-which boundary failed without exposing secrets.
-
-## Experience-Extraction Gate
-
-Experience extraction may begin only for `published` or `published_empty` after
-the output and `SelectionRecord` are safely retained. It must not begin after
-`publication_failed`, and its later outcome cannot alter this selection.
-
-## Completion Gate
-
-Complete only when the final output and immutable selection record are safe or a
-publication failure has been retained and reported. Never use remaining repair
-budget after the selection inventory is frozen.
+[Experience extraction](../rtl-experience-extraction/SKILL.md) follows successful
+publication or reads a completed archive later. Its outcome leaves the published
+answer unchanged. The current loader includes this main file only; essential
+selection rules remain here.

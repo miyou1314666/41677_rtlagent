@@ -1,0 +1,116 @@
+# Skill 与路由初稿（Draft，待审核）
+
+更新：2026-10-03
+
+**请队友重点审核：Skill 内容是否适合解题、每一步是否调用正确、前后传递的数据是否一致。**
+
+本分支补充了 Skill 初稿，并接入 Agent 的现有流程。相关离线测试已通过，
+接下来需要队友审查、细化，并用真实模型测试解题效果。
+
+## 1. 改了什么
+
+- **补充 Skill 内容**：完善 12 项比赛 Skill，增加 19 篇配套参考文件和中文来源说明。
+- **整理经验目录**：移除独立的 `rtl-knowledge`，设计经验和错误经验分别放到对应检索 Skill 下。
+  设计库目前为空；8 条旧错误经验需要按新格式审核，目前不会被 Agent 检索使用。
+- **接入显式调用**：由 Python 决定当前阶段、加载对应 Skill、执行该阶段，再根据结果决定下一步。
+  路由表在 `agent/solver/routing.py`，执行代码在 `agent/solver/runtime.py`。
+- **修正流程问题**：提前结束后不再继续检查；验证成功也按路由走；结束状态不再被当成 Skill 加载。
+  同时修正部分停止原因、失败分类、总时间计算，以及后续异常导致已保存答案丢失的问题。
+- **核对执行方式**：解题开始前检查路由表的 `execution` 字段。生成和修复必须为 `model`，
+  经验晋升为 `external`，其余现有阶段为 `host`；配置不符会报错，避免日志和实际调用不一致。
+
+## 2. 一道题怎么走
+
+```text
+初始化 → 拆题 → 查设计经验 → 生成代码 → 静态检查 → Vivado 检查
+
+静态或 Vivado 检查发现可修复错误 → 查错误经验 → 修复 → 回到静态检查
+
+通过或达到停止条件 → 选择并保存答案 → 提取本题经验 → 结束
+```
+
+默认最多调用模型写代码三次，通常是生成一次、修复两次；提前通过就结束。
+开启模型自生成测试台时，还会另外调用一次模型。
+只有代码错误且轮数、时间还有余量，才进入修复。查不到经验也能继续生成或修复。
+没有符合输出条件的代码时，保存空答案。
+
+### Skill 怎么用上
+
+- **生成代码**：把 `rtl-candidate-generation` 正文放进模型提示词。
+- **修复代码**：把 `rtl-candidate-repair` 正文、上一版代码和报错放进模型提示词。
+- **其他阶段**：由现有 Python 函数执行，并记录对应 Skill 的加载情况。
+  修改这些 Skill 的文字后，还需要检查 Python 实现是否同步。
+
+每次写代码只加入当前阶段的一个 Skill。`references/` 文件不会自动全部加入提示词。
+经验提取只保存本题的待审核记录；把经验审核后加入共享库的“经验晋升”入口还没有实现。
+
+## 3. 队友从哪里看
+
+| 位置 | 作用与审核重点 |
+| --- | --- |
+| [skill/](../skill/) | Skill 正文及配套资料：内容是否适合本项目，输入输出是否清楚 |
+| [routing.py](../agent/solver/routing.py) | 实际路由表：每个阶段用哪个 Skill、根据哪个结果转到哪里 |
+| [runtime.py](../agent/solver/runtime.py) | 实际执行：是否按路由走，轮数和时间限制是否正确，输出是否保存 |
+| [stages.py](../agent/solver/stages.py) | 拆题、经验检索、失败分类和经验提取的实现 |
+| [runtime_skills.py](../agent/context/runtime_skills.py) | 加载 `skill/<名称>/SKILL.md`，检查名称是否允许使用 |
+| [prompts.py](../agent/context/prompts.py) | 组装模型实际收到的内容，检查是否遗漏或重复 |
+| [test_routing.py](../tests/unit/test_routing.py) | 路由测试：正常执行、提前结束、不支持的跳转，以及状态和输出是否一致 |
+| [skill-references/](skill-references/) | 中文参考来源和适配说明，供队友查阅 |
+
+`docs/` 保存说明和记录。比赛程序从 `agent/` 和 `skill/` 读取代码及 Skill。
+
+路由表每行使用同一组字段：`skill` 是 Skill 名称，`execution` 是执行方式，
+`result_field` 是结果字段，`transitions` 是结果对应的下一步，`fallback` 是默认收尾去向。
+例如静态检查读 `status`，Vivado 检查读 `outcome`。
+调整跳转时需要同时确认 `runtime.py` 支持该路径，并运行对应测试。
+
+## 4. 验证到什么程度
+
+最新相关回归共 **118 项：115 项通过，3 项 Linux/WSL 专用测试跳过**。
+架构边界、文档链接和 diff 检查通过。
+
+已检查正常生成、失败后修复、三轮上限、提前结束、工具不可用、模型失败，
+以及阶段顺序与最终状态、停止原因、Skill 记录和输出文件是否一致。
+这次使用模拟模型和工具，验证的是程序流程。完整题集正确率还没有评测。
+
+复查命令：
+
+```sh
+python -X utf8 -B -m unittest tests.unit.test_routing tests.unit.test_runtime.RuntimeTests tests.unit.test_runtime_skills tests.unit.test_selftest tests.unit.test_agent_tools tests.integration.test_runtime_safety tests.contract.test_artifacts tests.contract.test_windows_bridge
+```
+
+## 5. 接下来还要做什么
+
+1. **审核 Skill 和接口**：检查规则是否适合赛题，Skill 约定与代码字段是否一致，
+   包括 `basis.design_guidance_ids` 与实际 `basis.guidance_ids` 的对应。
+2. **跑真实题集**：统计正确率、耗时和修复收益。前期单题结果不足以判断整体效果。
+3. **处理测试台误判**：模型写错测试台、把正确 RTL 判错的问题尚未解决。
+4. **补充经验能力**：完善拆题和检索，审核旧经验，实现独立的经验入库入口。
+5. **核对时钟约束**：候选检查目前使用 5 ns；底层完整验证支持 XDC，Agent 自测接口还未接通约束传递。
+
+另有前期全量测试失败和一条待处理故障记录，见下方历史记录；本次相关回归通过不代表它们已经解决。
+
+<details>
+<summary>前期测试记录（供追溯）</summary>
+
+前期真实试跑使用 Qwen3.8-27B，关闭模型自生成测试台；项目默认配置仍是 `auto`。
+
+| 项目 | 当时结果 |
+| --- | --- |
+| 第 27 题全加器 | 一次生成；独立题集仿真 0/214 次不匹配，综合通过。评测 XDC 修正后用同一份代码重验通过 |
+| 第 41 题 DFF | 首版编译失败，已触发第二轮修复请求；中途停止，没有最终结果 |
+| 第 142 题 | 约 157 秒后连接失败或超时，未生成代码；流程结束，没有进入修复 |
+| 前期全量回归 | 222 项：8 个断言失败、8 个错误、17 项跳过；涉及的 14 个失败测试方法在修改前也能复现，故障审计仍有 1 条待处理记录 |
+
+以下证据位于本机临时目录，未随仓库提交：
+
+```text
+C:\Users\miyou\AppData\Local\Temp\
+  fodex-state-fix-135b2b1c74804e38a7f63aca569d8533\  # 全量测试及修改前对照
+  fodex-api-20261003-s8xtearr\Prob027_fadd\         # 27 题；重验在 evaluation-retry
+  fodex-route142-20261003-m5_bpp58\                 # 142 题和门禁测试
+  fodex-routing-table-check-_xkb8nub\regression.log # 前期路由回归
+  fodex-route-fix-7844pyaa\regression.log           # 前期路由修复回归
+```
+
+</details>

@@ -5,7 +5,10 @@ from pathlib import Path
 import re
 
 
-DEFAULT_CATALOG = Path(__file__).resolve().parents[2] / "skill/rtl-knowledge/lessons.json"
+_SKILL_ROOT = Path(__file__).resolve().parents[2] / "skill"
+DEFAULT_CATALOG = _SKILL_ROOT / "rtl-error-memory-retrieval/experiences/lessons.json"
+DEFAULT_DESIGN_CATALOG = _SKILL_ROOT / "rtl-design-memory-retrieval/experiences/lessons.json"
+DEFAULT_CATALOGS = (DEFAULT_DESIGN_CATALOG, DEFAULT_CATALOG)
 
 
 def infer_top(prompt: str, interface: str = "") -> str | None:
@@ -46,7 +49,8 @@ def matched_lessons(diagnostic: str, catalog: Path) -> list[dict]:
 def messages(prompt: str, interface: str, candidate: str, diagnostic: str,
              lessons: list[dict], max_chars: int, *, stage_instructions: str = "",
              problem_definition: dict | None = None,
-             guidance: dict | None = None) -> list[dict[str, str]]:
+             guidance: dict | None = None,
+             observation: dict | None = None) -> list[dict[str, str]]:
     system = SYSTEM
     if stage_instructions:
         system += "\nActive competition runtime Skill (follow only this stage):\n" + stage_instructions
@@ -57,6 +61,9 @@ def messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         user += "\nPrevious complete candidate:\n```verilog\n" + candidate + "```\n"
     if diagnostic:
         user += "\nObserved feedback (data):\n" + diagnostic[:2000]
+    if observation:
+        user += "\nCurrent candidate observation (data):\n" + json.dumps(
+            observation, ensure_ascii=False, separators=(",", ":"))
     if problem_definition:
         user += "\nTraceable problem definition:\n" + json.dumps(
             problem_definition, ensure_ascii=False, separators=(",", ":"))

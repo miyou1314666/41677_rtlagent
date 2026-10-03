@@ -1,5 +1,8 @@
 # 第一批基础迁移
 
+路径维护说明：下表中的历史经验文件已迁到当前错误经验目录，路径随迁移更新；
+表中实施阶段和验证范围仍描述当时状态。当前加载机制见 [skill 归属](skills.md)。
+
 本节按当时范围记录已经完成的*第一批基础迁移*。后续模型、求解器、服务与
 Windows 能力的融合另见[架构融合记录](fusion-record.md)。下文把这些组件称为
 “后续工作”的表述只描述第一批迁移当时的状态，不代表当前代码树现状。
@@ -32,7 +35,7 @@ Windows 能力的融合另见[架构融合记录](fusion-record.md)。下文把�
 | `agent/closeout.py` 中的 `audit`、`run_suite`、`default_tests` | `scripts/closeout.py` | 移动并更新测试发现 | 开发命令行、收尾测试和指南 | 发现 `tests/`；开发故障/运行根目录默认位于源码外且可配置 | 收尾集成测试和命令行 |
 | `agent/error_memory.py` 中的 `consult_error_memory`、`remember_failure` | `scripts/incident_memory.py` | 移动开发故障处理 | 开发 Vivado 命令行、真实工具测试和收尾检查 | 候选命令行不再创建全局开发故障；开发命令仍会显式记录 | 故障契约与收尾测试 |
 | 开发目录 `skill/verilog-error-memory/references/error-memory.json` | `.agents/skills/verilog-error-memory/references/error-memory.json` | 移动原有 14 条目录 | `scripts.incident_memory`、`scripts.closeout`、编码 Skill | 保留历史证据；运行时从不读取开发目录 | 读写路径扫描与故障测试 |
-| 从开发目录选出的已验证 RTL/工具经验 | `skill/rtl-knowledge/lessons.json` | 整理为 8 条只读记录 | 仅供后续上下文集成 | 本批没有运行时加载器或写入器 | JSON 与边界检查 |
+| 从开发目录选出的已验证 RTL/工具经验 | `skill/rtl-error-memory-retrieval/experiences/lessons.json` | 整理为 8 条只读记录 | 仅供后续上下文集成 | 本批没有运行时加载器或写入器 | JSON 与边界检查 |
 | `adapter/visualize.py`、`adapter/schematic_export.py` | `scripts/visualize.py`、`scripts/schematic_export.py` | 移动原有开发实现 | 开发命令与测试 | 清单记录改为指向新的渲染器/导出器路径 | 可视化与电路图测试 |
 | 9 个 `skill/*/SKILL.md` 及注册表/检查器 | `.agents/skills/` | 移动并修正路由、引用与检查器 | 编码智能体、README、Git/EDA 指南 | Git Skill 与 RTL 工作流解耦；检查本地链接 | 编码 Skill 检查器 |
 | `main` 中 5 个 `test_*.py` 模块 | `tests/unit`、`contract`、`integration` | 移动并调整导入/补丁目标 | `scripts.closeout.default_tests` | 测试 ID 只改变模块路径；实时测试接受显式安装器件和超时；一个 Windows 路径断言比较解析后路径 | 下文清单映射和 Windows 重跑 |

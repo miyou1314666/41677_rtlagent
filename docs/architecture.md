@@ -79,6 +79,10 @@ Vivado 阶段。运行时判断再次调用模型是否有价值；工具本身�
 RTL 是否满足需求。
 
 当前组合链为 `agent.main` → `agent.bootstrap` → `agent.solver.runtime`。
+`agent/solver/routing.py` 集中定义阶段与 Skill 的对应、结果字段和下一阶段，
+`Runtime.solve()` 读取该表，执行现有阶段函数、模型和工具调用。修复门禁由
+路由模块的 `can_repair()` 统一判断，候选身份、时间预算和归档仍由运行时负责。
+路由模块只依赖标准库；Skill 加载器继续只读 `skill/`，不依赖开发文档。
 求解器导入 `agent.models.base`、`agent.context`、`agent.verification` 和
 `agent.run`；`bootstrap` 注入具体模型客户端，以及原生或 Windows 验证函数。
 验证层调用 `agent.tools.rtl` 和 `agent.tools.vivado`，核心工具再调用
@@ -129,6 +133,8 @@ RTL 是否满足需求。
   全局环境变量。
 - 每个请求获得内部运行标识；外部任务 ID 和随机标记只作为元数据，不能未经
   校验直接成为路径组成部分。重复采样和重复请求必须彼此隔离。
+- 命令行入口在启动准备前创建单调截止时间，并传给 `Runtime.solve()`。启动、
+  求解和发布使用同一预算；直接调用求解器时可省略该参数，由求解器创建截止时间。
 - 单次运行拥有自己的截止时间、快照、轨迹和最终输出。每个候选尝试在本地磁盘
   使用独立 EDA 目录。清理临时目录前必须保留足够证据，绝不能删除失败日志的
   唯一副本。
@@ -172,7 +178,8 @@ skill/rtl-candidate-repair/              # 已接入的有界完整候选修复
 skill/rtl-candidate-selection/           # 已接入的证据选择与发布
 skill/rtl-experience-extraction/         # 已接入的运行内提取处置
 skill/rtl-experience-promotion/          # 仅解题外授权流程，不自动加载
-skill/rtl-knowledge/                     # 冻结哈希的只读经验源
+skill/rtl-design-memory-retrieval/experiences/ # 只读设计经验源
+skill/rtl-error-memory-retrieval/experiences/  # 只读错误经验源
 .agents/skills/                          # 仓库开发流程
 tests/
   unit/, contract/, integration/

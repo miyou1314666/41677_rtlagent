@@ -7,7 +7,8 @@ import unittest
 
 from agent.context.runtime_skills import RUNTIME_SKILL_IDS, RuntimeSkillCatalog
 from agent.solver.stages import (catalog_snapshot, decompose_problem, design_guidance,
-                                 extract_experience)
+                                 error_guidance, extract_experience, verification_observation)
+from agent.verification.base import ToolResult
 
 
 class RuntimeSkillCatalogTests(unittest.TestCase):
@@ -31,6 +32,118 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
 
 
 class StructuredStageTests(unittest.TestCase):
+    def test_rtl_identifiers_do_not_override_candidate_failure(self):
+        for name in ("timeout", "cancel", "license", "cancelled_request"):
+            with self.subTest(name=name):
+                result = ToolResult("failed", f"ERROR: [VRFC 10-2989] '{name}' is not declared", True)
+                observation = verification_observation("attempt_001", "a" * 64, result)
+                self.assertEqual(observation["cause"]["owner"], "candidate")
+                self.assertTrue(observation["cause"]["actionable"])
+
+    def test_license_notice_does_not_override_rtl_diagnostic(self):
+        result = ToolResult("failed", "INFO: A valid Vivado license has been detected.\n"
+                            "ERROR: [VRFC 10-4982] syntax error", True)
+        observation = verification_observation("attempt_001", "a" * 64, result)
+        self.assertEqual(observation["cause"]["owner"], "candidate")
+        self.assertTrue(observation["cause"]["retryable"])
+
+    def test_process_timeout_is_recognized_without_timeout_text(self):
+        result = ToolResult("unavailable", "compile failed without diagnostic output",
+                            evidence={"report": {"stages": [
+                                {"name": "compile", "success": False, "timed_out": True}]}})
+        observation = verification_observation("attempt_001", "a" * 64, result)
+        self.assertEqual(observation["cause"]["owner"], "cancellation")
+        self.assertFalse(observation["cause"]["retryable"])
+
+    def test_cleanup_failure_does_not_trigger_rtl_repair(self):
+        result = ToolResult("unavailable", "compile failed", evidence={"report": {"stages": [
+            {"name": "compile", "success": False, "cleanup_error": "child exit not confirmed"}]}})
+        observation = verification_observation("attempt_001", "a" * 64, result)
+        self.assertEqual(observation["cause"]["owner"], "environment")
+        self.assertFalse(observation["cause"]["actionable"])
+
+    def test_deadline_diagnostic_and_report_error_stop_repair(self):
+        cases = [ToolResult("failed", "wall clock timeout", True),
+                 ToolResult("unavailable", "Verification deadline exhausted"),
+                 ToolResult("unavailable", "last stage log", evidence={"report": {
+                     "error": "Total verification wall clock timeout"}})]
+        for result in cases:
+            with self.subTest(summary=result.summary):
+                observation = verification_observation("attempt_001", "a" * 64, result)
+                self.assertEqual(observation["cause"]["owner"], "cancellation")
+                self.assertFalse(observation["cause"]["actionable"])
+
+    def test_environment_and_testbench_failures_remain_nonrepairable(self):
+        cases = [(ToolResult("unavailable", "License checkout failed"), "license"),
+                 (ToolResult("unavailable", "No complete native Vivado installation"), "environment"),
+                 (ToolResult("unknown", "Frozen testbench needs review; RTL repair stopped. "
+                             "ERROR: [VRFC 10-4982] syntax error"), "testbench")]
+        for result, owner in cases:
+            with self.subTest(owner=owner):
+                observation = verification_observation("attempt_001", "a" * 64, result)
+                self.assertEqual(observation["cause"]["owner"], owner)
+                self.assertFalse(observation["cause"]["actionable"])
+
+    def test_static_failure_summary_reaches_error_retrieval(self):
+        observation = {"attempt_id": "attempt_001",
+                       "cause": {"owner": "candidate", "actionable": True},
+                       "gates": [{"status": "passed", "summary": "irrelevant diagnostic"},
+                                 {"status": "failed", "summary": "Required module TopModule missing"}]}
+        catalog = {"lessons": [{"id": "module-name", "kind": "error_lesson",
+                                "trust_state": "promoted", "stable_phrases": ["Required module"],
+                                "actions": ["Restore the requested module name"]}]}
+        result = error_guidance(observation, {}, catalog, {})
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["guidance"][0]["memory_ids"], ["module-name"])
+        self.assertNotIn("irrelevant", result["query"]["stable_phrases"][0])
+
+    def test_design_guidance_uses_current_requirement_text_not_historical_ids(self):
+        problem = {"retrieval_features": ["counter"], "requirements": [
+            {"id": "R1", "requirement": "Reset is synchronous."},
+            {"id": "R2", "requirement": "Implement a counter."}]}
+        lesson = {"id": "count", "kind": "design_pattern", "trust_state": "promoted",
+                  "preconditions": ["counter"], "features": ["counter"],
+                  "requirement_ids": ["R1", "R99"]}
+        result = design_guidance(problem, {"lessons": [lesson]}, {})
+        self.assertEqual(result["guidance"][0]["applies_to_requirement_ids"], ["R2"])
+
+    def test_split_catalogs_freeze_sources_and_preserve_legacy_exclusion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            design = Path(directory) / "design.json"
+            error = Path(directory) / "error.json"
+            design.write_text(json.dumps({"lessons": [
+                {"id": "design", "kind": "design_pattern", "trust_state": "promoted",
+                 "preconditions": ["combinational"], "features": ["combinational"],
+                 "design_decision": "Use direct logic."}]}))
+            error.write_text(json.dumps({"lessons": [
+                {"id": "legacy", "verification": {"status": "verified"}},
+                {"id": "error", "kind": "error_lesson", "trust_state": "promoted"}]}))
+            catalog, snapshot = catalog_snapshot((design, error))
+            self.assertEqual([item["id"] for item in catalog["lessons"]], ["design", "error"])
+            problem = decompose_problem("Implement module Demo(input a, output y).", "")
+            problem["retrieval_features"].append("combinational")
+            guidance = design_guidance(problem, catalog, snapshot)
+            self.assertEqual(guidance["guidance"][0]["memory_ids"], ["design"])
+            error.write_text('{"lessons": []}')
+            _, changed = catalog_snapshot((design, error))
+            self.assertNotEqual(snapshot["catalog_hash"], changed["catalog_hash"])
+            self.assertEqual(len(catalog["lessons"]), 2)
+            error.unlink()
+            with self.assertRaises(FileNotFoundError):
+                catalog_snapshot((design, error))
+            error.write_text('invalid JSON')
+            with self.assertRaises(ValueError):
+                catalog_snapshot((design, error))
+            error.write_text(design.read_text())
+            with self.assertRaisesRegex(ValueError, "unique"):
+                catalog_snapshot((design, error))
+
+    def test_default_experience_sources_keep_legacy_records_ineligible(self):
+        from agent.context.prompts import DEFAULT_CATALOGS
+        catalog, snapshot = catalog_snapshot(DEFAULT_CATALOGS)
+        self.assertEqual(catalog["lessons"], [])
+        self.assertTrue(snapshot["empty"])
+
     def test_missing_top_blocks_without_inventing_topmodule(self):
         problem = decompose_problem("Create a small combinational circuit.", "")
         self.assertEqual(problem["status"], "blocked")

@@ -1,232 +1,108 @@
 ---
 name: rtl-run-initialization
-description: Initialize one competition RTL solve from immutable task inputs, bounded execution policy, injected model/verifier configuration, run storage and a read-only knowledge snapshot, producing a validated SolveState before problem decomposition. Do not analyze requirements, call the model or verifier, retrieve lessons, or mutate shared knowledge.
+description: Prepare one RTL solve by capturing its original inputs, execution limits, model and verifier configuration, storage and fixed experience snapshot. Return SolveState for problem decomposition.
 ---
 
 # RTL Run Initialization
 
 Audience: the competition RTL agent at the first stage of one solve.
-This is runtime task knowledge, not a repository-development procedure.
+The host performs this stage before interpreting the problem or calling a model.
 
-Status: the competition runtime invokes this stage and persists its `SolveState`
-under the run-owned `state/` archive before problem decomposition.
+## Inputs and Result
 
-## Scope
+Use the supplied problem, optional interface and evidence, execution policy,
+model and verifier configuration, run storage and experience catalog selection.
+Return a ready SolveState when these inputs support a bounded run, or a blocked
+state identifying the missing or invalid input.
 
-Create one run-owned, bounded and reproducible `SolveState` before any problem
-interpretation or candidate work begins. Capture what later stages may use,
-where evidence belongs, when work must stop and which immutable knowledge view
-applies to the entire solve.
-
-Do not:
-
-- decompose the problem or infer RTL behavior;
-- retrieve design/error lessons or include lesson contents in the state;
-- call a model, compiler, simulator, synthesizer or Vivado;
-- generate, repair, verify, select or publish a candidate;
-- probe changing global configuration after injected configuration is captured;
-- place credentials, tokens or complete environment dumps in run evidence;
-- mutate a shared knowledge catalog, Skill or developer incident store.
-
-## Required Inputs
-
-Require these values from the host or solve entry point:
-
-- a nonempty problem source and any separately supplied interface or behavioral
-  evidence;
-- a bounded execution policy containing a host deadline or total solve duration,
-  a publication reserve and candidate/repair limits;
-- injected model configuration sufficient for a later generation stage;
-- injected verifier configuration or an explicit policy that verification is
-  unavailable and unverified publication may be considered;
-- a run-storage capability rooted outside source directories;
-- a promoted runtime-knowledge snapshot selection, or an explicit policy to use
-  an empty read-only snapshot.
-
-Treat external task IDs, request IDs and nonces as metadata. They are not trusted
-directory names. Optional interface or behavioral evidence may be absent; record
-absence explicitly rather than inventing a value.
+The stage establishes the conditions shared by later stages. Decomposition reads
+the problem; the two retrieval stages select applicable experience.
 
 ## Initialization Procedure
 
-### 1. Validate The Envelope
+### 1. Check the Supplied Configuration
 
-Check required fields, types and policy relationships without invoking the model
-or verifier. Reject empty problem input, missing model configuration, unusable
-storage, an unbounded run, invalid attempt limits or a publication reserve that
-leaves no positive work budget.
+Check that the problem is nonempty, model identity is configured, storage is
+available, and the execution policy defines a deadline and finite attempt limits.
+An interface supplied entirely in the problem is valid input; record a missing
+separate interface as absent.
 
-Validate configuration shape and declared capabilities only. Initialization
-does not prove that a remote model, license or Vivado process will be available
-later; those outcomes belong to the stage that actually uses the dependency.
+Read declared verifier capabilities: supported source packaging, language, target,
+clock constraints and planned stages where supplied. Retain their configuration
+identity for later checks. Actual tool availability is established when the host
+probes or invokes that tool.
 
-### 2. Allocate An Internal Run Identity
+Capture non-secret settings through the injected configuration. Record identities
+and relevant options in run evidence; authentication stays with the model or tool
+client. The configuration remains fixed across candidate and repair attempts.
 
-Obtain a unique internal `run_id` from the host. Create a new run-owned storage
-root from that identity through the supplied storage boundary. Refuse a
-collision or nonempty destination; never overwrite or clean a previous run.
-Keep external identifiers as escaped metadata and never interpolate them into a
-filesystem path.
+### 2. Create the Run and Retain Original Inputs
 
-### 3. Freeze The Source Bundle
+Obtain an internal run identity and create a fresh storage location through the
+host's storage boundary. Store external task identifiers as metadata. Generated
+source and logs belong to run storage outside repository source directories.
 
-Archive or reference the original problem, optional explicit interface and each
-supplied evidence item. For every source record its kind, presence, content hash
-and immutable archive reference. Use a stable cryptographic content hash. Do not
-normalize away whitespace, unknown values or table rows before hashing.
+Retain the original problem, optional interface and supplied evidence with their
+presence, kind, content hash and archive reference. Compute hashes before any
+reading-stage normalization. Later stages receive these original inputs alongside
+derived requirements, so formatting, table rows and evidence remain available.
 
-Later stages receive both these original sources and their derived handoffs. A
-derived object never replaces the source bundle.
+Use the given task inputs to prepare the solve. Evaluation reference designs and
+testbenches used by developers stay in the separate evaluation process.
 
-### 4. Establish The Time Budget
+### 3. Establish Deadlines and Attempt Limits
 
-Use the host's monotonic clock for all stop decisions. Record wall-clock time
-only for audit display. Resolve:
+Use the host monotonic clock and one time unit. Calculate:
 
-- `hard_deadline`: the host deadline, or start plus the configured duration;
-- `publication_reserve`: time reserved for selection, archiving, required output
-  and cleanup;
-- `work_deadline`: `hard_deadline - publication_reserve`;
-- `remaining_work_budget`: the nonnegative time until `work_deadline`.
+- hard deadline from the supplied absolute deadline or start plus duration;
+- work deadline as hard deadline minus publication reserve;
+- remaining work time as the nonnegative time until the work deadline.
 
-The hard deadline takes precedence over configured stage budgets. Do not extend
-it after initialization. If the work deadline has already been reached, return a
-blocked handoff instead of entering problem decomposition.
+Wall-clock timestamps are for display and audit. A later retry uses the same
+deadlines. Each model or tool timeout is capped by remaining work time. The
+reserve covers selection, required output, archival and process cleanup.
 
-### 5. Normalize Limits And Publication Policy
+Keep generation, repair and total-candidate allowances explicit. A runnable solve
+allows at least one generation and a positive work budget; repair may be disabled.
+Incomplete model responses still consume their call allowance. Archive history
+counts complete candidates. This distinction keeps repeated incomplete responses
+within the execution limit.
 
-Record configured generation, repair and total-candidate limits without silently
-increasing them. Require nonnegative repair limits and at least one permitted
-generation attempt for a runnable solve. Later stage budgets are capped by the
-remaining work budget; unused budget from one stage does not extend the hard
-deadline.
+Capture the configured unverified-publication policy. It affects selection when
+verification is incomplete; the recorded evidence status remains unchanged.
 
-Record whether unverified publication is forbidden or explicitly permitted.
-This flag affects later selection only; it does not make an unavailable verifier
-equivalent to a passing result.
+### 4. Capture One Experience Snapshot
 
-### 6. Capture Injected Capabilities
+Read the configured design and error catalogs once and obtain one fixed view for
+the solve. Catalog identity includes all configured sources in a fixed order.
+Check that entry IDs are unique across them and keep eligible promoted entries
+available to retrieval. The snapshot ID and content hash identify this view.
 
-Record stable, non-secret identities and declared capabilities for the selected
-model and verifier, including the configured verification stages. Preserve an
-explicit `unavailable_by_policy` verifier state when allowed. Do not copy API
-keys, environment variables or authentication headers.
+A valid catalog with no promoted entries is a usable empty snapshot. Intentionally
+disabled memory follows the configured empty-snapshot policy. A configured catalog
+that is unreadable or malformed produces a knowledge failure with its cause.
 
-The captured configuration is the run configuration. Later repair iterations
-must not reread changing global environment variables to replace it.
+Record snapshot identity in SolveState. Retrieval receives the captured contents
+through the host; the state holds references rather than duplicating lesson text.
+New experience becomes available after separate promotion and a new snapshot
+in a later solve.
 
-### 7. Freeze The Knowledge View
+### 5. Check the Initial State
 
-Select exactly one promoted runtime-knowledge snapshot and record its stable ID
-and catalog hash. If memory is intentionally disabled or no promoted catalog is
-configured, use an explicit versioned empty snapshot. Do not silently fall back
-to empty when a required configured snapshot is missing or corrupt.
+Set the phase to initialized and start with empty attempt, observation and
+retrieval histories and no selection. Record the skill identity and initialization
+observations. Check original-source references, storage ownership, deadlines,
+limits and snapshot identity before returning ready.
 
-This stage records snapshot identity only. Design and error-memory stages decide
-which entries, if any, apply. The snapshot remains read-only for the full solve;
-experience extracted from this run cannot enter it.
+Classify a blocked result as input, configuration, storage, knowledge, deadline
+or internal. Record the actual cause and retained evidence. If storage could not
+be created, return the failure through the host response with no archive claim.
 
-### 8. Initialize Run State
+## Handoff
 
-Set the current phase to `initialized`. Create empty candidate-attempt,
-observation, retrieval and selection fields. Record this stage's Skill identity
-and any initialization observations. Do not create a placeholder candidate or a
-synthetic passing observation.
+The [SolveState contract](references/handoff.md) retains the existing fields and
+status values. Ready proceeds to problem decomposition. Blocked proceeds to the
+coordinator's empty-result publication path with no candidate attempts.
 
-### 9. Validate The Handoff
-
-Before returning `ready`, confirm that source hashes resolve to the retained
-sources, the storage root is unique and run-owned, time relationships are valid,
-limits are bounded, injected capability descriptions are present, the knowledge
-snapshot identity is stable and all histories are empty.
-
-Return `blocked` with typed initialization failures when an invariant cannot be
-established. A blocked initialization never proceeds to problem decomposition.
-
-## SolveState Handoff
-
-Return one JSON-compatible object with this logical shape:
-
-```json
-{
-  "schema_version": 1,
-  "status": "ready | blocked",
-  "run": {
-    "run_id": "host_generated_internal_id",
-    "phase": "initialized",
-    "external_metadata": {}
-  },
-  "sources": [
-    {
-      "kind": "problem | interface | behavioral_evidence",
-      "present": true,
-      "content_hash": "sha256:...",
-      "archive_ref": "run_owned_reference"
-    }
-  ],
-  "time_budget": {
-    "clock": "monotonic",
-    "started_at_audit": "wall_clock_timestamp",
-    "hard_deadline": "host_monotonic_value",
-    "publication_reserve": 0,
-    "work_deadline": "host_monotonic_value",
-    "remaining_work_budget": 0
-  },
-  "limits": {
-    "max_generation_attempts": 1,
-    "max_repair_attempts": 0,
-    "max_total_candidates": 1
-  },
-  "publication_policy": {
-    "allow_unverified": false
-  },
-  "capabilities": {
-    "model": {
-      "identity": "configured_non_secret_identity",
-      "profile": "configured_generation_profile"
-    },
-    "verifier": {
-      "identity": "configured_non_secret_identity_or_null",
-      "availability": "configured | unavailable_by_policy",
-      "stages": []
-    }
-  },
-  "storage": {
-    "run_root_ref": "run_owned_reference"
-  },
-  "knowledge": {
-    "snapshot_id": "stable_snapshot_id",
-    "catalog_hash": "sha256:...",
-    "empty": false
-  },
-  "attempts": [],
-  "observations": [],
-  "retrieved_memory_ids": [],
-  "invoked_skills": ["rtl-run-initialization"],
-  "selection": null,
-  "initialization_failures": []
-}
-```
-
-Numeric time values use one host-defined unit recorded by the runtime contract;
-do not mix units. Monotonic readings are scheduling data for the live run, not
-portable wall-clock timestamps.
-
-## Failure Classification
-
-Classify an initialization failure as `input`, `configuration`, `storage`,
-`knowledge`, `deadline` or `internal`. Include a bounded diagnostic and evidence
-reference where available. Do not classify an initialization failure as a
-candidate rejection because no candidate exists yet.
-
-If storage fails before evidence can be retained, return the smallest in-memory
-blocked result that identifies the failure; do not claim that the run was
-archived.
-
-## Completion Gate
-
-Return `ready` only when all initialization invariants hold and positive work
-budget remains. Return `blocked` otherwise, with empty attempt history and no
-candidate result. The coordinator routes a ready state to problem decomposition
-and routes a blocked state directly to selection/publication with an empty
-candidate inventory, skipping decomposition, generation and verification.
+The host enforces these rules. Current implementation coverage and remaining
+mapping checks are recorded in the skill's project documentation.

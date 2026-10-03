@@ -116,7 +116,7 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 [选择与发布](skill/rtl-candidate-selection/SKILL.md)、
 [经验提取](skill/rtl-experience-extraction/SKILL.md)及解题流程外的
 [经验晋升](skill/rtl-experience-promotion/SKILL.md)约束。求解器现在按阶段加载前述
-运行时 Skill，冻结[精选 RTL 知识](skill/rtl-knowledge/lessons.json)的哈希并保留
+运行时 Skill，冻结[精选 RTL 知识](skill/rtl-error-memory-retrieval/experiences/lessons.json)的哈希并保留
 结构化交接；经验晋升仍只允许在活动求解之外显式执行。
 
 默认只发布具有匹配 Vivado 证据的候选。只有宿主明确设置
@@ -133,7 +133,7 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 [开发经验库](.agents/skills/verilog-error-memory/references/error-memory.json)；普通 RTL
 任务启动时不触发该流程。
 开发故障现场写在工作树外的 `FODEX_INCIDENTS_DIR`；任务候选失败保留在本任务归档，
-可供以后核实并提炼为 [运行时知识](skill/rtl-knowledge/lessons.json)。
+可供以后核实并提炼为 [运行时知识](skill/rtl-error-memory-retrieval/experiences/lessons.json)。
 
 ## 回归与收尾检查
 

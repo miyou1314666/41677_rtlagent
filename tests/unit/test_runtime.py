@@ -42,7 +42,8 @@ class SequenceModel:
 
 
 class RuntimeTests(unittest.TestCase):
-    def run_solve(self, replies, outcomes, *, limits=None, allow_unverified=False):
+    def run_solve(self, replies, outcomes, *, limits=None, allow_unverified=False,
+                  hard_deadline=None, through_entry=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -81,9 +82,21 @@ class RuntimeTests(unittest.TestCase):
                               {**result.evidence, "report": report})
 
         archive = RunArtifacts(root / "runs", "test", {"problem": PROMPT})
-        result = Runtime(model, verify, limits or Limits(),
-                         allow_unverified=allow_unverified).solve(
-            prompt=PROMPT, interface=INTERFACE, output=output, events=events, archive=archive)
+        runtime = Runtime(model, verify, limits or Limits(), allow_unverified=allow_unverified)
+        if through_entry:
+            from agent.main import main
+            with tempfile.TemporaryDirectory() as source_directory:
+                source = Path(source_directory)
+                (source / "prompt.txt").write_text(PROMPT, encoding="utf-8")
+                (source / "interface.txt").write_text(INTERFACE, encoding="utf-8")
+                with patch("agent.main.bootstrap.build_runtime", return_value=runtime), \
+                        patch("agent.main.config.limits_from_env", return_value=limits or Limits()):
+                    self.assertEqual(main(["--input", str(source), "--output", str(root)]), 0)
+            result = json.loads(output.read("solve-result.json"))
+        else:
+            result = runtime.solve(
+                prompt=PROMPT, interface=INTERFACE, output=output, events=events, archive=archive,
+                hard_deadline=hard_deadline)
         trace = [json.loads(line) for line in (root / "trace.jsonl").read_text().splitlines()]
         return result, output, model, verifier_calls, trace
 
@@ -113,6 +126,67 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("Required module", model.contexts[1][-1]["content"])
         self.assertEqual(output.read("solution.v"), GOOD)
         self.assertTrue(list((output.root / "runs/test/attempts").glob("*/inputs.json")))
+
+    def test_three_rounds_route_generation_then_two_repairs(self):
+        second = BAD.replace("Wrong", "StillWrong")
+        result, output, model, calls, trace = self.run_solve(
+            [BAD, second, GOOD], [ToolResult("passed", "checked")])
+        route = [row["name"] for row in trace if row.get("tool") == "runtime_skill"]
+        self.assertEqual(route, [
+            "rtl-solving-workflow", "rtl-run-initialization",
+            "rtl-problem-decomposition", "rtl-design-memory-retrieval",
+            "rtl-candidate-generation", "rtl-static-check",
+            "rtl-error-memory-retrieval", "rtl-candidate-repair", "rtl-static-check",
+            "rtl-error-memory-retrieval", "rtl-candidate-repair", "rtl-static-check",
+            "rtl-vivado-verification", "rtl-candidate-selection", "rtl-experience-extraction"])
+        self.assertEqual(len(model.contexts), 3)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result["selected_attempt"], 3)
+        self.assertIn("name: rtl-candidate-generation", model.contexts[0][0]["content"])
+        self.assertIn("name: rtl-candidate-repair", model.contexts[1][0]["content"])
+        observation = model.contexts[1][-1]["content"].split(
+            "Current candidate observation (data):\n", 1)[1].split("\n", 1)[0]
+        self.assertEqual(json.loads(observation)["attempt_id"], "attempt_001")
+        self.assertEqual(output.read("solution.v"), GOOD)
+
+    def test_three_failed_rounds_do_not_start_a_fourth(self):
+        result, output, model, calls, trace = self.run_solve(
+            [BAD, BAD.replace("Wrong", "Wrong2"), BAD.replace("Wrong", "Wrong3")], [])
+        self.assertEqual(len(model.contexts), 3)
+        self.assertFalse(calls)
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertEqual(sum(row.get("name") == "rtl-error-memory-retrieval"
+                             for row in trace), 2)
+
+    def test_empty_repair_reply_keeps_archived_parent_for_next_round(self):
+        result, _, model, calls, _ = self.run_solve(
+            [BAD, "No code available", GOOD], [ToolResult("passed", "checked")])
+        self.assertIn(BAD, model.contexts[2][-1]["content"])
+        self.assertEqual(result["selected_attempt"], 2)
+        self.assertEqual(len(model.contexts), 3)
+
+    def test_unavailable_design_guidance_stops_before_model(self):
+        with patch("agent.solver.runtime.design_guidance", return_value={
+                "status": "unavailable", "guidance": []}):
+            result, output, model, calls, _ = self.run_solve([], [])
+        self.assertEqual(result["stop_reason"], "design_guidance_unavailable")
+        self.assertFalse(model.contexts)
+        self.assertFalse(calls)
+        self.assertEqual(output.read("solution.v"), "")
+
+    def test_nonactionable_static_failure_stops_before_repair(self):
+        from agent.solver.stages import static_observation
+
+        def nonactionable(*args):
+            value = static_observation(*args)
+            value["cause"]["actionable"] = False
+            return value
+
+        with patch("agent.solver.runtime.static_observation", side_effect=nonactionable):
+            _, _, model, calls, trace = self.run_solve([BAD], [])
+        self.assertEqual(len(model.contexts), 1)
+        self.assertFalse(calls)
+        self.assertFalse(any(row.get("name") == "rtl-error-memory-retrieval" for row in trace))
 
     def test_compile_feedback_reaches_next_generation(self):
         alternate = GOOD.replace("assign y = a", "assign y = (a)")
@@ -206,6 +280,100 @@ class RuntimeTests(unittest.TestCase):
         for kwargs in ({"rounds": 0}, {"rounds": 5}, {"deadline_s": 4}, {"max_tokens": 0}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 Limits(**kwargs)
+
+    def test_verification_failure_survives_later_model_error(self):
+        result, _, _, calls, _ = self.run_solve(
+            [GOOD, ModelError("mock request failure")], [ToolResult("failed", "syntax error", True)])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result["stop_reason"], "model_error")
+        self.assertEqual(result["verification"], "failed")
+
+    def test_extraction_exception_keeps_published_solution(self):
+        with patch("agent.solver.runtime.extract_experience", side_effect=RuntimeError("mock extraction failure")):
+            result, output, _, _, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertEqual(result["stop_reason"], "checks_passed")
+        self.assertEqual(result["experience_extraction"]["status"], "failed")
+        record = json.loads((Path(result["archive"]) / "experience/candidates.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["failure"]["exception_type"], "RuntimeError")
+        self.assertEqual(record["candidates"], [])
+
+    def test_extraction_archive_failure_keeps_published_solution(self):
+        write_record = RunArtifacts.write_record
+
+        def fail_extraction_write(archive, name, value):
+            if name == "experience/candidates.json":
+                raise OSError("mock archive write failure")
+            return write_record(archive, name, value)
+
+        with patch.object(RunArtifacts, "write_record", fail_extraction_write):
+            result, output, _, _, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertEqual(result["stop_reason"], "post_publication_error")
+        self.assertTrue(result["publication_preserved"])
+
+    def test_cancelled_extraction_reaches_entry_cancellation_handler(self):
+        from agent.main import Cancelled
+        with patch("agent.solver.runtime.extract_experience", side_effect=Cancelled()):
+            result, output, _, _, trace = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(result["stop_reason"], "cancelled")
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertEqual(trace[-1]["event"], "cancelled")
+
+    def test_elapsed_entry_budget_blocks_new_model_calls(self):
+        with patch("agent.solver.runtime.time.monotonic", return_value=356.0):
+            result, output, model, calls, _ = self.run_solve([], [], hard_deadline=360.0)
+        self.assertEqual(result["stop_reason"], "deadline")
+        self.assertFalse(model.contexts)
+        self.assertFalse(calls)
+        state = json.loads((output.root / "runs/test/state/solve-state.json").read_text(encoding="utf-8"))
+        self.assertEqual(state["time_budget"]["hard_deadline"], 360.0)
+        self.assertEqual(state["time_budget"]["work_deadline"], 355.0)
+
+    def test_entry_passes_deadline_from_before_startup(self):
+        from agent.main import main
+        from unittest.mock import Mock
+
+        clock = [100.0]
+        runtime = Mock()
+        runtime.availability.return_value = ToolResult("passed", "mock")
+
+        def build(limits):
+            clock[0] += 8.0
+            return runtime
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, output = root / "input", root / "out"
+            source.mkdir()
+            (source / "prompt.txt").write_text(PROMPT, encoding="utf-8")
+            with patch("agent.main.time.monotonic", side_effect=lambda: clock[0]), \
+                    patch("agent.main.config.limits_from_env", return_value=Limits()), \
+                    patch("agent.main.bootstrap.build_runtime", side_effect=build), \
+                    patch("agent.main.signal.setitimer", create=True), \
+                    patch("agent.main.signal.SIGALRM", 14, create=True), \
+                    patch("agent.main.signal.ITIMER_REAL", 0, create=True), \
+                    patch("agent.main.signal.signal"):
+                self.assertEqual(main(["--input", str(source), "--output", str(output)]), 0)
+        self.assertEqual(runtime.solve.call_args.kwargs["hard_deadline"], 460.0)
+
+    def test_context_assembly_cannot_start_model_after_work_deadline(self):
+        from agent.context.prompts import messages
+        clock = [0.0]
+
+        def slow_messages(*args, **kwargs):
+            clock[0] = 356.0
+            return messages(*args, **kwargs)
+
+        with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \
+                patch("agent.solver.runtime.messages", side_effect=slow_messages):
+            result, _, model, calls, _ = self.run_solve([], [])
+        self.assertEqual(result["stop_reason"], "deadline")
+        self.assertFalse(model.contexts)
+        self.assertFalse(calls)
 
 
 class EntryTests(unittest.TestCase):

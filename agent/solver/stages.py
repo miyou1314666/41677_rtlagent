@@ -10,12 +10,26 @@ def sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def catalog_snapshot(path: Path) -> tuple[dict, dict]:
-    """Read and identify one immutable catalog view for the duration of a solve."""
-    data = Path(path).read_bytes()
-    value = json.loads(data)
-    if not isinstance(value, dict) or not isinstance(value.get("lessons"), list):
-        raise ValueError("Runtime knowledge catalog must contain a lessons array")
+def catalog_snapshot(path: Path | tuple[Path, ...]) -> tuple[dict, dict]:
+    """Freeze catalog sources once; preserve the existing single-file contract."""
+    paths = path if isinstance(path, tuple) else (path,)
+    if not paths:
+        raise ValueError("At least one experience catalog is required")
+    contents = [Path(source).read_bytes() for source in paths]
+    values = [json.loads(data) for data in contents]
+    for value in values:
+        if not isinstance(value, dict) or not isinstance(value.get("lessons"), list):
+            raise ValueError("Runtime knowledge catalog must contain a lessons array")
+    value = {**values[0], "lessons": [item for source in values for item in source["lessons"]]}
+    if len(paths) > 1:
+        ids = [item.get("id") for item in value["lessons"] if isinstance(item, dict)]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Experience catalog IDs must be unique across sources")
+    # Length framing prevents ambiguous concatenation and binds every source,
+    # including empty or currently ineligible catalogs, into the frozen identity.
+    data = (contents[0] if len(contents) == 1 else
+            b"fodex-experience-catalogs-v1\0" + b"".join(
+                len(content).to_bytes(8, "big") + content for content in contents))
     promoted = [item for item in value["lessons"]
                 if isinstance(item, dict) and item.get("trust_state") == "promoted"]
     digest = hashlib.sha256(data).hexdigest()
@@ -145,7 +159,11 @@ def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2
             continue
         selected.append({"guidance_id": f"DG{len(selected) + 1}",
                          "memory_ids": [lesson["id"]],
-                         "applies_to_requirement_ids": lesson.get("requirement_ids", []),
+                         "applies_to_requirement_ids": [
+                             item["id"] for item in problem.get("requirements", [])
+                             if any(re.search(r"\b" + re.escape(str(term)) + r"\b",
+                                              item.get("requirement", ""), re.I)
+                                    for term in lesson.get("features", []) if term)],
                          "matched_features": sorted(features & set(lesson.get("features", []))),
                          "applicability": lesson.get("applicability", []),
                          "preconditions": lesson.get("preconditions", []),
@@ -196,19 +214,29 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
                              *, plan_id: str | None = None) -> dict:
     report = result.evidence.get("report") or {}
     diagnostic = result.summary or report.get("error", "")
-    lowered = diagnostic.lower()
+    # Process metadata remains reliable when tool output is empty or truncated.
+    records = report.get("stages", [])
+    stopped = any(item.get("timed_out") for item in records)
+    cleanup_failed = any(item.get("cleanup_error") for item in records)
+    deadline_messages = {"wall clock timeout", "total verification wall clock timeout",
+                         "verification deadline exhausted"}
+    stopped = stopped or any(text.strip().lower() in deadline_messages
+                             for text in (diagnostic, report.get("error", "")))
     if result.status == "passed":
         owner = "none"
-    elif "license" in lowered:
-        owner = "license"
-    elif result.status == "unknown" and "testbench" in lowered:
-        owner = "testbench"
-    elif "timeout" in lowered or "cancel" in lowered:
+    elif stopped:
         owner = "cancellation"
+    elif cleanup_failed:
+        owner = "environment"
+    elif result.status == "unknown" and diagnostic.startswith("Frozen testbench needs review;"):
+        owner = "testbench"
     elif result.status == "failed":
         owner = "candidate"
     elif result.status == "unavailable":
-        owner = "environment"
+        owner = "license" if re.search(
+            r"\blicense (?:checkout (?:failed|denied)|expired|missing)\b"
+            r"|\bflexnet licensing error\b|\bunable to obtain a license\b"
+            r"|\ba valid license was not found\b", diagnostic, re.I) else "environment"
     else:
         owner = "internal"
     actionable = owner == "candidate" and bool(result.retryable)
@@ -255,6 +283,10 @@ def error_guidance(observation: dict, problem: dict, catalog: dict,
                    snapshot: dict, limit: int = 2) -> dict:
     cause = observation.get("cause", {})
     diagnostic = observation.get("diagnostic", {}).get("summary", "")
+    if not diagnostic:
+        diagnostic = "\n".join(gate.get("summary", "")
+                               for gate in observation.get("gates", [])
+                               if gate.get("status") == "failed")
     if cause.get("owner") != "candidate" or not cause.get("actionable"):
         return {"schema_version": 1, "status": "skipped",
                 "attempt_id": observation.get("attempt_id"), "observation_ref": None,
@@ -294,8 +326,12 @@ def error_guidance(observation: dict, problem: dict, catalog: dict,
     return {"schema_version": 1, "status": "matched" if selected else "empty",
             "attempt_id": observation.get("attempt_id"), "observation_ref": None,
             "snapshot": snapshot,
-            "query": {"stage": next((item.get("name") for item in reversed(observation.get("stages", []))), "static"),
-                      "diagnostic_codes": [], "stable_phrases": [diagnostic[:200]],
+            "query": {"stage": next((item.get("name") for item in observation.get("stages", [])
+                                       if item.get("outcome") == "failed"), "static"),
+                      "diagnostic_codes": sorted({code for item in observation.get("stages", [])
+                                                   if item.get("outcome") == "failed"
+                                                   for code in item.get("diagnostic_codes", [])}),
+                      "stable_phrases": [diagnostic[:200]],
                       "features": problem.get("retrieval_features", []),
                       "requirement_ids": [item["id"] for item in problem.get("requirements", [])]},
             "limits": {"max_items": limit}, "guidance": selected,

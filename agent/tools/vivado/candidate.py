@@ -19,13 +19,14 @@ PART = "xczu3eg-sbva484-1-e"
 
 # 检查 Vivado 运行日志是否触发许可证（License）获取失败
 def license_failure(log: str) -> bool:
-    """A successful license announcement is not an environment failure."""
-    for line in log.splitlines():
-        if re.search(r"license|licensing|checkout|FlexNet", line, re.I) and re.search(
-                r"\b(?:error|fatal|failed|failure|denied|cannot|unable|expired|invalid)\b"
-                r"|not (?:found|available)|no valid|could not", line, re.I):
-            return True
-    return False
+    """Recognize license failures without treating RTL identifiers as diagnostics."""
+    return bool(re.search(
+        r"\b(?:license(?: checkout)?|licensing) (?:failed|failure|denied|expired|missing|error)\b"
+        r"|\b(?:no valid|invalid|expired) license\b"
+        r"|\blicense (?:is )?not (?:found|available)\b"
+        r"|\bvalid license (?:was |is )?not found\b"
+        r"|\b(?:cannot|could not|unable to|failed to) "
+        r"(?:obtain|acquire|check out) (?:a |the )?license\b", log, re.I))
 
 
 # 探测本机 Vivado 工具链可用性（自动识别 Linux 原生环境或 Windows 桥接）

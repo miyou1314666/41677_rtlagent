@@ -1,193 +1,130 @@
 ---
 name: rtl-error-memory-retrieval
-description: Retrieve a small, traceable set of promoted RTL error lessons for one candidate-owned actionable StaticObservation or VerificationObservation, producing bounded ErrorGuidance before repair. Do not diagnose non-candidate failures, modify RTL, copy prior solutions or mutate memory.
+description: Select applicable promoted error lessons for a candidate-owned static or Vivado failure. Produce bounded ErrorGuidance using the current diagnostic, requirements and frozen experience snapshot before RTL repair.
 ---
 
 # RTL Error Memory Retrieval
 
-Audience: the competition RTL agent after a static or Vivado failure has already
-been structured and classified as candidate-owned, actionable and retryable.
+Audience: the competition RTL agent after a static or Vivado observation identifies
+an actionable candidate failure and the coordinator allows another attempt.
 
-Status: the competition runtime invokes this stage only for candidate-owned,
-actionable, retryable observations and persists strict promoted-only guidance.
+Select a few error lessons that help explain and correct the current failure.
+Use the same frozen experience snapshot as design-memory retrieval. This stage
+returns guidance; [candidate repair](../rtl-candidate-repair/SKILL.md) produces
+the new RTL.
 
-## Scope
+## Inputs and Output
 
-Use one current candidate diagnostic to select only applicable, promoted error
-lessons from the immutable knowledge snapshot captured at run initialization.
-Return concise repair guidance without replacing the current evidence-based
-diagnosis.
+Use the current archived CandidateAttempt, its StaticObservation or
+VerificationObservation, ProblemDefinition, SolveState snapshot, and retrieval
+limits. The observation must identify this candidate by attempt ID and hash.
+Its cause is candidate-owned, actionable and retryable.
+The coordinator owns the repair budget and routes other failure owners to their
+appropriate stop or recovery policy.
 
-Do not:
-
-- retrieve when failure ownership is testbench, configuration, tool,
-  environment, license, invocation, cancellation, input or internal;
-- turn a broad keyword match into a cause claim;
-- retrieve design patterns, run-local candidates or merely verified lessons;
-- read developer incident memory or coding-agent Skills;
-- generate a patch, complete RTL, tool command or retry decision;
-- weaken requirements, tests or acceptance conditions;
-- write, promote or otherwise mutate the knowledge snapshot.
-
-## Required Inputs
-
-Require:
-
-- ready `SolveState`, positive repair-time budget and the captured snapshot;
-- the current archived `CandidateAttempt` identity/hash;
-- a `StaticObservation` or `VerificationObservation` for that same candidate,
-  with candidate ownership, actionable evidence and `retryable=true`;
-- relevant `ProblemDefinition` requirements/features;
-- finite item, context-size and retrieval-time limits.
-
-If the diagnostic is not candidate-owned and actionable, return `skipped` without
-querying memory. Error memory cannot reclassify failure ownership merely to make
-repair possible.
+The default source is [experiences/lessons.json](experiences/lessons.json).
+Select only `kind = error_lesson`, `trust_state = promoted` entries from the
+captured snapshot. Return ErrorGuidance with the original observation reference,
+selected memory IDs, match reasons, useful actions and their limits.
 
 ## Retrieval Procedure
 
-### 1. Validate Diagnostic Provenance
+### 1. Read the Current Failure
 
-Confirm the observation and candidate hashes agree, evidence references resolve,
-the diagnostic comes from a stage that actually ran and the repair budget has
-not expired. Preserve exact diagnostic codes, stable phrases, failing stage,
-source location, requirement IDs and expected/actual values when available.
+Keep the tool, failing stage, diagnostic code, stable message, source location and
+affected requirement IDs when supplied. For a mismatch, retain the stimulus,
+expected value, observed value and sample cycle. Start with the earliest causal
+diagnostic; later messages may be consequences of the same issue.
 
-Reject raw-log-only input that has not been bounded and structured. A missing or
-untrustworthy diagnostic produces no guidance.
+Use codes and phrases from the observation. Temporary paths, line numbers and
+signal names help locate this candidate's source but usually make poor retrieval
+keys. Keep distinguishing details such as the operator, reset form, array shape
+or port direction.
 
-### 2. Validate The Snapshot
+Check the stage that produced the message. A compilation error, an elaboration
+binding error and a simulation mismatch require different evidence even when
+they mention the same signal. Treat a timeout as its recorded outcome until the
+observation identifies a candidate-owned cause.
 
-Require exact snapshot ID/catalog-hash agreement with `SolveState`. An explicit
-empty snapshot returns `empty`. A missing, corrupt or mismatched configured
-snapshot returns `unavailable`; never switch to a mutable or newer catalog.
+### 2. Check the Lesson's Conditions
 
-### 3. Apply Hard Eligibility Filters
+For each promoted error lesson, compare:
 
-An entry is eligible only when:
+| Condition | Match against |
+| --- | --- |
+| Tool and stage | Actual diagnostic producer and stage that ran |
+| Diagnostic | Exact code or distinctive message plus its source context |
+| Language and version | The supplied SystemVerilog and tool configuration |
+| RTL construct | Relevant declaration, operation, state or connection |
+| Design conditions | Current widths, reset, latency, parameter range and requirements |
+| Evidence scope | What the historical correction actually established |
 
-1. it belongs to the captured snapshot and its content hash is valid;
-2. `kind` is `error_lesson` and `trust_state` is `promoted`;
-3. it contains stable diagnostics, evidence-supported cause, ordered corrective
-   actions, applicability, counterindications, limitations and evidence scope;
-4. its stage, language/tool scope and design preconditions are compatible with
-   the current observation and `ProblemDefinition`;
-5. no counterindication or limitation conflicts with current evidence;
-6. its actions preserve the public interface, requirements and frozen checks;
-7. it contains reusable guidance rather than a complete historical answer,
-   sensitive data, local paths or raw logs.
+Require a supported cause, usable corrective actions and their verification
+scope. The host validates snapshot content and evidence references before an
+entry is considered for matching.
 
-Reject `candidate` and `verified` entries. A historical correction that passed
-only a model-origin test cannot claim independent functional evidence.
+A required condition may be supported, contradicted or unknown. Include a lesson
+only when its required conditions are supported and its counterindications are
+absent. Keep portable language lessons separate from device-, primitive- or
+tool-version-specific advice. The run configuration supplies the actual target,
+clock and tool version.
 
-### 4. Rank Eligible Lessons
+An identical diagnostic code narrows the search; the current source and conditions
+determine whether the historical cause applies. Broad words such as `error`,
+`failed` or `syntax` alone provide no useful match.
 
-Rank eligible entries in this order:
+### 3. Rank and Combine Useful Matches
 
-1. exact diagnostic codes;
-2. exact stable diagnostic phrases;
-3. failing stage plus matching design/problem features;
-4. matching source construct, requirement or expected/actual relationship;
-5. semantic similarity only as a final secondary signal.
+Rank exact diagnostic codes first, then distinctive phrases, then compatible
+stage and RTL features. Within those groups, prefer the lesson that explains the
+observed source construct and gives a concrete applicable correction. Use the
+stable memory ID to break otherwise equal matches.
 
-Words such as `error`, `failed`, `syntax`, `simulation` or `Vivado` are
-insufficient alone. Every selected lesson records the concrete match basis.
+Merge duplicate lessons only when cause, actions and conditions agree, retaining
+all memory IDs. Keep unrelated causes separate. When the evidence cannot choose
+between conflicting actions, leave those lessons out and let repair reason from
+the current diagnostic. The existing handoff has no field for a confirmed choice
+between unresolved alternative causes.
 
-### 5. Resolve Cause And Action Conflicts
+### 4. Write Guidance for This Candidate
 
-Deduplicate lessons with the same supported cause and compatible actions while
-retaining provenance IDs. Keep different causes separate even when symptoms
-overlap. Do not combine mutually exclusive repairs.
+Carry the lesson's historical cause into `supported_cause`; use `match_basis`
+to describe the present evidence that makes it relevant. Historical success is
+background evidence, while the current repair still needs a fresh check.
 
-When current evidence cannot choose between incompatible historical causes,
-return them only as explicitly unresolved alternatives or exclude them when
-their actions would be unsafe. A lesson remains guidance, not proof that its
-historical cause is the current cause.
+Make corrective actions specific enough to guide the change: identify the kind of
+declaration, operation, assignment path or connection to inspect and the required
+behavior to preserve. Map `preserve_requirement_ids` to this problem's IDs.
+Retain reset semantics, priority, latency, legal inputs and parameter range when
+they affect the proposed action.
 
-### 6. Bound The Result
+Use `applicability` for required conditions, `counterindications` for conflicts,
+`limitations` for remaining uncertainty, and `verification_scope` for the
+historical evidence. Keep complete historical solutions and raw logs in their
+source archives; ErrorGuidance needs only the reusable cause, action and scope.
 
-Respect item, serialized-context and stage-time limits. Prefer a few exact,
-nonduplicate lessons over broad suggestions. Stop at the retrieval deadline and
-return only fully validated items. Returning no match is valid; never relax trust
-or applicability filters to fill a quota.
+### 5. Fit the Retrieval Budget
 
-### 7. Produce Repair Guidance
+Keep the highest-value nonduplicate items within item, serialized-context and
+time limits. Preserve each item's conditions and limits when shortening it.
+Return fewer items when extra material would repeat the diagnostic or crowd out
+the original task and current source. An empty match is a normal result.
 
-Expose only the stable memory IDs, current diagnostic match, historical
-evidence-supported cause, ordered corrective actions, applicability,
-counterindications, limitations and verification scope. State requirements and
-checks that repair must preserve. Do not expose complete historical RTL.
+Retrieval uses the frozen catalog without a new model or web call. The coordinator
+retains the snapshot identity, query, selected IDs, rejection counts and any
+retrieval failure.
 
-### 8. Record Retrieval Provenance
+## Stage Handoff
 
-Return snapshot identity/hash, observation reference, query fields, selected IDs,
-bounded rejection counts and any failure. The coordinator records selected IDs
-in run state. Do not rewrite the observation, candidate or knowledge snapshot.
+- `matched`: at least one applicable promoted lesson.
+- `empty`: a valid snapshot was searched and yielded no useful eligible lesson.
+- `skipped`: the current observation or remaining budget does not call for retrieval.
+- `unavailable`: the configured snapshot cannot be used or its identity differs.
 
-## ErrorGuidance Handoff
+The last three states carry an empty guidance array. An explicit empty snapshot
+is valid. Repair can use the original task and diagnostic when there is no match;
+the coordinator applies the configured policy for skipped or unavailable memory.
 
-Return one JSON-compatible object with this logical shape:
-
-```json
-{
-  "schema_version": 1,
-  "status": "matched | empty | skipped | unavailable",
-  "attempt_id": "attempt_001",
-  "observation_ref": "run_owned_reference",
-  "snapshot": {
-    "snapshot_id": "same_id_as_SolveState",
-    "catalog_hash": "sha256:..."
-  },
-  "query": {
-    "stage": "static | preflight | compile | elaborate | simulate | synthesize",
-    "diagnostic_codes": [],
-    "stable_phrases": [],
-    "features": [],
-    "requirement_ids": []
-  },
-  "limits": {
-    "max_items": 0,
-    "max_context": {"value": 0, "unit": "tokens | characters"},
-    "max_duration": {"value": 0, "unit": "SolveState_clock_unit"}
-  },
-  "guidance": [
-    {
-      "guidance_id": "EG1",
-      "memory_ids": ["promoted-error-lesson-id"],
-      "match_basis": [],
-      "supported_cause": "historical evidence-supported cause",
-      "corrective_actions": [],
-      "applicability": [],
-      "counterindications": [],
-      "preserve_requirement_ids": [],
-      "limitations": [],
-      "verification_scope": []
-    }
-  ],
-  "rejection_summary": {
-    "wrong_kind_or_trust": 0,
-    "diagnostic_mismatch": 0,
-    "counterindicated_or_conflicting": 0,
-    "outside_budget": 0
-  },
-  "failure": null
-}
-```
-
-Use `matched` only with at least one fully eligible item. `empty`, `skipped` and
-`unavailable` have an empty guidance array and must not be represented as a
-successful match.
-
-## Downstream Rules
-
-Repair receives the original problem, unchanged `ProblemDefinition`, previous
-candidate, current diagnostic and this guidance. Current evidence and original
-requirements override memory. `matched` and `empty` may proceed; `skipped` or
-`unavailable` proceed without memory only under the coordinator's configured
-memory-failure policy.
-
-## Completion Gate
-
-Complete only after every returned lesson passes trust, diagnostic,
-applicability, counterindication, conflict and budget checks. Return no guidance
-when evidence cannot support a safe match.
+The [ErrorGuidance record](references/handoff.md) preserves the existing fields
+and status values. The current loader reads this main file only, so the matching
+rules needed by the stage are included here.

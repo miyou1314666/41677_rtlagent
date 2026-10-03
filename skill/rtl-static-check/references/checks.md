@@ -1,0 +1,86 @@
+# Interpreting Static Checks
+
+Use this reference when interface details or lint findings need more context.
+The configured checker's capabilities determine which checks can run. The gate
+result records that scope; a richer checklist does not add a parser to the host.
+
+## Source and Module Checks
+
+Check the archived file after the host has extracted the code fence. Source
+parsing should distinguish comments, strings, identifiers and active declarations.
+Preserve the original line mapping when preprocessing is used.
+
+Identify the design top from `ProblemDefinition`, then resolve its hierarchy.
+Helper modules in the same source are normal for this project. Count definitions
+with a syntax-aware checker when available. A text match alone cannot establish
+balanced syntax, reachability or complete hierarchy resolution.
+
+Classify a missing dependency by what is actually missing:
+
+- Missing helper definition in the candidate: candidate source issue.
+- Requested primitive unsupported by the selected device or configured library:
+  determine whether the source or configuration conflicts with the stated target.
+- Valid source form outside the checker's grammar: unknown check result.
+- Missing or changed archive content: internal integrity issue.
+
+The default package contains one source; external headers, memory files and
+custom libraries need an explicitly supported dependency path.
+
+## Interface Comparison
+
+Compare interface declarations before interpreting internal arithmetic:
+
+- Packed range, direction and signedness describe the public declaration.
+  Equal bit counts alone do not prove equivalent index ranges.
+- Signed interpretation in a behavioral requirement can differ from the port's
+  declared type. Compare the declaration with the declared interface and leave
+  expression semantics to a capable semantic checker or later verification.
+- Shared ANSI declarations can carry direction, type and range into later port
+  entries. A parser must account for that inheritance.
+- Non-ANSI declarations require connecting the port list to body declarations.
+- Parameterized widths require the applicable parameter definitions and values.
+  Keep the supported parameter range from the problem when reporting coverage.
+- Port order matters when specified by the interface contract. Helpers may use
+  their own internal connections without changing the public declaration.
+
+When a prose interface is only partially understood, retain the original wording
+and state the unresolved fields. A partial extraction supports checks on those
+fields, not a complete-interface claim. Report actual differences instead of
+rewriting either side during checking.
+
+## Optional Lint Findings
+
+Interpret findings only from the checker that actually ran. Preserve its rule
+code, severity, module, source location and diagnostic wording. Use a structured
+report when that checker provides one. Keep native rule names; different tools'
+rules can cover different cases despite similar names.
+
+Prioritize findings that may affect behavior or synthesis:
+
+| Finding | What to inspect against the requirements |
+| --- | --- |
+| Width expansion or truncation | Operand sizing, result width, expected overflow and sign extension |
+| Undriven signal or incomplete assignment | Required output branches and specified hold/storage behavior |
+| Multiple drivers | Driver locations, overlapping written bits and process ownership |
+| Inferred latch | Whether level-sensitive storage is required or a combinational assignment is missing |
+| Incomplete case | Required input/state domain, default behavior and intentional hold |
+| Missing module or port binding | Exact helper definition, instance connection and configured library |
+| Unused port or signal | Whether it is required by the external interface or indicates missing logic |
+
+A width warning can describe intentional truncation. A latch warning can
+describe an intentional latch. Use the relevant requirement and concrete source
+context to distinguish these from defects. Changes in reset polarity, added
+reset ports or removed modes alter the design contract and belong outside a
+style cleanup.
+
+## Bounded Feedback
+
+Keep the first causal finding, its location and the affected requirement visible.
+Group repeated diagnostics only when they have the same code, cause and source
+context. Preserve related driver or connection locations when both are needed
+to understand the failure. The full report remains in the run archive.
+
+Map these findings into the existing gates `integrity`, `source_support`,
+`module_structure` and `interface` only where they fit. Optional observations
+outside those gates belong in referenced evidence; the handoff schema stays
+unchanged. The checker reports facts, and the coordinator decides the next stage.

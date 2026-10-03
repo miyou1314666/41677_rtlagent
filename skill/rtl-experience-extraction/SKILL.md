@@ -1,6 +1,6 @@
 ---
 name: rtl-experience-extraction
-description: Extract evidence-linked, sanitized candidate error lessons and design patterns from an immutable published RTL solve into run-local storage. Use only after publication is safe; do not alter the result, promote entries or write shared memory.
+description: Extract reusable RTL repair lessons and design patterns from completed solve evidence into run-local ExperienceCandidates after final publication.
 ---
 
 # RTL Experience Extraction
@@ -8,173 +8,122 @@ description: Extract evidence-linked, sanitized candidate error lessons and desi
 Audience: the competition RTL agent after final publication is safe, or an
 authorized later process reading the same immutable archived run.
 
-Status: the competition runtime invokes this optional stage only after safe
-publication and persists a hashed run-local `ExperienceCandidates` disposition;
-it emits `empty` when no claim meets the strict evidence-chain threshold.
+Turn a completed run into a small set of reusable claims with evidence. Each
+entry remains `candidate` until the separate promotion stage reviews it.
+The selected solution is already final when this stage starts.
 
-## Scope
+## Inputs and Result
 
-Identify reusable, evidence-supported lessons from the completed run and store
-them as untrusted `candidate` entries inside that run. Extraction is optional and
-strictly lower priority than selection/publication.
+| Input | Use |
+| --- | --- |
+| `SelectionRecord` with `published` or `published_empty` | Identify the completed run and its selected result |
+| `ProblemDefinition` and original problem/interface references | Recover the requirements and assumptions behind each claim |
+| Archived `CandidateAttempt` records, parents, hashes and diffs | Connect an implementation decision or repair to exact source |
+| `StaticObservation` and `VerificationObservation` records | Establish the observed failure and the scope of fresh verification |
+| Retrieved design/error memory IDs | Distinguish a new lesson from another application of an existing lesson |
+| Extraction policy and remaining budget | Bound the number of claims, text size and work allowed after publication |
 
-Do not:
+Return `ExperienceCandidates` using the existing
+[handoff fields](references/handoff.md). The host checks archive identity, computes
+the collection hash and stores the result inside the completed run. Extraction
+leaves attempts, selection, final RTL and the captured knowledge snapshot intact.
 
-- run before `SelectionRecord` and final output are safely retained;
-- change the selected solution, stop reason or verification record;
-- write the shared runtime catalog, coding-agent memory or incident store;
-- mark an entry `verified` or `promoted`;
-- infer causality from model explanation, success flags or keyword matches alone;
-- include complete task answers, raw logs, local paths, secrets, hidden evaluator
-  material or task/user identifiers;
-- spend publication reserve or exceed the configured post-publication budget.
+## Procedure
 
-## Required Inputs
+### 1. Read the Completed Evidence
 
-Require:
+Start from the retained selection record and follow its attempt and observation
+references. Confirm the source/result hashes and parent links before drawing a
+conclusion. Review completed records from that run; keep a missing or changed
+reference as an extraction failure with its reason.
 
-- `SelectionRecord.status = published` or `published_empty` and matching final
-  output/archive hashes;
-- immutable original problem/interface references and `ProblemDefinition`;
-- all archived attempts, candidate hashes, parent links and bounded diffs;
-- all static/Vivado observations, diagnostics and evidence manifests;
-- retrieved design/error memory IDs and their recorded influence;
-- extraction policy, schema version, run-local destination and remaining budget.
+Use the configured budget. When there is no time for the optional work, record
+`skipped`. A published empty result can still be inspected, but an unresolved
+failure usually provides no verified repair or successful design claim.
 
-A publication failure blocks extraction. An empty publication may still be
-reviewed, but it usually lacks the successful comparison required for reusable
-repair or design claims.
+### 2. Identify a Reusable Decision
 
-## Extraction Procedure
+Choose the kind from the evidence:
 
-### 1. Revalidate The Completed Run
+- `error_lesson`: a candidate-owned failure, supported cause, focused source
+  change and fresh rerun that passes the claimed scope.
+- `design_pattern`: a requirement-driven design decision, the behavior it must
+  preserve, applicable conditions and verification supporting the stated result.
 
-Verify final-output, selection, attempt, observation and evidence hashes. Ensure
-the attempt graph is acyclic and parent/child identities agree. Reject mutable,
-missing or cross-run evidence. Extraction failure is run evidence only; it never
-changes publication status.
+Write one claim per cause or design decision. State what changes in a future
+implementation when the lesson applies. A summary such as "check the code and
+rerun" is a run note; a reusable lesson identifies the actual condition and action.
 
-### 2. Build Evidence Chains
+Keep known cause and observed sequence distinct. If several changes could explain
+the result, describe the jointly supported change or leave the claim out. A small
+diff and a later pass help locate evidence; they do not establish the cause by
+themselves.
 
-Construct candidate chains from structured records, not raw-log similarity:
+### 3. Fill the Candidate
 
-- error chain: retained failure -> supported cause -> focused child change ->
-  fresh rerun that passes the claimed scope;
-- design chain: explicit problem features -> reusable design decision/invariants
-  -> retained candidate -> verification evidence supporting the stated benefit.
+Use the existing fields consistently:
 
-Keep retrieved memory IDs visible so the extractor does not present recalled
-guidance as a newly discovered independent lesson.
+- `claim`: the correction or design choice and the result supported by evidence.
+- `applicability`: the relevant circuit behavior and problem features.
+- `preconditions`: facts a future problem must satisfy before using the claim.
+- `invariants_or_actions`: ordered repair actions for `error_lesson`, or required
+  implementation behavior for `design_pattern`.
+- `counterindications_or_avoid_when`: concrete conditions that require a different
+  approach.
+- `limitations`: untested conditions, unresolved assumptions and tradeoffs.
+- `evidence`: source hashes, attempt IDs, observation references and the exact
+  verification scope.
+- `retrieved_memory_ids`: experience that informed the implementation or repair.
 
-### 3. Extract Error-Lesson Candidates
+For error lessons, preserve the failing stage, diagnostic codes, cause and action
+in the claim and its supporting fields. For design patterns, explain the choice
+and its reason in `claim`; place necessary behavior in `invariants_or_actions`
+and relevant alternatives or tradeoffs in `limitations`.
 
-Emit an error candidate only when the original failure, diagnostic, relevant
-source hashes, focused change and successful rerun are all retained. Record:
+### 4. Match the Claim to Its Evidence
 
-- failing stage, exact diagnostic codes and stable phrases;
-- relevant design features and applicability;
-- evidence-supported cause and ordered corrective actions;
-- counterindications and limitations;
-- failing/successful candidate hashes and verification scope;
-- whether an existing retrieved lesson influenced the repair.
+Report compilation, simulation, synthesis, resource results and timing results
+at their own scopes. Successful DUT compilation and synthesis support tool
+acceptance; behavioral claims need the corresponding behavioral evidence.
+Keep the origin of a test visible when describing its coverage.
 
-When multiple material changes prevent causal attribution, narrow the claim and
-state the limitation or emit no candidate. A repeated failure without a verified
-correction is not a repair lesson.
+Attach the observed tool version, target, clock and parameter assumptions when
+they affect the conclusion. Keep portable language or logic claims scoped to
+their actual prerequisites. A resource or timing improvement needs a comparable
+baseline with the same requirements, tool settings and constraints.
 
-### 4. Extract Design-Pattern Candidates
+Use [evidence and wording guidance](references/evidence.md) when deciding how
+far a claim can be generalized. Leave claims with insufficient support out of
+the collection; `empty` is a valid result.
 
-Emit a design candidate only when a decision is separable from task-specific
-names/constants and its claim fits retained verification evidence. Record:
+### 5. Prepare the Reusable Text
 
-- normalized problem features and hard preconditions;
-- the reusable design decision and implementation invariants;
-- why it addresses those features;
-- alternatives, tradeoffs, `avoid_when` conditions and limitations;
-- candidate/source hashes and exact verification scope;
-- relationship to any design guidance retrieved before generation.
+Write the lesson in terms of signal roles, conditions and behavior. Keep the
+complete prompt, RTL and raw logs in the original archive. The reusable text
+contains only the decision, conditions, action, limits and evidence references;
+remove identifying names, machine paths, credentials and evaluator material.
 
-Do not claim that code is optimal, efficient or generally superior without
-comparative evidence. Compactness and aesthetics alone are not reusable success
-evidence. Preserve ambiguity when multiple implementations were observationally
-equivalent.
+Preserve behaviorally relevant values or relations. Replacing a tested constant
+with an unrestricted parameter would change the claim. Keep the tested range
+unless broader coverage exists.
 
-### 5. Sanitize And Generalize
+Merge duplicate claims within the run when cause/decision and applicability agree.
+Keep distinct causes or incompatible choices separate. Existing memory IDs let
+the curator add evidence to the appropriate entry later.
 
-Remove complete RTL, task text, module/signal names that identify the task,
-external IDs, timestamps, user/machine names, local paths, credentials, prompts,
-raw logs and hidden tests. Replace task constants with semantic relationships
-only when the evidence supports that generalization.
+### 6. Retain the Result
 
-Retain stable run-owned evidence references and content hashes needed for later
-review. Sanitization must not broaden a claim beyond its evidence.
+Set every emitted entry to `trust_state = candidate`. Validate the fields,
+evidence references and configured size limits. The host writes the collection
+under the run's experience area and records its hash and disposition.
 
-### 6. Deduplicate Within The Run
+| Status | Meaning |
+| --- | --- |
+| `extracted` | At least one supported, schema-valid candidate was retained |
+| `empty` | The completed evidence yielded no supported reusable claim |
+| `skipped` | Policy or budget omitted this optional stage |
+| `failed` | Extraction, evidence validation or storage failed |
 
-Merge same-kind candidates only when they have the same cause/decision and
-compatible applicability. Keep different causes separate even when symptoms
-match. Keep conflicting design decisions separate and mark the conflict; do not
-choose a winner during extraction.
-
-### 7. Validate Candidate Schemas
-
-Set every emitted entry to `trust_state = candidate` and bind it to the
-extraction-policy/schema versions. Validate required fields, evidence hashes,
-bounded text/list sizes and absence of prohibited content. A model-assisted
-extractor may propose wording, but its statement is not evidence and must be
-recorded as extractor provenance.
-
-### 8. Store Run-Locally
-
-Atomically write the bounded candidate collection under the immutable run's
-experience area without modifying attempts, selection or final output. Record a
-content hash and extraction disposition. Return `empty` rather than speculative
-entries when evidence supports no reusable claim.
-
-## ExperienceCandidates Handoff
-
-Return one JSON-compatible object with this logical shape:
-
-```json
-{
-  "schema_version": 1,
-  "status": "extracted | empty | skipped | failed",
-  "run_id": "internal_run_id",
-  "selection_ref": "run_owned_reference",
-  "policy_version": "extraction_policy_version",
-  "candidates": [
-    {
-      "candidate_id": "run_local_experience_id",
-      "kind": "error_lesson | design_pattern",
-      "trust_state": "candidate",
-      "claim": "bounded reusable claim",
-      "applicability": [],
-      "preconditions": [],
-      "invariants_or_actions": [],
-      "counterindications_or_avoid_when": [],
-      "limitations": [],
-      "evidence": {
-        "source_hashes": [],
-        "attempt_ids": [],
-        "observation_refs": [],
-        "verification_scope": []
-      },
-      "retrieved_memory_ids": []
-    }
-  ],
-  "storage_ref": "run_owned_reference_or_null",
-  "content_hash": "sha256:..._or_null",
-  "failure": null
-}
-```
-
-Use `extracted` only with at least one schema-valid candidate, `empty` when no
-claim meets the evidence threshold, `skipped` when policy/budget declines the
-optional stage and `failed` for extraction or storage failure.
-
-## Completion Gate
-
-Complete after a hashed run-local candidate collection or explicit empty/skipped
-disposition is retained. End the solve regardless of extraction outcome.
-Promotion, shared-catalog mutation and visibility to future solves require the
-separate out-of-band curation stage.
+The solve ends after this disposition. Shared knowledge becomes available only
+through [experience promotion](../rtl-experience-promotion/SKILL.md), performed
+separately for later runs.

@@ -1,0 +1,65 @@
+# 题目拆解
+
+对应 skill：[`rtl-problem-decomposition`](../../skill/rtl-problem-decomposition/SKILL.md)。[返回流程总览](workflow.md)。
+
+## 做什么
+
+读完整道题，把接口、功能、时序、约束和边界条件整理清楚，供检索和生成使用。
+
+## 前后怎么接
+
+原始 prompt + 接口与运行约束 → ProblemDefinition（题目定义）→ 设计经验检索、代码生成。
+
+- 逐个输出明确：输出什么值、何时更新、什么时候有效。
+- 结合文字、表格和波形读取条件，整理复位、使能、优先级、位序和精确周期。
+- 参数要求放在 requirements；不清楚的条件放在 ambiguities。
+- `ports.signed` 表示声明类型；运算中的有符号含义写入数据要求。
+
+## 当前实现与接入待办
+
+代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-03 的代码核对。
+
+- `stages.py` 的 `decompose_problem()` 当前使用规则和关键词，尚未独立调用模型拆题。
+- 需求主要来自前 100 个非空行；文字端口列表、跨行语义、表格和波形还需要补充解析。
+- `behavioral_evidence` 当前为空；缺少独立接口文件时的状态判断，需要改为检查题目是否已提供完整接口。
+- 拆题输出的特征词需要与经验检索的条件对应。
+
+详细规则：[example.md](../../skill/rtl-problem-decomposition/references/example.md)、[interface.md](../../skill/rtl-problem-decomposition/references/interface.md)、[behavior.md](../../skill/rtl-problem-decomposition/references/behavior.md)。
+
+## 参考资料
+
+下表保留前期整理采用的资料和方法，便于队友回看。
+
+| 资料 | 采用的内容 |
+| --- | --- |
+| [Agent Skills specification](https://agentskills.io/specification) | 名称、描述元数据，主文件与按需参考文件分工 |
+| [AMD ROSS RTL lint skill](https://github.com/Xilinx/ross-ai-assistant/blob/main/skills/vivado-rtl-lint/SKILL.md) | 明确前提、职责和证据来源，区分真实工具结果与推断 |
+| [rtl-skills / vdesign](https://github.com/phamcuong21478/rtl-skills/blob/main/skills/vdesign/SKILL.md) | 保留接口名称、参数和时序意图，区分结构接口与功能描述 |
+| [rtl-skills / vfill](https://github.com/phamcuong21478/rtl-skills/blob/main/skills/vfill/SKILL.md) | 下游实现必须遵守上游明确接口和行为 |
+| [rtl-agent-team / systemverilog](https://github.com/babyworm/rtl-agent-team/blob/main/skills/systemverilog/SKILL.md) | 按主题组织条件性指导 |
+
+## 题集核对记录
+
+前期在本地 `dataset_spec-to-rtl` 目录清点了 156 个 prompt，并完整阅读下列 17 题，用于检查拆题规则。这里保留题号，方便回看原题。
+
+| 题目 | 读题重点 |
+| --- | --- |
+| Prob004_vector2 | 字节顺序与位顺序不同；端口由文字列表给出。 |
+| Prob009_popcount3 | 输出是置位数量，保留输入输出宽度，不能换成奇偶校验。 |
+| Prob028_m2014_q4a | 明确要求 D latch 和 always block，不能以通用风格规则删除该要求。 |
+| Prob047_dff8ar | 正沿、异步高有效复位、零复位值分别提取。 |
+| Prob068_countbcd | 十进制编码、位序和外部使能输出分别保留。 |
+| Prob143_fsm_onehot | 只要组合方程，且明确允许多个输入状态位同时有效。 |
+| Prob146_fsm_serialdata | 数据位序、恢复行为、完成条件，以及仅在 done 有效时约束数据。 |
+| Prob033_ece241_2014_q1c | 二补码与 signed overflow 属于数值语义，不等于无符号进位。 |
+| Prob074_ece241_2014_q4 | 无 reset 端口也可能规定初始状态；说明中的 Z 不改变声明的 z。 |
+| Prob093_ece241_2014_q3 | 区分整个电路与所请求的 mux 输入子电路，保留选择映射和结构限制。 |
+| Prob105_rotate100 | 保留全部 ena 编码、两个保持组合及 load 优先关系；不从别题猜时钟边沿。 |
+| Prob112_always_case2 | 说明中的八位例子不改变实际四位接口，同时保留例子解释的优先方向。 |
+| Prob125_kmap3 | 按打印的轴标签解读 K-map，区分输入 d 和单元格 don't-care 标记。 |
+| Prob131_mt2015_q4 | 子模块波形与顶层连接分开；不能把辅助模块名当成未明确的顶层名。 |
+| Prob141_count_clock | 外部使能提供秒节拍，不新增分频；区分小时回绕、AM/PM 与复位优先。 |
+| Prob144_conwaylife | 向量到二维网格映射、环绕边界、同时更新、加载与演化分开。 |
+| Prob156_review2015_fancytimer | 多阶段输入消费、精确周期、无效窗口、完成保持和确认后重启。 |
+
+补充资料：[varch](https://github.com/phamcuong21478/rtl-skills/blob/main/skills/varch/SKILL.md)用于需求覆盖检查；[VerilogEval](https://github.com/NVlabs/verilog-eval/blob/main/README.md)用于了解 spec-to-RTL 评测；[UG901](https://docs.amd.com/r/en-US/ug901-vivado-synthesis/SystemVerilog-Support)用于核对综合语言支持。
