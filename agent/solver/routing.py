@@ -81,6 +81,11 @@ def next_stage(stage: str, result: dict | None = None, *, round_number: int = 0,
     result = result if result is not None else {}
     value = result.get(route.result_field) if route.result_field else None
     target = route.transitions.get(value, route.fallback)
+    if target != "complete":
+        if target not in ROUTES:
+            raise ValueError(f"Unknown route target from {stage} to {target}")
+        if ROUTES[target].execution == "external":
+            raise ValueError(f"Route from {stage} to {target} leaves the solve loop")
     if target == "error_memory_retrieval" and not can_repair(
             result, round_number=round_number, round_limit=round_limit, remaining_s=remaining_s):
         return "candidate_selection"

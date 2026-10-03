@@ -16,7 +16,7 @@ from agent.run.artifacts import RunArtifacts
 from agent.run.events import Events
 from agent.run.workspace import Workspace
 from agent.solver.candidates import extract_rtl
-from agent.solver.routing import ROUTES, can_repair, next_stage
+from agent.solver import routing
 from agent.solver.stages import (catalog_snapshot, decompose_problem,
                                  design_guidance, error_guidance, extract_experience,
                                  static_observation, verification_observation)
@@ -71,6 +71,15 @@ class Runtime:
         hard_deadline = (started + self.limits.deadline_s if hard_deadline is None
                          else min(hard_deadline, started + self.limits.deadline_s))
         work_deadline = hard_deadline - self.limits.reserve_s
+        # Execution belongs to this solver; route metadata must describe it accurately.
+        for stage, route in routing.ROUTES.items():
+            expected_execution = (
+                "model" if stage in ("candidate_generation", "candidate_repair") else
+                "external" if stage == "experience_promotion" else "host")
+            if route.execution != expected_execution:
+                raise ValueError(
+                    f"Invalid execution for {stage}: expected {expected_execution}, "
+                    f"got {route.execution}")
         candidate = ""
         feedback = ""
         stop = "round_limit"
@@ -91,12 +100,15 @@ class Runtime:
 
         state = None
 
-        def advance(stage, result=None, round_number=0):
-            return next_stage(stage, result, round_number=round_number,
-                              round_limit=self.limits.rounds, remaining_s=remaining())
+        def advance(stage, result=None, round_number=0, *, allowed=None):
+            target = routing.next_stage(stage, result, round_number=round_number,
+                                        round_limit=self.limits.rounds, remaining_s=remaining())
+            if allowed is not None and target not in allowed:
+                raise ValueError(f"Unsupported transition from {stage} to {target}")
+            return target
 
         def use_stage(stage):
-            route = ROUTES[stage]
+            route = routing.ROUTES[stage]
             if route.execution == "external":
                 raise ValueError("Experience promotion runs outside the solve loop")
             skill = self.skill_catalog.load(route.skill)
@@ -123,7 +135,7 @@ class Runtime:
             archive.write_record("state/solve-state.json", state)
 
         coordinator = use_stage("solving_workflow")
-        initializer = use_stage(advance("solving_workflow"))
+        initializer = use_stage(advance("solving_workflow", allowed=("initialized",)))
         try:
             catalog, snapshot = catalog_snapshot(self.knowledge_catalog)
         except (OSError, ValueError, TypeError) as exc:
@@ -188,24 +200,33 @@ class Runtime:
 
         problem = None
         guidance = None
-        if advance("initialized", state) == "problem_decomposition":
-            use_stage(advance("initialized", state))
+        generation_next = None
+        initialization_next = advance("initialized", state,
+                                      allowed=("problem_decomposition", "candidate_selection"))
+        if initialization_next == "problem_decomposition":
+            use_stage(initialization_next)
             problem = decompose_problem(prompt, interface)
             archive.write_record("state/problem-definition.json", problem)
             persist_state(state)
-            if advance("problem_decomposition", problem) != "design_memory_retrieval":
+            problem_next = advance("problem_decomposition", problem,
+                                   allowed=("design_memory_retrieval", "candidate_selection"))
+            if problem_next == "candidate_selection":
                 stop = "problem_blocked"
             else:
-                use_stage(advance("problem_decomposition", problem))
+                use_stage(problem_next)
                 guidance = design_guidance(problem, catalog, snapshot)
                 archive.write_record("state/design-guidance.json", guidance)
                 state["retrieved_memory_ids"].extend(
                     memory_id for item in guidance["guidance"] for memory_id in item["memory_ids"])
                 persist_state(state)
+                generation_next = advance("design_memory_retrieval", guidance,
+                                          allowed=("candidate_generation", "candidate_selection"))
+                if generation_next == "candidate_selection":
+                    stop = "design_guidance_unavailable"
+        elif state["status"] == "ready":
+            stop = "initialization_routed_to_selection"
 
-        top = (problem["design_top"]["name"] if problem
-               and advance("problem_decomposition", problem) == "design_memory_retrieval"
-               and guidance and advance("design_memory_retrieval", guidance) == "candidate_generation" else None)
+        top = problem["design_top"]["name"] if generation_next == "candidate_generation" else None
         bench = None
         selftest_status = "disabled"
         if top and self.selftest_mode != "off" and remaining() <= 0:
@@ -230,24 +251,26 @@ class Runtime:
             else:
                 selftest_status = "tool_unavailable"
 
-        runnable = bool(top and state["status"] == "ready" and
-                        advance("problem_decomposition", problem) == "design_memory_retrieval"
-                        and guidance and advance("design_memory_retrieval", guidance) == "candidate_generation"
+        runnable = bool(top and state["status"] == "ready"
                         and selftest_status != "generation_failed")
-        if guidance and advance("design_memory_retrieval", guidance) != "candidate_generation":
-            stop = "design_guidance_unavailable"
         rounds = range(1, self.limits.rounds + 1) if runnable else ()
         for round_number in rounds:
             if remaining() <= 0:
                 stop = "deadline"
                 break
+            code_stage = generation_next
             if parent_attempt is not None:
-                if not repair_observation or not can_repair(
+                if not repair_observation or not routing.can_repair(
                         repair_observation, round_number=round_number - 1,
                         round_limit=self.limits.rounds, remaining_s=remaining()):
                     stop = "repair_blocked"
                     break
-                if not current_guidance or advance("error_memory_retrieval", current_guidance) != "candidate_repair":
+                if not current_guidance:
+                    stop = "error_guidance_unavailable"
+                    break
+                code_stage = advance("error_memory_retrieval", current_guidance,
+                                     allowed=("candidate_repair", "candidate_selection"))
+                if code_stage == "candidate_selection":
                     stop = "error_guidance_unavailable"
                     break
                 parent_record = archive.summary["attempts"][parent_attempt - 1]
@@ -259,8 +282,6 @@ class Runtime:
                 archive.validate_stage_evidence(parent_attempt,
                                                 require_verification=parent_attempt in observations)
                 candidate = archive.attempt_path(parent_attempt).read_text(encoding="utf-8")
-            code_stage = (advance("design_memory_retrieval", guidance) if parent_attempt is None
-                          else advance("error_memory_retrieval", current_guidance))
             stage_skill = use_stage(code_stage)
             stage_name = stage_skill.name
             persist_state(state)
@@ -272,7 +293,7 @@ class Runtime:
                 context = messages(prompt, interface, candidate, feedback, [],
                                    self.limits.context_chars,
                                    stage_instructions=(stage_skill.instructions
-                                                       if ROUTES[code_stage].execution == "model" else ""),
+                                                       if routing.ROUTES[code_stage].execution == "model" else ""),
                                    problem_definition=problem, guidance=active_guidance,
                                    observation=repair_observation)
             except ValueError:
@@ -360,7 +381,13 @@ class Runtime:
             candidate_handoff = json.loads(
                 (archive.path / attempt_record["directory"] / "candidate-attempt.json").read_text(
                     encoding="utf-8"))
-            use_stage(advance(code_stage, candidate_handoff))
+            candidate_next = advance(code_stage, candidate_handoff)
+            if candidate_next == "candidate_selection":
+                stop = "candidate_routed_to_selection"
+                break
+            if candidate_next != "static_check":
+                raise ValueError(f"Unsupported transition from {code_stage} to {candidate_next}")
+            use_stage(candidate_next)
             archived_code = archived_source.read_text(encoding="utf-8")
             standalone, interface_result = review_text(archived_code, prompt, interface, top)
             observation = static_observation(attempt_record["attempt_id"], digest,
@@ -372,6 +399,10 @@ class Runtime:
             if interface_result is not None:
                 events.result("check_interface", interface_result, round=round_number)
             static_next = advance("static_check", observation, round_number)
+            if static_next not in ("vivado_verification", "error_memory_retrieval", "candidate_selection"):
+                raise ValueError(f"Unsupported transition from static_check to {static_next}")
+            if observation["status"] == "passed":
+                unverified_candidates.append(attempt)
             if static_next != "vivado_verification":
                 feedback = "\n".join(gate["summary"] for gate in observation["gates"]
                                      if gate["status"] != "passed")
@@ -391,7 +422,6 @@ class Runtime:
                     continue
                 stop = "static_" + observation["status"]
                 break
-            unverified_candidates.append(attempt)
             if remaining() <= 0:
                 stop = "deadline"
                 break
@@ -466,17 +496,21 @@ class Runtime:
             events.result("verify_candidate", ToolResult(
                 result.status, result.summary, result.retryable,
                 {"result_file": result.evidence.get("result_file")}), round=round_number)
-            if result.status == "passed":
-                selected_number = attempt
-                selected_verified = True
-                verification = ("model_selftest_passed_coverage_unreviewed"
-                                if bench and self.simulation_verifier
-                                else "dut_checks_passed_function_unverified")
-                selftest_status = ("passed_coverage_unreviewed"
-                                   if bench and self.simulation_verifier else selftest_status)
-                stop = "checks_passed"
-                break
             verification_next = advance("vivado_verification", vivado_observation, round_number)
+            if verification_next == "candidate_selection":
+                if result.status == "passed":
+                    selected_number = attempt
+                    selected_verified = True
+                    verification = ("model_selftest_passed_coverage_unreviewed"
+                                    if bench and self.simulation_verifier
+                                    else "dut_checks_passed_function_unverified")
+                    selftest_status = ("passed_coverage_unreviewed"
+                                       if bench and self.simulation_verifier else selftest_status)
+                    stop = "checks_passed"
+                else:
+                    stop = "verification_" + result.status
+                    verification = result.status
+                break
             if verification_next == "error_memory_retrieval":
                 use_stage(verification_next)
                 current_guidance = error_guidance(vivado_observation, problem, catalog, snapshot)
@@ -492,9 +526,7 @@ class Runtime:
                 parent_attempt = attempt
                 repair_observation = vivado_observation
                 continue
-            stop = "verification_" + result.status
-            verification = result.status
-            break
+            raise ValueError(f"Unsupported transition from vivado_verification to {verification_next}")
 
         use_stage("candidate_selection")
         persist_state(state)
@@ -570,9 +602,12 @@ class Runtime:
         experience = []
         extraction_status = "skipped"
         extraction_failure = None
-        if remaining(hard=True) > 0:
+        after_selection = advance("candidate_selection", selection)
+        if after_selection not in ("experience_extraction", "complete"):
+            raise ValueError(f"Unsupported transition from candidate_selection to {after_selection}")
+        if after_selection == "experience_extraction" and remaining(hard=True) > 0:
             try:
-                use_stage(advance("candidate_selection", selection))
+                use_stage(after_selection)
                 persist_state(state)
                 experience = extract_experience(
                     problem or {}, archive.summary["attempts"], observations,
@@ -593,12 +628,17 @@ class Runtime:
                       "content_hash": "sha256:" + hashlib.sha256(candidate_payload).hexdigest(),
                       "failure": extraction_failure,
                       "disposition": ("Extraction failed; published solution retained" if extraction_failure else
+                                      "Extraction skipped by route" if after_selection == "complete" else
                                       "No remaining extraction budget" if extraction_status == "skipped" else
                                       "Sanitized candidate retained for out-of-band review"
                                       if experience else
                                       "No sanitized reusable claim met the strict evidence-chain threshold")}
         archive.write_record("experience/candidates.json", extraction)
-        state["phase"] = advance("experience_extraction", extraction)
+        terminal_stage = (after_selection if after_selection == "complete"
+                          else advance("experience_extraction", extraction))
+        if terminal_stage != "complete":
+            raise ValueError(f"Unsupported transition from experience_extraction to {terminal_stage}")
+        state["phase"] = terminal_stage
         state["status"] = "complete"
         persist_state(state)
 
