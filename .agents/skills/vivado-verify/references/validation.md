@@ -9,7 +9,7 @@
 - 日期：2026-09-20。
 - Windows，Python 3.11.9，Vivado 2026.1，SW Build 6511674。
 - 安装目录：`D:/myapp/mycodeapp/vivado/2026.1/Vivado`。
-- 演示器件：`xc7a35tcpg236-1`，由 `get_parts` 实际确认；不代表比赛指定器件。
+- 演示器件：`xc7a35tcpg236-1`，由 `get_parts` 实际确认；仅代表当时的开发验证环境，不应作为其他任务的默认目标。
 - 原生 Linux 的工具选择有隔离测试，尚未在 Linux Vivado 实机运行。WSL 启动 Windows Python 调用 Windows 工具已于 2026-09-22 验证，见下文补充；Linux Python 自动回退仍未实现。
 
 ## 复现命令

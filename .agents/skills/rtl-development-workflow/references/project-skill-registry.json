@@ -16,6 +16,13 @@
       "route": "independent"
     },
     {
+      "name": "rtl-development-workflow",
+      "path": "rtl-development-workflow/SKILL.md",
+      "sha256": "642aefdda82bc91ccd218a2d18e0098c4d17369f16c718703de8bfa601006995",
+      "routing_review": "Developer RTL coordinator and authoritative conditional router among specialized coding skills. It classifies the request before work, keeps read-only tasks non-mutating, selects verification proportionately, enters incident and repair procedures only after observed failure, and remains outside the competition runtime. Its sole coordinator route and own hash require explicit review of future semantic changes.",
+      "route": "coordinator"
+    },
+    {
       "name": "rtl-requirements-fidelity",
       "path": "rtl-requirements-fidelity/SKILL.md",
       "sha256": "013215ec477562a3ac630d64b73284d833a94d467bffdea04c81f0fdb935935e",
@@ -32,8 +39,8 @@
     {
       "name": "verilog-error-memory",
       "path": "verilog-error-memory/SKILL.md",
-      "sha256": "e440286a15da95df727383616ddb3c1141144e7619aaed3dfbadce26934a915b",
-      "routing_review": "Developer diagnosis and regression evidence procedure. Closeout audits explicit incident links in selected developer archives; ordinary candidate failures remain task evidence. The RTL workflow already separates test results from incident-audit results. Curated runtime knowledge remains a separate read-only asset.",
+      "sha256": "77f5ae2b45772f9801275921214e6db1dbdc6eefa876b7e47db96bf33b13726e",
+      "routing_review": "Post-failure developer diagnosis and retained-incident audit procedure; a routine RTL task or passing regression does not activate it. Closeout audits explicit incident links in selected developer archives; ordinary candidate failures remain task evidence. The RTL workflow separates test outcomes from incident-audit results. Curated runtime knowledge remains a separate read-only asset.",
       "route": "rtl-workflow"
     },
     {
@@ -53,8 +60,8 @@
     {
       "name": "vivado-verify",
       "path": "vivado-verify/SKILL.md",
-      "sha256": "05f8824219ae20b8e4e482b39700eff548bd88bfea3321ff1cd0b9338be10eec",
-      "routing_review": "Developer Vivado verification, including explicit Windows Python interop and installed demonstration part/timeout configuration. Existing command and evidence checks remain; core tool ownership follows the architecture rather than the legacy adapter path.",
+      "sha256": "ba694584ae4ce1073483a23b8e7c991c10f6dc79b254a239d39d224d5859f56c",
+      "routing_review": "Developer-only Vivado full-flow verification with an explicit self-checking testbench, including Windows Python interop and installed demonstration part/timeout configuration. Competition candidate verification and the candidate-only path remain owned by the runtime skill and injected verifier. Existing command and evidence checks remain; core tool ownership follows the architecture rather than the legacy adapter path.",
       "route": "rtl-workflow"
     }
   ]

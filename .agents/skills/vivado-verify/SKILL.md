@@ -1,15 +1,18 @@
 ---
 name: vivado-verify
-description: Run and troubleshoot Fodex Verilog/SystemVerilog compilation, self-checking behavioral simulation and synthesis with installed Vivado, retaining logs and machine-checked results. Use for Vivado validation tasks in this repository.
+description: Run and troubleshoot developer-invoked Fodex Vivado full-flow checks with explicit RTL, self-checking testbench and target configuration, retaining logs and machine-checked results. Use for local development validation, not competition candidate verification.
 ---
 
-# Vivado Verification
+# Vivado Developer Verification
 
 Audience: coding agents developing Fodex. This is a repository coding skill, outside the competition runtime; see
 [skill ownership](../../../docs/skills.md).
 
-Use this skill from the Fodex repository root. The executable workflow agent is
-`python -B -m scripts.vivado_verify`. Read
+Use this skill from the Fodex repository root for the developer full-flow command
+`python -B -m scripts.vivado_verify`. It does not govern competition candidate
+verification or the `--candidate-only` path; those follow the runtime
+[RTL Vivado Verification](../../../skill/rtl-vivado-verification/SKILL.md)
+contract. Read
 [the Verilog error-memory skill](../verilog-error-memory/SKILL.md) and its
 [shared catalog](../verilog-error-memory/references/error-memory.json) before diagnosing a tool failure;
 read [the validation record](references/validation.md) for the tested environment,
@@ -18,8 +21,8 @@ known limitations, and reproduction commands.
 ## Inputs and Scope
 
 - Obtain the RTL files, design top, separate testbench files/top, actual target
-  part and applicable XDC constraints. A real design requires an explicit part.
-  Only `--demo` defaults to `xc7a35tcpg236-1`; this is not the competition target.
+  part and applicable XDC constraints. A non-demo developer run requires an
+  explicit part. Only `--demo` defaults to `xc7a35tcpg236-1`.
 - Locate one complete native installation via `--vivado-root`,
   `FODEX_VIVADO_ROOT`, or `PATH`. The current runner uses
   `agent/tools/vivado/flow.py`. Follow [the architecture](../../../docs/architecture.md) for ownership.

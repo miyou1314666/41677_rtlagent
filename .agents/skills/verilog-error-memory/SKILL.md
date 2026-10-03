@@ -1,6 +1,6 @@
 ---
 name: verilog-error-memory
-description: Capture, match, apply, and maintain verified error experience for any Verilog or SystemVerilog writing, execution, compilation, simulation, synthesis, or Vivado workflow. Use whenever a Verilog-related task starts or encounters an error.
+description: Capture, match, apply, and maintain verified error experience after a Verilog/SystemVerilog, RTL regression, or EDA-tool failure is observed. Use for post-failure diagnosis, verified resolution, and retained-incident audit; do not invoke merely because an RTL task starts.
 ---
 
 # Verilog Error Memory
@@ -8,22 +8,29 @@ description: Capture, match, apply, and maintain verified error experience for a
 Audience: coding agents developing Fodex. This is a repository coding skill, outside the competition runtime; see
 [skill ownership](../../../docs/skills.md).
 
-Use this skill for every Verilog/SystemVerilog editing, execution, compilation,
-simulation, synthesis, or EDA-tool task. Read
-[the shared experience catalog](references/error-memory.json) before diagnosing
-an error. Developer incidents belong under `FODEX_INCIDENTS_DIR`, which should
-point outside the source tree. Candidate failures retain evidence in their own
-task archives; they do not automatically enter the developer incident queue.
+Use this skill only after a concrete Verilog/SystemVerilog writing, execution,
+compilation, simulation, synthesis, RTL regression, or EDA-tool failure has been
+observed, or when the task explicitly audits a retained developer incident. Do
+not query the catalog or create an incident merely because an RTL task starts.
+Read [the shared experience catalog](references/error-memory.json) before
+diagnosing or correcting the observed failure. Developer incidents belong under
+`FODEX_INCIDENTS_DIR`, which should point outside the source tree. Candidate
+failures retain evidence in their own task archives; they do not automatically
+enter the developer incident queue.
 
-## Before Work
+## Failure Entry
 
-1. Identify the current stage: `writing`, `preflight`, `compile`, `elaborate`,
-   `simulate`, `synthesize`, or another precise stage.
-2. Search the shared catalog before changing code. Match in this order:
+1. Confirm that the task has concrete failure evidence or explicitly requests an
+   audit of an existing developer incident. A routine RTL task or passing test
+   run does not activate this procedure.
+2. Identify the failed stage: `writing`, `preflight`, `compile`, `elaborate`,
+   `simulate`, `synthesize`, regression testing, or another precise stage. For
+   audit-only work, identify the retained incident and its original stage.
+3. Search the shared catalog before attempting a correction. Match in this order:
    exact tool error code, exact stable error phrase, normalized keyword set,
    then stage and symptom. Prefer an experience verified with the same tool and
    language context.
-3. If a matching verified experience exists, inspect its cause, actions,
+4. If a matching verified experience exists, inspect its cause, actions,
    limitations, and verification. Apply it only when the current evidence
    supports the same cause. Rerun the failing stage and all dependent later
    stages; do not report success from the historical record alone.
@@ -94,10 +101,11 @@ current failure was resolved.
 
 ## Executable Closeout
 
-From the repository root, run `python -B -m scripts.closeout run` after the
-regression work. This runs the maintained unit/contract suite, retains the full
-output under `FODEX_INCIDENTS_DIR`, and writes a pending incident if the suite
-fails. It then audits records under the configured developer incident/run roots.
+After repairing a developer regression or tool failure, run
+`python -B -m scripts.closeout run` from the repository root as its closeout.
+This reruns the maintained unit/contract suite, retains the full output under
+`FODEX_INCIDENTS_DIR`, and writes a pending incident if the suite fails. It then
+audits records under the configured developer incident/run roots.
 Archived candidate failures remain solve evidence; when an archived result
 explicitly links a developer incident, the audit checks that link and its result
 identity. An unlinked candidate failure does not require a developer incident.
