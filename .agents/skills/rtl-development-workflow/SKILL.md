@@ -1,6 +1,6 @@
 ---
 name: rtl-development-workflow
-description: Coordinate developer RTL implementation, simulation, synthesis and repair in Fodex. Execute this workflow for RTL development or verification tasks, not ordinary Python, Git or documentation changes.
+description: Route Fodex coding agents through the applicable developer RTL requirements, implementation, verification, failure-repair, and evidence procedures. Use for RTL, testbench, RTL-tooling, or developer Vivado tasks; not ordinary Python, Git, documentation, or competition runtime solving.
 ---
 
 # RTL Development Workflow
@@ -8,52 +8,87 @@ description: Coordinate developer RTL implementation, simulation, synthesis and 
 Audience: coding agents developing Fodex. This is a repository coding skill, outside the competition runtime; see
 [skill ownership](../../../docs/skills.md).
 
-Read all repository coding skills as required by `AGENTS.md`; reading does not
-execute their procedures. Use the host's applicability rules for environment
-skills. This workflow coordinates only the RTL work requested by the task.
-It does not define the competition runtime's solving loop or code placement.
-Use [the architecture](../../../docs/architecture.md) for those boundaries.
+This is a routing coordinator, not a mandatory linear pipeline. Execute only the
+procedures whose trigger is present in the current task. It coordinates developer
+work and does not define the competition runtime's solving loop, prompts, or
+knowledge. Use [the architecture](../../../docs/architecture.md) to locate code,
+dependencies, data ownership, and verification boundaries before editing.
 
-## RTL procedures
+## Select the route
 
-| Skill | Execute when | Handoff |
+| Current task or evidence | Procedure to execute | Handoff |
 | --- | --- | --- |
-| `rtl-requirements-fidelity` | Implementing RTL, writing its tests or accepting a repair | Requirements, interface and expected behavior mapped to evidence |
-| `verilog-error-memory` | Diagnosing an RTL/tool failure or auditing developer regression | Original evidence, cause classification and verified lessons |
-| `vivado-verify` | Running Vivado stages | Source roles, target, configuration, deadline and result/log paths |
-| `vivado-error-repair-loop` | Correcting a Vivado failure | Requirements, diagnostic codes, failed inputs and previous attempts |
-| `verification-plots` | Waveform or primitive-count images are requested | Archived attempt, source kind and hashes |
-| `vivado-schematic-export` | Native connectivity schematics are requested | Successful archived attempt, RTL/DCP hashes and GUI-capable environment |
+| Implementing or changing RTL, creating its testbench, or accepting an RTL repair | `rtl-requirements-fidelity` | Requirement IDs, interface, assumptions, implementation and independent evidence |
+| Running a developer full-flow check with explicit RTL, self-checking testbench and target | `vivado-verify` | Source roles and hashes, top names, part, constraints, deadline and result path |
+| A concrete RTL, regression, or EDA-tool failure has been observed, or a retained incident is explicitly audited | `verilog-error-memory` | Original evidence, cause classification, incident disposition and verified lesson when one exists |
+| A Vivado failure is to be corrected | `vivado-error-repair-loop` plus the two routes above | Requirement IDs, failed attempt, diagnostics, hypothesis, correction and fresh complete-flow result |
+| Archived waveform or primitive-count images are requested | `verification-plots` | Selected attempt, source kind and hashes, manifest and image paths |
+| Native Vivado RTL or synthesized connectivity is requested | `vivado-schematic-export` | Successful selected attempt, RTL/DCP hashes, GUI environment and manifest |
 
-## Execution
+An explanation, review, or status request remains read-only unless the user also
+asks for a change. Ordinary Python, Git, documentation, and competition-runtime
+tasks leave this coordinator and use their own applicable workflows. A Python
+change to developer RTL verification infrastructure is not ordinary Python: use
+the architecture and its software tests, but do not pretend it is an RTL design.
 
-1. Apply `rtl-requirements-fidelity`. Read the supplied problem and identify the
-   interface, clock/reset semantics, behavior, target and required verification.
-   Keep the requirement/evidence record with the task, outside skill source.
-2. Inspect existing RTL and its tests. For an observed failure, use
-   `verilog-error-memory` before choosing a repair. Historical lessons apply only
-   when current evidence supports the same cause.
-3. Implement synthesizable RTL and independent self-checking expectations.
-   Cover specified boundaries, reset and control interactions. Detect X/Z where
-   relevant and bound simulation with a watchdog; do not invent requirements.
-4. Use `vivado-verify` for requested compilation, elaboration, simulation and
-   synthesis. Preserve source roles/hashes, stage logs, waveforms and reports.
-   For the existing WSL route, explicitly launch Windows Python as documented in
-   the WSL guide; do not infer native Linux or container validation from it.
-5. Classify failures before editing. Environment/license failures need environment
-   corrections; candidate or testbench failures need requirement-based diagnosis.
-   Use `vivado-error-repair-loop` for the bounded developer repair procedure.
-   Preserve failed evidence and rerun the required flow after a correction.
-6. Generate plots or native schematics only if requested, using their respective
-   skills. They have distinct evidence requirements; one does not prove the other.
-7. Review required behavior against current results. Report actual stages,
-   warnings, skipped checks and testbench origin. Compilation, model-origin tests
-   or synthesis cannot establish official L2/L3 or hardware correctness.
-8. For RTL/tool regression work, execute the closeout procedure in
-   `verilog-error-memory`. Report both test and incident-audit results. Preserve
-   unresolved incidents without pretending that unrelated historical failures
-   were caused or fixed by this task. Documentation-only changes use document and
-   skill checks, not Vivado or the application regression suite.
+## Coordinate the work
+
+1. Classify the request as read-only analysis, implementation, verification,
+   failure repair, or evidence rendering. Determine the authorized changes from
+   the request and select only the matching rows above; ask only when a missing
+   choice would materially change the result.
+2. Before implementation, inspect the architecture and affected code. Explain
+   where the change belongs, whether an existing capability already covers it,
+   and which interfaces, dependencies and data owners it affects. A change to
+   overall architecture or an externally supported contract needs the proposal
+   and confirmation required by `AGENTS.md`; ordinary work inside an established
+   boundary can proceed.
+3. For RTL or testbench changes, apply `rtl-requirements-fidelity` and define the
+   acceptance evidence before editing. Inspect existing sources and tests, then
+   make the smallest complete change that preserves interfaces and requirements.
+   Expected results must be independent of the DUT; cover specified boundaries,
+   reset/control interactions and X/Z behavior where relevant.
+4. Select verification by affected responsibility and risk. Start with focused,
+   deterministic checks, then run the broader affected suite. Use `vivado-verify`
+   only when its full-flow contract applies and its RTL, testbench, top, target and
+   constraint applicability are known. Do not substitute competition candidate
+   verification or infer functional correctness from compilation or synthesis
+   alone.
+5. If a check fails, preserve its command, inputs, result and first causal
+   diagnostic before editing. Invoke `verilog-error-memory` only now. Separate
+   candidate/testbench defects from invocation, environment, license and software
+   defects. Enter `vivado-error-repair-loop` only when correction is requested;
+   obey its retry bound and rerun the required complete flow after a correction.
+6. Render plots or native schematics only on their explicit routes. Each output
+   has its own source and manifest requirements and does not prove another stage.
+7. At completion, review the full diff for duplicated entry points, dependency
+   reversals, scattered configuration, hidden state and unrelated changes. Keep
+   architecture documentation consistent with structural changes.
+8. Report requirement status, exact checks and outcomes, skipped or unavailable
+   stages, warnings, evidence paths and remaining limits. Follow the
+   `verilog-error-memory` closeout: use its test-and-audit run after repairing a
+   developer regression/tool failure, and its check-only mode for an audit-only
+   request. Merely touching RTL does not create an incident. Keep test outcomes
+   separate from incident-audit outcomes.
+
+Stop and report the evidence instead of guessing when an ambiguity changes
+observable behavior, a required full-flow input is missing, an environment issue
+needs external action, or the bounded repair loop is exhausted. Never weaken an
+acceptance check, silently change the target, or claim official L2/L3, timing
+closure, bitstream readiness, or hardware correctness from narrower evidence.
+
+## Choose verification proportionately
+
+| Affected work | Expected verification |
+| --- | --- |
+| RTL or testbench behavior | Requirement-mapped self-checks and the requested or acceptance-relevant RTL/Vivado stages |
+| Developer verification/tooling Python | Focused unit/contract tests, affected integration checks, and `scripts.check_boundaries`; real Vivado only when explicitly configured or required |
+| Coding-skill or maintained guide | Skill validation, synchronization and local-link checks; no RTL/Vivado run solely because the document describes RTL |
+| Archived plot or schematic | Source/result/manifest integrity and readable requested outputs; rerun Vivado only when required evidence is absent |
+
+Real Vivado and GUI export require explicit configuration. Report them as skipped
+or unavailable when they are outside the task rather than silently starting them
+or treating their absence as a pass.
 
 ## Developer maintenance
 
@@ -63,8 +98,9 @@ repository collaboration independently of this RTL workflow. Git operations
 are not prerequisites for an RTL result, and neither skill grants authorization.
 
 The [coding-skill registry](references/project-skill-registry.json) and its checker
-inventory the developer skills. After a skill change, review
-its audience, links and conditions, then update the registry hash/review and run:
+inventory every developer skill, including this coordinator. After a skill
+change, review its audience, links and conditions, then update the registry
+hash/review and run:
 
 ```sh
 python3 -B .agents/skills/rtl-development-workflow/scripts/check_skill_sync.py
@@ -72,6 +108,7 @@ python3 -B .agents/skills/rtl-development-workflow/scripts/check_skill_sync.py
 
 Update this workflow's RTL table or steps when ordering, handoffs, retry rules or
 completion evidence change. A Git-only edit needs no change to RTL stages.
-The checker detects file drift; it cannot certify the meaning of a procedure.
+The checker detects file drift, including changes to this workflow; it cannot
+certify the meaning of a procedure.
 The competition runtime reads only curated knowledge under `skill/`; this
 coding-skill checker never selects runtime knowledge for the solver.

@@ -92,7 +92,7 @@ Linux 若存在本地 Vivado，可将 `FODEX_VIVADO_ROOT` 指向安装目录，�
 
 ### 开发技能与错误经验
 
-Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；进行 RTL 创建、修改、运行或纠错时，执行 [RTL 总流程 Skill](.agents/skills/rtl-development-workflow/SKILL.md)，由它协调本任务需要的验证阶段。执行 Vivado 时遵循 [Vivado Skill](.agents/skills/vivado-verify/SKILL.md)，通过 Agent 获取真实执行证据；若流程失败，则使用 [Vivado 错误修复循环 Skill](.agents/skills/vivado-error-repair-loop/SKILL.md) 根据日志迭代修复。根目录 [AGENTS.md](AGENTS.md) 提供项目级宪法入口。
+Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；进行 RTL 创建、修改、运行或纠错时，执行 [RTL 总流程 Skill](.agents/skills/rtl-development-workflow/SKILL.md)，由它协调本任务需要的验证阶段。开发阶段使用显式测试台执行 Vivado 全流程时，遵循 [Vivado Skill](.agents/skills/vivado-verify/SKILL.md)，通过 Agent 获取真实执行证据；若流程失败，则使用 [Vivado 错误修复循环 Skill](.agents/skills/vivado-error-repair-loop/SKILL.md) 根据日志迭代修复。根目录 [AGENTS.md](AGENTS.md) 提供项目级宪法入口。
 归档图片分别由 [波形与资源统计图 Skill](.agents/skills/verification-plots/SKILL.md) 和
 [Vivado 原生电路图 Skill](.agents/skills/vivado-schematic-export/SKILL.md) 指导。
 `agent.vivado_agent` 保留确定性 CLI 兼容入口；开发时用
@@ -128,8 +128,10 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 [单题运行产物结构](docs/运行产物结构.md)；归档接口位于 `agent/run/artifacts.py`。
 运行目录由调用者选在工作树外，不提交到 Git。
 
-开发 RTL 时按 [Verilog 错误经验 Skill](.agents/skills/verilog-error-memory/SKILL.md)
-查询历史 [开发经验库](.agents/skills/verilog-error-memory/references/error-memory.json)。
+开发 RTL 遇到具体故障后，按
+[Verilog 错误经验 Skill](.agents/skills/verilog-error-memory/SKILL.md)查询历史
+[开发经验库](.agents/skills/verilog-error-memory/references/error-memory.json)；普通 RTL
+任务启动时不触发该流程。
 开发故障现场写在工作树外的 `FODEX_INCIDENTS_DIR`；任务候选失败保留在本任务归档，
 可供以后核实并提炼为 [运行时知识](skill/rtl-knowledge/lessons.json)。
 
