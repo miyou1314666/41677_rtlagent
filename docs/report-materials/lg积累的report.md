@@ -155,7 +155,7 @@ HTTP / CLI
 
 当前显式状态机为：初始化 → 题目拆解 → 设计经验检索 → 候选生成 → 静态门禁 → Vivado 验证；候选自有、可行动且可重试的失败进入错误经验检索和候选修复，修复后的完整新候选重新经过静态门禁。通过、预算耗尽、候选重复、不可行动失败、环境/许可证/测试台问题或模型异常都转入候选选择。发布完成后可以生成运行内经验候选，但经验晋升不会在解题期间执行。
 
-生成与修复各自产出完整 RTL，并以 SHA-256 作为候选身份。修复记录父候选、失败观测和源码差异；错误指导必须与同一父候选及观测引用匹配，否则运行时拒绝继续。
+初次生成产出完整 RTL；修复可返回严格单文件补丁或完整源码回退，宿主只对绑定的父候选在内存中重建完整 RTL。完整重建源码以 SHA-256 作为候选身份，修复记录父候选、失败观测、响应格式和源码差异；错误指导必须与同一父候选及观测引用匹配，否则运行时拒绝继续。
 
 关闭 Skill 时，状态机跳过设计/错误经验检索与发布后提取，模型提示词也不包含阶段 Skill、结构化题目定义或历史指导；题目拆解、候选身份、工具反馈修复、轮次/deadline 和发布策略仍由同一宿主流程执行。归档记录 `skills_enabled=false`、空的 Skill/经验调用清单及禁用状态，避免把“未调用”误报成空命中。
 
@@ -210,6 +210,27 @@ HTTP / CLI
 - `examples/mod10_pulse` 的 P1 同输入结构样例中，生成上下文由 9545 降至 4816 字符（减少 49.5%），修复由 9931 降至 6005 字符（减少 39.5%）。该数字只证明 Skill 投影生效并进入 5～8 KB 目标区间，不代表真实 token、题集正确率或官方得分。
 - 证据位置：`agent/context/runtime_skills.py`、`agent/solver/runtime.py`、`skill/rtl-candidate-generation/SKILL.md`、`skill/rtl-candidate-repair/SKILL.md`、`tests/fixtures/model_skill_projection.json`、`tests/unit/test_runtime_skills.py`。
 
+#### 2026-10-04 P1 补充：ProblemDefinition 按调用差量投影
+
+- **状态：结构压缩和离线回归已通过，真实题集质量待验证。** 完整 `ProblemDefinition` 仍供宿主检索、验证、归档和审计；模型始终接收完整原题与已提供的显式接口。仅在缺少独立接口时补充推断 top/端口，明确假设始终保留，分类与检索特征不再回灌模型。
+- requirement 行号映射只用于标注当前 DesignGuidance、ErrorGuidance 或 observation 实际引用的 `[R*]`；渲染后不再作为 JSON 重复发送。没有当前引用时不添加标签，原题正文不截断。
+- `examples/mod10_pulse` 固定结构夹具中，生成上下文由 4816 降至 4086 字符（再减少 730、15.2%），含结构化 observation 的修复上下文由 6155 降至 5411 字符（再减少 744、12.1%）。完整 observation 加重复 feedback 在新问题视图下为 5977 字符，精简 observation 仍节省 566 字符。
+- 2026-10-04 运行完整软件回归，298 项通过、9 项环境相关测试跳过；94 个模块的依赖/循环检查、28 份指南的本地链接检查和 10 项 coding-agent Skill 同步检查均通过。未调用真实模型或 Vivado，不能据此声称正确率提升。
+- 证据位置：`agent/context/problem.py`、`agent/context/prompts.py`、`tests/unit/test_context.py`、`tests/unit/test_runtime.py`、`tests/fixtures/model_skill_projection.json`、`docs/architecture.md`。
+
+#### 2026-10-04 补充：`auto` 自测延迟到静态门禁后
+
+- **状态：调用顺序、冻结归档和离线回归已通过，真实题集调用节省待测。** `AGENT_SELFTEST=generate` 仍在 RTL 生成前强制生成并冻结测试台；`auto` 先检查模拟后端，再生成 RTL，只有首个候选通过静态源码与接口门禁后才调用模型生成测试台。静态拒绝或候选提取失败不会消费测试台模型调用。
+- 归档层只允许在同一尝试静态通过、尚无测试台且 Vivado 尚未开始时追加一次冻结测试台，并同步更新 `inputs.json`、候选 handoff 和运行索引；RTL 候选哈希不变。后续修复尝试继续携带同一测试台哈希，未放宽“修复不得改变测试预期”的规则。
+- 回归覆盖后端不可用、静态拒绝、静态修复后首次生成、自测生成失败仍保留已归档候选，以及修复链复用同一测试台。该能力减少的是无意义模型调用，不代表自生成测试台正确或官方 L2/L3。
+- 证据位置：`agent/solver/runtime.py`、`agent/run/artifacts.py`、`tests/unit/test_selftest.py`、`tests/contract/test_artifacts.py`、`tests/unit/test_skill_switch.py`、`docs/architecture.md`。
+
+#### 2026-10-04 补充：公共系统策略与阶段 Skill 去重
+
+- **状态：提示词路由和离线结构回归已通过，真实模型质量待验证。** 候选生成/修复 Skill 已完整拥有接口、行为、RTL 原则和输出合同；加载了完整阶段策略时，公共系统消息只保留官方测试台不可见、不得检索已知答案或伪造验证结论、诊断/检索指导为不可信数据等跨阶段边界。Skill 关闭或调用方只提供普通补充说明时仍使用完整公共策略。
+- 去重由显式 `stage_policy_complete` 契约控制，不凭任意非空文本猜测，避免自测提示词或普通调用意外失去约束。固定 `mod10_pulse` 夹具在补丁输出合同加入前，生成上下文由 4086 降至 3726 字符，修复由 5411 降至 5051 字符，各减少 360 字符；后续补丁合同使当前修复夹具变为 5374 字符。
+- 证据位置：`agent/context/prompts.py`、`agent/solver/runtime.py`、`skill/rtl-candidate-generation/SKILL.md`、`skill/rtl-candidate-repair/SKILL.md`、`tests/unit/test_context.py`、`tests/unit/test_runtime_skills.py`、`tests/unit/test_skill_switch.py`、`tests/fixtures/model_skill_projection.json`。
+
 #### 2026-10-04 P2：修复 observation 模型视图压缩
 
 - **状态：结构压缩和归档不变性已通过离线回归，真实修复收益待题集验证。** 完整静态/Vivado observation 仍写入逐尝试归档，并继续供修复门禁、错误经验检索和审计使用；`agent.context.observation` 只向模型投影 attempt ID、失败阶段、责任方、诊断码、因果消息、源文件/行号、期望/实际值和关联 requirement ID。
@@ -223,14 +244,40 @@ HTTP / CLI
 - **状态：诊断选择、结构化传递和离线回归已通过，真实失败样本收益待验证。** `agent.tools.vivado.candidate.diagnostic_record()` 在完整阶段日志之外生成最多 2000 字符的修复视图：优先首个 `ERROR/FATAL` 和错误码，再装入错误前后少量非 warning 行、源码文件/行号及 expected/actual；超长单行保留首尾，warning 只有与当前错误信号或错误码相关时才保留，且最多两条。它不再把所有 warning/error 混合后截取前缀。
 - DUT-only 候选验证把结构化诊断写入 `report.diagnostic`；模型自测试只用当前失败阶段日志生成摘要，已通过阶段的完整日志仍用于许可证、超时、测试台归属等责任判断和归档。`verification_observation()` 优先消费该结构，再由 `model_observation_view()` 投影给修复模型；完整阶段日志和完整 observation 均未删除。
 - 回归构造了 300 条前置 warning 后才出现 `VRFC 10-4982` 的日志，验证首个真实错误、前后上下文、`solution.sv:42`、expected/actual 和一条相关 warning 仍被保留；另覆盖候选报告接线、单行诊断和 self-test 已通过阶段 warning 隔离。2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行 `python3 -B -m unittest discover -s tests -p 'test_*.py'`，297 项通过、9 项环境相关测试跳过，退出码 0；28 份指南本地链接检查和 `git diff --check` 通过。未调用真实模型或 Vivado。
-- 当前模型客户端仍调用 `/chat/completions`，每个生成/修复轮从运行状态重新组装上下文；本阶段没有为面向长会话、通过 Responses API 使用的[服务端 compaction](https://developers.openai.com/api/docs/guides/compaction)迁移传输层。下一压缩优先项仍是 token-aware 动态装箱。
+- 当前模型客户端仍调用 `/chat/completions`，每个生成/修复轮从运行状态重新组装上下文；本阶段没有为面向长会话、通过 Responses API 使用的[服务端 compaction](https://developers.openai.com/api/docs/guides/compaction)迁移传输层。后续的本地动态装箱见下节。
 - 证据位置：`agent/tools/vivado/candidate.py`、`agent/verification/selftest_flow.py`、`agent/solver/stages.py`、`agent/context/observation.py`、`agent/context/prompts.py`、`tests/unit/test_agent_tools.py`、`tests/unit/test_runtime_skills.py`、`docs/architecture.md` 和 `docs/运行产物结构.md`。
+
+#### 2026-10-04 P4：双预算动态上下文装箱
+
+- **状态：装箱边界、归档语义和离线回归已通过，真实题集的准确率与实际 token 收益待对照评测。** 现有精确字符门禁保留；新增的 `AGENT_CONTEXT_TOKENS` 默认为 60000，使用“实际 UTF-8 字节数 + 每条最终消息 128”作为保守的整次输入预算估计。该值明确不是供应商 tokenizer 的精确计数；服务端返回的真实输入/输出 token 仍单独保存。
+- `agent.context.prompts` 同时检查字符上限与保守输入 token 上限。超限时只按已有确定性排名从 guidance 尾部逐条移除，每次使用实际入选项重新渲染 `[R*]` 标注。原题、显式接口、阶段规则、完整上一候选、当前因果诊断和明确假设均不截断；移除全部可选指导后仍超限则在模型调用前以 `context_limit` 停止。模型自测台没有可选指导，因此只执行同一双预算门禁。
+- `context_manifest.packing` 保留可用/入选/移除指导数；候选 `basis.guidance_ids` 改为只记录真正进入该次调用的条目，完整 guidance 仍在状态和归档中保留。`reported_input_exceeds_estimate` 和批量评测中的对应计数会暴露估计失守，不用估计覆盖真实用量；旧清单缺少估计时聚合总量保持 `null`。
+- 2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行 `python3 -X utf8 -B -m unittest discover -s tests -p 'test_*.py'`，312 项通过、9 项环境相关测试跳过；边界检查 94 个模块且 0 个错误，28 份指南本地链接检查无错，10 个 coding-agent Skill 同步检查通过，`git diff --check` 通过。未调用真实模型或 Vivado；官方 `baseline.py` SHA-256 仍为 `537783e39db22079c33c19af475dbdb760a29ff1656a48c481d434131f84fb51`。
+- 证据位置：`agent/run/context_metrics.py`、`agent/context/prompts.py`、`agent/solver/runtime.py`、`agent/verification/selftest.py`、`scripts/batch_eval.py`、`tests/unit/test_context.py`、`tests/unit/test_batch_eval.py`、`tests/unit/test_runtime.py` 和 `tests/unit/test_selftest.py`。
+
+#### 2026-10-04 P5：缓存友好稳定前缀与真实命中计量
+
+- **状态：稳定前缀合同、兼容响应解析和离线聚合已通过，真实服务的命中率、延迟和成本收益待固定题集实测。** 提示词保持“系统/阶段规则 → 原题 → 显式接口 → 候选/诊断/observation/guidance”顺序。`context_manifest.reusable_prefix` 只保存实际领先 section 的名称、字符/字节数、保守 token 估计和哈希，不新增正文副本。候选与诊断改变不会改变前缀指纹；当前 guidance/observation 导致原题 `[R*]` 引用集改变时，指纹会如实改变。
+- `Completion` 增加可选 `cached_tokens_in` 和 `cache_write_tokens_in`；OpenAI 兼容客户端同时支持 Chat Completions 形式的 `prompt_tokens_details` 与兼容后端可能返回的 `input_tokens_details`，并拒绝负数、非整数或超过总输入的缓存用量。求解和自测调用都把实际字段写入轨迹与生成记录；服务未报告时保持 `null`。
+- `scripts.batch_eval` 分开聚合“同模型+同前缀哈希”的结构重复潜力与服务端真实 cached/cache-write token，只用后者计算 cache-hit rate。本地前缀重复不被冒充为真实命中。实现没有填充无用上下文、没有为预热新增模型调用，也没有默认发送仅某一服务支持的缓存键/保留期参数。缓存只改变重复计算成本与延迟，不减少模型逻辑可见 token 或上下文窗口占用。
+- 设计依据是官方 [OpenAI Prompt Caching](https://developers.openai.com/api/docs/guides/prompt-caching)：前缀必须从开头严格一致，真实复用应通过用量详情中的 cached token 测量。项目仍使用 `/chat/completions`，本项没有迁移 Responses API 或服务端 compaction。
+- 2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行 `python3 -X utf8 -B -m unittest discover -s tests -p 'test_*.py'`，316 项通过、9 项环境相关测试跳过。未调用真实模型或 Vivado，因此没有伪造缓存命中率或成本收益。
+- 证据位置：`agent/models/base.py`、`agent/models/chat.py`、`agent/run/context_metrics.py`、`agent/context/prompts.py`、`agent/solver/runtime.py`、`agent/verification/selftest.py`、`scripts/batch_eval.py`、`tests/unit/test_agent_tools.py`、`tests/unit/test_context.py`、`tests/unit/test_runtime.py`、`tests/unit/test_selftest.py` 和 `tests/unit/test_batch_eval.py`。
+
+#### 2026-10-04 P6：补丁优先的修复响应
+
+- **状态：严格补丁重建、完整源码回退、归档与离线回归已通过，真实模型的补丁采用率和输出 token 收益待固定题集实测。** 初次生成继续返回完整 RTL；局部修复优先返回固定 `previous.sv`/`revised.sv` 文件头的单文件 unified diff，范围较大或无法可靠生成精确 hunk 时仍可返回完整 RTL。
+- `agent.solver.candidates` 只在内存中把补丁应用到与 observation 绑定的已归档父候选，并拒绝路径变化、hunk 重叠/越界、范围计数错误、上下文不匹配、空修改及不完整重建。补丁本身不进入工作区或工具；只有完整重建且通过源码完整性检查的新候选才能归档，并重新执行静态与配置的 Vivado 检查。
+- 无效模型响应不创建尝试；若仍有轮次，下一调用接收独立的 `model_response_feedback`，同时保留原候选 observation，避免格式错误被“已有诊断则去重”的规则一起丢掉。`generation.json`、repair 子记录和轨迹保存 response format、hunk 数、响应字符数及重建候选字符数；批量报告分开统计 patch、完整源码回退和无效响应，真实输出 token 仍以服务端用量为准。
+- 对 `examples/mod10_pulse` 构造的单行、语义等价固定补丁，完整重建候选为 626 字符，带围栏的补丁响应为 140 字符，结构上少 486 字符（77.6%）。该值只证明局部变更有压缩空间，不代表模型会稳定生成有效补丁、实际 token 按同一比例下降或题集正确率提高。严格补丁合同使当前修复输入夹具从 P5 前的 5051 增至 5374 字符，需由真实输出节省与修复成功率共同判断净收益。
+- 2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行 `python3 -X utf8 -B -m unittest discover -s tests -p 'test_*.py'`，324 项通过、9 项环境相关测试跳过。未调用真实模型或 Vivado。
+- 证据位置：`agent/solver/candidates.py`、`agent/solver/runtime.py`、`agent/context/prompts.py`、`skill/rtl-candidate-repair/SKILL.md`、`scripts/batch_eval.py`、`tests/unit/test_agent_tools.py`、`tests/unit/test_context.py`、`tests/unit/test_runtime.py`、`tests/unit/test_skill_switch.py` 和 `tests/unit/test_batch_eval.py`。
 
 ### 4.4 自我验证
 
 *参考测试台不予下发，参赛智能体通过何种方式判断生成结果的正确性？自行编写测试台、时序断言、行为级参考模型对拍，还是只靠详细描述与综合通过与否？这个选择的代价是什么？L1 到 L2 的系数差是 0.5，全表最大的一跳，这一节的答案基本决定了成绩。*
 
-- 自测模式为 `off / auto / generate`，当前默认是 `generate`。需要自测时，在候选生成前从题目创建并冻结测试台；同一修复链不得为了让候选通过而静默改变预期。
+- 自测模式为 `off / auto / generate`，当前默认是 `generate`。`generate` 在候选生成前从题目创建测试台；`auto` 只在模拟后端可用且候选通过静态门禁后按需创建。测试台一旦生成即冻结，同一修复链不得为了让候选通过而静默改变预期。
 - 静态门禁检查完整 module、支持的依赖形态、顶层和公开接口。通过后，配置了冻结测试台时执行预检、编译、展开、仿真和综合；没有测试台时只做 DUT 编译/展开/综合，明确标记功能未验证。
 - 仿真必须退出码正常、没有 ERROR/FATAL/CRITICAL WARNING、存在 WDB/VCD，并且测试台最终输出精确的 `FODEX_TB_PASS`。综合还拒绝空设计、黑盒和未经题目明确允许的锁存器。
 - `NSTD-1`、`UCIO-1`、`CFGBVS-1` 在缺少板级约束的示例中保留为延期检查；其他严重 DRC 会阻止成功。流程不执行布局布线、位流生成或上板验证，时序只标记为 `not_verified`。
@@ -252,7 +299,7 @@ HTTP / CLI
 | `rtl-static-check` | 在 Vivado 前拒绝残缺源码、依赖和接口问题 | 每个新候选 | 通过/失败/不可用以及修复门禁已有离线测试 |
 | `rtl-vivado-verification` | 保留验证计划、范围、失败归属和工具证据 | 静态门禁通过 | 模拟路径已测；历史真实 Vivado 2026.1 流程另有记录 |
 | `rtl-error-memory-retrieval` | 用稳定诊断匹配已晋升错误经验 | 候选自有可修复失败 | 匹配、排除、空结果和精简视图字符预算路径已测；旧格式入口与 8 条未晋升记录已移除，当前目录为空 |
-| `rtl-candidate-repair` | 依据同一候选的失败证据产生完整子候选 | 修复门禁通过 | `Model Instructions` 和精简 observation 实际进入修复提示词，完整观察归档、诊断去重、父子身份和返回静态门禁已测 |
+| `rtl-candidate-repair` | 依据同一候选的失败证据重建完整子候选 | 修复门禁通过 | `Model Instructions`、精简 observation、严格补丁重建、完整源码回退、父子身份和返回静态门禁已测 |
 | `rtl-candidate-selection` | 按证据选择并原子发布候选或空结果 | 停止生成/验证时 | 已验证严格发布、显式未验证发布和证据篡改拒绝 |
 | `rtl-experience-extraction` | 发布后提取带证据的运行内候选经验 | 已验证候选安全发布且仍有预算 | 已验证首次成功候选的设计模式提取、聚焦修复链错误提取、源码哈希拒绝及失败不影响已发布答案 |
 | `rtl-experience-promotion` | 审核并发布后续运行使用的不可变知识快照 | 活动解题之外、显式授权 | 已提供严格校验、同目录对发布锁、父快照保护、原子写入、失败回滚和前后快照归档；审核与保留题评价仍由外部流程完成 |
@@ -380,7 +427,7 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 ./run_baseline.sh <input_dir> <output_dir>   # 基线，同一推理服务
 ```
 
-Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_URL`；真实验证还需选择 `FODEX_VIVADO_BACKEND=native|windows` 及相应 Vivado 路径。`AGENT_SKILLS=on/off` 控制运行时 Skill 与经验，`AGENT_SELFTEST=off/auto/generate` 独立控制模型测试台，二者均需重启运行后生效。`AGENT_GUIDANCE_CHARS` 可调整精简经验视图的总字符预算，默认 4000 且不能超过 `AGENT_CONTEXT_CHARS`。只检查无网络合同可设置 `LLM_BACKEND=mock`，但该模式故意不生成 RTL。
+Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_URL`；真实验证还需选择 `FODEX_VIVADO_BACKEND=native|windows` 及相应 Vivado 路径。`AGENT_SKILLS=on/off` 控制运行时 Skill 与经验，`AGENT_SELFTEST=off/auto/generate` 独立控制模型测试台，二者均需重启运行后生效。`AGENT_CONTEXT_CHARS` 和 `AGENT_CONTEXT_TOKENS` 分别配置精确字符上限与保守输入 token 估计上限，默认均为 60000；`AGENT_GUIDANCE_CHARS` 可调整精简经验视图的总字符预算，默认 4000 且不能超过 `AGENT_CONTEXT_CHARS`。只检查无网络合同可设置 `LLM_BACKEND=mock`，但该模式故意不生成 RTL。
 
 ### 7.4 自测复现
 
@@ -491,6 +538,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 
 - `agent/solver/routing.py`：阶段、Skill、执行方式、结果字段和跳转的单一映射。
 - `agent/solver/runtime.py`：deadline、候选循环、验证反馈、选择发布和经验提取。
+- `agent/solver/candidates.py`：完整 RTL 提取，以及绑定父候选的严格单文件补丁重建。
 - `agent/solver/stages.py`：题目拆解、设计/错误经验检索、失败归属和经验候选提取。
 - `agent/context/experience.py`：共享设计/错误经验目录的严格模式校验、组合哈希和只读快照。
 - `agent/context/guidance.py`：完整检索记录到精简模型视图的字段投影、字符计量和排名前缀预算。
@@ -518,7 +566,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 
 - 当前离线回归：2026-10-04，159 项，156 通过、3 跳过；覆盖经验闭环、精简经验上下文与独立 Skill/自测开关组合，命令见第 5.3 节。
 - 上下文压缩前结构基线：`tests/fixtures/context_prompt_baseline.json`；P1 固定结构样例相关片段由 1671 字符降至 532 字符（减少 68.2%），本次完整回归为 287 项通过、9 项环境相关测试跳过，边界、文档与 coding-agent Skill 同步检查通过，真实固定题集对照仍待运行。
-- Skill/修复上下文结构夹具：`tests/fixtures/model_skill_projection.json`；P1 Skill 投影的同输入历史测量为生成 9545→4816、修复 9931→6005，P2 含完整审计字段的 observation 同输入测量为 6721→6155（减少 566 字符、8.4%）。P2 完整软件回归为 293 项通过、9 项环境相关测试跳过，真实模型与题集对照仍待运行。
+- Skill/修复上下文结构夹具：`tests/fixtures/model_skill_projection.json`；P1 Skill 投影的同输入历史测量为生成 9545→4816、修复 9931→6005；问题差量投影后为生成 4086、结构化修复 5411，阶段策略去重后生成降至 3726，加入严格补丁输出合同后当前修复夹具为 5374。当前规则下完整 observation 加重复 feedback 为 5940，精简 observation 为 5374（减少 566）。最新完整软件回归为 324 项通过、9 项环境相关测试跳过，真实模型与题集对照仍待运行。
 - P3 Vivado 诊断选择：`agent/tools/vivado/candidate.py` 与 `tests/unit/test_agent_tools.py`；300 条 warning 洪泛、结构化位置/expected/actual、候选报告和 self-test 失败阶段隔离均有离线测试，本次完整软件回归为 297 项通过、9 项环境相关测试跳过，真实 Vivado 失败样本和题集修复率仍待验证。
 - 运行时 Skill 初稿与阶段验证范围：`docs/skill-draft.md`。
 - 架构融合、真实 Windows 桥接与历史全量回归：`docs/fusion-record.md`。
