@@ -10,6 +10,7 @@ import time
 from typing import Callable
 
 from agent.context.experience import DEFAULT_CATALOGS, catalog_snapshot
+from agent.context.guidance import DEFAULT_GUIDANCE_CONTEXT_CHARS
 from agent.context.prompts import messages
 from agent.context.runtime_skills import RuntimeSkillCatalog
 from agent.models.base import Model, ModelError
@@ -33,13 +34,16 @@ class Limits:
     reserve_s: float = 5
     max_tokens: int = 8192
     context_chars: int = 60_000
+    guidance_chars: int = DEFAULT_GUIDANCE_CONTEXT_CHARS
 
     def __post_init__(self):
         if not 1 <= self.rounds <= 4:
             raise ValueError("Use one generation plus at most three repair attempts")
         if not 0 <= self.reserve_s < self.deadline_s <= 3600:
             raise ValueError("Require 0 <= reserve < deadline <= 3600 seconds")
-        if not 1 <= self.max_tokens <= 32768 or not 1000 <= self.context_chars <= 200_000:
+        if (not 1 <= self.max_tokens <= 32768
+                or not 1000 <= self.context_chars <= 200_000
+                or not 1 <= self.guidance_chars <= self.context_chars):
             raise ValueError("Invalid model output or context budget")
 
 
@@ -178,7 +182,8 @@ class Runtime:
                                  "remaining_work_budget": max(remaining(), 0)},
                  "limits": {"max_generation_attempts": self.limits.rounds,
                             "max_repair_attempts": self.limits.rounds - 1,
-                            "max_total_candidates": self.limits.rounds},
+                            "max_total_candidates": self.limits.rounds,
+                            "max_guidance_context_chars": self.limits.guidance_chars},
                  "publication_policy": {"allow_unverified": self.allow_unverified},
                  "capabilities": {"model": {"identity": self.model.name,
                                              "profile": "temperature-0"},
@@ -233,7 +238,9 @@ class Runtime:
                 generation_next = problem_next
             else:
                 use_stage(problem_next)
-                guidance = design_guidance(problem, catalog, snapshot)
+                guidance = design_guidance(
+                    problem, catalog, snapshot,
+                    max_context_chars=self.limits.guidance_chars)
                 archive.write_record("state/design-guidance.json", guidance)
                 state["retrieved_memory_ids"].extend(
                     memory_id for item in guidance["guidance"] for memory_id in item["memory_ids"])
@@ -437,7 +444,9 @@ class Runtime:
                     continue
                 if static_next == "error_memory_retrieval":
                     use_stage(static_next)
-                    current_guidance = error_guidance(observation, problem, catalog, snapshot)
+                    current_guidance = error_guidance(
+                        observation, problem, catalog, snapshot,
+                        max_context_chars=self.limits.guidance_chars)
                     current_guidance["observation_ref"] = observation["archive_ref"]
                     state["retrieved_memory_ids"].extend(
                         memory_id for item in current_guidance["guidance"]
@@ -548,7 +557,9 @@ class Runtime:
                 continue
             if verification_next == "error_memory_retrieval":
                 use_stage(verification_next)
-                current_guidance = error_guidance(vivado_observation, problem, catalog, snapshot)
+                current_guidance = error_guidance(
+                    vivado_observation, problem, catalog, snapshot,
+                    max_context_chars=self.limits.guidance_chars)
                 current_guidance["observation_ref"] = vivado_observation["archive_ref"]
                 state["retrieved_memory_ids"].extend(
                     memory_id for item in current_guidance["guidance"]

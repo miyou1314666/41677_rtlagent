@@ -61,6 +61,7 @@
 | [runtime.py](../agent/solver/runtime.py) | 实际执行：是否按路由走，轮数和时间限制是否正确，输出是否保存 |
 | [stages.py](../agent/solver/stages.py) | 拆题、经验检索、失败分类和经验提取的实现 |
 | [runtime_skills.py](../agent/context/runtime_skills.py) | 加载 `skill/<名称>/SKILL.md`，检查名称是否允许使用 |
+| [guidance.py](../agent/context/guidance.py) | 把完整检索记录投影为有总字符预算的精简模型视图 |
 | [prompts.py](../agent/context/prompts.py) | 组装模型实际收到的内容，检查是否遗漏或重复 |
 | [test_routing.py](../tests/unit/test_routing.py) | 路由测试：正常执行、提前结束、不支持的跳转，以及状态和输出是否一致 |
 | [skill-references/](skill-references/) | 中文参考来源和适配说明，供队友查阅 |

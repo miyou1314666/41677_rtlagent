@@ -14,6 +14,15 @@ from tests.unit import test_selftest as selftest_fixtures
 
 
 class SkillSwitchTests(unittest.TestCase):
+    def test_guidance_context_budget_is_loaded_from_environment(self):
+        with patch.dict(os.environ, {
+                "AGENT_CONTEXT_CHARS": "12000",
+                "AGENT_GUIDANCE_CHARS": "1500",
+        }, clear=True):
+            limits = config.limits_from_env()
+        self.assertEqual(limits.context_chars, 12_000)
+        self.assertEqual(limits.guidance_chars, 1_500)
+
     def test_explicit_generate_mode_is_preserved(self):
         with patch.dict(os.environ, {"LLM_BACKEND": "mock", "AGENT_SELFTEST": "generate"}, clear=True):
             self.assertEqual(bootstrap.build_runtime(Limits()).selftest_mode, "generate")

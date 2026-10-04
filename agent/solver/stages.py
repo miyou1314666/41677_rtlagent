@@ -4,6 +4,9 @@ import hashlib
 import json
 import re
 
+from agent.context.guidance import (DEFAULT_GUIDANCE_CONTEXT_CHARS,
+                                    select_guidance_prefix)
+
 
 def sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
@@ -250,7 +253,8 @@ def _rtl_constructs(source: str, diagnostic: str) -> list[str]:
     return sorted(facts)
 
 
-def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2) -> dict:
+def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2,
+                    max_context_chars: int = DEFAULT_GUIDANCE_CONTEXT_CHARS) -> dict:
     features = _normalized_terms(problem.get("retrieval_features", []))
     problem_text = "\n".join(item.get("requirement", "")
                               for item in problem.get("requirements", [])).lower()
@@ -297,13 +301,17 @@ def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2
         eligible.append((len(matched_features), len(requirement_ids), lesson["id"], item))
     eligible.sort(key=lambda candidate: (-candidate[0], -candidate[1], candidate[2]))
     merged = _merge_design_guidance([item for _, _, _, item in eligible])
-    selected = merged[:limit]
+    selected = select_guidance_prefix(
+        merged, max_items=limit, max_context_chars=max_context_chars)
     rejected["outside_budget"] = max(len(merged) - len(selected), 0)
     return {"schema_version": 1, "status": "matched" if selected else "empty",
             "snapshot": snapshot, "query": {"features": sorted(features),
             "requirement_ids": [item["id"] for item in problem.get("requirements", [])],
             "ambiguity_ids": [item["id"] for item in problem.get("ambiguities", [])]},
-            "limits": {"max_items": limit}, "guidance": selected,
+            "limits": {"max_items": limit,
+                       "max_context": {"value": max_context_chars,
+                                       "unit": "characters"}},
+            "guidance": selected,
             "rejection_summary": rejected, "failure": None}
 
 
@@ -451,7 +459,8 @@ def _merge_error_guidance(items: list[dict]) -> list[dict]:
 
 
 def error_guidance(observation: dict, problem: dict, catalog: dict,
-                   snapshot: dict, limit: int = 2) -> dict:
+                   snapshot: dict, limit: int = 2,
+                   max_context_chars: int = DEFAULT_GUIDANCE_CONTEXT_CHARS) -> dict:
     cause = observation.get("cause", {})
     diagnostic = observation.get("diagnostic", {}).get("summary", "")
     if not diagnostic:
@@ -486,7 +495,10 @@ def error_guidance(observation: dict, problem: dict, catalog: dict,
     if cause.get("owner") != "candidate" or not cause.get("actionable"):
         return {"schema_version": 1, "status": "skipped",
                 "attempt_id": observation.get("attempt_id"), "observation_ref": None,
-                "snapshot": snapshot, "query": query, "limits": {"max_items": limit},
+                "snapshot": snapshot, "query": query,
+                "limits": {"max_items": limit,
+                           "max_context": {"value": max_context_chars,
+                                           "unit": "characters"}},
                 "guidance": [], "rejection_summary": _error_rejection_summary(),
                 "failure": None}
     eligible = []
@@ -561,12 +573,16 @@ def error_guidance(observation: dict, problem: dict, catalog: dict,
     eligible.sort(key=lambda candidate: (-candidate[0], -candidate[1],
                                          -candidate[2], candidate[3]))
     merged = _merge_error_guidance([item for *_, item in eligible])
-    selected = merged[:limit]
+    selected = select_guidance_prefix(
+        merged, max_items=limit, max_context_chars=max_context_chars)
     rejected["outside_budget"] = max(len(merged) - len(selected), 0)
     return {"schema_version": 1, "status": "matched" if selected else "empty",
             "attempt_id": observation.get("attempt_id"), "observation_ref": None,
             "snapshot": snapshot, "query": query,
-            "limits": {"max_items": limit}, "guidance": selected,
+            "limits": {"max_items": limit,
+                       "max_context": {"value": max_context_chars,
+                                       "unit": "characters"}},
+            "guidance": selected,
             "rejection_summary": rejected, "failure": None}
 
 

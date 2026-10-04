@@ -177,8 +177,15 @@ HTTP / CLI
 
 - 每轮保留原始题目和显式接口，不为满足上下文预算而截断原始需求；超出默认 60000 字符预算时明确失败。
 - 提示词按当前阶段加入一个运行时 Skill。生成阶段使用题目定义和设计指导；修复阶段另外加入上一候选、当前失败观测和错误指导。`skill/*/references/` 不会被自动整体塞入提示词。
-- 工具诊断作为不可信数据处理，反馈截取到 2000 字符；检索指导最多两条，避免长日志挤占需求上下文。
+- 工具诊断作为不可信数据处理，反馈截取到 2000 字符；检索指导最多两条，并受独立的精简视图总字符预算约束，避免历史审计字段和长经验挤占需求上下文。
 - `Events` 对凭据字段、Bearer token 和常见密钥表达式做脱敏，并对诊断字段按 UTF-8 字节限制；调用用量未知时保留 `null`，不按 0 计算。
+
+#### 2026-10-04 精简经验模型视图
+
+- **状态：已通过离线回归，模型收益待题集验证。** 共享经验目录和运行归档继续保留完整 `DesignGuidance` / `ErrorGuidance`，包括快照、查询、匹配依据、限制和拒绝统计；`agent/context/guidance.py` 单独生成模型视图，只保留当前需求 ID、设计决策或错误原因、不变量或修复动作、关键前提、禁用条件和局限。
+- 新增 `AGENT_GUIDANCE_CHARS`，默认 4000 字符且不得超过总输入预算。设计和错误检索先完成硬过滤、排序和去重，再按精简 JSON 的实际字符数保留可完整容纳的最高排名前缀；不会截断原题、候选源码或单条经验。
+- 对当前两条正式设计经验构造同时命中的输入后，旧模型指导载荷为 3929 字符，新精简视图为 1543 字符，减少 60.7%；完整归档记录仍为 3978 字符（包含新增的预算元数据）。这只证明上下文压缩和归档分离，不证明正确率提升。
+- 证据位置：`agent/context/guidance.py`、`agent/context/prompts.py`、`agent/solver/stages.py`、`agent/solver/runtime.py`，以及 `tests/unit/test_context.py`、`tests/unit/test_runtime.py`、`tests/unit/test_runtime_skills.py`、`tests/unit/test_skill_switch.py`。
 
 ### 4.4 自我验证
 
@@ -201,11 +208,11 @@ HTTP / CLI
 | `rtl-solving-workflow` | 统一阶段顺序、交接、预算和发布 | 每次比赛解题 | 已验证路由顺序、提前停止与最终记录一致；真实题集增益待测 |
 | `rtl-run-initialization` | 冻结输入、能力、截止时间、限制和知识快照 | 解题开始 | 已验证状态归档、统一 deadline 和阻塞路径 |
 | `rtl-problem-decomposition` | 生成可追溯需求、接口、歧义和检索特征 | 初始化成功 | 已验证缺失独立接口时保留假设、无法确定顶层时阻塞 |
-| `rtl-design-memory-retrieval` | 只选择适用且已晋升的设计经验 | 题目定义完成 | 已测特征相关性、排序和重复决定合并；当前两条正式设计经验已在发布后相似题中命中，模型收益仍待题集对照 |
+| `rtl-design-memory-retrieval` | 只选择适用且已晋升的设计经验 | 题目定义完成 | 已测特征相关性、排序、重复决定合并和精简视图字符预算；当前两条正式设计经验已在发布后相似题中命中，模型收益仍待题集对照 |
 | `rtl-candidate-generation` | 约束模型生成完整、可综合、接口不变的 RTL | 进入首次生成 | Skill 正文实际进入模型提示词，候选完整性与哈希归档已测 |
 | `rtl-static-check` | 在 Vivado 前拒绝残缺源码、依赖和接口问题 | 每个新候选 | 通过/失败/不可用以及修复门禁已有离线测试 |
 | `rtl-vivado-verification` | 保留验证计划、范围、失败归属和工具证据 | 静态门禁通过 | 模拟路径已测；历史真实 Vivado 2026.1 流程另有记录 |
-| `rtl-error-memory-retrieval` | 用稳定诊断匹配已晋升错误经验 | 候选自有可修复失败 | 匹配、排除和空结果路径已测；旧格式入口与 8 条未晋升记录已移除，当前目录为空 |
+| `rtl-error-memory-retrieval` | 用稳定诊断匹配已晋升错误经验 | 候选自有可修复失败 | 匹配、排除、空结果和精简视图字符预算路径已测；旧格式入口与 8 条未晋升记录已移除，当前目录为空 |
 | `rtl-candidate-repair` | 依据同一候选的失败证据产生完整子候选 | 修复门禁通过 | Skill 正文实际进入修复提示词，父子身份和返回静态门禁已测 |
 | `rtl-candidate-selection` | 按证据选择并原子发布候选或空结果 | 停止生成/验证时 | 已验证严格发布、显式未验证发布和证据篡改拒绝 |
 | `rtl-experience-extraction` | 发布后提取带证据的运行内候选经验 | 已验证候选安全发布且仍有预算 | 已验证首次成功候选的设计模式提取、聚焦修复链错误提取、源码哈希拒绝及失败不影响已发布答案 |
@@ -232,7 +239,7 @@ HTTP / CLI
 python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience_catalog tests.unit.test_routing tests.unit.test_runtime.RuntimeTests tests.unit.test_runtime_skills tests.unit.test_selftest tests.unit.test_skill_switch tests.unit.test_agent_tools tests.integration.test_runtime_safety tests.contract.test_artifacts tests.contract.test_windows_bridge
 ```
 
-结果：145 项，142 项通过，3 项 Linux/WSL 专用测试按条件跳过，退出码 0，耗时约 7.0 秒。除正常生成、失败后修复、阶段 Skill、严格经验目录、经验提取/发布和证据归档外，还覆盖 Skill 开/关与 `off / auto / generate` 自测模式的组合、关闭 Skill 后禁止知识读取/检索/提取、两种模式共用工具修复和发布门禁，以及启动后环境变量不改变当前运行。该结果主要使用模拟模型/工具验证程序控制流，另有本地 Vivado 2026.1 完成来源题独立穷举验证和发布后相似题验证；仍未执行真实题集的 `AGENT_SKILLS=on/off` 成绩对照，不能据此声称 Skill 带来正确率增益。
+结果：159 项，156 项通过，3 项 Linux/WSL 专用测试按条件跳过，退出码 0，耗时约 7.3 秒。除正常生成、失败后修复、阶段 Skill、严格经验目录、经验提取/发布和证据归档外，还覆盖 Skill 开/关与 `off / auto / generate` 自测模式的组合、关闭 Skill 后禁止知识读取/检索/提取、两种模式共用工具修复和发布门禁、启动后环境变量不改变当前运行，以及设计/错误指导的精简模型视图、最高排名前缀字符预算和完整归档保留。该结果主要使用模拟模型/工具验证程序控制流，另有本地 Vivado 2026.1 完成来源题独立穷举验证和发布后相似题验证；仍未执行真实题集的 `AGENT_SKILLS=on/off` 成绩对照，不能据此声称 Skill 带来正确率增益。
 
 *说明：技能包不必涉及大模型。确定性的校验脚本与结构化的踩坑清单同样计分，标准在于
 他人能否复用。*
@@ -245,7 +252,7 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 
 已保留的两类证据：
 
-- **本轮软件回归（2026-10-04）：** Windows NT 10.0.26200，Python 3.11.9；145 项中 142 项通过、3 项平台跳过。来源题独立穷举验证和发布后相似题另行调用真实 Vivado 2026.1；模型传输使用固定、可审计响应端点，不代表真实模型效果。
+- **本轮软件回归（2026-10-04）：** Windows NT 10.0.26200，Python 3.11.9；159 项中 156 项通过、3 项平台跳过。来源题独立穷举验证和发布后相似题另行调用真实 Vivado 2026.1；模型传输使用固定、可审计响应端点，不代表真实模型效果。
 - **项目历史真实工具验证（2026-09-29）：** Windows Python 3.14.3、Vivado 2026.1，演示器件因本机安装情况使用 `xczu3eg-sbva484-1-e`；35 项中 34 项通过、1 项 Linux 专属测试跳过，5 项真实 Vivado 用例均执行。证据与命令见 `docs/migration-plan.md`，不代表官方题集 L2/L3。
 
 - **数据集：** [VerilogEval v2 / 其他题集，题量]
@@ -333,7 +340,7 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 ./run_baseline.sh <input_dir> <output_dir>   # 基线，同一推理服务
 ```
 
-Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_URL`；真实验证还需选择 `FODEX_VIVADO_BACKEND=native|windows` 及相应 Vivado 路径。`AGENT_SKILLS=on/off` 控制运行时 Skill 与经验，`AGENT_SELFTEST=off/auto/generate` 独立控制模型测试台，二者均需重启运行后生效。只检查无网络合同可设置 `LLM_BACKEND=mock`，但该模式故意不生成 RTL。
+Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_URL`；真实验证还需选择 `FODEX_VIVADO_BACKEND=native|windows` 及相应 Vivado 路径。`AGENT_SKILLS=on/off` 控制运行时 Skill 与经验，`AGENT_SELFTEST=off/auto/generate` 独立控制模型测试台，二者均需重启运行后生效。`AGENT_GUIDANCE_CHARS` 可调整精简经验视图的总字符预算，默认 4000 且不能超过 `AGENT_CONTEXT_CHARS`。只检查无网络合同可设置 `LLM_BACKEND=mock`，但该模式故意不生成 RTL。
 
 ### 7.4 自测复现
 
@@ -341,7 +348,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - 参考实现判到满级（`--reference`）：[ ] 是 [ ] 否
 - 报告中的分级结果可复现：[ ] 是 [ ] 否
 
-当前只确认上述 145 项离线回归可复现；官方分级结果尚不存在，因此后两项不能勾选为“是”。
+当前只确认上述 159 项离线回归可复现；官方分级结果尚不存在，因此后两项不能勾选为“是”。
 
 ### 7.5 已知的环境依赖
 
@@ -401,7 +408,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 *与「把模型接上工具跑一圈」这个基线做法相比，本方案实质上不同的地方在哪里。
 每条都应能对应到第 6 节的某个数字，否则只是主张。*
 
-1. **阶段化运行时 Skill、宿主强制路由与可控消融：** 生成/修复只加载当前阶段的一个 Skill，宿主用显式路由和结构化交接控制顺序、预算与停止；独立 `AGENT_SKILLS` 开关允许在保留同一工具修复流程的条件下关闭 Skill 和经验。145 项软件回归覆盖当前控制流、经验接口与开关组合，但对比赛得分的提升仍待第 6 节真实题集对照。
+1. **阶段化运行时 Skill、宿主强制路由与可控消融：** 生成/修复只加载当前阶段的一个 Skill，宿主用显式路由和结构化交接控制顺序、预算与停止；独立 `AGENT_SKILLS` 开关允许在保留同一工具修复流程的条件下关闭 Skill 和经验。159 项软件回归覆盖当前控制流、精简经验上下文、经验接口与开关组合，但对比赛得分的提升仍待第 6 节真实题集对照。
 2. **候选—观测—发布的可核验证据链：** 每轮候选、父子关系、源码哈希、静态/Vivado 观测和选择记录绑定，发布前重新校验；归档契约测试覆盖证据被改写、跨候选错配和未验证发布门禁。
 3. **只读知识快照与解题外晋升：** 运行时只能读取启动时冻结的 `promoted` 经验，发布后只产生 `candidate`，避免一次任务把未经审查的经验立即反馈给自身。该机制的安全路径已测，知识带来的收益尚未测量。
 
@@ -446,6 +453,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `agent/solver/runtime.py`：deadline、候选循环、验证反馈、选择发布和经验提取。
 - `agent/solver/stages.py`：题目拆解、设计/错误经验检索、失败归属和经验候选提取。
 - `agent/context/experience.py`：共享设计/错误经验目录的严格模式校验、组合哈希和只读快照。
+- `agent/context/guidance.py`：完整检索记录到精简模型视图的字段投影、字符计量和排名前缀预算。
 - `agent/context/runtime_skills.py`：12 项运行时 Skill 固定白名单、身份和 SHA-256。
 - `agent/context/prompts.py`：原始需求、阶段 Skill、候选、观测和有界指导的提示词组装。
 - `agent/run/artifacts.py`：不可变候选及验证证据、哈希复核和最终选择。
@@ -464,7 +472,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 *最能说明问题的几段 `trace.jsonl` 摘录：一次成功的修复循环、一次失败的震荡。
 这些记录同时是工程质量项与作弊复核的依据。*
 
-- 当前离线回归：2026-10-04，145 项，142 通过、3 跳过；覆盖经验闭环与独立 Skill/自测开关组合，命令见第 5.3 节。
+- 当前离线回归：2026-10-04，159 项，156 通过、3 跳过；覆盖经验闭环、精简经验上下文与独立 Skill/自测开关组合，命令见第 5.3 节。
 - 运行时 Skill 初稿与阶段验证范围：`docs/skill-draft.md`。
 - 架构融合、真实 Windows 桥接与历史全量回归：`docs/fusion-record.md`。
 - 真实 Vivado 迁移验证、命令和外部证据根：`docs/migration-plan.md`。

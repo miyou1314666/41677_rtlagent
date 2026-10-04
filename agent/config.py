@@ -2,6 +2,7 @@
 
 import os
 
+from agent.context.guidance import DEFAULT_GUIDANCE_CONTEXT_CHARS
 from agent.solver.runtime import Limits
 
 
@@ -17,13 +18,15 @@ def boolean_from_env(name: str, default: bool = False) -> bool:
     raise ValueError(f"{name} must be a boolean")
 
 
-# 从环境变量解析求解预算（轮次、硬超时 deadline、退出缓冲 reserve、Token 限制）
+# 从环境变量解析求解预算（轮次、超时、退出缓冲、输出 Token 与输入上下文限制）
 def limits_from_env() -> Limits:
     return Limits(rounds=int(os.environ.get("AGENT_MAX_ROUNDS", "3")),
                   deadline_s=float(os.environ.get("AGENT_DEADLINE_S", "360")),
                   reserve_s=float(os.environ.get("AGENT_RESERVE_S", "5")),
                   max_tokens=int(os.environ.get("AGENT_MAX_TOKENS", "8192")),
-                  context_chars=int(os.environ.get("AGENT_CONTEXT_CHARS", "60000")))
+                  context_chars=int(os.environ.get("AGENT_CONTEXT_CHARS", "60000")),
+                  guidance_chars=int(os.environ.get(
+                      "AGENT_GUIDANCE_CHARS", str(DEFAULT_GUIDANCE_CONTEXT_CHARS))))
 
 
 def skills_from_env() -> bool:

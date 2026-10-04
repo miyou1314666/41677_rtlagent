@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from agent.context.experience import DEFAULT_CATALOGS, ExperienceCatalogError, catalog_snapshot
+from agent.context.guidance import model_guidance_chars
 from agent.context.runtime_skills import RUNTIME_SKILL_IDS, RuntimeSkillCatalog
 from agent.solver.stages import (decompose_problem, design_guidance, error_guidance,
                                  extract_experience, static_observation,
@@ -178,6 +179,35 @@ class StructuredStageTests(unittest.TestCase):
             "diagnostic code:"))
         self.assertEqual(result["rejection_summary"]["outside_budget"], 1)
 
+    def test_error_guidance_context_budget_keeps_highest_ranked_prefix(self):
+        observation = {
+            "attempt_id": "attempt_001",
+            "cause": {"owner": "candidate", "actionable": True},
+            "producer": {"tool": "vivado", "version": "2026.1",
+                         "language": "systemverilog"},
+            "rtl_constructs": ["declaration_or_syntax"],
+            "stages": [{"name": "compile", "outcome": "failed",
+                        "diagnostic_codes": ["[VRFC 10-4982]"]}],
+            "diagnostic": {"summary": "ERROR: [VRFC 10-4982] syntax error"},
+        }
+        exact = _promoted_error("exact")
+        phrase = _promoted_error("phrase")
+        phrase["diagnostic_codes"] = []
+        phrase["cause"] = "The parser lost synchronization after an earlier construct."
+        phrase["actions"] = ["Inspect the preceding construct before editing the declaration."]
+        unbounded = error_guidance(
+            observation, {}, {"lessons": [phrase, exact]}, {},
+            max_context_chars=10_000)
+        first_item_chars = model_guidance_chars([unbounded["guidance"][0]])
+
+        result = error_guidance(
+            observation, {}, {"lessons": [phrase, exact]}, {},
+            max_context_chars=first_item_chars)
+
+        self.assertEqual(result["guidance"][0]["memory_ids"], ["exact"])
+        self.assertEqual(len(result["guidance"]), 1)
+        self.assertEqual(result["rejection_summary"]["outside_budget"], 1)
+
     def test_error_guidance_hard_filters_scope_before_diagnostic_matching(self):
         observation = {
             "attempt_id": "attempt_001",
@@ -266,6 +296,40 @@ class StructuredStageTests(unittest.TestCase):
                          ["specific", "specific-second"])
         self.assertEqual(result["guidance"][0]["matched_features"],
                          ["combinational", "vector_packing"])
+        self.assertEqual(result["rejection_summary"]["outside_budget"], 1)
+
+    def test_design_guidance_context_budget_keeps_highest_ranked_prefix(self):
+        problem = {"retrieval_features": ["combinational", "vector_packing"],
+                   "requirements": [
+                       {"id": "R1", "requirement": "Implement combinational logic."},
+                       {"id": "R2", "requirement": "Pack upper and lower fields."}]}
+        specific = _promoted_design("specific")
+        specific["features"] = ["combinational", "vector_packing"]
+        specific["design_decision"] = "Use explicit concatenation."
+        broad = _promoted_design("broad")
+        broad["design_decision"] = "Use direct combinational dataflow."
+        unbounded = design_guidance(
+            problem, {"lessons": [broad, specific]}, {}, max_context_chars=10_000)
+        first_item_chars = model_guidance_chars([unbounded["guidance"][0]])
+
+        result = design_guidance(
+            problem, {"lessons": [broad, specific]}, {},
+            max_context_chars=first_item_chars)
+
+        self.assertEqual(result["guidance"][0]["memory_ids"], ["specific"])
+        self.assertEqual(len(result["guidance"]), 1)
+        self.assertEqual(result["rejection_summary"]["outside_budget"], 1)
+        self.assertEqual(result["limits"]["max_context"], {
+            "value": first_item_chars, "unit": "characters"})
+
+    def test_design_guidance_does_not_truncate_an_oversized_item(self):
+        problem = {"retrieval_features": ["combinational"],
+                   "requirements": [{"id": "R1",
+                                     "requirement": "Implement combinational logic."}]}
+        result = design_guidance(
+            problem, {"lessons": [_promoted_design()]}, {}, max_context_chars=1)
+        self.assertEqual(result["status"], "empty")
+        self.assertEqual(result["guidance"], [])
         self.assertEqual(result["rejection_summary"]["outside_budget"], 1)
 
     def test_split_catalogs_freeze_validated_sources(self):

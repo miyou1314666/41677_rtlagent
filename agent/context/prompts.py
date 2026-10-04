@@ -3,6 +3,9 @@
 import json
 import re
 
+from agent.context.guidance import model_guidance_view
+
+
 def infer_top(prompt: str, interface: str = "") -> str | None:
     """Infer the synthesis top from explicit interface or task wording."""
     ident = r"[A-Za-z_][A-Za-z0-9_$]*"
@@ -44,9 +47,10 @@ def messages(prompt: str, interface: str, candidate: str, diagnostic: str,
     if problem_definition:
         user += "\nTraceable problem definition:\n" + json.dumps(
             problem_definition, ensure_ascii=False, separators=(",", ":"))
-    if guidance and guidance.get("guidance"):
+    model_guidance = model_guidance_view(guidance) if guidance else []
+    if model_guidance:
         user += "\nBounded stage guidance:\n" + json.dumps(
-            guidance, ensure_ascii=False, separators=(",", ":"))
+            model_guidance, ensure_ascii=False, separators=(",", ":"))
     if len(system) + len(user) > max_chars:
         raise ValueError("Context character budget exceeded; original specification was not truncated")
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
