@@ -9,9 +9,11 @@ RTL source; the host supplies identity, provenance, hashes and the source diff.
    Admit a repair only for candidate-owned, actionable feedback with
    `retryable = true`, remaining attempt allowance and work time. Keep
    publication reserve available.
-2. Assemble the original task, ProblemDefinition, full parent source, current
-   diagnostic and eligible ErrorGuidance. Preserve the original task and source
-   when fitting optional guidance to the context limit.
+2. Assemble the original task, compact ProblemDefinition view, full parent source,
+   compact model-facing observation and eligible ErrorGuidance. Keep the complete
+   observation in the run archive. If the projection already carries a diagnostic,
+   do not add a second free-text feedback copy. Preserve the original task and
+   source when fitting optional guidance to the context limit.
 3. Call the configured model once. Retain request, finish reason, actual usage
    and failure evidence. Incomplete output produces no child candidate.
 4. Extract the complete single source. Its UTF-8 SHA-256 is the candidate hash

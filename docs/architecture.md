@@ -86,6 +86,12 @@ Vivado 阶段。运行时判断再次调用模型是否有价值；工具本身�
 到原题物理行号的映射、明确假设和检索特征，并在仍然完整的原题行前标注 `[R*]`；
 模型提示词不得再次复制 requirement 正文或 `verification_obligations`。
 
+完整候选 observation 同样属于求解状态和逐尝试归档，错误经验检索继续读取完整记录。
+`agent.context.observation` 只向修复模型投影 attempt、失败阶段、责任方、诊断码、
+因果消息、源位置、期望/实际值和关联 requirement ID；生产者、阶段耗时、证据引用、
+覆盖范围与候选哈希不进入模型上下文。当投影已经携带诊断码或因果消息时，提示词组装器
+不得再添加独立的自由文本 feedback。该边界不改变 observation 的归档契约或修复门禁。
+
 生成与修复 Skill 是完整的维护文档和运行时身份，但模型只接收各自主文件中唯一的
 `## Model Instructions` 段。`agent.context.runtime_skills` 对完整 UTF-8 文件计算
 SHA-256，并把该完整文件身份写入 Skill 调用和模型调用归档；同时严格验证模型段与

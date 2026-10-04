@@ -69,6 +69,10 @@ SHA-256；模型只接收文件内唯一、非空的 `## Model Instructions` 段
 总字符数，且不得大于 `AGENT_CONTEXT_CHARS`；超限时按检索排名保留可容纳的前缀，
 不截断原题、候选源码或单条经验，也不把审计字段发送给模型。
 
+修复轮的完整 observation 继续写入尝试归档；模型只接收 attempt、失败阶段、责任方、
+诊断码、因果消息、位置、期望/实际值和关联 requirement ID。该精简 observation 已含
+诊断时，不再额外附加同内容的 `feedback`。
+
 Agent 默认开启模型自生成测试台（`AGENT_SELFTEST=generate`）。按需设置 `off` 关闭后，继续进行 RTL 静态检查、编译和综合；这些检查不证明功能正确。
 如需根据工具可用性决定是否生成测试台，可设置 `AGENT_SELFTEST=auto`。已有环境变量会覆盖默认值。
 
@@ -202,9 +206,12 @@ token 用量完整时，才用总量比较压缩幅度；正确率、停止原�
 ProblemDefinition 到精简模型视图的净字符节省。真实压缩结论仍以上述固定题集对照为准。
 
 `tests/fixtures/model_skill_projection.json` 进一步冻结 `examples/mod10_pulse` 在生成和
-修复调用中的 Skill 投影与总字符数。相对上一版完整 Skill 注入，当前结构样例的生成
-上下文由 9545 降至 4816 字符（减少 49.5%），修复由 9931 降至 6005 字符（减少
-39.5%）。该结果只证明投影生效并位于目标量级，不代表真实题集 token 或正确率。
+修复调用中的投影与总字符数。P1 的同输入历史测量中，完整 Skill 注入改为核心投影后，
+生成上下文由 9545 降至 4816 字符（减少 49.5%），修复由 9931 降至 6005 字符（减少
+39.5%）。P2 将修复样例换成一份含完整审计字段的结构化 observation；在这个新样例上，
+同输入的完整 observation 加重复 feedback 为 6721 字符，精简投影后为 6155 字符，
+减少 566 字符（8.4%）。两个修复总数因输入夹具不同不能直接互比；这些结果只证明
+结构投影生效，不代表真实题集 token 或正确率。
 
 开发 RTL 遇到具体故障后，按
 [Verilog 错误经验 Skill](.agents/skills/verilog-error-memory/SKILL.md)查询历史

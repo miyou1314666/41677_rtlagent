@@ -271,7 +271,27 @@ class RuntimeTests(unittest.TestCase):
         result, output, model, calls, _ = self.run_solve(
             [GOOD, alternate], [ToolResult("failed", "syntax error", True),
                                ToolResult("passed", "checked")])
-        self.assertIn("syntax error", model.contexts[1][-1]["content"])
+        repair_prompt = model.contexts[1][-1]["content"]
+        self.assertEqual(repair_prompt.count("syntax error"), 1)
+        self.assertNotIn("Observed feedback (data):", repair_prompt)
+        observation_payload = repair_prompt.split(
+            "Current candidate observation (data):\n", 1)[1].split(
+                "\nTraceable problem view:\n", 1)[0]
+        model_observation = json.loads(observation_payload)
+        self.assertEqual(model_observation["failed_stage"], "synthesize")
+        self.assertEqual(model_observation["owner"], "candidate")
+        self.assertEqual(model_observation["causal_message"], "syntax error")
+        self.assertEqual(set(model_observation), {
+            "attempt_id", "failed_stage", "owner", "diagnostic_codes",
+            "causal_message", "location", "expected", "actual",
+            "requirement_ids",
+        })
+        archived = json.loads((output.root /
+            "runs/test/attempts/attempt_001/observations/vivado.json").read_text())
+        for retained in ("candidate_hash", "producer", "stages", "scope",
+                         "artifact_manifest_ref"):
+            self.assertIn(retained, archived)
+        self.assertEqual(archived["diagnostic"]["summary"], "syntax error")
         self.assertEqual(output.read("solution.v"), alternate)
         self.assertEqual(result["stop_reason"], "checks_passed")
 

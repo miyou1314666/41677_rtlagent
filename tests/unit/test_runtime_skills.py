@@ -120,15 +120,38 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
         for name in sorted(MODEL_EXECUTION_SKILL_IDS):
             skill = catalog.load(name)
             repairing = name == "rtl-candidate-repair"
+            repair_feedback = (
+                "ERROR: [VRFC 10-4982] syntax error near terminal count comparison."
+                if repairing else "")
+            repair_observation = ({
+                "attempt_id": "attempt_001",
+                "candidate_hash": "sha256:" + "a" * 64,
+                "plan_id": "sha256:fixed-plan",
+                "producer": {"tool": "vivado", "version": "2026.1",
+                             "language": "systemverilog"},
+                "cause": {"owner": "candidate", "actionable": True,
+                          "retryable": True},
+                "stages": [{"name": "compile", "outcome": "failed",
+                            "diagnostic_codes": ["[VRFC 10-4982]"],
+                            "duration": 0.25,
+                            "evidence_refs": ["compile.console.log"]}],
+                "diagnostic": {
+                    "summary": repair_feedback,
+                    "source_ref": "attempt_001", "location": {
+                        "file": "candidate.sv", "line": 12, "column": 7},
+                    "expected": "a complete comparison",
+                    "actual": "an incomplete expression",
+                    "requirement_ids": ["R2"],
+                },
+                "scope": {"established": [], "not_established": ["compile"]},
+                "artifact_manifest_ref": "runs/fixed/result.json",
+            } if repairing else None)
             bundle = build_messages(
                 prompt, interface, source if repairing else "",
-                ("Observed mismatch: tick remains low when count wraps from 9 to 0."
-                 if repairing else ""),
+                repair_feedback,
                 100_000, stage_instructions=skill.model_instructions,
                 problem_definition=problem,
-                observation=({"attempt_id": "attempt_001", "cause": {
-                    "owner": "candidate", "actionable": True, "retryable": True}}
-                    if repairing else None),
+                observation=repair_observation,
             )
             measured[name] = {
                 "full_skill_chars": len(skill.path.read_text(encoding="utf-8")),
@@ -140,6 +163,20 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                     for section in bundle.manifest["sections"]
                 },
             }
+            if repairing:
+                projected_chars = measured[name]["context_sections"][
+                    "candidate_observation"]
+                legacy_observation_chars = len(
+                    "\nCurrent candidate observation (data):\n" + json.dumps(
+                        repair_observation, ensure_ascii=False,
+                        separators=(",", ":")))
+                legacy_feedback_chars = len(
+                    "\nObserved feedback (data):\n" + repair_feedback[:2000])
+                legacy_total = (bundle.manifest["total_chars"] - projected_chars
+                                + legacy_observation_chars + legacy_feedback_chars)
+                measured[name]["pre_observation_projection_context_chars"] = legacy_total
+                measured[name]["observation_projection_saved_chars"] = (
+                    legacy_total - bundle.manifest["total_chars"])
             self.assertLessEqual(bundle.manifest["total_chars"], 8_000)
         expected = json.loads((ROOT / "tests/fixtures/model_skill_projection.json").read_text())
         self.assertEqual(measured, expected["skills"])

@@ -16,20 +16,21 @@
       }
     },
     "rtl-candidate-repair": {
-      "full_skill_chars": 4367,
-      "full_skill_sha256": "sha256:57a3d4d3e43ae11498b98e5eed533374e8139908c3231b75f6ea404903227052",
-      "model_instructions_chars": 2755,
-      "context_total_chars": 6005,
+      "full_skill_chars": 4709,
+      "full_skill_sha256": "sha256:58c949265b5731ae711c247d39fb3557d254b47e3684159d3fe6bc88b4a0191f",
+      "model_instructions_chars": 2752,
+      "context_total_chars": 6155,
       "context_sections": {
         "system_policy": 542,
-        "stage_skill": 2815,
+        "stage_skill": 2812,
         "original_specification": 865,
         "explicit_interface": 209,
         "previous_candidate": 671,
-        "diagnostic": 92,
-        "candidate_observation": 132,
+        "candidate_observation": 377,
         "problem_definition": 679
-      }
+      },
+      "pre_observation_projection_context_chars": 6721,
+      "observation_projection_saved_chars": 566
     }
   }
 }

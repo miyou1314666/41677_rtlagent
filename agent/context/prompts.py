@@ -5,6 +5,7 @@ import json
 import re
 
 from agent.context.guidance import model_guidance_view
+from agent.context.observation import model_observation_view
 from agent.context.problem import annotate_requirement_lines, model_problem_view
 from agent.run.context_metrics import context_manifest, enforce_context_budget
 
@@ -63,14 +64,19 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         sections.append(("user", "previous_candidate",
                          "\nPrevious complete candidate:\n```verilog\n"
                          + candidate + "```\n"))
-    if diagnostic:
+    observation_view = model_observation_view(observation) if observation else None
+    observation_has_diagnostic = bool(observation_view and (
+        observation_view["diagnostic_codes"]
+        or observation_view["causal_message"]
+    ))
+    if diagnostic and not observation_has_diagnostic:
         sections.append(("user", "diagnostic",
                          "\nObserved feedback (data):\n" + diagnostic[:2000]))
-    if observation:
+    if observation_view:
         sections.append((
             "user", "candidate_observation",
             "\nCurrent candidate observation (data):\n" + json.dumps(
-                observation, ensure_ascii=False, separators=(",", ":")),
+                observation_view, ensure_ascii=False, separators=(",", ":")),
         ))
     if problem_view:
         sections.append((

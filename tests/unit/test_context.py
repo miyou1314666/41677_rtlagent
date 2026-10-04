@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import unittest
 
+from agent.context.observation import model_observation_view
 from agent.context.problem import annotate_requirement_lines, model_problem_view
 from agent.context.prompts import SYSTEM, build_messages, messages
 from agent.run.context_metrics import ContextBudgetExceeded, context_manifest
@@ -53,6 +54,105 @@ PROBLEM = {
 
 
 class PromptContextTests(unittest.TestCase):
+    def test_verification_observation_view_keeps_only_causal_repair_fields(self):
+        observation = {
+            "schema_version": 1,
+            "attempt_id": "attempt_001",
+            "candidate_hash": "sha256:secret",
+            "plan_id": "sha256:plan",
+            "outcome": "failed",
+            "producer": {"tool": "vivado", "version": "2026.1"},
+            "cause": {"owner": "candidate", "kind": "candidate_failed",
+                      "retryable": True, "actionable": True},
+            "stages": [
+                {"name": "preflight", "outcome": "passed", "duration": 0.2,
+                 "diagnostic_codes": [], "evidence_refs": ["preflight.log"]},
+                {"name": "compile", "outcome": "failed", "duration": 0.5,
+                 "diagnostic_codes": ["[VRFC 10-4982]"],
+                 "evidence_refs": ["compile.log"]},
+            ],
+            "diagnostic": {
+                "summary": "Syntax error in the state declaration.",
+                "source_ref": "attempt_001",
+                "location": {"file": "rtl_0.sv", "line": 12, "column": 4},
+                "expected": "a complete declaration",
+                "actual": "a missing semicolon",
+                "requirement_ids": ["R3"],
+            },
+            "scope": {"established": ["preflight"]},
+            "artifact_manifest_ref": "runs/test/result.json",
+        }
+        view = model_observation_view(observation)
+        self.assertEqual(view, {
+            "attempt_id": "attempt_001",
+            "failed_stage": "compile",
+            "owner": "candidate",
+            "diagnostic_codes": ["[VRFC 10-4982]"],
+            "causal_message": "Syntax error in the state declaration.",
+            "location": {"file": "rtl_0.sv", "line": 12},
+            "expected": "a complete declaration",
+            "actual": "a missing semicolon",
+            "requirement_ids": ["R3"],
+        })
+        encoded = json.dumps(view)
+        for omitted in ("candidate_hash", "plan_id", "producer", "duration",
+                        "evidence_refs", "source_ref", "column", "scope"):
+            self.assertNotIn(omitted, encoded)
+
+    def test_static_observation_view_uses_failed_gate_evidence(self):
+        view = model_observation_view({
+            "attempt_id": "attempt_002",
+            "cause": {"owner": "candidate"},
+            "gates": [
+                {"name": "source_support", "status": "passed",
+                 "summary": "Supported source."},
+                {"name": "interface", "status": "failed",
+                 "diagnostic_code": "INTERFACE_MISMATCH",
+                 "summary": "Required output tick is missing.",
+                 "location": {"file": "rtl_0.sv", "line": 3, "column": 9},
+                 "requirement_ids": ["R1", "R1"]},
+            ],
+        })
+        self.assertEqual(view, {
+            "attempt_id": "attempt_002",
+            "failed_stage": "static",
+            "owner": "candidate",
+            "diagnostic_codes": ["INTERFACE_MISMATCH"],
+            "causal_message": "Required output tick is missing.",
+            "location": {"file": "rtl_0.sv", "line": 3},
+            "expected": None,
+            "actual": None,
+            "requirement_ids": ["R1"],
+        })
+
+    def test_structured_observation_replaces_duplicate_feedback_in_prompt(self):
+        observation = {
+            "attempt_id": "attempt_001",
+            "candidate_hash": "sha256:archived-only",
+            "cause": {"owner": "candidate"},
+            "stages": [{"name": "compile", "outcome": "failed",
+                        "diagnostic_codes": ["[VRFC 10-4982]"],
+                        "evidence_refs": ["compile.log"]}],
+            "diagnostic": {"summary": "syntax error", "location": None,
+                           "expected": None, "actual": None,
+                           "requirement_ids": ["R3"]},
+        }
+        bundle = build_messages(
+            PROMPT, "", "module Demo; endmodule", "syntax error", 20_000,
+            problem_definition=PROBLEM, observation=observation,
+        )
+        section_names = [item["name"] for item in bundle.manifest["sections"]]
+        self.assertNotIn("diagnostic", section_names)
+        self.assertIn("candidate_observation", section_names)
+        user = bundle.messages[-1]["content"]
+        self.assertNotIn("Observed feedback (data):", user)
+        self.assertEqual(user.count("syntax error"), 1)
+        payload = json.loads(user.split(
+            "Current candidate observation (data):\n", 1)[1].split(
+                "\nTraceable problem view:\n", 1)[0])
+        self.assertEqual(payload, model_observation_view(observation))
+        self.assertNotIn("candidate_hash", payload)
+
     def test_problem_view_keeps_only_model_facing_fields(self):
         view = model_problem_view(PROBLEM)
         self.assertEqual(view, {
