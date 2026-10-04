@@ -37,6 +37,7 @@ class RoutingTests(unittest.TestCase):
                 "blocked": "candidate_selection"}),
             "design_memory_retrieval": ("status", {
                 "matched": "candidate_generation", "empty": "candidate_generation",
+                "skipped": "candidate_generation",
                 "unavailable": "candidate_selection"}),
             "candidate_generation": ("status", {"generated": "static_check"}),
             "static_check": ("status", {
@@ -48,7 +49,7 @@ class RoutingTests(unittest.TestCase):
                 "matched": "candidate_repair", "empty": "candidate_repair", "skipped": "candidate_selection"}),
             "candidate_repair": ("status", {"repaired": "static_check"}),
             "candidate_selection": ("status", {
-                "published": "experience_extraction", "published_empty": "experience_extraction"}),
+                "published": "experience_extraction", "published_empty": "complete"}),
             "experience_extraction": ("status", {
                 "extracted": "complete", "empty": "complete", "failed": "complete", "skipped": "complete"}),
         }
@@ -72,15 +73,17 @@ class RoutingTests(unittest.TestCase):
         from agent.verification.base import ToolResult
         prefix = ["solving_workflow", "initialized", "problem_decomposition",
                   "design_memory_retrieval", "candidate_generation"]
-        suffix = ["candidate_selection", "experience_extraction"]
-        for replies, outcomes, middle, selected in (
-                ([GOOD], [ToolResult("passed", "checked")], ["static_check", "vivado_verification"], 1),
+        for replies, outcomes, middle, selected, suffix in (
+                ([GOOD], [ToolResult("passed", "checked")],
+                 ["static_check", "vivado_verification"], 1,
+                 ["candidate_selection", "experience_extraction"]),
                 ([BAD, GOOD], [ToolResult("passed", "checked")],
                  ["static_check", "error_memory_retrieval", "candidate_repair",
-                  "static_check", "vivado_verification"], 2),
+                  "static_check", "vivado_verification"], 2,
+                 ["candidate_selection", "experience_extraction"]),
                 ([GOOD], [ToolResult("unavailable", "missing backend")],
-                 ["static_check", "vivado_verification"], None),
-                ([ModelError("mock failure")], [], [], None)):
+                 ["static_check", "vivado_verification"], None, ["candidate_selection"]),
+                ([ModelError("mock failure")], [], [], None, ["candidate_selection"])):
             with self.subTest(selected=selected, middle=middle):
                 runner = RuntimeTests()
                 self.addCleanup(runner.doCleanups)
@@ -159,6 +162,8 @@ class RoutingTests(unittest.TestCase):
                              "candidate_generation")
             self.assertEqual(next_stage("error_memory_retrieval", {"status": status}),
                              "candidate_repair")
+        self.assertEqual(next_stage("design_memory_retrieval", {"status": "skipped"}),
+                         "candidate_generation")
 
     def test_repair_requires_code_error_and_both_budgets(self):
         for stage, field in (("static_check", "status"), ("vivado_verification", "outcome")):

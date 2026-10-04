@@ -1,14 +1,49 @@
 """Competition runtime Skill loading and structured handoff contracts."""
 
+import hashlib
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
+from agent.context.experience import DEFAULT_CATALOGS, ExperienceCatalogError, catalog_snapshot
 from agent.context.runtime_skills import RUNTIME_SKILL_IDS, RuntimeSkillCatalog
-from agent.solver.stages import (catalog_snapshot, decompose_problem, design_guidance,
-                                 error_guidance, extract_experience, verification_observation)
+from agent.solver.stages import (decompose_problem, design_guidance, error_guidance,
+                                 extract_experience, verification_observation)
 from agent.verification.base import ToolResult
+
+
+def _evidence():
+    return {"source_hashes": ["sha256:" + "a" * 64],
+            "evidence_refs": ["runs/example/result.json"]}
+
+
+def _promotion():
+    return {"reviewer": "reviewer-1", "policy_version": "policy-v1",
+            "evaluation_ref": "evaluation/held-out.json"}
+
+
+def _promoted_design(identifier="design"):
+    return {"id": identifier, "kind": "design_pattern", "trust_state": "promoted",
+            "features": ["combinational"], "preconditions": ["combinational"],
+            "applicability": ["Combinational output follows current inputs"],
+            "design_decision": "Use direct combinational logic.",
+            "rationale": "The output has no required state or latency.",
+            "invariants": ["Preserve the specified public interface and truth table."],
+            "alternatives": [], "tradeoffs": [], "avoid_when": ["state is required"],
+            "limitations": [], "verification_scope": ["behavioral simulation"],
+            "evidence": _evidence(), "promotion": _promotion()}
+
+
+def _promoted_error(identifier="error"):
+    return {"id": identifier, "kind": "error_lesson", "trust_state": "promoted",
+            "applicability": ["Candidate RTL compile failure"],
+            "diagnostic_codes": ["[VRFC 10-4982]"], "stable_phrases": ["syntax error"],
+            "cause": "A candidate declaration is syntactically incomplete.",
+            "actions": ["Correct the first causal declaration and rerun the frozen plan."],
+            "counterindications": ["The source role is a testbench."],
+            "limitations": [], "verification_scope": ["compile", "elaborate"],
+            "evidence": _evidence(), "promotion": _promotion()}
 
 
 class RuntimeSkillCatalogTests(unittest.TestCase):
@@ -107,24 +142,52 @@ class StructuredStageTests(unittest.TestCase):
         result = design_guidance(problem, {"lessons": [lesson]}, {})
         self.assertEqual(result["guidance"][0]["applies_to_requirement_ids"], ["R2"])
 
-    def test_split_catalogs_freeze_sources_and_preserve_legacy_exclusion(self):
+    def test_design_guidance_rejects_unrelated_feature_even_without_preconditions(self):
+        problem = {"retrieval_features": ["counter"], "requirements": [
+            {"id": "R1", "requirement": "Implement a counter."}]}
+        lesson = {"id": "pipeline", "kind": "design_pattern", "trust_state": "promoted",
+                  "preconditions": [], "features": ["pipeline"],
+                  "design_decision": "Keep data and control aligned."}
+        result = design_guidance(problem, {"lessons": [lesson]}, {})
+        self.assertEqual(result["status"], "empty")
+        self.assertEqual(result["rejection_summary"]["precondition_mismatch"], 1)
+
+    def test_design_guidance_ranks_specific_matches_and_merges_duplicate_decisions(self):
+        problem = {"retrieval_features": ["combinational", "vector_packing"],
+                   "requirements": [
+                       {"id": "R1", "requirement": "Implement combinational logic."},
+                       {"id": "R2", "requirement": "Place fields in the upper and lower half."}]}
+        broad = {"id": "broad", "kind": "design_pattern", "trust_state": "promoted",
+                 "preconditions": ["combinational"], "features": ["combinational"],
+                 "design_decision": "Use explicit dataflow."}
+        specific = {"id": "specific", "kind": "design_pattern", "trust_state": "promoted",
+                    "preconditions": ["combinational"],
+                    "features": ["combinational", "vector_packing"],
+                    "design_decision": "Use explicit concatenation."}
+        duplicate = {**specific, "id": "specific-second"}
+        result = design_guidance(
+            problem, {"lessons": [broad, duplicate, specific]}, {}, limit=1)
+        self.assertEqual(result["guidance"][0]["memory_ids"],
+                         ["specific", "specific-second"])
+        self.assertEqual(result["guidance"][0]["matched_features"],
+                         ["combinational", "vector_packing"])
+        self.assertEqual(result["rejection_summary"]["outside_budget"], 1)
+
+    def test_split_catalogs_freeze_validated_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             design = Path(directory) / "design.json"
             error = Path(directory) / "error.json"
-            design.write_text(json.dumps({"lessons": [
-                {"id": "design", "kind": "design_pattern", "trust_state": "promoted",
-                 "preconditions": ["combinational"], "features": ["combinational"],
-                 "design_decision": "Use direct logic."}]}))
-            error.write_text(json.dumps({"lessons": [
-                {"id": "legacy", "verification": {"status": "verified"}},
-                {"id": "error", "kind": "error_lesson", "trust_state": "promoted"}]}))
+            design.write_text(json.dumps(
+                {"schema_version": 1, "lessons": [_promoted_design()]}))
+            error.write_text(json.dumps(
+                {"schema_version": 1, "lessons": [_promoted_error()]}))
             catalog, snapshot = catalog_snapshot((design, error))
             self.assertEqual([item["id"] for item in catalog["lessons"]], ["design", "error"])
             problem = decompose_problem("Implement module Demo(input a, output y).", "")
             problem["retrieval_features"].append("combinational")
             guidance = design_guidance(problem, catalog, snapshot)
             self.assertEqual(guidance["guidance"][0]["memory_ids"], ["design"])
-            error.write_text('{"lessons": []}')
+            error.write_text('{"schema_version": 1, "lessons": []}')
             _, changed = catalog_snapshot((design, error))
             self.assertNotEqual(snapshot["catalog_hash"], changed["catalog_hash"])
             self.assertEqual(len(catalog["lessons"]), 2)
@@ -134,15 +197,17 @@ class StructuredStageTests(unittest.TestCase):
             error.write_text('invalid JSON')
             with self.assertRaises(ValueError):
                 catalog_snapshot((design, error))
-            error.write_text(design.read_text())
+            error.write_text(json.dumps(
+                {"schema_version": 1, "lessons": [_promoted_error("design")]}))
             with self.assertRaisesRegex(ValueError, "unique"):
                 catalog_snapshot((design, error))
 
-    def test_default_experience_sources_keep_legacy_records_ineligible(self):
-        from agent.context.prompts import DEFAULT_CATALOGS
+    def test_default_experience_sources_contain_only_reviewed_design_entries(self):
         catalog, snapshot = catalog_snapshot(DEFAULT_CATALOGS)
-        self.assertEqual(catalog["lessons"], [])
-        self.assertTrue(snapshot["empty"])
+        self.assertEqual([item["id"] for item in catalog["lessons"]], [
+            "vector-operator-semantics", "explicit-vector-packing"])
+        self.assertFalse(snapshot["empty"])
+        self.assertEqual(snapshot["counts"], {"design_pattern": 2, "error_lesson": 0})
 
     def test_missing_top_blocks_without_inventing_topmodule(self):
         problem = decompose_problem("Create a small combinational circuit.", "")
@@ -185,15 +250,23 @@ class StructuredStageTests(unittest.TestCase):
         self.assertTrue({"sequential", "reset", "pipeline", "level_sensitive_storage"}
                         .issubset(problem["retrieval_features"]))
 
-    def test_snapshot_exposes_only_typed_promoted_entries(self):
+    def test_snapshot_rejects_legacy_or_unpromoted_entries(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "lessons.json"
-            path.write_text(json.dumps({"lessons": [
-                {"id": "legacy", "verification": {"status": "verified"}},
-                {"id": "promoted", "kind": "design_pattern",
-                 "trust_state": "promoted", "preconditions": ["combinational"],
-                 "features": ["combinational"], "design_decision": "Use direct logic."},
+            path.write_text(json.dumps({"schema_version": 1, "lessons": [
+                {"id": "legacy", "verification": {"status": "verified"}}
             ]}), encoding="utf-8")
+            with self.assertRaises(ExperienceCatalogError):
+                catalog_snapshot(path)
+            entry = _promoted_design("promoted")
+            entry["trust_state"] = "verified"
+            path.write_text(json.dumps(
+                {"schema_version": 1, "lessons": [entry]}), encoding="utf-8")
+            with self.assertRaisesRegex(ExperienceCatalogError, "not promoted"):
+                catalog_snapshot(path)
+            entry["trust_state"] = "promoted"
+            path.write_text(json.dumps(
+                {"schema_version": 1, "lessons": [entry]}), encoding="utf-8")
             catalog, snapshot = catalog_snapshot(path)
         self.assertEqual([item["id"] for item in catalog["lessons"]], ["promoted"])
         self.assertEqual(snapshot["promoted_entry_count"], 1)
@@ -220,12 +293,73 @@ class StructuredStageTests(unittest.TestCase):
                 "archive_ref": "attempts/attempt_002/observations/vivado.json"},
         }
         candidates = extract_experience(
-            {"retrieval_features": ["combinational"]}, attempts, observations, 2, True, [])
+            problem={"retrieval_features": ["combinational"]}, attempts=attempts,
+            observations=observations, selected_number=2, selected_verified=True,
+            selected_source="", retrieved_memory_ids=[])
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0]["trust_state"], "candidate")
         self.assertIn("[VRFC 10-4982]", candidates[0]["claim"])
         self.assertNotIn("old", json.dumps(candidates))
-        self.assertEqual(extract_experience({}, attempts, observations, 2, False, []), [])
+        self.assertEqual(extract_experience(
+            problem={}, attempts=attempts, observations=observations,
+            selected_number=2, selected_verified=False, selected_source="",
+            retrieved_memory_ids=[]), [])
+
+    def test_verified_first_candidate_extracts_design_patterns_without_a_repair(self):
+        source = ("module TopModule(input [2:0] a, b, output [2:0] y, "
+                  "output truth, output [5:0] packed); "
+                  "assign y = a | b; assign truth = a || b; "
+                  "assign packed = {~b, ~a}; endmodule\n")
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        attempts = [{"attempt_id": "attempt_001", "parent_attempt_id": None,
+                     "candidate_hash": digest, "repair": None}]
+        observations = {1: {"outcome": "passed",
+                            "scope": {"established": ["compile", "elaborate", "simulate",
+                                                        "synthesize"]},
+                            "archive_ref": "attempts/attempt_001/observations/vivado.json"}}
+        problem = decompose_problem(
+            "Implement a module named TopModule. Compute bitwise-OR and logical-OR. "
+            "Place fields in the upper half and lower half of a packed output.", "")
+        candidates = extract_experience(
+            problem=problem, attempts=attempts, observations=observations,
+            selected_number=1, selected_verified=True, selected_source=source,
+            retrieved_memory_ids=[])
+        self.assertEqual([item["kind"] for item in candidates],
+                         ["design_pattern", "design_pattern"])
+        self.assertIn("vector_bitwise_logic", candidates[0]["preconditions"])
+        self.assertIn("vector_packing", candidates[1]["preconditions"])
+        self.assertTrue(all(item["trust_state"] == "candidate" for item in candidates))
+        self.assertTrue(all("simulate" in item["evidence"]["verification_scope"]
+                            for item in candidates))
+
+        reviewed = candidates[0]
+        promoted = {
+            "id": "vector-operator-semantics", "kind": "design_pattern",
+            "trust_state": "promoted", "features": reviewed["applicability"],
+            "preconditions": reviewed["preconditions"],
+            "applicability": reviewed["applicability"],
+            "design_decision": reviewed["claim"],
+            "rationale": "The reviewed source and verification evidence support this scope.",
+            "invariants": reviewed["invariants_or_actions"], "alternatives": [],
+            "tradeoffs": [], "avoid_when": reviewed["counterindications_or_avoid_when"],
+            "limitations": reviewed["limitations"],
+            "verification_scope": reviewed["evidence"]["verification_scope"],
+        }
+        guidance = design_guidance(problem, {"lessons": [promoted]}, {})
+        self.assertEqual(guidance["status"], "matched")
+        self.assertEqual(guidance["guidance"][0]["memory_ids"],
+                         ["vector-operator-semantics"])
+
+    def test_design_extraction_rejects_source_that_does_not_match_selected_attempt(self):
+        attempts = [{"attempt_id": "attempt_001", "parent_attempt_id": None,
+                     "candidate_hash": "a" * 64, "repair": None}]
+        observations = {1: {"outcome": "passed", "scope": {"established": ["synthesize"]},
+                            "archive_ref": "attempts/attempt_001/observations/vivado.json"}}
+        candidates = extract_experience(
+            problem={"retrieval_features": ["combinational"]}, attempts=attempts,
+            observations=observations, selected_number=1, selected_verified=True,
+            selected_source="module TopModule; endmodule", retrieved_memory_ids=[])
+        self.assertEqual(candidates, [])
 
 
 if __name__ == "__main__":

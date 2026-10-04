@@ -16,9 +16,12 @@
 
 ## 当前实现与接入待办
 
-代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-03 的代码核对。
+代码入口：[runtime.py](../../agent/solver/runtime.py)、
+[experience.py](../../agent/context/experience.py)。以下状态依据 2026-10-03 的代码核对。
 
 - `runtime.py` 已创建 SolveState，保存到 `state/solve-state.json`。
+- `experience.py` 严格校验两类 promoted 目录并一次冻结组合哈希、来源哈希和分类计数；
+  旧格式、跨目录类型错配和重复 ID 会阻止初始化。
 - 当前预算使用 rounds、deadline_s、reserve_s；skill 中的各类上限还没有全部独立配置。
 - SolveState 尚未完整记录器件、时钟和语言；verifier.stages 列出的 simulate 也需要与实际验证路径对齐。
 - 独立附件归档和经验禁用选项仍需按实际入口补齐。

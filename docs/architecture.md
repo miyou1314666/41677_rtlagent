@@ -60,7 +60,7 @@ Vivado 阶段。运行时判断再次调用模型是否有价值；工具本身�
 | 归属模块 | 职责 | 允许的依赖 |
 | --- | --- | --- |
 | `agent/solver/` | 生成与修复决策、预算管理、候选选择 | 上下文、运行状态、模型接口和验证接口；不得依赖具体客户端或适配器 |
-| `agent/context/` | 有界提示词和经整理的只读运行时知识 | 标准库和显式知识输入；不得依赖开发故障库 |
+| `agent/context/` | 有界提示词、严格校验和冻结的只读运行时知识快照 | 标准库和显式知识输入；不得依赖开发故障库或在活动求解中写共享经验 |
 | `agent/models/` | 模型接口和一个经过净化的 OpenAI 兼容客户端 | 模型层内部类型；不得导入求解器、Vivado 或服务层 |
 | `agent/verification/` | 冻结自测，并组织候选验证与完整流程 | 模型接口、核心工具和运行状态；不得包含求解决策 |
 | `agent/tools/types.py` | 共享工具观测值（`ToolResult`、`Status`） | 仅标准库；不得依赖具体实现 |
@@ -71,7 +71,7 @@ Vivado 阶段。运行时判断再次调用模型是否有价值；工具本身�
 | `adapter.run_vivado` | 指向单文件接口 `agent.tools.vivado.single_file` 的薄兼容入口 | 不得形成第二套编译器实现 |
 | `agent/main.py`、`bootstrap.py`、`config.py` | 命令行与启动组合、具体模型和后端选择 | 必需的运行时组件和选中的适配器 |
 | `serve/` | HTTP 校验、就绪状态与 worker 监管 | 公共解题 API 和隔离的基线调用 |
-| `scripts/` | 开发验证、回归、故障审计、绘图、电路图导出和批量评估 | 只依赖生产公共 API；生产模块不得导入 `scripts` |
+| `scripts/` | 开发验证、回归、故障审计、绘图、电路图导出、批量评估及解题外经验发布 | 只依赖生产公共 API；生产模块不得导入 `scripts` |
 
 求解器和核心工具不得导入 `adapter` 的具体实现。启动层可以注入 Windows 桥接；
 该桥接实现核心层拥有的接口。即使省略可选桥接，`agent/tools/` 下仍须保留比赛
@@ -155,7 +155,7 @@ RTL 是否满足需求。
 ```text
 agent/
   main.py, bootstrap.py, config.py       # 组合入口与单题命令行
-  solver/, context/, models/             # 有界求解、知识与模型客户端
+  solver/, context/, models/             # 有界求解、知识快照/提示词与模型客户端
   verification/                          # 自测与验证组织
   tools/
     rtl.py                               # RTL 源码检查

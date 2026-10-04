@@ -2,42 +2,11 @@
 
 import hashlib
 import json
-from pathlib import Path
 import re
 
 
 def sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
-
-
-def catalog_snapshot(path: Path | tuple[Path, ...]) -> tuple[dict, dict]:
-    """Freeze catalog sources once; preserve the existing single-file contract."""
-    paths = path if isinstance(path, tuple) else (path,)
-    if not paths:
-        raise ValueError("At least one experience catalog is required")
-    contents = [Path(source).read_bytes() for source in paths]
-    values = [json.loads(data) for data in contents]
-    for value in values:
-        if not isinstance(value, dict) or not isinstance(value.get("lessons"), list):
-            raise ValueError("Runtime knowledge catalog must contain a lessons array")
-    value = {**values[0], "lessons": [item for source in values for item in source["lessons"]]}
-    if len(paths) > 1:
-        ids = [item.get("id") for item in value["lessons"] if isinstance(item, dict)]
-        if len(ids) != len(set(ids)):
-            raise ValueError("Experience catalog IDs must be unique across sources")
-    # Length framing prevents ambiguous concatenation and binds every source,
-    # including empty or currently ineligible catalogs, into the frozen identity.
-    data = (contents[0] if len(contents) == 1 else
-            b"fodex-experience-catalogs-v1\0" + b"".join(
-                len(content).to_bytes(8, "big") + content for content in contents))
-    promoted = [item for item in value["lessons"]
-                if isinstance(item, dict) and item.get("trust_state") == "promoted"]
-    digest = hashlib.sha256(data).hexdigest()
-    return {**value, "lessons": promoted}, {
-        "snapshot_id": f"sha256:{digest[:16]}",
-        "catalog_hash": f"sha256:{digest}", "empty": not promoted,
-        "promoted_entry_count": len(promoted),
-    }
 
 
 def _interface(prompt: str, interface: str) -> tuple[str | None, str, list[dict]]:
@@ -195,47 +164,105 @@ def decompose_problem(prompt: str, interface: str) -> dict:
             "verification_obligations": obligations}
 
 
+_FEATURE_TEXT_HINTS = {
+    "combinational": ("combinational", "assign", "truth table", "current input", "computes"),
+    "sequential": ("sequential", "clock", "posedge", "negedge"),
+    "vector_bitwise_logic": ("bitwise",),
+    "scalar_logical_logic": ("logical-or", "logical or", "logical-and", "logical and"),
+    "vector_packing": ("concatenat", "upper half", "lower half", "bit packing"),
+    "level_sensitive_storage": ("latch", "level-sensitive", "level sensitive"),
+}
+
+
+def _normalized_terms(values) -> set[str]:
+    return {str(value).strip().lower() for value in values
+            if isinstance(value, str) and value.strip()}
+
+
+def _requirement_ids_for_features(problem: dict, features: set[str]) -> list[str]:
+    identifiers = []
+    for item in problem.get("requirements", []):
+        text = str(item.get("requirement", "")).lower()
+        for feature in features:
+            hints = _FEATURE_TEXT_HINTS.get(
+                feature, (feature, feature.replace("_", " "), feature.replace("-", " ")))
+            if any(hint and hint in text for hint in hints):
+                identifiers.append(item["id"])
+                break
+    return identifiers
+
+
+def _merge_design_guidance(items: list[dict]) -> list[dict]:
+    merged = []
+    by_decision = {}
+    for item in items:
+        key = (item["design_decision"].strip().lower(),
+               tuple(sorted(_normalized_terms(item["preconditions"]))),
+               tuple(sorted(_normalized_terms(item["applicability"]))),
+               tuple(sorted(_normalized_terms(item["avoid_when"]))))
+        existing = by_decision.get(key)
+        if existing is None:
+            by_decision[key] = item
+            merged.append(item)
+            continue
+        for field in ("memory_ids", "applies_to_requirement_ids", "matched_features",
+                      "applicability", "invariants", "alternatives", "tradeoffs",
+                      "avoid_when", "limitations", "verification_scope", "selection_basis"):
+            existing[field] = list(dict.fromkeys([*existing[field], *item[field]]))
+    for number, item in enumerate(merged, 1):
+        item["guidance_id"] = f"DG{number}"
+    return merged
+
+
 def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2) -> dict:
-    features = set(problem.get("retrieval_features", []))
+    features = _normalized_terms(problem.get("retrieval_features", []))
     problem_text = "\n".join(item.get("requirement", "")
                               for item in problem.get("requirements", [])).lower()
-    selected = []
+    eligible = []
     rejected = {"wrong_kind_or_trust": 0, "precondition_mismatch": 0,
                 "excluded_or_conflicting": 0, "outside_budget": 0}
     for lesson in catalog.get("lessons", []):
         if lesson.get("kind") != "design_pattern" or lesson.get("trust_state") != "promoted":
             rejected["wrong_kind_or_trust"] += 1
             continue
-        required = set(lesson.get("preconditions", []))
+        required = _normalized_terms(lesson.get("preconditions", []))
         if not required.issubset(features):
             rejected["precondition_mismatch"] += 1
             continue
-        avoid_when = [str(item).lower() for item in lesson.get("avoid_when", [])]
+        lesson_features = _normalized_terms(lesson.get("features", []))
+        matched_features = features & lesson_features
+        if not matched_features:
+            rejected["precondition_mismatch"] += 1
+            continue
+        avoid_when = _normalized_terms(lesson.get("avoid_when", []))
         if any(item in features or (item and item in problem_text) for item in avoid_when):
             rejected["excluded_or_conflicting"] += 1
             continue
-        if len(selected) >= limit:
-            rejected["outside_budget"] += 1
-            continue
-        selected.append({"guidance_id": f"DG{len(selected) + 1}",
-                         "memory_ids": [lesson["id"]],
-                         "applies_to_requirement_ids": [
-                             item["id"] for item in problem.get("requirements", [])
-                             if any(re.search(r"\b" + re.escape(str(term)) + r"\b",
-                                              item.get("requirement", ""), re.I)
-                                    for term in lesson.get("features", []) if term)],
-                         "matched_features": sorted(features & set(lesson.get("features", []))),
-                         "applicability": lesson.get("applicability", []),
-                         "preconditions": lesson.get("preconditions", []),
-                         "design_decision": lesson.get("design_decision", ""),
-                         "rationale": lesson.get("rationale", ""),
-                         "invariants": lesson.get("invariants", []),
-                         "alternatives": lesson.get("alternatives", []),
-                         "tradeoffs": lesson.get("tradeoffs", []),
-                         "avoid_when": lesson.get("avoid_when", []),
-                         "limitations": lesson.get("limitations", []),
-                         "verification_scope": lesson.get("verification_scope", []),
-                         "selection_basis": ["promoted entry with satisfied preconditions"]})
+        requirement_ids = _requirement_ids_for_features(problem, matched_features)
+        item = {"guidance_id": "",
+                "memory_ids": [lesson["id"]],
+                "applies_to_requirement_ids": requirement_ids,
+                "matched_features": sorted(matched_features),
+                "applicability": lesson.get("applicability", []),
+                "preconditions": lesson.get("preconditions", []),
+                "design_decision": lesson.get("design_decision", ""),
+                "rationale": lesson.get("rationale", ""),
+                "invariants": lesson.get("invariants", []),
+                "alternatives": lesson.get("alternatives", []),
+                "tradeoffs": lesson.get("tradeoffs", []),
+                "avoid_when": lesson.get("avoid_when", []),
+                "limitations": lesson.get("limitations", []),
+                "verification_scope": lesson.get("verification_scope", []),
+                "selection_basis": [
+                    "promoted entry",
+                    "satisfied preconditions",
+                    "matched features: " + ", ".join(sorted(matched_features)),
+                ]}
+        eligible.append((len(matched_features), len(requirement_ids), lesson["id"], item))
+    eligible.sort(key=lambda candidate: (-candidate[0], -candidate[1], candidate[2]))
+    merged = _merge_design_guidance([item for _, _, _, item in eligible])
+    selected = merged[:limit]
+    rejected["outside_budget"] = max(len(merged) - len(selected), 0)
     return {"schema_version": 1, "status": "matched" if selected else "empty",
             "snapshot": snapshot, "query": {"features": sorted(features),
             "requirement_ids": [item["id"] for item in problem.get("requirements", [])],
@@ -398,20 +425,19 @@ def error_guidance(observation: dict, problem: dict, catalog: dict,
             "rejection_summary": rejected, "failure": None}
 
 
-def extract_experience(problem: dict, attempts: list[dict], observations: dict[int, dict],
-                       selected_number: int | None, selected_verified: bool,
-                       retrieved_memory_ids: list[str]) -> list[dict]:
-    """Extract one narrow sanitized repair lesson only from a complete evidence chain."""
-    if not selected_number or not selected_verified:
-        return []
+def _error_experience_candidate(problem: dict, attempts: list[dict],
+                                observations: dict[int, dict],
+                                selected_number: int,
+                                retrieved_memory_ids: list[str]) -> dict | None:
+    """Extract one focused repair lesson when the retained chain supports causality."""
     child = attempts[selected_number - 1]
     parent_id = child.get("parent_attempt_id")
     repair = child.get("repair") or {}
     if not parent_id or not re.fullmatch(r"attempt_\d{3}", parent_id):
-        return []
+        return None
     parent_number = int(parent_id.rsplit("_", 1)[1])
     if parent_number < 1 or parent_number > len(attempts):
-        return []
+        return None
     parent = attempts[parent_number - 1]
     failure = observations.get(parent_number, {})
     success = observations.get(selected_number, {})
@@ -419,22 +445,23 @@ def extract_experience(problem: dict, attempts: list[dict], observations: dict[i
             or failure.get("cause", {}).get("owner") != "candidate"
             or not failure.get("cause", {}).get("actionable")
             or success.get("outcome") != "passed"
+            or not success.get("scope", {}).get("established")
             or not failure.get("archive_ref") or not success.get("archive_ref")):
-        return []
+        return None
     change_summary = repair.get("change_summary", "")
     changed_lines = [line for line in change_summary.splitlines()
                      if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))]
     if not changed_lines or len(changed_lines) > 20 or repair.get("change_summary_truncated"):
-        return []
+        return None
     codes = sorted({code for stage in failure.get("stages", [])
                     for code in stage.get("diagnostic_codes", [])})
     if not codes:
-        return []
+        return None
     failed_stage = next((stage.get("name") for stage in failure.get("stages", [])
                          if stage.get("outcome") == "failed"), "verification")
     identity = hashlib.sha256((parent["candidate_hash"] + child["candidate_hash"]
                                + "|".join(codes)).encode()).hexdigest()[:16]
-    return [{
+    return {
         "candidate_id": "exp_" + identity,
         "kind": "error_lesson", "trust_state": "candidate",
         "claim": (f"A candidate-owned {failed_stage} rejection with diagnostic code "
@@ -459,4 +486,175 @@ def extract_experience(problem: dict, attempts: list[dict], observations: dict[i
             "verification_scope": success.get("scope", {}).get("established", []),
         },
         "retrieved_memory_ids": list(dict.fromkeys(retrieved_memory_ids)),
-    }]
+    }
+
+
+def _design_pattern_specs(problem: dict, source: str) -> list[dict]:
+    """Recognize only small, reusable structures backed by problem features."""
+    features = _normalized_terms(problem.get("retrieval_features", []))
+    sequential_source = bool(re.search(r"\balways_ff\b|@\s*\(\s*(?:pos|neg)edge\b", source))
+    combinational_source = bool(re.search(r"\bassign\b|\balways_comb\b", source))
+    bitwise_source = bool(re.search(r"(?<![|&])(?:\||&|\^)(?![|&])", source))
+    logical_source = bool(re.search(r"\|\||&&", source))
+    packed_source = bool(re.search(r"\{[^{}]+,[^{}]+\}", source, re.S))
+    patterns = []
+
+    if ({"vector_bitwise_logic", "scalar_logical_logic"} <= features
+            and bitwise_source and logical_source):
+        patterns.append({
+            "name": "vector-operator-semantics",
+            "features": ["vector_bitwise_logic", "scalar_logical_logic"],
+            "claim": ("Use width-preserving bitwise operators for vector results and scalar "
+                      "logical operators only for aggregate truth results; the configured "
+                      "verification plan accepted this separation."),
+            "invariants": [
+                "Preserve the vector width for per-bit results",
+                "Produce exactly one truth value for aggregate logical results",
+                "Do not interchange bitwise and logical operators when output widths differ",
+            ],
+            "avoid": ["the specification requests a reduction operator instead",
+                      "four-state X/Z treatment requires a separately reviewed policy"],
+        })
+    if "vector_packing" in features and packed_source:
+        patterns.append({
+            "name": "explicit-vector-packing",
+            "features": ["vector_packing"],
+            "claim": ("Use an explicit concatenation for a specified multi-field output so "
+                      "field order and width remain visible and reviewable."),
+            "invariants": [
+                "Keep every field width explicit or derivable from a declared vector",
+                "Preserve the specified most-significant to least-significant field order",
+                "Apply per-field transformations before concatenation",
+            ],
+            "avoid": ["field ordering is unspecified", "the packed output requires sequential state"],
+        })
+    if "counter" in features and sequential_source and re.search(r"(?:\+|-)\s*\d", source):
+        patterns.append({
+            "name": "clocked-counter-update",
+            "features": ["counter", "sequential"],
+            "claim": ("Keep a counter update in clocked state logic and make its hold, reset "
+                      "and boundary behavior explicit before relying on arithmetic rollover."),
+            "invariants": ["Update state only on the required clock event",
+                           "Preserve required reset and enable priority",
+                           "Keep terminal behavior within the declared counter width"],
+            "avoid": ["the required output is combinational", "multiple clock domains drive the state"],
+        })
+    if ("combinational" in features and combinational_source and not sequential_source
+            and "level_sensitive_storage" not in features):
+        patterns.append({
+            "name": "stateless-combinational-dataflow",
+            "features": ["combinational"],
+            "claim": ("For a stateless mapping with no required cycle latency, drive outputs "
+                      "from current inputs using complete combinational dataflow."),
+            "invariants": ["Every output reflects the current inputs",
+                           "Do not introduce clock, reset or cycle latency",
+                           "Keep every output continuously or completely assigned"],
+            "avoid": ["state or cycle latency is required", "level-sensitive storage is required"],
+        })
+    if "sequential" in features and sequential_source:
+        patterns.append({
+            "name": "single-event-clocked-state",
+            "features": ["sequential"],
+            "claim": ("Keep state transitions in clocked logic tied to the specified event, "
+                      "with control priority represented directly in that update."),
+            "invariants": ["State changes only on the specified clock event",
+                           "Reset and enable priority match the requirements",
+                           "Observable latency remains unchanged"],
+            "avoid": ["the task requires a purely combinational result",
+                      "clock-domain crossing behavior is not separately specified"],
+        })
+    return patterns
+
+
+def _design_experience_candidates(problem: dict, attempts: list[dict],
+                                  observations: dict[int, dict],
+                                  selected_number: int, selected_source: str,
+                                  retrieved_memory_ids: list[str], limit: int = 2) -> list[dict]:
+    if not isinstance(selected_source, str) or not selected_source.strip():
+        return []
+    selected = attempts[selected_number - 1]
+    digest = hashlib.sha256(selected_source.encode()).hexdigest()
+    success = observations.get(selected_number, {})
+    scope = success.get("scope", {}).get("established", [])
+    if (digest != selected.get("candidate_hash") or success.get("outcome") != "passed"
+            or not success.get("archive_ref") or not scope):
+        return []
+    limitations = ["Candidate wording is not promoted knowledge",
+                   "Evidence supports only the recorded verification scope"]
+    if "simulate" not in scope:
+        limitations.append("No retained simulation established functional behavior")
+    if any(item.get("assumption") for item in problem.get("ambiguities", [])):
+        limitations.append("Applicability depends on the recorded problem assumptions")
+
+    candidates = []
+    for pattern in _design_pattern_specs(problem, selected_source)[:limit]:
+        identity = hashlib.sha256((selected["candidate_hash"] + "|" + pattern["name"])
+                                  .encode()).hexdigest()[:16]
+        candidates.append({
+            "candidate_id": "exp_" + identity,
+            "kind": "design_pattern", "trust_state": "candidate",
+            "claim": pattern["claim"],
+            "applicability": pattern["features"],
+            "preconditions": pattern["features"],
+            "invariants_or_actions": pattern["invariants"],
+            "counterindications_or_avoid_when": pattern["avoid"],
+            "limitations": limitations,
+            "evidence": {
+                "source_hashes": ["sha256:" + selected["candidate_hash"]],
+                "attempt_ids": [selected["attempt_id"]],
+                "observation_refs": [success["archive_ref"]],
+                "verification_scope": scope,
+            },
+            "retrieved_memory_ids": list(dict.fromkeys(retrieved_memory_ids)),
+        })
+    return candidates
+
+
+def _validate_experience_candidate(candidate: dict) -> None:
+    if candidate.get("kind") not in ("error_lesson", "design_pattern"):
+        raise ValueError("Experience candidate has an unsupported kind")
+    if candidate.get("trust_state") != "candidate":
+        raise ValueError("Run-local experience must remain candidate")
+    if not re.fullmatch(r"exp_[0-9a-f]{16}", str(candidate.get("candidate_id", ""))):
+        raise ValueError("Experience candidate has an invalid stable ID")
+    if not isinstance(candidate.get("claim"), str) or not candidate["claim"].strip():
+        raise ValueError("Experience candidate claim must be nonempty")
+    for field in ("applicability", "preconditions", "invariants_or_actions",
+                  "counterindications_or_avoid_when", "limitations", "retrieved_memory_ids"):
+        values = candidate.get(field)
+        if not isinstance(values, list) or any(
+                not isinstance(value, str) or not value.strip() for value in values):
+            raise ValueError(f"Experience candidate {field} must be a text list")
+    evidence = candidate.get("evidence")
+    if not isinstance(evidence, dict):
+        raise ValueError("Experience candidate evidence must be an object")
+    for field in ("source_hashes", "attempt_ids", "observation_refs", "verification_scope"):
+        values = evidence.get(field)
+        if not isinstance(values, list) or not values or any(
+                not isinstance(value, str) or not value.strip() for value in values):
+            raise ValueError(f"Experience candidate evidence.{field} must be nonempty")
+    if any(not re.fullmatch(r"sha256:[0-9a-f]{64}", value)
+           for value in evidence["source_hashes"]):
+        raise ValueError("Experience candidate source hashes must be SHA-256 identities")
+
+
+def extract_experience(*, problem: dict, attempts: list[dict],
+                       observations: dict[int, dict], selected_number: int | None,
+                       selected_verified: bool, selected_source: str,
+                       retrieved_memory_ids: list[str]) -> list[dict]:
+    """Route verified run evidence to design and repair candidate extractors."""
+    if (not selected_number or not selected_verified
+            or selected_number < 1 or selected_number > len(attempts)):
+        return []
+    error = _error_experience_candidate(
+        problem, attempts, observations, selected_number, retrieved_memory_ids)
+    designs = _design_experience_candidates(
+        problem, attempts, observations, selected_number, selected_source,
+        retrieved_memory_ids)
+    candidates = ([error] if error is not None else []) + designs
+    for candidate in candidates:
+        _validate_experience_candidate(candidate)
+    identifiers = [candidate["candidate_id"] for candidate in candidates]
+    if len(identifiers) != len(set(identifiers)):
+        raise ValueError("Experience candidate IDs must be unique within a run")
+    return candidates

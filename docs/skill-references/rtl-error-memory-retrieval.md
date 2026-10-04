@@ -23,7 +23,9 @@
 - 静态失败已从 `gates[].summary` 取得检索文字；Vivado 结果使用 `diagnostic.summary`。
 - 查询使用失败阶段和该阶段已有诊断代码；更细的位置与期望/实际值仍由观察构造阶段补充。
 - 工具版本、适用前提、去重排序、冲突处理和上下文预算仍需补齐。
-- 目录中的八条历史记录仍为旧 verified 格式，当前 promoted 筛选不会选中它们。
+- 旧 `verified` 历史记录和旧 `matched_lessons()` 入口已经删除；共享错误目录当前为空。
+- 后续只接受由解题外审查流程发布、含类型、证据、验证范围和晋升元数据的
+  `trust_state=promoted` 条目。
 
 详细规则：[handoff.md](../../skill/rtl-error-memory-retrieval/references/handoff.md)。
 

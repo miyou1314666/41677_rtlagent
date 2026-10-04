@@ -4,11 +4,11 @@
 
 ## 做什么
 
-根据已有检查结果选定最终代码，保存 solution.v 和选择记录，再交给经验提取。
+根据已有检查结果选定最终代码，保存 solution.v 和选择记录；有选中源码时再交给经验提取。
 
 ## 前后怎么接
 
-候选及检查结果 → SelectionRecord（选择记录）+ solution.v → 经验提取。
+候选及检查结果 → SelectionRecord（选择记录）+ solution.v → 有源码时经验提取，否则结束。
 
 - 选择记录说明选中了哪版代码、通过哪些检查、为什么结束。
 - 每版代码使用自己的验证结果；retryable 表示能继续修复。
@@ -23,6 +23,7 @@
 - requirement_coverage 当前为空；ranking_basis 只有简短选择理由。
 - `workspace.py` 对单个文件先写临时文件再替换；solution.v 和选择记录分别写入，发布异常处理还需对齐。
 - 空结果保存 `final/selection-record.json`；选中候选才有 `final/selection.json`，archive_record_ref 应对应实际文件。
+- `published_empty` 直接结束并记录经验提取为 skipped，不加载没有输入源码的提取 Skill。
 
 详细规则：[handoff.md](../../skill/rtl-candidate-selection/references/handoff.md)。
 

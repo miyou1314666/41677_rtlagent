@@ -136,7 +136,8 @@ failure ownership, actionable evidence and remaining allowances together.
 | Repair result has no complete distinct candidate | Selection/publication |
 | Result is unknown or non-retryable | Preserve evidence and select/publish by policy |
 | Deadline reserve or attempt limit is reached | Selection/publication |
-| `SelectionRecord.status = published` or `published_empty` | Optional experience extraction |
+| `SelectionRecord.status = published` | Optional experience extraction |
+| `SelectionRecord.status = published_empty` | Record extraction as skipped and end the solve |
 | `SelectionRecord.status = publication_failed` | Retain and report the publication failure |
 | Experience extraction returns `extracted`, `empty`, `skipped` or `failed` | End solve; promotion remains outside the solve |
 

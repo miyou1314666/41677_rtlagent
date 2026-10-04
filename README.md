@@ -121,7 +121,10 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 [经验提取](skill/rtl-experience-extraction/SKILL.md)及解题流程外的
 [经验晋升](skill/rtl-experience-promotion/SKILL.md)约束。求解器现在按阶段加载前述
 运行时 Skill，冻结[精选 RTL 知识](skill/rtl-error-memory-retrieval/experiences/lessons.json)的哈希并保留
-结构化交接；经验晋升仍只允许在活动求解之外显式执行。
+结构化交接；`agent.context.experience` 会严格拒绝旧格式、未晋升或证据不完整的共享条目。
+已完成独立审查的条目可在活动求解之外通过
+`python -B -m scripts.experience_catalog publish-reviewed` 原子发布；该命令不会替代人工审查，
+也不会自动晋升本次运行产生的候选经验。
 
 默认只发布具有匹配 Vivado 证据的候选。只有宿主明确设置
 `AGENT_ALLOW_UNVERIFIED=1` 时，静态门禁通过但验证不可用/未知的候选才可按
