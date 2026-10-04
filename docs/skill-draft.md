@@ -19,6 +19,8 @@
   同时修正部分停止原因、失败分类、总时间计算，以及后续异常导致已保存答案丢失的问题。
 - **核对执行方式**：解题开始前检查路由表的 `execution` 字段。生成和修复必须为 `model`，
   经验晋升为 `external`，其余现有阶段为 `host`；配置不符会报错，避免日志和实际调用不一致。
+- **强化错误经验匹配**：共享错误条目必须声明阶段、工具、版本、语言和 RTL 构造条件；
+  检索先做硬过滤，再按精确诊断代码、稳定短语、条件具体度和稳定 ID 排序，不依赖目录顺序。
 
 ## 2. 一道题怎么走
 
@@ -72,8 +74,8 @@
 
 ## 4. 验证到什么程度
 
-最新相关回归共 **118 项：115 项通过，3 项 Linux/WSL 专用测试跳过**。
-架构边界、文档链接和 diff 检查通过。
+最新相关回归共 **119 项，全部通过**。架构边界、Skill 同步、归档契约、
+文档链接和 diff 检查通过。
 
 已检查正常生成、失败后修复、三轮上限、提前结束、工具不可用、模型失败，
 以及阶段顺序与最终状态、停止原因、Skill 记录和输出文件是否一致。
@@ -82,7 +84,7 @@
 复查命令：
 
 ```sh
-python -X utf8 -B -m unittest tests.unit.test_routing tests.unit.test_runtime.RuntimeTests tests.unit.test_runtime_skills tests.unit.test_selftest tests.unit.test_agent_tools tests.integration.test_runtime_safety tests.contract.test_artifacts tests.contract.test_windows_bridge
+python -m unittest tests.unit.test_runtime_skills tests.unit.test_experience_catalog tests.unit.test_agent_tools tests.unit.test_runtime.RuntimeTests tests.unit.test_routing tests.unit.test_check_boundaries tests.unit.test_skill_sync tests.contract.test_artifacts
 ```
 
 ## 5. 接下来还要做什么
@@ -91,7 +93,8 @@ python -X utf8 -B -m unittest tests.unit.test_routing tests.unit.test_runtime.Ru
    包括 `basis.design_guidance_ids` 与实际 `basis.guidance_ids` 的对应。
 2. **跑真实题集**：统计正确率、耗时和修复收益。前期单题结果不足以判断整体效果。
 3. **处理测试台误判**：模型写错测试台、把正确 RTL 判错的问题尚未解决。
-4. **补充经验能力**：完善拆题和检索，审核旧经验，实现独立的经验入库入口。
+4. **补充经验能力**：单条经验的解题外原子发布入口已经实现；继续完善人工审查、
+   因果判断、候选到正式条目的字段转换、目录级重复/冲突处置和跨类型批量发布。
 5. **核对时钟约束**：候选检查目前使用 5 ns；底层完整验证支持 XDC，Agent 自测接口还未接通约束传递。
 
 另有前期全量测试失败和一条待处理故障记录，见下方历史记录；本次相关回归通过不代表它们已经解决。

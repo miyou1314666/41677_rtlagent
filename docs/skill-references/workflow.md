@@ -59,22 +59,28 @@
 
 字段细节见各 skill 的 references/handoff.md。接入时将这些定义与现有归档字段逐项对应。
 
-## 下一步接入优先级
+## 当前接入状态与后续优先级
 
-本次门禁和交接接入见[Skill 初稿与路由接入（待审核）](../skill-draft.md)。下表前两项已接入基础处理，
-第三项已补修复入口和结构化观察；语义匹配及其余能力继续分步完善。
+本次门禁和交接接入见[Skill 初稿与路由接入（待审核）](../skill-draft.md)。当前已经完成：
+
+- 静态失败和 Vivado 失败都可形成结构化观察并进入错误检索、修复和经验候选提取；
+- 检索结果绑定本题需求 ID；错误经验按阶段、工具、版本、语言、RTL 构造和诊断硬过滤，
+  再按精确诊断代码优先于稳定短语确定性排序；
+- 生成、修复、归档和最终发布状态已经对齐；
+- `python -B -m scripts.experience_catalog inspect` 可检查当前经验快照，
+  `publish-reviewed` 可在解题之外原子发布一条已经完成审查和评价的经验。
+
+剩余工作按以下顺序推进：
 
 | 顺序 | 要做什么 | 主要位置 |
 | --- | --- | --- |
-| 1 | 将静态失败的 gates[].summary 传给错误检索 | stages.py |
-| 2 | 将检索结果的历史需求编号对应到本题要求 | stages.py |
-| 3 | 对齐生成、修复状态和归档字段，补全诊断传递 | runtime.py、prompts.py、artifacts.py |
-| 4 | 明确按阶段需要的参考内容及加载方式 | runtime_skills.py、prompts.py |
-| 5 | 补充拆题语义、接口检查和验证诊断能力 | stages.py、agent/tools/ |
-| 6 | 统一两条 Vivado 路径的配置与时钟记录 | agent/verification/、agent/tools/vivado/ |
-| 7 | 实现独立经验审查与发布 | 单独确定入口 |
+| 1 | 补充拆题语义、接口检查和验证诊断能力 | stages.py、agent/tools/ |
+| 2 | 明确按阶段需要的参考内容及加载方式 | runtime_skills.py、prompts.py |
+| 3 | 统一两条 Vivado 路径的配置与时钟记录 | agent/verification/、agent/tools/vivado/ |
+| 4 | 建立解题外审查、因果判断和候选到正式条目的字段转换流程 | rtl-experience-promotion、维护流程 |
+| 5 | 增加目录级重复/冲突处置及跨类型批量原子发布 | scripts/experience_catalog.py |
 
-后续改动按审查通过的范围进行。
+单条发布命令只负责校验和安全写入，不会判断经验是否值得晋升。后续改动按审查通过的范围进行。
 
 目前两条验证路径默认 Vivado 2026.1、器件 xczu3eg-sbva484-1-e；DUT-only 只对 clk/clock 加 5 ns 时钟，自测路径尚未传入 XDC。时钟配置是需要单独解决的实际问题。
 
