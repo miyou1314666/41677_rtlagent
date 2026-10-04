@@ -187,6 +187,14 @@ HTTP / CLI
 - 对当前两条正式设计经验构造同时命中的输入后，旧模型指导载荷为 3929 字符，新精简视图为 1543 字符，减少 60.7%；完整归档记录仍为 3978 字符（包含新增的预算元数据）。这只证明上下文压缩和归档分离，不证明正确率提升。
 - 证据位置：`agent/context/guidance.py`、`agent/context/prompts.py`、`agent/solver/stages.py`、`agent/solver/runtime.py`，以及 `tests/unit/test_context.py`、`tests/unit/test_runtime.py`、`tests/unit/test_runtime_skills.py`、`tests/unit/test_skill_switch.py`。
 
+#### 2026-10-04 上下文压缩前的测量基线
+
+- **状态：结构测量已通过离线回归，真实题集压缩收益待验证。** `agent/run/context_metrics.py` 对实际发给模型的每个提示词片段记录稳定名称、角色、精确字符数、UTF-8 字节数和 SHA-256，不在新增清单中复制题面、候选或诊断正文；模型服务报告的输入/输出 token 只按整次调用保存，不伪造成分段 token。
+- 求解提示词和模型生成的冻结测试台都在发起调用前生成 `context_manifest`；所有调用尝试写入 `trace.jsonl`，成功返回的求解调用另写 `calls/*.json` 和候选 `generation.json`，自测试台调用写入自己的生成记录；超预算未调用时也会在轨迹保留拒绝清单。该观测路径不改变提示词拼接、阶段路由、上下文预算或模型参数。
+- `scripts/batch_eval.py` 可在固定题集、模型、开关、轮次、验证后端和超时下汇总上下文字符/字节、分段占比、真实 token、停止原因、耗时和任务结果。旧记录、损坏清单或未结束调用不会被当成 0；总量保持 `null`，同时单列已知量和缺失调用数。
+- 固定结构夹具 `tests/fixtures/context_prompt_baseline.json` 当前为 1126 字符、1128 UTF-8 字节，其中 `system_policy` 542 字符、`stage_guidance` 102 字符、`previous_candidate` 101 字符。该数字只用于提示词变更回归，不代表真实题集平均值、正确率或官方 baseline 成绩。
+- 2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行 `python3 -B -m unittest discover -s tests`，283 项通过、9 项环境相关测试跳过；边界检查为 0 个错误，28 份指南的本地链接检查为 0 个错误。官方 `baseline.py` 未修改，SHA-256 仍为 `537783e39db22079c33c19af475dbdb760a29ff1656a48c481d434131f84fb51`。
+
 ### 4.4 自我验证
 
 *参考测试台不予下发，参赛智能体通过何种方式判断生成结果的正确性？自行编写测试台、时序断言、行为级参考模型对拍，还是只靠详细描述与综合通过与否？这个选择的代价是什么？L1 到 L2 的系数差是 0.5，全表最大的一跳，这一节的答案基本决定了成绩。*
@@ -250,8 +258,9 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 
 ### 6.1 测试环境
 
-已保留的两类证据：
+已保留的三类证据：
 
+- **上下文测量回归（2026-10-04）：** WSL2 Linux 6.6.87.2、Python 3.10.12；完整软件回归 283 项通过、9 项环境相关测试跳过，边界和文档链接检查通过。固定夹具为 1126 字符/1128 UTF-8 字节，只证明测量与归档链，不代表真实模型或题集效果。
 - **本轮软件回归（2026-10-04）：** Windows NT 10.0.26200，Python 3.11.9；159 项中 156 项通过、3 项平台跳过。来源题独立穷举验证和发布后相似题另行调用真实 Vivado 2026.1；模型传输使用固定、可审计响应端点，不代表真实模型效果。
 - **项目历史真实工具验证（2026-09-29）：** Windows Python 3.14.3、Vivado 2026.1，演示器件因本机安装情况使用 `xczu3eg-sbva484-1-e`；35 项中 34 项通过、1 项 Linux 专属测试跳过，5 项真实 Vivado 用例均执行。证据与命令见 `docs/migration-plan.md`，不代表官方题集 L2/L3。
 
@@ -262,7 +271,7 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 
 ### 6.2 分级结果：方案与基线对比
 
-**待验证：** 尚无完整官方/等价题集的 Agent 与原样 baseline 同配置对照结果，因此下面的方案题数、基线题数和增益不得填写。`scripts.batch_eval` 已实现分开启动、采集退出状态和用量的评测框架，但框架存在不等于已经获得成绩。
+**待验证：** 尚无完整官方/等价题集的 Agent 与原样 baseline 同配置对照结果，因此下面的方案题数、基线题数和增益不得填写。`scripts.batch_eval` 已实现分开启动、采集退出状态、真实 token、上下文分段用量和运行配置的评测框架，但框架存在不等于已经获得成绩。
 
 分级递进：`L1 可编译 → L2 仿真通过 → L3 可综合`
 
@@ -293,7 +302,7 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 
 ### 6.4 墙钟
 
-**待验证：** 运行时能记录每次模型/工具调用和总耗时，服务也执行单题 deadline，但尚无完整题集的平均、最长和总墙钟统计。
+**待验证：** 运行时能记录每次模型/工具调用、实际提示词字符/字节和总耗时，服务也执行单题 deadline，但尚无完整题集的平均、最长和总墙钟统计。
 
 | 项           | 数值   |
 | ------------ | ------ |
@@ -348,7 +357,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - 参考实现判到满级（`--reference`）：[ ] 是 [ ] 否
 - 报告中的分级结果可复现：[ ] 是 [ ] 否
 
-当前只确认上述 159 项离线回归可复现；官方分级结果尚不存在，因此后两项不能勾选为“是”。
+当前确认上述历史 159 项定向回归及本次 283 项完整软件回归可复现；官方分级结果尚不存在，因此后两项不能勾选为“是”。
 
 ### 7.5 已知的环境依赖
 
@@ -456,11 +465,13 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `agent/context/guidance.py`：完整检索记录到精简模型视图的字段投影、字符计量和排名前缀预算。
 - `agent/context/runtime_skills.py`：12 项运行时 Skill 固定白名单、身份和 SHA-256。
 - `agent/context/prompts.py`：原始需求、阶段 Skill、候选、观测和有界指导的提示词组装。
+- `agent/run/context_metrics.py`：实际提示词分段的字符、UTF-8 字节、哈希及服务端 token 用量清单。
 - `agent/run/artifacts.py`：不可变候选及验证证据、哈希复核和最终选择。
 - `agent/tools/vivado/flow.py`：预检、编译、展开、仿真、综合和 DRC 判定。
 - `serve/service.py`、`serve/job.py`：请求隔离、基线/Agent 分发、deadline 和进程组清理。
 - `adapter/windows/bridge.py`、`worker.py`：WSL→Windows 传输、证据校验、心跳租约和 Job Object。
 - `scripts/experience_catalog.py`：解题外审核结果的并发保护、原子发布和前后快照归档。
+- `scripts/batch_eval.py`：固定题集任务调度、真实用量/上下文分段统计和诚实缺失值报告。
 - `skill/*/SKILL.md`：协调器、10 个活动阶段以及解题外经验晋升规则。
 
 ### 12.2 完整分级结果
@@ -473,6 +484,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 这些记录同时是工程质量项与作弊复核的依据。*
 
 - 当前离线回归：2026-10-04，159 项，156 通过、3 跳过；覆盖经验闭环、精简经验上下文与独立 Skill/自测开关组合，命令见第 5.3 节。
+- 上下文压缩前结构基线：`tests/fixtures/context_prompt_baseline.json`；本次完整回归为 283 项通过、9 项环境相关测试跳过，边界与文档检查通过，真实固定题集对照仍待运行。
 - 运行时 Skill 初稿与阶段验证范围：`docs/skill-draft.md`。
 - 架构融合、真实 Windows 桥接与历史全量回归：`docs/fusion-record.md`。
 - 真实 Vivado 迁移验证、命令和外部证据根：`docs/migration-plan.md`。

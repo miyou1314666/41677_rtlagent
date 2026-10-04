@@ -146,6 +146,15 @@ class GenerateTestbenchTests(unittest.TestCase):
             self.assertEqual(manifest["coverage"], "model_proposed_unreviewed")
             self.assertEqual(manifest["functional_correctness"], "not_verified")
             self.assertEqual(generation["response"], response())
+            context = generation["context_manifest"]
+            self.assertEqual(context["reported_tokens_in"], 10)
+            self.assertEqual(context["reported_tokens_out"], 20)
+            self.assertEqual(context["total_chars"], sum(
+                len(message["content"]) for message in generation["messages"]))
+            self.assertEqual([section["name"] for section in context["sections"]], [
+                "testbench_system_policy", "required_dut_top",
+                "original_specification", "explicit_interface",
+            ])
             self.assertEqual(artifact.requirements, tuple(REQUIREMENTS))
             artifact.check_integrity()
             self.assertIn(PROMPT, model.calls[0][0][1]["content"])

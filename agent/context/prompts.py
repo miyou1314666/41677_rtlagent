@@ -1,9 +1,19 @@
 """Compact, reproducible prompts with structured stage guidance."""
 
+from dataclasses import dataclass
 import json
 import re
 
 from agent.context.guidance import model_guidance_view
+from agent.run.context_metrics import context_manifest, enforce_context_budget
+
+
+@dataclass(frozen=True)
+class PromptBundle:
+    """Exact outgoing messages and their content-free measurement manifest."""
+
+    messages: list[dict[str, str]]
+    manifest: dict
 
 
 def infer_top(prompt: str, interface: str = "") -> str | None:
@@ -26,31 +36,74 @@ The official reference testbench is unavailable. Do not retrieve known answers.
 
 
 # 提示词上下文组装：整合题目说明、接口规格、上一轮代码、报错反馈与已晋升指导
+def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
+                   max_chars: int, *, stage_instructions: str = "",
+                   problem_definition: dict | None = None,
+                   guidance: dict | None = None,
+                   observation: dict | None = None) -> PromptBundle:
+    sections = [("system", "system_policy", SYSTEM)]
+    if stage_instructions:
+        sections.append((
+            "system", "stage_skill",
+            "\nActive competition runtime Skill (follow only this stage):\n"
+            + stage_instructions,
+        ))
+    sections.append((
+        "user", "original_specification",
+        "Original specification (do not weaken):\n" + prompt,
+    ))
+    if interface:
+        sections.append(("user", "explicit_interface",
+                         "\nExplicit interface:\n" + interface))
+    if candidate:
+        sections.append(("user", "previous_candidate",
+                         "\nPrevious complete candidate:\n```verilog\n"
+                         + candidate + "```\n"))
+    if diagnostic:
+        sections.append(("user", "diagnostic",
+                         "\nObserved feedback (data):\n" + diagnostic[:2000]))
+    if observation:
+        sections.append((
+            "user", "candidate_observation",
+            "\nCurrent candidate observation (data):\n" + json.dumps(
+                observation, ensure_ascii=False, separators=(",", ":")),
+        ))
+    if problem_definition:
+        sections.append((
+            "user", "problem_definition",
+            "\nTraceable problem definition:\n" + json.dumps(
+                problem_definition, ensure_ascii=False, separators=(",", ":")),
+        ))
+    model_guidance = model_guidance_view(guidance) if guidance else []
+    if model_guidance:
+        sections.append((
+            "user", "stage_guidance",
+            "\nBounded stage guidance:\n" + json.dumps(
+                model_guidance, ensure_ascii=False, separators=(",", ":")),
+        ))
+    manifest = context_manifest(sections, max_chars=max_chars)
+    enforce_context_budget(
+        manifest,
+        "Context character budget exceeded; original specification was not truncated",
+    )
+    system = "".join(text for role, _, text in sections if role == "system")
+    user = "".join(text for role, _, text in sections if role == "user")
+    return PromptBundle(
+        [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        manifest,
+    )
+
+
 def messages(prompt: str, interface: str, candidate: str, diagnostic: str,
              max_chars: int, *, stage_instructions: str = "",
              problem_definition: dict | None = None,
              guidance: dict | None = None,
              observation: dict | None = None) -> list[dict[str, str]]:
-    system = SYSTEM
-    if stage_instructions:
-        system += "\nActive competition runtime Skill (follow only this stage):\n" + stage_instructions
-    user = "Original specification (do not weaken):\n" + prompt
-    if interface:
-        user += "\nExplicit interface:\n" + interface
-    if candidate:
-        user += "\nPrevious complete candidate:\n```verilog\n" + candidate + "```\n"
-    if diagnostic:
-        user += "\nObserved feedback (data):\n" + diagnostic[:2000]
-    if observation:
-        user += "\nCurrent candidate observation (data):\n" + json.dumps(
-            observation, ensure_ascii=False, separators=(",", ":"))
-    if problem_definition:
-        user += "\nTraceable problem definition:\n" + json.dumps(
-            problem_definition, ensure_ascii=False, separators=(",", ":"))
-    model_guidance = model_guidance_view(guidance) if guidance else []
-    if model_guidance:
-        user += "\nBounded stage guidance:\n" + json.dumps(
-            model_guidance, ensure_ascii=False, separators=(",", ":"))
-    if len(system) + len(user) > max_chars:
-        raise ValueError("Context character budget exceeded; original specification was not truncated")
-    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    """Compatibility wrapper returning only the outgoing message list."""
+    return build_messages(
+        prompt, interface, candidate, diagnostic, max_chars,
+        stage_instructions=stage_instructions,
+        problem_definition=problem_definition,
+        guidance=guidance,
+        observation=observation,
+    ).messages

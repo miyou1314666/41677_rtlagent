@@ -204,7 +204,7 @@ class RuntimeTests(unittest.TestCase):
         limits = Limits(guidance_chars=1_234)
         with patch("agent.solver.runtime.design_guidance",
                    return_value=guidance) as retrieve:
-            _, output, model, _, _ = self.run_solve(
+            _, output, model, _, trace = self.run_solve(
                 [GOOD], [ToolResult("passed", "checked")], limits=limits)
 
         self.assertEqual(retrieve.call_args.kwargs["max_context_chars"], 1_234)
@@ -215,6 +215,18 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("design_decision", prompt)
         self.assertNotIn("memory_ids", prompt)
         self.assertNotIn("selection_basis", prompt)
+        call = json.loads((output.root / "runs/test/calls/001.json").read_text())
+        context = call["context_manifest"]
+        self.assertEqual(context["reported_tokens_in"], 20)
+        self.assertEqual(context["reported_tokens_out"], 10)
+        self.assertEqual(context["total_chars"], sum(
+            len(message["content"]) for message in call["messages"]))
+        generation = json.loads((output.root /
+                                 "runs/test/attempts/attempt_001/generation.json").read_text())
+        self.assertEqual(generation["context_manifest"], context)
+        llm_result = next(row for row in trace
+                          if row.get("tool") == "llm" and row.get("event") == "result")
+        self.assertEqual(llm_result["context_manifest"], context)
 
     def test_nonactionable_static_failure_stops_before_repair(self):
         from agent.solver.stages import static_observation
@@ -419,15 +431,15 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.solve.call_args.kwargs["hard_deadline"], 460.0)
 
     def test_context_assembly_cannot_start_model_after_work_deadline(self):
-        from agent.context.prompts import messages
+        from agent.context.prompts import build_messages
         clock = [0.0]
 
         def slow_messages(*args, **kwargs):
             clock[0] = 356.0
-            return messages(*args, **kwargs)
+            return build_messages(*args, **kwargs)
 
         with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \
-                patch("agent.solver.runtime.messages", side_effect=slow_messages):
+                patch("agent.solver.runtime.build_messages", side_effect=slow_messages):
             result, _, model, calls, _ = self.run_solve([], [])
         self.assertEqual(result["stop_reason"], "deadline")
         self.assertFalse(model.contexts)

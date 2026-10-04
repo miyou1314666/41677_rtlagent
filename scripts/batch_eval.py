@@ -89,6 +89,7 @@ def run_runner(runner: Path, task_dir: Path, out_dir: Path, log_path: Path,
 def parse_trace(trace_path: Path) -> dict:
     """Extract real LLM usage; unfinished or usage-less calls stay visibly unknown."""
     calls, cancellations, malformed, started = [], 0, 0, 0
+    runtime_configuration = None
     for line in trace_path.read_text(encoding="utf-8", errors="replace").splitlines():
         line = line.strip()
         if not line:
@@ -103,7 +104,14 @@ def parse_trace(trace_path: Path) -> dict:
             continue
         tool = event.get("tool")
         name = event.get("event")
-        if tool == "llm" and name in ("started", "request"):
+        if tool == "agent" and name == "started":
+            runtime_configuration = {
+                key: event.get(key) for key in (
+                    "model", "limits", "skills_enabled", "selftest_mode",
+                    "allow_unverified", "verifier_identity", "workflow_skill")
+                if key in event
+            }
+        elif tool == "llm" and name in ("started", "request"):
             started += 1
         elif tool == "llm" and name in (None, "result"):
             calls.append({
@@ -113,11 +121,15 @@ def parse_trace(trace_path: Path) -> dict:
                 "reasoning_tokens": event.get("reasoning_tokens"),
                 "llm_elapsed_s": event.get("elapsed_s", event.get("sec")),
                 "finish_reason": event.get("finish_reason", event.get("finish")),
+                "context_manifest": (event.get("context_manifest")
+                                     if isinstance(event.get("context_manifest"), dict)
+                                     else None),
             })
         elif tool == "agent" and name == "cancelled":
             cancellations += 1
     return {"llm_calls": calls, "cancellations": cancellations,
-            "llm_unfinished": max(started - len(calls), 0), "malformed_lines": malformed}
+            "llm_unfinished": max(started - len(calls), 0), "malformed_lines": malformed,
+            "runtime_configuration": runtime_configuration}
 
 
 def classify(exit_code: int | None, timed_out: bool, result: dict, solution: dict) -> str:
@@ -241,6 +253,69 @@ def evaluate_task(task_dir: Path, work: Path, runner: Path, timeout: float) -> d
     return collect_task(task_dir, work)
 
 
+def _validated_context(manifest) -> tuple[int, int, dict[str, int]] | None:
+    """Return totals from a complete, internally consistent context manifest."""
+    if (not isinstance(manifest, dict) or manifest.get("schema_version") != 1
+            or manifest.get("measurement") != "exact_rendered_message_content"):
+        return None
+    total_chars = manifest.get("total_chars")
+    total_utf8_bytes = manifest.get("total_utf8_bytes")
+    records = manifest.get("sections")
+    if (not isinstance(total_chars, int) or isinstance(total_chars, bool)
+            or total_chars < 0
+            or not isinstance(total_utf8_bytes, int)
+            or isinstance(total_utf8_bytes, bool) or total_utf8_bytes < 0
+            or not isinstance(records, list)):
+        return None
+    measured_sections: dict[str, int] = {}
+    measured_utf8_bytes = 0
+    for record in records:
+        if not isinstance(record, dict):
+            return None
+        section_name = record.get("name")
+        chars = record.get("chars")
+        utf8_bytes = record.get("utf8_bytes")
+        if (not isinstance(section_name, str) or not section_name
+                or not isinstance(chars, int) or isinstance(chars, bool) or chars < 0
+                or not isinstance(utf8_bytes, int) or isinstance(utf8_bytes, bool)
+                or utf8_bytes < chars or section_name in measured_sections):
+            return None
+        measured_sections[section_name] = chars
+        measured_utf8_bytes += utf8_bytes
+    if (sum(measured_sections.values()) != total_chars
+            or measured_utf8_bytes != total_utf8_bytes):
+        return None
+    return total_chars, total_utf8_bytes, measured_sections
+
+
+def _context_totals(calls: list[dict], unfinished: int) -> dict:
+    """Aggregate only internally consistent prompt manifests."""
+    known_chars = 0
+    known_utf8_bytes = 0
+    sections: dict[str, int] = {}
+    valid = 0
+    for call in calls:
+        measured = _validated_context(call.get("context_manifest"))
+        if measured is None:
+            continue
+        total_chars, total_utf8_bytes, measured_sections = measured
+        valid += 1
+        known_chars += total_chars
+        known_utf8_bytes += total_utf8_bytes
+        for section_name, chars in measured_sections.items():
+            sections[section_name] = sections.get(section_name, 0) + chars
+    missing = len(calls) - valid + unfinished
+    return {
+        "context_chars": None if missing else known_chars,
+        "context_utf8_bytes": None if missing else known_utf8_bytes,
+        "known_context_chars": known_chars,
+        "known_context_utf8_bytes": known_utf8_bytes,
+        "context_measurement_missing_calls": missing,
+        "context_section_chars": dict(sorted(
+            sections.items(), key=lambda item: (-item[1], item[0]))),
+    }
+
+
 def aggregate(records: list[dict], meta: dict) -> dict:
     statuses = ("GENERATED", "EMPTY", "CANCELLED", "TIMEOUT", "ERROR", "UNCONFIRMED")
     calls = [call for record in records for call in record.get("llm_calls", [])]
@@ -269,6 +344,7 @@ def aggregate(records: list[dict], meta: dict) -> dict:
     score_complete = (coefficients and len(coefficients) == len(records) and not usage_incomplete
                       and all(record.get("status") == "GENERATED" for record in records))
     capability = round(CAPABILITY_WEIGHT * sum(coefficients) / len(coefficients), 2) if score_complete else None
+    context = _context_totals(calls, unfinished)
 
     totals = {
         "tasks": len(records),
@@ -291,6 +367,7 @@ def aggregate(records: list[dict], meta: dict) -> dict:
         "known_tokens_in": known_in,
         "known_tokens_out": known_out,
         "usage_missing_calls": usage_missing,
+        **context,
         "stop_reasons": stop_reasons,
     }
     return {
@@ -319,6 +396,16 @@ def _call_tokens(record: dict, key: str):
     return sum(values or [0])
 
 
+def _call_context_chars(record: dict):
+    values = []
+    for call in record.get("llm_calls", []):
+        measured = _validated_context(call.get("context_manifest"))
+        values.append(measured[0] if measured is not None else None)
+    if any(value is None for value in values):
+        return None
+    return sum(values or [0])
+
+
 def render_markdown(summary: dict) -> str:
     totals = summary["totals"]
     def token_display(key):
@@ -340,6 +427,8 @@ def render_markdown(summary: dict) -> str:
         f"| wall total / mean / max (s) | {fmt(totals['wall_s_total'])} / {fmt(totals['wall_s_mean'])} / {fmt(totals['wall_s_max'])} ({fmt(totals['slowest_task'])}) |",
         f"| tokens in / out (null = usage incomplete) | {token_display('tokens_in')} / {token_display('tokens_out')} |",
         f"| known-only tokens out / missing-usage calls / unfinished calls | {totals['known_tokens_out']} / {totals['usage_missing_calls']} / {totals['llm_unfinished']} |",
+        f"| rendered context chars / UTF-8 bytes (null = measurement incomplete) | {fmt(totals['context_chars'])} / {fmt(totals['context_utf8_bytes'])} |",
+        f"| known-only context chars / missing-context calls | {totals['known_context_chars']} / {totals['context_measurement_missing_calls']} |",
         f"| llm calls | {totals['llm_calls']} |",
         f"| stop reasons | {json.dumps(totals['stop_reasons'], ensure_ascii=False)} |",
         "",
@@ -347,16 +436,25 @@ def render_markdown(summary: dict) -> str:
         "> official grade: L1/L2/L3 come only from the contest judge, and the",
         "> capability hint stays null until every task has a trustworthy level.",
         "",
+        "## Context sections",
+        "",
+        "| section | rendered chars |",
+        "| --- | ---: |",
+        *([f"| {name} | {chars} |" for name, chars in
+           totals.get("context_section_chars", {}).items()]
+          or ["| - | no valid context manifests |"]),
+        "",
         "## Per-task results",
         "",
-        "| task | status | wall s | stop reason | tokens in/out | reasoning | solution B | sha256 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| task | status | wall s | stop reason | context chars | tokens in/out | reasoning | solution B | sha256 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for record in summary["tasks"]:
         sha = str(record.get("solution_sha256") or "")[:12] or "-"
         lines.append(
             f"| {record['task_id']} | {fmt(record.get('status'))} | {fmt(record.get('wall_s'))} | "
-            f"{fmt(record.get('stop_reason'))} | {_call_tokens(record, 'tokens_in')}/{_call_tokens(record, 'tokens_out')} | "
+            f"{fmt(record.get('stop_reason'))} | {fmt(_call_context_chars(record))} | "
+            f"{_call_tokens(record, 'tokens_in')}/{_call_tokens(record, 'tokens_out')} | "
             f"{fmt(record.get('reasoning_tokens'), '') if record.get('reasoning_tokens') is not None else 'n/a'} | "
             f"{fmt(record.get('solution_bytes'))} | {sha} |")
     lines += ["", "## Per-task details", ""]
@@ -369,16 +467,18 @@ def render_markdown(summary: dict) -> str:
                        ensure_ascii=False, indent=2),
             "```",
             "",
-            "| llm call | round | tokens in | tokens out | reasoning | llm s | finish |",
-            "| --- | --- | --- | --- | --- | --- | --- |",
+            "| llm call | round | context chars | tokens in | tokens out | reasoning | llm s | finish |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         for index, call in enumerate(record.get("llm_calls", []), 1):
             lines.append(
-                f"| {index} | {fmt(call.get('round'))} | {fmt(call.get('tokens_in'))} | "
+                f"| {index} | {fmt(call.get('round'))} | "
+                f"{fmt((call.get('context_manifest') or {}).get('total_chars'))} | "
+                f"{fmt(call.get('tokens_in'))} | "
                 f"{fmt(call.get('tokens_out'))} | {fmt(call.get('reasoning_tokens'), '') or 'n/a'} | "
                 f"{fmt(call.get('llm_elapsed_s'))} | {fmt(call.get('finish_reason'))} |")
         if not record.get("llm_calls"):
-            lines.append("| - | - | - | - | - | - | no usage-bearing llm result |")
+            lines.append("| - | - | - | - | - | - | - | no usage-bearing llm result |")
         log_path = Path(summary["output_dir"]) / record["task_id"] / "runner.log"
         if log_path.is_file():
             tail = log_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-5:]

@@ -164,6 +164,36 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 [单题运行产物结构](docs/运行产物结构.md)；归档接口位于 `agent/run/artifacts.py`。
 运行目录由调用者选在工作树外，不提交到 Git。
 
+### 上下文压缩前的可测基线
+
+每次实际模型调用都会在 `trace.jsonl` 保存 `context_manifest`；成功返回的求解
+调用还会写入 `calls/*.json` 和候选生成记录，自测试台调用写入对应生成记录。清单按
+`system_policy`、`stage_skill`、
+`original_specification`、`problem_definition`、`previous_candidate`、
+`candidate_observation`、`stage_guidance` 等实际存在的片段统计精确字符数和
+UTF-8 字节数；正文只保留在既有提示词证据中。模型服务报告的总输入/输出 token
+单独记录，缺失时保持 `null`。
+
+压缩前后使用同一题集、模型、采样参数、Skill/自测试台开关、轮次、上下文预算、
+验证后端和超时分别运行批量评估，输出目录必须不同且位于工作树外：
+
+```bash
+python3 -B -m scripts.batch_eval \
+  --tasks-dir /path/to/fixed/tasks \
+  --runner ./run.sh \
+  --output-dir /tmp/fodex-context-baseline-before
+```
+
+`summary.json` 和 `report.md` 同时给出任务结果、真实 token、上下文字符/字节总量、
+缺失测量次数和各 section 占比。只有 `context_measurement_missing_calls=0` 且
+token 用量完整时，才用总量比较压缩幅度；正确率、停止原因、修复轮数和耗时必须
+同时比较，不能把上下文变短单独视为质量提升。已有输出可用 `--collect-only` 重新
+汇总，不重新调用模型。
+
+`tests/fixtures/context_prompt_baseline.json` 冻结了一组固定输入在压缩前的分段
+字符数、字节数和哈希，供单元回归直接显示提示词变化。它只是结构测量参照，不是
+题集正确率或官方 baseline 成绩；真实压缩结论仍以上述固定题集对照为准。
+
 开发 RTL 遇到具体故障后，按
 [Verilog 错误经验 Skill](.agents/skills/verilog-error-memory/SKILL.md)查询历史
 [开发经验库](.agents/skills/verilog-error-memory/references/error-memory.json)；普通 RTL

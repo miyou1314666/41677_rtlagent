@@ -11,10 +11,11 @@ from typing import Callable
 
 from agent.context.experience import DEFAULT_CATALOGS, catalog_snapshot
 from agent.context.guidance import DEFAULT_GUIDANCE_CONTEXT_CHARS
-from agent.context.prompts import messages
+from agent.context.prompts import build_messages
 from agent.context.runtime_skills import RuntimeSkillCatalog
 from agent.models.base import Model, ModelError
 from agent.run.artifacts import RunArtifacts
+from agent.run.context_metrics import ContextBudgetExceeded, with_reported_usage
 from agent.run.events import Events
 from agent.run.workspace import Workspace
 from agent.solver.candidates import extract_rtl
@@ -218,6 +219,9 @@ class Runtime:
         persist_state(state)
         events.emit("agent", "started", model=self.model.name,
                     limits=asdict(self.limits), skills_enabled=self.skills_enabled,
+                    selftest_mode=self.selftest_mode,
+                    allow_unverified=self.allow_unverified,
+                    verifier_identity=self.verifier_identity,
                     workflow_skill=coordinator.sha256 if coordinator else None)
 
         problem = None
@@ -319,35 +323,50 @@ class Runtime:
                           for memory_id in item.get("memory_ids", [])]
             events.emit("lessons", "result", round=round_number, ids=lesson_ids)
             try:
-                context = messages(prompt, interface, candidate, feedback,
-                                   self.limits.context_chars,
-                                   stage_instructions=(stage_skill.instructions
-                                                       if stage_skill is not None else ""),
-                                   problem_definition=problem if self.skills_enabled else None,
-                                   guidance=active_guidance if self.skills_enabled else None,
-                                   observation=repair_observation)
+                prompt_bundle = build_messages(
+                    prompt, interface, candidate, feedback,
+                    self.limits.context_chars,
+                    stage_instructions=(stage_skill.instructions
+                                        if stage_skill is not None else ""),
+                    problem_definition=problem if self.skills_enabled else None,
+                    guidance=active_guidance if self.skills_enabled else None,
+                    observation=repair_observation,
+                )
+            except ContextBudgetExceeded as exc:
+                events.emit("llm_context", "rejected", round=round_number,
+                            stage=stage_name, context_manifest=exc.manifest)
+                stop = "context_limit"
+                break
             except ValueError:
                 stop = "context_limit"
                 break
+            context = prompt_bundle.messages
+            prompt_manifest = prompt_bundle.manifest
             if remaining() <= 0:
                 stop = "deadline"
                 break
-            events.emit("llm", "started", round=round_number, stage=stage_name)
+            events.emit("llm", "started", round=round_number, stage=stage_name,
+                        context_manifest=prompt_manifest)
             call_started = time.monotonic()
             try:
                 reply = self.model.complete(context, timeout=remaining(),
                                             max_tokens=self.limits.max_tokens)
             except ModelError as exc:
                 events.emit("llm", "result", round=round_number, rc=1,
-                            excerpt=str(exc), stage=stage_name)
+                            excerpt=str(exc), stage=stage_name,
+                            context_manifest=prompt_manifest)
                 stop = "model_error"
                 break
+            measured_context = with_reported_usage(
+                prompt_manifest, tokens_in=reply.tokens_in, tokens_out=reply.tokens_out)
             events.emit("llm", "result", round=round_number, rc=0, model=reply.model,
                         tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
                         finish_reason=reply.finish_reason,
-                        elapsed_s=time.monotonic() - call_started, stage=stage_name)
+                        elapsed_s=time.monotonic() - call_started, stage=stage_name,
+                        context_manifest=measured_context)
             archive.write_record(f"calls/{round_number:03d}.json",
                                  {"messages": context, "response": asdict(reply),
+                                  "context_manifest": measured_context,
                                   "stage": code_stage, "skills_enabled": self.skills_enabled,
                                   "stage_skill": stage_skill.identity() if stage_skill else None})
             if reply.finish_reason != "stop":
@@ -400,6 +419,7 @@ class Runtime:
                             "model_version": "provider-unspecified",
                             "parameters": {"temperature": 0.0,
                                            "max_tokens": self.limits.max_tokens},
+                            "context_manifest": measured_context,
                             "prompt": json.dumps(context, ensure_ascii=False)})
             attempt_record = archive.summary["attempts"][attempt - 1]
             if attempt_record["candidate_hash"] != digest:
