@@ -48,7 +48,8 @@ class SequenceModel:
 
 class RuntimeTests(unittest.TestCase):
     def run_solve(self, replies, outcomes, *, limits=None, allow_unverified=False,
-                  hard_deadline=None, through_entry=False, skills_enabled=True):
+                  hard_deadline=None, through_entry=False, skills_enabled=True,
+                  prompt=PROMPT, interface=INTERFACE):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -86,22 +87,22 @@ class RuntimeTests(unittest.TestCase):
             return ToolResult(result.status, result.summary, result.retryable,
                               {**result.evidence, "report": report})
 
-        archive = RunArtifacts(root / "runs", "test", {"problem": PROMPT})
+        archive = RunArtifacts(root / "runs", "test", {"problem": prompt})
         runtime = Runtime(model, verify, limits or Limits(), allow_unverified=allow_unverified,
                           skills_enabled=skills_enabled, selftest_mode="off")
         if through_entry:
             from agent.main import main
             with tempfile.TemporaryDirectory() as source_directory:
                 source = Path(source_directory)
-                (source / "prompt.txt").write_text(PROMPT, encoding="utf-8")
-                (source / "interface.txt").write_text(INTERFACE, encoding="utf-8")
+                (source / "prompt.txt").write_text(prompt, encoding="utf-8")
+                (source / "interface.txt").write_text(interface, encoding="utf-8")
                 with patch("agent.main.bootstrap.build_runtime", return_value=runtime), \
                         patch("agent.main.config.limits_from_env", return_value=limits or Limits()):
                     self.assertEqual(main(["--input", str(source), "--output", str(root)]), 0)
             result = json.loads(output.read("solve-result.json"))
         else:
             result = runtime.solve(
-                prompt=PROMPT, interface=INTERFACE, output=output, events=events, archive=archive,
+                prompt=prompt, interface=interface, output=output, events=events, archive=archive,
                 hard_deadline=hard_deadline)
         trace = [json.loads(line) for line in (root / "trace.jsonl").read_text().splitlines()]
         return result, output, model, verifier_calls, trace
@@ -126,7 +127,6 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(calls, [code])
         self.assertEqual(output.read("solution.v"), code)
 
-
     def test_string_cannot_supply_top_module_before_tool_call(self):
         code = ('module Other(); localparam NOTE = '
                 '"module TopModule(input a, output y); endmodule"; endmodule\n')
@@ -137,6 +137,26 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("Required module", model.contexts[1][-1]["content"])
         self.assertEqual(output.read("solution.v"), GOOD)
 
+    def test_declared_port_type_errors_are_repaired_before_verification(self):
+        interface = "module TopModule(input signed [0:7] a, output signed [0:7] y);"
+        correct = interface + " assign y = a; endmodule\n"
+        wrong_sources = (correct.replace("input signed", "input"),
+                         correct.replace("input signed [0:7]", "input signed [7:0]"))
+        for skills_enabled in (True, False):
+            for wrong in wrong_sources:
+                with self.subTest(skills_enabled=skills_enabled, source=wrong):
+                    result, output, model, calls, trace = self.run_solve(
+                        [wrong, correct], [ToolResult("passed", "DUT checks passed")],
+                        prompt="Implement TopModule with the supplied interface. Assign y = a.",
+                        interface=interface, skills_enabled=skills_enabled)
+                    self.assertEqual(result["selected_attempt"], 2)
+                    self.assertEqual(calls, [correct])
+                    self.assertEqual(len(model.contexts), 2)
+                    self.assertIn("Expected ports", model.contexts[1][-1]["content"])
+                    self.assertEqual(output.read("solution.v"), correct)
+                    routes = [row.get("name") for row in trace
+                              if row.get("tool") == "runtime_skill"]
+                    self.assertEqual("rtl-error-memory-retrieval" in routes, skills_enabled)
 
     def test_missing_tool_publishes_only_with_explicit_unverified_policy(self):
         result, output, _, _, _ = self.run_solve(
@@ -250,6 +270,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(model.contexts)
         self.assertFalse(calls)
         self.assertEqual(output.read("solution.v"), "")
+
+
 
     def test_runtime_archives_full_records_but_prompts_with_compact_views(self):
         guidance = {"schema_version": 1, "status": "matched",

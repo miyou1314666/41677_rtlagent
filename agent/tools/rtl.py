@@ -1,6 +1,7 @@
 """Conservative RTL text checks, explicitly not a Verilog parser or simulator."""
 
 import re
+from typing import NamedTuple
 
 from agent.tools.types import ToolResult
 
@@ -37,33 +38,53 @@ def check_standalone(code: str) -> ToolResult:
     return ToolResult("passed", "No unsupported host operations or external dependencies detected")
 
 
-# 解析 ANSI 风格端口签名，提取端口方向与位宽
-def _ports(code: str, top: str) -> dict[str, tuple[str, int]] | None:
+# 解析已支持的 ANSI 声明，保留公开接口的位序与有符号属性。
+class _Port(NamedTuple):
+    direction: str
+    packed_range: tuple[int, int] | None
+    signed: bool
+
+    @property
+    def width(self) -> int:
+        return (abs(self.packed_range[0] - self.packed_range[1]) + 1
+                if self.packed_range is not None else 1)
+
+
+def _ports(code: str, top: str) -> dict[str, _Port] | None:
     """Simple ANSI ports only. Symbolic ranges/non-ANSI remain unknown."""
     clean = code_tokens(code)
     match = re.search(r"\bmodule\s+" + re.escape(top) + r"\s*\((.*?)\)\s*;", clean, re.S)
     if not match:
         return None
     ports = {}
-    direction, width = None, 1
+    declaration = None
     if not match[1].strip():
         return ports
     for entry in match[1].split(","):
         item = entry.strip()
         declared = re.match(r"(input|output|inout)\b", item)
         if declared:
-            direction, width = declared[1], 1
             item = item[declared.end():].strip()
-        if direction is None:
+        if declared is None and declaration is None:
             return None
-        item = re.sub(r"\b(?:wire|reg|logic|signed|unsigned)\b", " ", item).strip()
+        qualifiers = re.match(
+            r"(?:(?:wire\b\s*(?:logic\b\s*)?|(?:reg|logic)\b\s*))?"
+            r"(?:(signed|unsigned)\b\s*)?", item)
+        signed = qualifiers[1] == "signed"
+        item = item[qualifiers.end():].strip()
         rng = re.match(r"\[\s*(\d+)\s*:\s*(\d+)\s*\]", item)
+        packed_range = (int(rng[1]), int(rng[2])) if rng else None
         if rng:
-            width = abs(int(rng[1]) - int(rng[2])) + 1
             item = item[rng.end():].strip()
+        # IEEE 1800-2017 23.2.2.3: a bare name inherits the whole declaration.
+        # A new kind/type/range inherits only omitted direction; its data type
+        # starts afresh (default unsigned scalar logic when otherwise omitted).
+        if declared or qualifiers.end() or rng:
+            direction = declared[1] if declared else declaration.direction
+            declaration = _Port(direction, packed_range, signed)
         if not re.fullmatch(IDENT, item) or item in ports:
             return None
-        ports[item] = (direction, width)
+        ports[item] = declaration
     return ports
 
 
@@ -87,6 +108,10 @@ def check_interface(code: str, prompt: str, interface: str, top: str) -> ToolRes
         expected = _ports(interface, top)
     if expected is None or actual is None:
         return ToolResult("unknown", "Port syntax not fully supported by textual check; requires elaboration")
+    if advisory:
+        # Prose rows contain only names, directions and widths. Do not invent
+        # signedness or range direction that the task did not declare here.
+        actual = {name: (port.direction, port.width) for name, port in actual.items()}
     if expected == actual:
         return ToolResult("passed", "Textual port check matches; functional behavior unverified",
                           evidence={"source": "prompt_advisory" if advisory else "interface"})

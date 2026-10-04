@@ -168,6 +168,11 @@ RTL 是否满足需求。
 `Runtime.solve()` 读取该表，执行现有阶段函数、模型和工具调用。修复门禁由
 路由模块的 `can_repair()` 统一判断，候选身份、时间预算和归档仍由运行时负责。
 路由模块只依赖标准库；Skill 加载器继续只读 `skill/`，不依赖开发文档。
+公开接口的确定性检查归 `agent/tools/rtl.py`：简单显式 ANSI 声明核对名称、方向、
+数字范围端点和 signed 属性；题面列表只比对实际抽取的名称、方向、位宽。
+复杂声明仍返回 unknown，已知差异才进入候选修复。检查器不要求端口声明顺序，
+也不把 `wire/reg/logic` 存储形式当作公开类型差异。静态层和 DUT-only Vivado 的
+外部依赖扫描共用代码词法视图，避免对注释和字符串重复误判。
 求解器导入 `agent.models.base`、`agent.context`、`agent.verification` 和
 `agent.run`；`bootstrap` 注入具体模型客户端，以及原生或 Windows 验证函数。
 验证层调用 `agent.tools.rtl` 和 `agent.tools.vivado`，核心工具再调用
