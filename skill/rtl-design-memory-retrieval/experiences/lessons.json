@@ -69,7 +69,8 @@
         "vector_packing"
       ],
       "preconditions": [
-        "vector_packing"
+        "vector_packing",
+        "combinational"
       ],
       "design_decision": "Use an explicit concatenation for a specified multi-field output so field order and width remain visible.",
       "rationale": "Concatenation directly represents the required most-significant-to-least-significant field order without hidden state or arithmetic width conversion.",

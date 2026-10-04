@@ -60,6 +60,14 @@ _NEGATION_SCOPE_WORDS = {
     "use", "uses", "using", "used", "infer", "infers", "inferred", "include",
     "includes", "included", "require", "requires", "required", "need", "needs",
     "needed", "have", "has", "having", "is", "are",
+    "registered", "register", "registers", "rising", "falling", "edge", "edges",
+    "bitwise", "logical", "logical-and", "logical-or", "concatenation",
+    "concatenate", "concatenated", "packing", "bit", "vector", "operators",
+    "operator", "operation", "operations", "counter", "counters", "count",
+}
+_LINE_CONTINUATION_WORDS = _NEGATION_WORDS | {
+    "use", "uses", "using", "infer", "include", "require", "need", "be",
+    "a", "an", "the", "any", "all", "and", "or", "nor", "to", "with",
 }
 
 
@@ -67,6 +75,19 @@ def _negated_feature_occurrence(text: str, start: int, end: int) -> bool:
     """Recognize bounded natural-language denial without masking later clauses."""
     prefix = text[:start]
     clause = re.split(r"[.;:!?]|\b(?:but|however|except|instead)\b", prefix)[-1]
+    # New requirement lines end scope; obvious grammatical continuations keep
+    # it, e.g. "do not use\nbitwise or\nlogical OR". This is bounded text
+    # recognition, not general natural-language parsing.
+    lines = clause.splitlines(keepends=True)
+    if clause.endswith(("\r", "\n")):
+        lines.append("")
+    clause = ""
+    for line in lines:
+        words_before = re.findall(r"[a-z]+(?:-[a-z]+)?", clause)
+        continues = (not clause or clause.rstrip().endswith(",")
+                     or (words_before and words_before[-1] in _LINE_CONTINUATION_WORDS)
+                     or re.match(r"\s*(?:and|or|nor)\b", line))
+        clause = clause + line if continues else line
     words = re.findall(r"[a-z]+(?:-[a-z]+)?", clause)
     for index in range(len(words) - 1, -1, -1):
         if words[index] not in _NEGATION_WORDS:
@@ -93,17 +114,38 @@ def _has_affirmed_feature(text: str, *patterns: str) -> bool:
     )
 
 
+# One vocabulary for decomposition and requirement evidence. A keyword in a
+# negated requirement must not later become positive retrieval evidence.
+_FEATURE_PATTERNS = {
+    "sequential": (r"\bposedge\b", r"\bnegedge\b", r"\bclock(?:s|ed|ing)?\b",
+                   r"\breset\b", r"\balways_ff\b", r"\bsequential\b",
+                   r"\b(?:rising|falling)(?:\s+|-)edge\b", r"\bregistered\b"),
+    "combinational": (r"\bassign\b", r"\bcombinational(?:ly)?\b", r"\balways_comb\b",
+                      r"\btruth\s+table\b", r"\bbitwise\b", r"\blogical(?:\s+|-)(?:or|and)\b",
+                      r"\bcomputes?\b", r"\binverse\s*\(not\)"),
+    "reset": (r"\breset\b", r"\brst\b"),
+    "counter": (r"\b(?:counter|count)\b",),
+    "pipeline": (r"\bpipeline(?:d|s|ing)?\b", r"\blatenc(?:y|ies)\b"),
+    "handshake": (r"\b(?:valid|ready)\b",),
+    "vector_bitwise_logic": (r"\bbitwise\b",),
+    "scalar_logical_logic": (r"\blogical(?:\s+|-)(?:or|and)\b",),
+    "vector_packing": (r"\bconcatenat\w*\b", r"\bupper\s+half\b",
+                       r"\blower\s+half\b", r"\bbit\s+packing\b"),
+    "level_sensitive_storage": (
+        r"\b(?:d|sr|jk|transparent|level[- ]sensitive)\s+latch(?:es)?\b",
+        r"\b(?:implement|design|infer|require|use)\s+(?:a\s+)?"
+        r"(?:transparent\s+)?latch(?:es)?\b"),
+}
+
+
 def decompose_problem(prompt: str, interface: str) -> dict:
     """Conservative, traceable decomposition without inventing observable behavior."""
     top, basis, ports = _interface(prompt, interface)
     lowered = prompt.lower()
-    sequential = _has_affirmed_feature(
-        lowered, r"\bposedge\b", r"\bnegedge\b", r"\bclock(?:ed|ing)?\b",
-        r"\breset\b", r"\balways_ff\b")
-    combinational = _has_affirmed_feature(
-        lowered, r"\bassign\b", r"\bcombinational(?:ly)?\b", r"\balways_comb\b",
-        r"\btruth\s+table\b", r"\bbitwise\b", r"\blogical[- ](?:or|and)\b",
-        r"\bcomputes?\b", r"\binverse\s*\(not\)")
+    affirmed = [feature for feature, patterns in _FEATURE_PATTERNS.items()
+                if _has_affirmed_feature(lowered, *patterns)]
+    sequential = "sequential" in affirmed
+    combinational = "combinational" in affirmed
     classification = "mixed" if sequential and combinational else "sequential" if sequential else "combinational" if combinational else "ambiguous"
     source_lines = [(line_number, line.strip())
                     for line_number, line in enumerate(prompt.splitlines(), 1)
@@ -130,31 +172,8 @@ def decompose_problem(prompt: str, interface: str) -> dict:
                             "impact": "The public interface is inferred only from the problem text",
                             "assumption": "Use only module and port declarations stated in the problem",
                             "confidence": "medium"})
-    features = [classification]
-    if _has_affirmed_feature(lowered, r"\breset\b", r"\brst\b"):
-        features.append("reset")
-    if re.search(r"\b(?:counter|count)\b", lowered):
-        features.append("counter")
-    if _has_affirmed_feature(
-            lowered, r"\bpipeline(?:d|s|ing)?\b", r"\blatenc(?:y|ies)\b"):
-        features.append("pipeline")
-    if re.search(r"\b(?:valid|ready)\b", lowered):
-        features.append("handshake")
-    if _has_affirmed_feature(lowered, r"\bbitwise\b"):
-        features.append("vector_bitwise_logic")
-    if _has_affirmed_feature(lowered, r"\blogical[- ](?:or|and)\b"):
-        features.append("scalar_logical_logic")
-    if _has_affirmed_feature(
-            lowered, r"\bconcatenat\w*\b", r"\bupper\s+half\b",
-            r"\blower\s+half\b", r"\bbit\s+packing\b"):
-        features.append("vector_packing")
-    latch_required = _has_affirmed_feature(
-        lowered,
-        r"\b(?:d|sr|jk|transparent|level[- ]sensitive)\s+latch(?:es)?\b",
-        r"\b(?:implement|design|infer|require|use)\s+(?:a\s+)?"
-        r"(?:transparent\s+)?latch(?:es)?\b")
-    if latch_required:
-        features.append("level_sensitive_storage")
+    features = [classification, *(feature for feature in affirmed
+                                  if feature not in ("sequential", "combinational"))]
     obligations = [{"requirement_ids": [item["id"]],
                     "observable": item["requirement"], "basis": ["problem"],
                     "scope": "interface" if item["category"] == "interface" else "behavioral"}
@@ -170,31 +189,27 @@ def decompose_problem(prompt: str, interface: str) -> dict:
             "verification_obligations": obligations}
 
 
-_FEATURE_TEXT_HINTS = {
-    "combinational": ("combinational", "assign", "truth table", "current input", "computes"),
-    "sequential": ("sequential", "clock", "posedge", "negedge"),
-    "vector_bitwise_logic": ("bitwise",),
-    "scalar_logical_logic": ("logical-or", "logical or", "logical-and", "logical and"),
-    "vector_packing": ("concatenat", "upper half", "lower half", "bit packing"),
-    "level_sensitive_storage": ("latch", "level-sensitive", "level sensitive"),
-}
-
-
 def _normalized_terms(values) -> set[str]:
     return {str(value).strip().lower() for value in values
             if isinstance(value, str) and value.strip()}
 
 
 def _requirement_ids_for_features(problem: dict, features: set[str]) -> list[str]:
-    identifiers = []
-    for item in problem.get("requirements", []):
-        text = str(item.get("requirement", "")).lower()
-        for feature in features:
-            hints = _FEATURE_TEXT_HINTS.get(
-                feature, (feature, feature.replace("_", " "), feature.replace("-", " ")))
-            if any(hint and hint in text for hint in hints):
-                identifiers.append(item["id"])
-                break
+    rows = problem.get("requirements", [])
+    text = "\n".join(str(item.get("requirement", "")) for item in rows).lower()
+    spans = []
+    for feature in features:
+        patterns = _FEATURE_PATTERNS.get(feature, tuple(
+            r"(?<!\w)" + re.escape(term) + r"(?!\w)" for term in
+            (feature, feature.replace("_", " "), feature.replace("-", " "))))
+        spans.extend(match.span() for pattern in patterns for match in re.finditer(pattern, text)
+                     if not _negated_feature_occurrence(text, match.start(), match.end()))
+    identifiers, offset = [], 0
+    for item in rows:
+        end = offset + len(str(item.get("requirement", "")))
+        if any(start < end and finish > offset for start, finish in spans):
+            identifiers.append(item["id"])
+        offset = end + 1
     return identifiers
 
 
@@ -282,6 +297,10 @@ def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2
             rejected["excluded_or_conflicting"] += 1
             continue
         requirement_ids = _requirement_ids_for_features(problem, matched_features)
+        if not requirement_ids or any(
+                not _requirement_ids_for_features(problem, {feature}) for feature in required):
+            rejected["precondition_mismatch"] += 1
+            continue
         item = {"guidance_id": "",
                 "memory_ids": [lesson["id"]],
                 "applies_to_requirement_ids": requirement_ids,

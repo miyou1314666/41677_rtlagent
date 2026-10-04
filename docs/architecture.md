@@ -117,6 +117,12 @@ guidance/observation 生成的 `[R*]` 标注会自然进入前缀哈希；引用
 或 observation 实际引用的原题行前标注 `[R*]`，渲染后不再作为 JSON 重复发送；模型
 提示词不得复制 requirement 正文或 `verification_obligations`。
 
+`agent.solver.stages` 复用同一组特征模式完成题目分类和设计经验的当前需求绑定。
+经验所需的每个特征都必须有肯定需求支持；仅有分类标签或否定表述不能触发经验。
+适用条件来自冻结的知识快照。解题外的 `scripts.experience_catalog` 负责审查后的
+目录发布和既有前提收紧，两者共用原子更新、父哈希校验和历史快照保存；运行时
+不导入该维护工具，也不在检索时修改目录。
+
 完整候选 observation 同样属于求解状态和逐尝试归档，错误经验检索继续读取完整记录。
 `agent.context.observation` 只向修复模型投影 attempt、失败阶段、责任方、诊断码、
 因果消息、源位置、期望/实际值和关联 requirement ID；生产者、阶段耗时、证据引用、

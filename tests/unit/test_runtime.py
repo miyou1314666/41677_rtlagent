@@ -271,7 +271,29 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(calls)
         self.assertEqual(output.read("solution.v"), "")
 
-
+    def test_design_guidance_scope_controls_actual_model_context(self):
+        cases = (
+            (True, "Implement combinational logic. Concatenate a and b into y.",
+             "module TopModule(input [3:0] a,b, output [7:0] y);",
+             " assign y = {a,b}; endmodule\n"),
+            (False, "On each rising edge of clock, concatenate a and b into registered y.",
+             "module TopModule(input clock, input [3:0] a,b, output reg [7:0] y);",
+             " always @(posedge clock) y <= {a,b}; endmodule\n"),
+        )
+        for should_match, prompt, interface, body in cases:
+            with self.subTest(prompt=prompt):
+                code = interface + body
+                result, output, model, calls, _ = self.run_solve(
+                    [code], [ToolResult("passed", "DUT checks passed")],
+                    prompt="Implement module TopModule.\n" + prompt, interface=interface)
+                guidance = json.loads((
+                    output.root / "runs/test/state/design-guidance.json").read_text())
+                self.assertEqual(guidance["status"], "matched" if should_match else "empty")
+                self.assertEqual("Bounded stage guidance:" in model.contexts[0][-1]["content"],
+                                 should_match)
+                self.assertEqual(len(model.contexts), 1)
+                self.assertEqual(calls, [code])
+                self.assertEqual(result["selected_attempt"], 1)
 
     def test_runtime_archives_full_records_but_prompts_with_compact_views(self):
         guidance = {"schema_version": 1, "status": "matched",
