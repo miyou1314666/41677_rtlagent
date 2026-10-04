@@ -22,6 +22,11 @@ from agent.solver.runtime import Limits, Runtime
 PROMPT = "Implement a module named TopModule.\n - input a\n - output y\nAssign y = a."
 GOOD = "module TopModule(input a, output y); assign y = a; endmodule\n"
 BAD = "module Wrong(input a, output y); assign y = a; endmodule\n"
+PATCH_BAD_TO_GOOD = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                     "@@ -1 +1 @@\n"
+                     "-module Wrong(input a, output y); assign y = a; endmodule\n"
+                     "+module TopModule(input a, output y); assign y = a; endmodule\n"
+                     "```")
 INTERFACE = "module TopModule(input a, output y);"
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -138,6 +143,43 @@ class RuntimeTests(unittest.TestCase):
             "attempts/attempt_002/observations/vivado.json",
         ])
 
+    def test_localized_repair_patch_is_reconstructed_before_archival_and_tools(self):
+        result, output, _, calls, trace = self.run_solve(
+            [BAD, PATCH_BAD_TO_GOOD], [ToolResult("passed", "checked")])
+        self.assertEqual(result["selected_attempt"], 2)
+        self.assertEqual(calls, [GOOD])
+        self.assertEqual(output.read("solution.v"), GOOD)
+        generation = json.loads((output.root /
+            "runs/test/attempts/attempt_002/generation.json").read_text())
+        self.assertEqual(generation["response_format"], "unified_diff")
+        self.assertEqual(generation["patch_hunks"], 1)
+        self.assertEqual(generation["reconstructed_candidate_chars"], len(GOOD))
+        attempt = json.loads((output.root /
+            "runs/test/attempts/attempt_002/candidate-attempt.json").read_text())
+        self.assertEqual(attempt["repair"]["response_format"], "unified_diff")
+        self.assertEqual(attempt["repair"]["patch_hunks"], 1)
+        extracted = [row for row in trace
+                     if row.get("tool") == "extract_rtl" and row.get("rc") == 0]
+        self.assertEqual(extracted[-1]["response_format"], "unified_diff")
+        self.assertEqual(extracted[-1]["candidate_chars"], len(GOOD))
+
+    def test_invalid_patch_is_not_archived_and_format_feedback_reaches_retry(self):
+        invalid = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                   "@@ -1 +1 @@\n-module Missing(); endmodule\n"
+                   "+module TopModule(); endmodule\n```")
+        result, output, model, calls, trace = self.run_solve(
+            [BAD, invalid, PATCH_BAD_TO_GOOD], [ToolResult("passed", "checked")])
+        self.assertEqual(result["selected_attempt"], 2)
+        self.assertEqual(len(model.contexts), 3)
+        self.assertEqual(calls, [GOOD])
+        self.assertIn("Previous model response was rejected", model.contexts[2][-1]["content"])
+        self.assertIn("patch context does not exactly match", model.contexts[2][-1]["content"])
+        attempts = json.loads((output.root / "runs/test/result.json").read_text())["attempts"]
+        self.assertEqual(len(attempts), 2)
+        rejected = [row for row in trace
+                    if row.get("tool") == "extract_rtl" and row.get("rc") == 1]
+        self.assertEqual(rejected[-1]["response_format"], "invalid")
+
     def test_three_rounds_route_generation_then_two_repairs(self):
         second = BAD.replace("Wrong", "StillWrong")
         result, output, model, calls, trace = self.run_solve(
@@ -208,7 +250,8 @@ class RuntimeTests(unittest.TestCase):
         with patch("agent.solver.runtime.design_guidance",
                    return_value=guidance) as retrieve:
             _, output, model, _, trace = self.run_solve(
-                [GOOD], [ToolResult("passed", "checked")], limits=limits)
+                [Completion(GOOD, "test-model", "stop", 20, 10, 12, 3)],
+                [ToolResult("passed", "checked")], limits=limits)
 
         self.assertEqual(retrieve.call_args.kwargs["max_context_chars"], 1_234)
         archived = json.loads((output.root / "runs/test/state/design-guidance.json").read_text())
@@ -221,12 +264,11 @@ class RuntimeTests(unittest.TestCase):
 
         model_prompt = model.contexts[0][-1]["content"]
         self.assertIn("[R1] Implement a module named TopModule.", model_prompt)
-        problem_payload = model_prompt.split("Traceable problem view:\n", 1)[1].split(
-            "\nBounded stage guidance:\n", 1)[0]
-        self.assertEqual(json.loads(problem_payload)["requirement_lines"],
-                         {"R1": 1, "R2": 2, "R3": 3, "R4": 4})
-        self.assertNotIn("verification_obligations", problem_payload)
-        self.assertNotIn("requirement\"", problem_payload)
+        self.assertNotIn("[R2]", model_prompt)
+        self.assertNotIn("[R3]", model_prompt)
+        self.assertNotIn("[R4]", model_prompt)
+        self.assertNotIn("Traceable problem view:", model_prompt)
+        self.assertNotIn("verification_obligations", model_prompt)
         prompt = model_prompt.split(
             "Bounded stage guidance:\n", 1)[1]
         self.assertIn("design_decision", prompt)
@@ -243,14 +285,22 @@ class RuntimeTests(unittest.TestCase):
         context = call["context_manifest"]
         self.assertEqual(context["reported_tokens_in"], 20)
         self.assertEqual(context["reported_tokens_out"], 10)
+        self.assertEqual(context["reported_cached_tokens_in"], 12)
+        self.assertEqual(context["reported_cache_write_tokens_in"], 3)
         self.assertEqual(context["total_chars"], sum(
             len(message["content"]) for message in call["messages"]))
         generation = json.loads((output.root /
                                  "runs/test/attempts/attempt_001/generation.json").read_text())
         self.assertEqual(generation["context_manifest"], context)
+        candidate_record = json.loads((output.root /
+                                       "runs/test/attempts/attempt_001/candidate-attempt.json"
+                                       ).read_text())
+        self.assertEqual(candidate_record["basis"]["guidance_ids"], ["DG1"])
         llm_result = next(row for row in trace
                           if row.get("tool") == "llm" and row.get("event") == "result")
         self.assertEqual(llm_result["context_manifest"], context)
+        self.assertEqual(llm_result["cached_tokens_in"], 12)
+        self.assertEqual(llm_result["cache_write_tokens_in"], 3)
 
     def test_nonactionable_static_failure_stops_before_repair(self):
         from agent.solver.stages import static_observation
@@ -275,8 +325,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(repair_prompt.count("syntax error"), 1)
         self.assertNotIn("Observed feedback (data):", repair_prompt)
         observation_payload = repair_prompt.split(
-            "Current candidate observation (data):\n", 1)[1].split(
-                "\nTraceable problem view:\n", 1)[0]
+            "Current candidate observation (data):\n", 1)[1].splitlines()[0]
         model_observation = json.loads(observation_payload)
         self.assertEqual(model_observation["failed_stage"], "synthesize")
         self.assertEqual(model_observation["owner"], "candidate")
@@ -388,9 +437,22 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(model.contexts), 1)
         self.assertTrue(any(row.get("rc") == 1 for row in trace))
 
+    def test_estimated_context_limit_stops_before_model_call(self):
+        result, output, model, calls, trace = self.run_solve(
+            [GOOD], [], limits=Limits(context_tokens=1_000))
+        self.assertEqual(result["stop_reason"], "context_limit")
+        self.assertEqual(model.contexts, [])
+        self.assertEqual(calls, [])
+        self.assertEqual(output.read("solution.v"), "")
+        rejected = next(row for row in trace
+                        if row.get("tool") == "llm_context")
+        self.assertTrue(rejected["context_manifest"]["over_token_budget"])
+        self.assertFalse(rejected["context_manifest"]["over_char_budget"])
+
     def test_invalid_configuration_rejected(self):
         for kwargs in ({"rounds": 0}, {"rounds": 5}, {"deadline_s": 4},
-                       {"max_tokens": 0}, {"guidance_chars": 0},
+                       {"max_tokens": 0}, {"context_tokens": 999},
+                       {"guidance_chars": 0},
                        {"guidance_chars": 60_001}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 Limits(**kwargs)

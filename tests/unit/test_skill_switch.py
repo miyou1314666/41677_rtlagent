@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from agent import bootstrap, config
+from agent.context.prompts import REPAIR_SYSTEM, SKILL_SYSTEM, SYSTEM
 from agent.solver.runtime import Limits, Runtime
 from agent.verification.base import ToolResult
 from tests.unit import test_runtime as fixtures
@@ -17,10 +18,12 @@ class SkillSwitchTests(unittest.TestCase):
     def test_guidance_context_budget_is_loaded_from_environment(self):
         with patch.dict(os.environ, {
                 "AGENT_CONTEXT_CHARS": "12000",
+                "AGENT_CONTEXT_TOKENS": "9000",
                 "AGENT_GUIDANCE_CHARS": "1500",
         }, clear=True):
             limits = config.limits_from_env()
         self.assertEqual(limits.context_chars, 12_000)
+        self.assertEqual(limits.context_tokens, 9_000)
         self.assertEqual(limits.guidance_chars, 1_500)
 
     def test_explicit_generate_mode_is_preserved(self):
@@ -45,7 +48,10 @@ class SkillSwitchTests(unittest.TestCase):
                 for available in ("passed", "unavailable"):
                     with self.subTest(skills=enabled, selftest=mode, availability=available):
                         generates = mode == "generate" or (mode == "auto" and available == "passed")
-                        replies = ([selftest_fixtures.response()] if generates else []) + [selftest_fixtures.RTL_A]
+                        replies = ([selftest_fixtures.response(), selftest_fixtures.RTL_A]
+                                   if mode == "generate" else
+                                   [selftest_fixtures.RTL_A, selftest_fixtures.response()]
+                                   if generates else [selftest_fixtures.RTL_A])
                         runner = selftest_fixtures.RuntimeSelftestTests()
                         self.addCleanup(runner.doCleanups)
                         result, _, model, archive, dut_calls, simulation_calls = runner.run_runtime(
@@ -60,10 +66,15 @@ class SkillSwitchTests(unittest.TestCase):
                         self.assertEqual(result["selftest"], "passed_coverage_unreviewed" if generates
                                          else "disabled" if mode == "off" else "tool_unavailable")
                         self.assertEqual((archive.path / "selftest/manifest.json").exists(), generates)
-                        rtl_messages = model.calls[-1][0]
+                        rtl_call = 1 if mode == "generate" else 0
+                        testbench_call = 0 if mode == "generate" else 1
+                        rtl_messages = model.calls[rtl_call][0]
                         self.assertEqual("Active competition runtime Skill" in rtl_messages[0]["content"], enabled)
+                        expected_policy = SKILL_SYSTEM if enabled else SYSTEM
+                        self.assertTrue(rtl_messages[0]["content"].startswith(expected_policy))
                         if generates:
-                            self.assertNotIn("Active competition runtime Skill", model.calls[0][0][0]["content"])
+                            self.assertNotIn("Active competition runtime Skill",
+                                             model.calls[testbench_call][0][0]["content"])
                             simulation_calls[0][1]["testbench"].check_integrity()
 
     def test_selftest_repair_freezes_same_bench_in_both_skill_modes(self):
@@ -167,6 +178,9 @@ class SkillSwitchTests(unittest.TestCase):
                 self.assertEqual(bool(result["invoked_skills"]), enabled)
                 self.assertIn("syntax error", model.contexts[1][-1]["content"])
                 self.assertEqual("Active competition runtime Skill" in model.contexts[0][0]["content"], enabled)
+                expected_repair_policy = SKILL_SYSTEM if enabled else REPAIR_SYSTEM
+                self.assertTrue(model.contexts[1][0]["content"].startswith(
+                    expected_repair_policy))
 
     def test_disabled_keeps_attempt_limit_and_publication_policy(self):
         result, output, model, _, _ = self.run_solve(

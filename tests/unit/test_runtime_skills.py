@@ -70,15 +70,27 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
     def test_model_execution_skills_project_only_explicit_instructions(self):
         catalog = RuntimeSkillCatalog()
         expected_markers = {
-            "rtl-candidate-generation": "Choose the simplest complete structure",
-            "rtl-candidate-repair": "smallest evidence-supported correction",
+            "rtl-candidate-generation": (
+                "Choose the simplest complete structure",
+                "Preserve every required behavior",
+                "Do not add or alter a testbench",
+                "Return only one complete `verilog` code fence",
+            ),
+            "rtl-candidate-repair": (
+                "smallest evidence-supported correction",
+                "Preserve unrelated logic and every required behavior",
+                "Do not change constraints or frozen test expectations",
+                "prefer one `diff` fence with exact headers",
+                "return only one complete",
+            ),
         }
         for name in MODEL_EXECUTION_SKILL_IDS:
             with self.subTest(name=name):
                 skill = catalog.load(name)
                 full_bytes = skill.path.read_bytes()
                 self.assertEqual(skill.sha256, hashlib.sha256(full_bytes).hexdigest())
-                self.assertIn(expected_markers[name], skill.model_instructions)
+                for marker in expected_markers[name]:
+                    self.assertIn(marker, skill.model_instructions)
                 self.assertNotIn("## Model Instructions", skill.model_instructions)
                 self.assertNotIn("## Maintainer Reference", skill.model_instructions)
                 self.assertNotIn("The loader hashes this complete", skill.model_instructions)
@@ -150,6 +162,8 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 prompt, interface, source if repairing else "",
                 repair_feedback,
                 100_000, stage_instructions=skill.model_instructions,
+                stage_policy_complete=True,
+                repair_response=repairing,
                 problem_definition=problem,
                 observation=repair_observation,
             )

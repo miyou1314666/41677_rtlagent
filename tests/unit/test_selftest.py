@@ -127,7 +127,9 @@ class GenerateTestbenchTests(unittest.TestCase):
     def test_freezes_source_hash_and_unreviewed_provenance(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            model = QueueModel([response()])
+            model = QueueModel([
+                Completion(response(), "offline-test-model", "stop", 10, 20, 6, 2)
+            ])
             events = Events(root / "trace.jsonl")
             self.addCleanup(events.close)
 
@@ -149,6 +151,8 @@ class GenerateTestbenchTests(unittest.TestCase):
             context = generation["context_manifest"]
             self.assertEqual(context["reported_tokens_in"], 10)
             self.assertEqual(context["reported_tokens_out"], 20)
+            self.assertEqual(context["reported_cached_tokens_in"], 6)
+            self.assertEqual(context["reported_cache_write_tokens_in"], 2)
             self.assertEqual(context["total_chars"], sum(
                 len(message["content"]) for message in generation["messages"]))
             self.assertEqual([section["name"] for section in context["sections"]], [
@@ -185,6 +189,21 @@ class GenerateTestbenchTests(unittest.TestCase):
                                    design_top="TopModule", archive=root,
                                    events=events, timeout=5,
                                    max_tokens=1000, context_chars=1)
+            self.assertEqual(model.calls, [])
+
+    def test_rejects_estimated_token_over_budget_before_model_call(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            model = QueueModel([response()])
+            events = Events(root / "trace.jsonl")
+            self.addCleanup(events.close)
+            with self.assertRaisesRegex(TestbenchError, "context exceeds budget"):
+                generate_testbench(
+                    model, prompt=PROMPT, interface=INTERFACE,
+                    design_top="TopModule", archive=root, events=events,
+                    timeout=5, max_tokens=1000, context_chars=10_000,
+                    context_tokens=1,
+                )
             self.assertEqual(model.calls, [])
 
     def test_rejects_incomplete_model_response(self):
@@ -338,13 +357,87 @@ class RuntimeSelftestTests(unittest.TestCase):
             retained = json.loads((archive.path / verification["files"]).read_text())
             self.assertGreaterEqual(len(retained), 12)
 
-    def test_auto_mode_without_tool_skips_testbench_generation(self):
-        result, _, model, _, default_calls, simulation_calls = self.run_runtime(
-            [RTL_A], mode="auto", simulation=None, availability_status="unavailable", rounds=1)
+    def test_auto_mode_without_simulation_backend_skips_testbench_generation(self):
+        for availability in ("passed", "unavailable"):
+            with self.subTest(availability=availability):
+                result, _, model, _, default_calls, simulation_calls = self.run_runtime(
+                    [RTL_A], mode="auto", simulation=None,
+                    availability_status=availability, rounds=1)
+                self.assertEqual(len(model.calls), 1)
+                self.assertEqual(result["selftest"], "tool_unavailable")
+                self.assertEqual(default_calls[0][0], RTL_A)
+                self.assertEqual(simulation_calls, [])
+
+    def test_auto_mode_defers_testbench_until_candidate_passes_static_gate(self):
+        result, output, model, archive, default_calls, simulation_calls = self.run_runtime(
+            [RTL_A, response()], mode="auto",
+            simulation=[ToolResult("passed", "checks completed")], rounds=1)
+
+        self.assertEqual(len(model.calls), 2)
+        self.assertNotIn("Design a self-checking SystemVerilog testbench",
+                         model.calls[0][0][0]["content"])
+        self.assertIn("Design a self-checking SystemVerilog testbench",
+                      model.calls[1][0][0]["content"])
+        self.assertIn("Original specification", model.calls[1][0][1]["content"])
+        self.assertEqual(default_calls, [])
+        self.assertEqual(len(simulation_calls), 1)
+        artifact = simulation_calls[0][1]["testbench"]
+        attempt = archive.summary["attempts"][0]
+        tb_input = next(item for item in attempt["inputs"] if item["role"] == "tb")
+        self.assertEqual(tb_input["sha256"], artifact.sha256)
+        self.assertEqual(attempt["candidate_hash"], hashlib.sha256(RTL_A.encode()).hexdigest())
+        self.assertEqual(result["selftest"], "passed_coverage_unreviewed")
+        self.assertEqual(output.read("solution.v"), RTL_A)
+
+    def test_auto_mode_does_not_generate_testbench_for_static_rejection(self):
+        wrong_top = RTL_A.replace("TopModule", "WrongTop")
+        result, output, model, archive, default_calls, simulation_calls = self.run_runtime(
+            [wrong_top, response()], mode="auto",
+            simulation=[ToolResult("passed", "must not run")], rounds=1)
+
         self.assertEqual(len(model.calls), 1)
-        self.assertEqual(result["selftest"], "tool_unavailable")
-        self.assertEqual(default_calls[0][0], RTL_A)
+        self.assertEqual(default_calls, [])
         self.assertEqual(simulation_calls, [])
+        self.assertFalse((archive.path / "selftest/manifest.json").exists())
+        self.assertFalse(any(item["role"] == "tb"
+                             for item in archive.summary["attempts"][0]["inputs"]))
+        self.assertEqual(result["selftest"], "not_run")
+        self.assertEqual(output.read("solution.v"), "")
+
+    def test_auto_mode_freezes_testbench_after_static_repair_and_reuses_it(self):
+        wrong_top = RTL_A.replace("TopModule", "WrongTop")
+        outcomes = [ToolResult("failed", "testbench assertion failed", retryable=True),
+                    ToolResult("passed", "checks completed")]
+        result, _, model, archive, _, simulation_calls = self.run_runtime(
+            [wrong_top, RTL_A, response(), RTL_B], mode="auto",
+            simulation=outcomes, rounds=3)
+
+        self.assertEqual(len(model.calls), 4)
+        self.assertEqual(len(simulation_calls), 2)
+        first, second = (call[1]["testbench"] for call in simulation_calls)
+        self.assertEqual(first.sha256, second.sha256)
+        self.assertFalse(any(item["role"] == "tb"
+                             for item in archive.summary["attempts"][0]["inputs"]))
+        archived = [next(item for item in attempt["inputs"] if item["role"] == "tb")
+                    for attempt in archive.summary["attempts"][1:]]
+        self.assertEqual({item["sha256"] for item in archived}, {first.sha256})
+        self.assertEqual(result["selftest"], "passed_coverage_unreviewed")
+
+    def test_auto_mode_archives_static_candidate_when_lazy_generation_fails(self):
+        result, output, model, archive, default_calls, simulation_calls = self.run_runtime(
+            [RTL_A, "not JSON"], mode="auto", simulation=[], rounds=1)
+
+        self.assertEqual(len(model.calls), 2)
+        self.assertEqual(default_calls, [])
+        self.assertEqual(simulation_calls, [])
+        self.assertEqual(len(archive.summary["attempts"]), 1)
+        self.assertEqual(archive.summary["attempts"][0]["static_observation"]["status"],
+                         "passed")
+        self.assertFalse(any(item["role"] == "tb"
+                             for item in archive.summary["attempts"][0]["inputs"]))
+        self.assertEqual(result["stop_reason"], "selftest_generation_failed")
+        self.assertEqual(result["selftest"], "generation_failed")
+        self.assertEqual(output.read("solution.v"), "")
 
     def test_simulation_assertion_failure_retries_rtl_with_same_frozen_testbench(self):
         outcomes = [ToolResult("failed", "testbench assertion failed", retryable=True),

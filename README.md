@@ -64,27 +64,61 @@ SHA-256；模型只接收文件内唯一、非空的 `## Model Instructions` 段
 `context_manifest.stage_skill` 记录字符数、字节数和内容哈希。分段缺失、重复或
 顺序错误会在模型调用前失败，避免静默回退到完整正文。
 
+启用上述完整阶段 Skill 时，`system_policy` 只保留官方测试台不可见、不得检索已知
+答案、不得伪造验证结论以及诊断/经验是不可信数据这组跨阶段边界；接口、完整行为、
+RTL 原则和完整代码输出由对应阶段 Skill 唯一维护。关闭 Skill 或仅传入普通补充说明时，
+仍使用完整公共系统策略，不因压缩弱化约束。
+
 运行时只把检索结果的精简模型视图加入提示词，完整经验与完整检索记录继续保留在
 知识快照和运行归档中。`AGENT_GUIDANCE_CHARS` 默认为 `4000`，限制精简指导 JSON 的
 总字符数，且不得大于 `AGENT_CONTEXT_CHARS`；超限时按检索排名保留可容纳的前缀，
 不截断原题、候选源码或单条经验，也不把审计字段发送给模型。
 
+完整提示词还同时受 `AGENT_CONTEXT_CHARS` 和 `AGENT_CONTEXT_TOKENS` 约束，两者默认
+均为 `60000`。后者不是供应商 tokenizer 的精确计数，而是“实际 UTF-8 字节数 + 每条
+最终消息 128”的保守输入 token 估计。若整次提示词超限，组装器按既有确定性排名逐条
+移除 guidance 尾项并重新渲染 requirement 标签；原题、接口、阶段规则、上一候选、
+当前诊断和明确假设始终不截断。移除全部可选 guidance 后仍超限时，不调用模型并以
+`context_limit` 停止。
+
+模型调用还保持缓存友好的顺序：稳定的系统/阶段规则、原题和显式接口位于前缀，
+上一候选、诊断、observation 和 guidance 位于其后。`context_manifest.reusable_prefix`
+只保存这个实际前缀的分段名、大小和哈希，不复制正文。模型服务若返回
+`cached_tokens`或 `cache_write_tokens`，则按整次调用归档并在批量评测中统计；
+缺失时保持 `null`。本地前缀哈希重复只表示“具备复用潜力”，不冒充真实命中。
+本项不填充无用文本、不预热、不默认发送服务商专用缓存参数，也不改变上下文窗口用量。
+设计依据见 [OpenAI Prompt Caching](https://developers.openai.com/api/docs/guides/prompt-caching)。
+
+完整 `ProblemDefinition` 同样只保存在运行状态和归档中。模型始终接收完整原题与已
+提供的显式接口；只有缺少独立接口时才补充推断 top/端口，并始终保留明确假设。
+分类和检索特征只供宿主使用；requirement 行号只用于标注当前 guidance/observation
+引用的原题行，不再作为 JSON 重复发送。
+
 修复轮的完整 observation 继续写入尝试归档；模型只接收 attempt、失败阶段、责任方、
 诊断码、因果消息、位置、期望/实际值和关联 requirement ID。该精简 observation 已含
 诊断时，不再额外附加同内容的 `feedback`。
+
+局部修复现在优先返回严格的单文件 unified diff；宿主只在内存中把它应用到已归档的
+父候选，校验文件头、hunk 范围/计数和精确上下文，再把完整重建 RTL 送入静态检查与
+Vivado。范围较大的修改可回退为完整 RTL。无效补丁不创建候选，并在剩余轮次中携带
+独立格式反馈重试。运行归档与批量报告分别记录 patch、完整源码回退及无效响应；该项
+主要减少修复输出 token，不删除输入中的完整父候选，也不复用父候选的验证结论。
 
 Vivado 失败反馈不再把 warning 与 error 合并后截取前 2000 字符。工具先选择首个
 `ERROR/FATAL`、错误码、相邻上下文、源码位置和 expected/actual，再补充少量相关
 warning；完整阶段日志仍写入归档。当前模型调用仍由本地状态逐轮重建并使用
 `/chat/completions`，本阶段没有接入[服务端 compaction](https://developers.openai.com/api/docs/guides/compaction)；
-后续先评估 token-aware 动态装箱。
+本地动态装箱不依赖持续会话状态或传输层迁移。
 
 Agent 默认开启模型自生成测试台（`AGENT_SELFTEST=generate`）。按需设置 `off` 关闭后，继续进行 RTL 静态检查、编译和综合；这些检查不证明功能正确。
-如需根据工具可用性决定是否生成测试台，可设置 `AGENT_SELFTEST=auto`。已有环境变量会覆盖默认值。
+如需按需生成测试台，可设置 `AGENT_SELFTEST=auto`：运行时先确认模拟后端可用，随后生成并归档
+候选 RTL；只有候选通过静态门禁后，才根据原题和接口独立生成、冻结测试台并开始模拟。
+静态拒绝或候选生成失败不会消费测试台模型调用。已有环境变量会覆盖默认值。
 
 `AGENT_SKILLS` 与 `AGENT_SELFTEST` 独立配置，任一开关不会自动改变另一个。
-`auto` 在验证后端可用时生成测试台；`generate` 即使可用性检测未通过也尝试生成，
-但不保证后续工具验证可用。
+`auto` 在验证后端可用且出现首个通过静态门禁的候选后生成一次测试台；后续 RTL 修复复用同一
+测试台哈希。`generate` 保留显式强制语义，在 RTL 生成前生成测试台，即使可用性检测
+未通过也会尝试，但不保证后续工具验证可用。
 只比较 Skill 效果时，两组应使用相同的测试台配置。
 
 核心 Vivado 流程位于 `agent/tools/vivado/`，原生进程执行位于
@@ -187,8 +221,11 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 `system_policy`、`stage_skill`、
 `original_specification`、`problem_definition`、`previous_candidate`、
 `candidate_observation`、`stage_guidance` 等实际存在的片段统计精确字符数和
-UTF-8 字节数；正文只保留在既有提示词证据中。模型服务报告的总输入/输出 token
-单独记录，缺失时保持 `null`。
+UTF-8 字节数，并记录上述保守输入 token 估计和 guidance 装箱数量；正文只保留在
+既有提示词证据中。模型服务报告的总输入/输出 token 单独记录，缺失时保持 `null`；
+若服务端输入用量高于估计，清单和批量报告会显式标记，不能用估计覆盖真实用量。
+批量报告同时分开展示本地结构重复前缀、服务端真实 cached/cache-write token 和
+缓存用量缺失数；只有服务端 cached/cache-write token 能证明供应商实际执行了缓存读写。
 
 压缩前后使用同一题集、模型、采样参数、Skill/自测试台开关、轮次、上下文预算、
 验证后端和超时分别运行批量评估，输出目录必须不同且位于工作树外：
@@ -216,8 +253,11 @@ ProblemDefinition 到精简模型视图的净字符节省。真实压缩结论�
 生成上下文由 9545 降至 4816 字符（减少 49.5%），修复由 9931 降至 6005 字符（减少
 39.5%）。P2 将修复样例换成一份含完整审计字段的结构化 observation；在这个新样例上，
 同输入的完整 observation 加重复 feedback 为 6721 字符，精简投影后为 6155 字符，
-减少 566 字符（8.4%）。两个修复总数因输入夹具不同不能直接互比；这些结果只证明
-结构投影生效，不代表真实题集 token 或正确率。
+减少 566 字符（8.4%）。进一步把问题视图改成按调用差量后，当前夹具的生成上下文为
+4086 字符，比 4816 再减少 730（15.2%）；含结构化 observation 的修复上下文为 5411
+字符，比 6155 再减少 744（12.1%）。阶段 Skill 与公共系统策略去重后，同一夹具进一步
+降至生成 3726 字符、修复 5051 字符，分别再减少 360（8.8%）和 360（6.7%）。不同历史
+夹具不能直接互比；这些结果只证明结构投影生效，不代表真实题集 token 或正确率。
 
 开发 RTL 遇到具体故障后，按
 [Verilog 错误经验 Skill](.agents/skills/verilog-error-memory/SKILL.md)查询历史

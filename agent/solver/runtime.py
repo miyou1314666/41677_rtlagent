@@ -18,7 +18,7 @@ from agent.run.artifacts import RunArtifacts
 from agent.run.context_metrics import ContextBudgetExceeded, with_reported_usage
 from agent.run.events import Events
 from agent.run.workspace import Workspace
-from agent.solver.candidates import extract_rtl
+from agent.solver.candidates import CandidateResponseError, extract_candidate
 from agent.solver import routing
 from agent.solver.stages import (decompose_problem, design_guidance, error_guidance,
                                  extract_experience,
@@ -35,6 +35,7 @@ class Limits:
     reserve_s: float = 5
     max_tokens: int = 8192
     context_chars: int = 60_000
+    context_tokens: int = 60_000
     guidance_chars: int = DEFAULT_GUIDANCE_CONTEXT_CHARS
 
     def __post_init__(self):
@@ -44,6 +45,7 @@ class Limits:
             raise ValueError("Require 0 <= reserve < deadline <= 3600 seconds")
         if (not 1 <= self.max_tokens <= 32768
                 or not 1000 <= self.context_chars <= 200_000
+                or not 1000 <= self.context_tokens <= 1_000_000
                 or not 1 <= self.guidance_chars <= self.context_chars):
             raise ValueError("Invalid model output or context budget")
 
@@ -92,6 +94,7 @@ class Runtime:
                     f"got {route.execution}")
         candidate = ""
         feedback = ""
+        response_feedback = ""
         stop = "round_limit"
         verification = "not_run"
         selected_number = None
@@ -107,6 +110,14 @@ class Runtime:
 
         def remaining(hard=False):
             return (hard_deadline if hard else work_deadline) - time.monotonic()
+
+        def generate_selftest(design_top):
+            return generate_testbench(
+                self.model, prompt=prompt, interface=interface,
+                design_top=design_top, archive=archive.path, events=events,
+                timeout=max(remaining(), 0.001), max_tokens=self.limits.max_tokens,
+                context_chars=self.limits.context_chars,
+                context_tokens=self.limits.context_tokens)
 
         state = None
 
@@ -184,7 +195,8 @@ class Runtime:
                  "limits": {"max_generation_attempts": self.limits.rounds,
                             "max_repair_attempts": self.limits.rounds - 1,
                             "max_total_candidates": self.limits.rounds,
-                            "max_guidance_context_chars": self.limits.guidance_chars},
+                            "max_guidance_context_chars": self.limits.guidance_chars,
+                            "max_estimated_context_tokens": self.limits.context_tokens},
                  "publication_policy": {"allow_unverified": self.allow_unverified},
                  "capabilities": {"model": {"identity": self.model.name,
                                              "profile": "temperature-0"},
@@ -266,18 +278,16 @@ class Runtime:
             events.result("selftest_capability", available)
             if remaining() <= 0:
                 stop = "deadline"
-            elif self.selftest_mode == "generate" or available.status == "passed":
+            elif self.selftest_mode == "generate":
                 try:
-                    bench = generate_testbench(self.model, prompt=prompt, interface=interface,
-                                               design_top=top, archive=archive.path, events=events,
-                                               timeout=max(remaining(), 0.001),
-                                               max_tokens=self.limits.max_tokens,
-                                               context_chars=self.limits.context_chars)
+                    bench = generate_selftest(top)
                     selftest_status = "frozen_unverified"
                 except (TestbenchError, ModelError) as exc:
                     selftest_status = "generation_failed"
                     stop = "selftest_generation_failed"
                     events.emit("selftest", "failed", reason=str(exc))
+            elif available.status == "passed" and self.simulation_verifier is not None:
+                selftest_status = "not_run"
             else:
                 selftest_status = "tool_unavailable"
 
@@ -328,6 +338,10 @@ class Runtime:
                     self.limits.context_chars,
                     stage_instructions=(stage_skill.model_instructions
                                         if stage_skill is not None else ""),
+                    stage_policy_complete=stage_skill is not None,
+                    repair_response=parent_attempt is not None,
+                    response_feedback=response_feedback,
+                    max_context_tokens=self.limits.context_tokens,
                     problem_definition=problem if self.skills_enabled else None,
                     guidance=active_guidance if self.skills_enabled else None,
                     observation=repair_observation,
@@ -358,9 +372,13 @@ class Runtime:
                 stop = "model_error"
                 break
             measured_context = with_reported_usage(
-                prompt_manifest, tokens_in=reply.tokens_in, tokens_out=reply.tokens_out)
+                prompt_manifest, tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
+                cached_tokens_in=reply.cached_tokens_in,
+                cache_write_tokens_in=reply.cache_write_tokens_in)
             events.emit("llm", "result", round=round_number, rc=0, model=reply.model,
                         tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
+                        cached_tokens_in=reply.cached_tokens_in,
+                        cache_write_tokens_in=reply.cache_write_tokens_in,
                         finish_reason=reply.finish_reason,
                         elapsed_s=time.monotonic() - call_started, stage=stage_name,
                         context_manifest=measured_context)
@@ -372,15 +390,32 @@ class Runtime:
             if reply.finish_reason != "stop":
                 stop = "incomplete_generation"
                 break
-            candidate = extract_rtl(reply.content)
-            events.emit("extract_rtl", "result", round=round_number,
-                        rc=0 if candidate else 1)
-            if not candidate:
-                feedback = "No complete RTL found. Return one fenced, complete Verilog source."
+            repair_call = parent_attempt is not None
+            parent_source = candidate if repair_call else None
+            try:
+                extracted = extract_candidate(
+                    reply.content, parent_source=parent_source,
+                    allow_patch=repair_call)
+            except CandidateResponseError as exc:
+                response_feedback = str(exc)
+                events.emit(
+                    "extract_rtl", "result", round=round_number, rc=1,
+                    stage=stage_name, repair=repair_call,
+                    response_format="invalid", response_chars=len(reply.content),
+                    candidate_chars=None, patch_hunks=None,
+                    rejection=response_feedback)
                 if self.model.name == "mock-contract-only":
                     stop = "mock_contract_only"
                     break
                 continue
+            candidate = extracted.source
+            response_feedback = ""
+            events.emit(
+                "extract_rtl", "result", round=round_number, rc=0,
+                stage=stage_name, repair=repair_call,
+                response_format=extracted.response_format,
+                response_chars=len(reply.content), candidate_chars=len(candidate),
+                patch_hunks=extracted.patch_hunks)
             digest = hashlib.sha256(candidate.encode()).hexdigest()
             if digest in observed:
                 stop = "repeated_candidate"
@@ -391,8 +426,7 @@ class Runtime:
                      "problem_definition_ref": "state/problem-definition.json",
                      "assumption_ids": [item["id"] for item in problem.get("ambiguities", [])
                                         if item.get("assumption")],
-                     "guidance_ids": [item.get("guidance_id")
-                                      for item in (active_guidance or {}).get("guidance", [])]}
+                     "guidance_ids": list(prompt_bundle.guidance_ids)}
             repair_record = None
             if parent_attempt is not None:
                 next_attempt = len(archive.summary["attempts"]) + 1
@@ -405,6 +439,8 @@ class Runtime:
                     "observation_ref": (observations.get(parent_attempt) or
                                         static_observations.get(parent_attempt, {})).get("archive_ref"),
                     "repair_index": round_number - 1,
+                    "response_format": extracted.response_format,
+                    "patch_hunks": extracted.patch_hunks,
                     "affected_requirement_ids": [],
                     "change_summary": source_diff[:8000],
                     "change_summary_truncated": len(source_diff) > 8000,
@@ -419,6 +455,10 @@ class Runtime:
                             "model_version": "provider-unspecified",
                             "parameters": {"temperature": 0.0,
                                            "max_tokens": self.limits.max_tokens},
+                            "response_format": extracted.response_format,
+                            "response_chars": len(reply.content),
+                            "reconstructed_candidate_chars": len(candidate),
+                            "patch_hunks": extracted.patch_hunks,
                             "context_manifest": measured_context,
                             "prompt": json.dumps(context, ensure_ascii=False)})
             attempt_record = archive.summary["attempts"][attempt - 1]
@@ -483,6 +523,18 @@ class Runtime:
             if remaining() <= 0:
                 stop = "deadline"
                 break
+
+            if self.selftest_mode == "auto" and bench is None and selftest_status == "not_run":
+                try:
+                    bench = generate_selftest(top)
+                    archive.add_testbench_inputs(
+                        attempt, [bench.path], testbench_origin=bench.origin)
+                    selftest_status = "frozen_unverified"
+                except (TestbenchError, ModelError) as exc:
+                    selftest_status = "generation_failed"
+                    stop = "selftest_generation_failed"
+                    events.emit("selftest", "failed", reason=str(exc))
+                    break
 
             use_stage(static_next)
             persist_state(state)

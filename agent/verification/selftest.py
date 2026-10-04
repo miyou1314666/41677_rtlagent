@@ -104,14 +104,17 @@ def parse_testbench(content: str, *, design_top: str) -> tuple[str, tuple[dict, 
 # 调度大模型生成自测试台，并在归档区冻结落盘（计算不可篡改 SHA-256 哈希）
 def generate_testbench(model: Model, *, prompt: str, interface: str, design_top: str,
                        archive: Path, events: Events, timeout: float,
-                       max_tokens: int, context_chars: int) -> TestbenchArtifact:
+                       max_tokens: int, context_chars: int,
+                       context_tokens: int | None = None) -> TestbenchArtifact:
     sections = [
         ("system", "testbench_system_policy", SYSTEM),
         ("user", "required_dut_top", f"Required DUT top: {design_top}\n"),
         ("user", "original_specification", f"Original specification:\n{prompt}\n"),
         ("user", "explicit_interface", f"Explicit interface:\n{interface}"),
     ]
-    manifest = context_manifest(sections, max_chars=context_chars)
+    manifest = context_manifest(
+        sections, max_chars=context_chars,
+        max_estimated_tokens=context_tokens)
     if manifest["over_budget"]:
         events.emit("llm_context", "rejected", purpose="testbench",
                     context_manifest=manifest)
@@ -126,9 +129,13 @@ def generate_testbench(model: Model, *, prompt: str, interface: str, design_top:
                     context_manifest=manifest)
         raise
     measured_context = with_reported_usage(
-        manifest, tokens_in=reply.tokens_in, tokens_out=reply.tokens_out)
+        manifest, tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
+        cached_tokens_in=reply.cached_tokens_in,
+        cache_write_tokens_in=reply.cache_write_tokens_in)
     events.emit("llm", "result", purpose="testbench", tokens_in=reply.tokens_in,
                 tokens_out=reply.tokens_out, finish_reason=reply.finish_reason,
+                cached_tokens_in=reply.cached_tokens_in,
+                cache_write_tokens_in=reply.cache_write_tokens_in,
                 model=reply.model, context_manifest=measured_context)
     workspace = Workspace(archive)
     workspace.write("selftest/generation.json", json.dumps(

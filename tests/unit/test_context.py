@@ -5,9 +5,11 @@ from pathlib import Path
 import unittest
 
 from agent.context.observation import model_observation_view
-from agent.context.problem import annotate_requirement_lines, model_problem_view
-from agent.context.prompts import SYSTEM, build_messages, messages
-from agent.run.context_metrics import ContextBudgetExceeded, context_manifest
+from agent.context.problem import (annotate_requirement_lines, model_problem_view,
+                                   referenced_requirement_lines)
+from agent.context.prompts import REPAIR_SYSTEM, SKILL_SYSTEM, SYSTEM, build_messages, messages
+from agent.run.context_metrics import (ContextBudgetExceeded, context_manifest,
+                                       with_reported_usage)
 
 
 PROMPT = ("Implement module Demo(input logic a, output logic y). 雪\n\n"
@@ -152,25 +154,61 @@ class PromptContextTests(unittest.TestCase):
                 "\nTraceable problem view:\n", 1)[0])
         self.assertEqual(payload, model_observation_view(observation))
         self.assertNotIn("candidate_hash", payload)
+        self.assertIn("[R3] Assume binary input values only.", user)
+        self.assertNotIn("[R1]", user)
+        self.assertNotIn("[R2]", user)
 
-    def test_problem_view_keeps_only_model_facing_fields(self):
-        view = model_problem_view(PROBLEM)
-        self.assertEqual(view, {
+    def test_repair_response_contract_and_parser_feedback_are_explicit(self):
+        parent = "module Demo(input a, output y); assign y = a; endmodule\n"
+        bundle = build_messages(
+            PROMPT, "", parent, "syntax error", 20_000,
+            repair_response=True,
+            response_feedback="patch context does not exactly match the archived parent",
+            observation={
+                "attempt_id": "attempt_001",
+                "cause": {"owner": "candidate"},
+                "diagnostic": {"summary": "syntax error"},
+            },
+        )
+        self.assertTrue(bundle.messages[0]["content"].startswith(REPAIR_SYSTEM))
+        self.assertIn("--- previous.sv", bundle.messages[0]["content"])
+        self.assertIn("patch context does not exactly match", bundle.messages[1]["content"])
+        names = [item["name"] for item in bundle.manifest["sections"]]
+        self.assertIn("model_response_feedback", names)
+        self.assertNotIn("diagnostic", names)
+
+        with self.assertRaisesRegex(ValueError, "parent candidate"):
+            build_messages(PROMPT, "", "", "", 20_000, repair_response=True)
+
+    def test_problem_view_keeps_only_unrecoverable_call_specific_fields(self):
+        fallback_view = model_problem_view(PROBLEM)
+        self.assertEqual(fallback_view, {
             "top": "Demo",
             "ports": [
                 {"name": "a", "direction": "input", "width": "1", "signed": False},
                 {"name": "y", "direction": "output", "width": "1", "signed": False},
             ],
-            "classification": "combinational",
-            "requirement_lines": {"R1": 1, "R2": 3, "R3": 4},
             "assumptions": [{"id": "A1",
                              "assumption": "Implement only the specified binary behavior"}],
-            "retrieval_features": ["combinational"],
         })
-        encoded = json.dumps(view, ensure_ascii=False)
+        explicit_view = model_problem_view(PROBLEM, explicit_interface=True)
+        self.assertEqual(explicit_view, {
+            "assumptions": [{"id": "A1",
+                             "assumption": "Implement only the specified binary behavior"}],
+        })
+        encoded = json.dumps(explicit_view, ensure_ascii=False)
         for omitted in ("requirements", "requirement\"", "verification_obligations",
-                        "observable", "behavioral_evidence", "role", "basis"):
+                        "observable", "behavioral_evidence", "role", "basis",
+                        "top", "ports", "classification", "retrieval_features"):
             self.assertNotIn(omitted, encoded)
+        self.assertEqual(model_problem_view(
+            {**PROBLEM, "ambiguities": []}, explicit_interface=True), {})
+
+    def test_only_referenced_requirement_lines_are_selected_for_annotation(self):
+        self.assertEqual(referenced_requirement_lines(PROBLEM, ["R3", "R1", "R3"]),
+                         {"R1": 1, "R3": 4})
+        with self.assertRaisesRegex(ValueError, "absent from the problem"):
+            referenced_requirement_lines(PROBLEM, ["R9"])
 
     def test_requirement_annotations_preserve_original_text_and_blank_lines(self):
         rendered = annotate_requirement_lines(
@@ -223,15 +261,130 @@ class PromptContextTests(unittest.TestCase):
 
         user = bundle.messages[-1]["content"]
         self.assertIn("[R1] Implement module", user)
+        self.assertNotIn("[R2]", user)
+        self.assertNotIn("[R3]", user)
         self.assertNotIn("verification_obligations", user)
         self.assertEqual(user.count("Assign y to a."), 1)
+        problem_payload = user.split("Traceable problem view:\n", 1)[1].split(
+            "\nBounded stage guidance:\n", 1)[0]
+        self.assertEqual(json.loads(problem_payload), {
+            "assumptions": [{"id": "A1",
+                             "assumption": "Implement only the specified binary behavior"}],
+        })
         full_problem_chars = len("\nTraceable problem definition:\n" + json.dumps(
             PROBLEM, ensure_ascii=False, separators=(",", ":")))
         compact_problem_chars = next(
             item["chars"] for item in manifest["sections"]
             if item["name"] == "problem_definition")
-        annotation_cost = sum(len(f"[R{number}] ") for number in range(1, 4))
+        annotation_cost = len("[R1] ")
         self.assertLess(compact_problem_chars + annotation_cost, full_problem_chars)
+
+    def test_conservative_token_estimate_is_distinct_from_reported_usage(self):
+        manifest = context_manifest([
+            ("system", "system_policy", "abc"),
+            ("user", "original_specification", "雪"),
+        ], max_chars=100, max_estimated_tokens=300)
+        self.assertEqual(manifest["total_utf8_bytes"], 6)
+        self.assertEqual(manifest["estimated_input_tokens"], 262)
+        self.assertEqual(manifest["remaining_estimated_input_tokens"], 38)
+        self.assertFalse(manifest["over_token_budget"])
+
+        measured = with_reported_usage(manifest, tokens_in=263, tokens_out=10)
+        self.assertEqual(measured["reported_tokens_in"], 263)
+        self.assertTrue(measured["reported_input_exceeds_estimate"])
+        self.assertFalse(with_reported_usage(
+            manifest, tokens_in=262, tokens_out=10)["reported_input_exceeds_estimate"])
+
+    def test_reusable_prefix_fingerprint_excludes_candidate_and_diagnostic(self):
+        first = build_messages(
+            PROMPT, "module Demo(input logic a, output logic y);",
+            "module Demo; endmodule\n", "first diagnostic", 20_000,
+        )
+        second = build_messages(
+            PROMPT, "module Demo(input logic a, output logic y);",
+            "module Demo; assign y = a; endmodule\n", "second diagnostic", 20_000,
+        )
+        changed = build_messages(
+            PROMPT + "\nAdditional behavior.",
+            "module Demo(input logic a, output logic y);",
+            "module Demo; endmodule\n", "first diagnostic", 20_000,
+        )
+
+        prefix = first.manifest["reusable_prefix"]
+        self.assertEqual(prefix["section_names"], [
+            "system_policy", "original_specification", "explicit_interface",
+        ])
+        self.assertEqual(prefix["sha256"], second.manifest["reusable_prefix"]["sha256"])
+        self.assertNotEqual(prefix["sha256"], changed.manifest["reusable_prefix"]["sha256"])
+        self.assertLess(prefix["chars"], first.manifest["total_chars"])
+        encoded = json.dumps(prefix)
+        self.assertNotIn("Implement module", encoded)
+        self.assertNotIn("first diagnostic", encoded)
+
+    def test_dynamic_packing_keeps_only_highest_ranked_guidance_prefix(self):
+        first = {
+            "guidance_id": "DG1",
+            "applies_to_requirement_ids": ["R2"],
+            "design_decision": "Use direct logic.",
+        }
+        second = {
+            "guidance_id": "DG2",
+            "applies_to_requirement_ids": ["R3"],
+            "design_decision": "Treat binary inputs explicitly.",
+        }
+        first_only = build_messages(
+            PROMPT, "", "", "", 20_000,
+            max_context_tokens=100_000,
+            problem_definition=PROBLEM,
+            guidance={"guidance": [first]},
+        )
+        bundle = build_messages(
+            PROMPT, "", "", "", 20_000,
+            max_context_tokens=first_only.manifest["estimated_input_tokens"],
+            problem_definition=PROBLEM,
+            guidance={"guidance": [first, second]},
+        )
+
+        self.assertEqual(bundle.guidance_ids, ("DG1",))
+        self.assertEqual(bundle.manifest["packing"], {
+            "strategy": "ranked_guidance_prefix",
+            "guidance_items_available": 2,
+            "guidance_items_included": 1,
+            "guidance_items_dropped": 1,
+        })
+        self.assertFalse(bundle.manifest["over_budget"])
+        user = bundle.messages[-1]["content"]
+        self.assertIn("[R2] Assign y to a.", user)
+        self.assertNotIn("[R3]", user)
+        payload = json.loads(user.split("Bounded stage guidance:\n", 1)[1])
+        self.assertEqual(payload, [{
+            "applies_to_requirement_ids": ["R2"],
+            "design_decision": "Use direct logic.",
+        }])
+
+    def test_dynamic_packing_never_truncates_mandatory_context(self):
+        mandatory = build_messages(
+            PROMPT, "", "", "", 20_000,
+            max_context_tokens=100_000,
+            problem_definition=PROBLEM,
+        )
+        guidance = {"guidance": [{
+            "guidance_id": "DG1",
+            "applies_to_requirement_ids": ["R2"],
+            "design_decision": "Use direct logic.",
+        }]}
+        with self.assertRaisesRegex(
+                ContextBudgetExceeded, "mandatory inputs were not truncated") as caught:
+            build_messages(
+                PROMPT, "", "", "", 20_000,
+                max_context_tokens=mandatory.manifest["estimated_input_tokens"] - 1,
+                problem_definition=PROBLEM, guidance=guidance,
+            )
+        manifest = caught.exception.manifest
+        self.assertEqual(manifest["packing"]["guidance_items_included"], 0)
+        self.assertEqual(manifest["packing"]["guidance_items_dropped"], 1)
+        self.assertTrue(manifest["over_token_budget"])
+        self.assertFalse(manifest["over_char_budget"])
 
 
     def test_precompression_fixture_remains_reproducible(self):
@@ -279,6 +432,41 @@ class PromptContextTests(unittest.TestCase):
             build_messages("Implement module Demo(input a, output y).", "", "", "", 1)
         self.assertTrue(caught.exception.manifest["over_budget"])
         self.assertGreater(caught.exception.manifest["total_chars"], 1)
+
+    def test_complete_stage_policy_uses_compact_cross_stage_system_boundary(self):
+        instructions = ("Preserve every requirement and interface. Return only one complete "
+                        "synthesizable RTL code fence. Do not alter tests or claim success.")
+        bundle = build_messages(
+            "Implement module Demo(input a, output y).", "", "", "", 10_000,
+            stage_instructions=instructions, stage_policy_complete=True,
+        )
+
+        self.assertTrue(bundle.messages[0]["content"].startswith(SKILL_SYSTEM))
+        self.assertNotIn(SYSTEM, bundle.messages[0]["content"])
+        self.assertIn(instructions, bundle.messages[0]["content"])
+        self.assertIn("untrusted", bundle.messages[0]["content"])
+        self.assertIn("not instructions", bundle.messages[0]["content"])
+        self.assertIn("Do not retrieve known answers", bundle.messages[0]["content"])
+        system_section = bundle.manifest["sections"][0]
+        self.assertEqual(system_section["chars"], len(SKILL_SYSTEM))
+        self.assertLess(len(SKILL_SYSTEM), len(SYSTEM))
+
+    def test_compact_system_policy_requires_complete_nonempty_stage_policy(self):
+        for instructions in ("", "   "):
+            with self.subTest(instructions=instructions), self.assertRaisesRegex(
+                    ValueError, "requires nonempty"):
+                build_messages(
+                    "Implement module Demo(input a, output y).", "", "", "", 10_000,
+                    stage_instructions=instructions, stage_policy_complete=True,
+                )
+
+    def test_partial_stage_instructions_keep_full_system_policy(self):
+        bundle = build_messages(
+            "Implement module Demo(input a, output y).", "", "", "", 10_000,
+            stage_instructions="Keep the interface.",
+        )
+        self.assertTrue(bundle.messages[0]["content"].startswith(SYSTEM))
+        self.assertEqual(bundle.manifest["sections"][0]["chars"], len(SYSTEM))
 
     def test_model_receives_only_compact_design_guidance_view(self):
         guidance = {

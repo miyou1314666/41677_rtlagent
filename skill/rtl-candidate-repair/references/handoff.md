@@ -1,7 +1,9 @@
 # RepairAttempt Handoff
 
-This reference describes the host's repair result. The model returns one complete
-RTL source; the host supplies identity, provenance, hashes and the source diff.
+This reference describes the host's repair result. The model preferably returns
+one strict unified diff for a localized correction, with a complete RTL response
+as fallback; the host reconstructs a complete source and supplies identity,
+provenance, hashes and the resulting source diff.
 
 ## Host Procedure
 
@@ -16,12 +18,16 @@ RTL source; the host supplies identity, provenance, hashes and the source diff.
    source when fitting optional guidance to the context limit.
 3. Call the configured model once. Retain request, finish reason, actual usage
    and failure evidence. Incomplete output produces no child candidate.
-4. Extract the complete single source. Its UTF-8 SHA-256 is the candidate hash
-   in the current flow. Compare it with every earlier source hash and return
-   `repeated` for an exact repeat.
-5. Retain a bounded diff against the parent and create a fresh attempt directory.
+4. Accept either one fenced single-file unified diff with canonical
+   `previous.sv`/`revised.sv` headers, or one complete fenced RTL source. Apply a
+   diff only in memory to the exact archived parent; reject path changes,
+   overlapping/out-of-range hunks, count errors, context mismatches, no-op
+   changes and incomplete reconstructed RTL. Never send a patch to tools.
+5. Hash the reconstructed complete source. Compare it with every earlier source
+   hash and return `repeated` for an exact repeat.
+6. Retain the response format and a bounded diff against the parent, then create a fresh attempt directory.
    The original source and frozen verification inputs remain available.
-6. Re-read the archived child and verify its hash. Route a `repaired` result to
+7. Re-read the archived child and verify its hash. Route a `repaired` result to
    static checks and then the configured verification plan.
 
 The child has its own observations. A passing stage on the parent does not
@@ -39,6 +45,8 @@ separate decisions.
   "parent_attempt_id": "attempt_001",
   "origin": "repair",
   "repair_index": 1,
+  "response_format": "unified_diff | full_rtl",
+  "patch_hunks": 1,
   "candidate_hash": "sha256:..._or_null",
   "sources": [
     {

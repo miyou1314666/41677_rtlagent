@@ -11,10 +11,11 @@ invocation. The coordinator owns retries and stopping.
 
 ## Model Instructions
 
-Use the requirement-annotated original problem and explicit interface as the
-authority for behavior and ports. The compact problem view only indexes those
-requirements and assumptions. Apply supplied DesignGuidance only where its
-preconditions fit; an empty guidance list does not relax the task.
+Use the original problem and supplied interface as the authority for behavior
+and ports. Requirement IDs label only currently referenced lines. Compact
+problem additions contain explicit assumptions or a fallback interface. Apply
+supplied DesignGuidance only where its preconditions fit; an empty list does not
+relax the task.
 
 Preserve every required behavior, mode, boundary, width, signedness, reset,
 priority, latency, throughput, parameter domain and public interface detail.

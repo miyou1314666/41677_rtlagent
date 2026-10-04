@@ -13,7 +13,7 @@ from unittest.mock import patch
 from agent.models.chat import ChatClient
 from agent.models.base import ModelError
 from agent.tools.rtl import check_interface
-from agent.solver.candidates import extract_rtl
+from agent.solver.candidates import CandidateResponseError, extract_candidate, extract_rtl
 from agent.run.workspace import Workspace
 from agent.tools.vivado.candidate import availability, diagnostic_record, verify_candidate
 from agent.tools.vivado.flow import run_flow
@@ -32,6 +32,52 @@ class RtlTests(unittest.TestCase):
     def test_incomplete_module_rejected(self):
         self.assertEqual(extract_rtl("module TopModule();"), "")
         self.assertEqual(extract_rtl("Here is code: module TopModule(); endmodule"), "")
+
+    def test_strict_repair_patch_reconstructs_complete_rtl(self):
+        parent = ("module TopModule(input a, output y);\n"
+                  "  assign y = 1'b0;\n"
+                  "endmodule\n")
+        response = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                    "@@ -1,3 +1,3 @@\n"
+                    " module TopModule(input a, output y);\n"
+                    "-  assign y = 1'b0;\n"
+                    "+  assign y = a;\n"
+                    " endmodule\n```")
+        extracted = extract_candidate(
+            response, parent_source=parent, allow_patch=True)
+        self.assertEqual(extracted.source, parent.replace("1'b0", "a"))
+        self.assertEqual(extracted.response_format, "unified_diff")
+        self.assertEqual(extracted.patch_hunks, 1)
+
+    def test_repair_can_fall_back_to_complete_rtl(self):
+        code = "module TopModule(input a, output y); assign y = a; endmodule"
+        extracted = extract_candidate(
+            f"```verilog\n{code}\n```", parent_source="unused", allow_patch=True)
+        self.assertEqual(extracted.source, code + "\n")
+        self.assertEqual(extracted.response_format, "full_rtl")
+        self.assertEqual(extracted.patch_hunks, 0)
+
+    def test_repair_patch_rejects_unsafe_or_mismatched_input(self):
+        parent = "module TopModule();\nendmodule\n"
+        invalid = [
+            ("--- a/solution.sv\n+++ b/solution.sv\n"
+             "@@ -1,2 +1,2 @@\n-module TopModule();\n+module Other();\n endmodule"),
+            ("--- previous.sv\n+++ revised.sv\n"
+             "@@ -1,2 +1,2 @@\n-module Wrong();\n+module Other();\n endmodule"),
+            ("--- previous.sv\n+++ revised.sv\n"
+             "@@ -1,2 +1,2 @@\n module TopModule();\n endmodule"),
+        ]
+        for patch_text in invalid:
+            with self.subTest(patch=patch_text), self.assertRaises(CandidateResponseError):
+                extract_candidate(
+                    f"```diff\n{patch_text}\n```",
+                    parent_source=parent, allow_patch=True)
+
+    def test_initial_generation_cannot_apply_a_patch(self):
+        response = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                    "@@ -0,0 +1 @@\n+module TopModule(); endmodule\n```")
+        with self.assertRaises(CandidateResponseError):
+            extract_candidate(response)
 
     def test_inherited_width_and_reordered_ports(self):
         result = check_interface("module TopModule(output [7:0] z, input [7:0] a,b); endmodule", "",
@@ -286,7 +332,9 @@ class TransportTests(unittest.TestCase):
         outer = self
         self.status = 200
         self.body = {"choices": [{"message": {"content": "rtl"}, "finish_reason": "stop"}],
-                     "usage": {"prompt_tokens": 12, "completion_tokens": 4}}
+                     "usage": {"prompt_tokens": 12, "completion_tokens": 4,
+                               "prompt_tokens_details": {
+                                   "cached_tokens": 8, "cache_write_tokens": 2}}}
         self.requests = []
 
         class Handler(BaseHTTPRequestHandler):
@@ -312,9 +360,26 @@ class TransportTests(unittest.TestCase):
     def test_request_and_usage(self):
         reply = self.client.complete([{"role": "user", "content": "test"}], timeout=3, max_tokens=100)
         self.assertEqual(reply.tokens_in, 12)
+        self.assertEqual(reply.cached_tokens_in, 8)
+        self.assertEqual(reply.cache_write_tokens_in, 2)
         self.assertEqual(self.requests[0]["max_tokens"], 100)
         self.assertFalse(self.requests[0]["stream"])
         self.assertNotIn("test-secret", repr(self.client))
+
+    def test_responses_style_usage_details_are_accepted_from_compatible_backend(self):
+        self.body["usage"] = {
+            "input_tokens": 20,
+            "output_tokens": 5,
+            "input_tokens_details": {"cached_tokens": 10, "cache_write_tokens": 4},
+        }
+        reply = self.client.complete([], timeout=3, max_tokens=10)
+        self.assertEqual((reply.tokens_in, reply.tokens_out), (20, 5))
+        self.assertEqual((reply.cached_tokens_in, reply.cache_write_tokens_in), (10, 4))
+
+    def test_invalid_cache_usage_is_protocol_error(self):
+        self.body["usage"]["prompt_tokens_details"]["cached_tokens"] = 13
+        with self.assertRaisesRegex(ModelError, "cache tokens exceed input"):
+            self.client.complete([], timeout=3, max_tokens=10)
 
     def test_http_failure_has_no_retry_or_body_leak(self):
         self.status, self.body = 401, {"error": "test-secret"}
