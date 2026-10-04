@@ -121,6 +121,24 @@ Agent 默认开启模型自生成测试台（`AGENT_SELFTEST=generate`）。按�
 未通过也会尝试，但不保证后续工具验证可用。
 只比较 Skill 效果时，两组应使用相同的测试台配置。
 
+### 模型服务与代理
+
+模型端点、模型名和凭据分别使用 `LLM_BASE_URL`、`MODEL_NAME`（或 `LLM_MODEL`）和
+`LLM_API_KEY` 配置。`LLM_PROXY` 控制模型 HTTP 请求是否使用操作系统代理：
+
+- `system`：默认值，沿用操作系统代理设置，适合需要代理访问的模型服务。
+- `direct`：仅模型 HTTP 请求绕过操作系统代理。该设置最初用于连接 AMD 开发者平台的
+  Qwen3.8-27B API，避免系统代理链路中断耗时较长的生成请求。
+
+例如，只让模型请求直连：
+
+```powershell
+$env:LLM_PROXY = 'direct'
+```
+
+该设置不修改系统代理，也不影响 Codex、浏览器或其他程序。使用其他模型服务时，
+不设置 `LLM_PROXY` 即保持原有行为。配置在 Agent 启动时读取，修改后需要重启 Agent。
+
 核心 Vivado 流程位于 `agent/tools/vivado/`，原生进程执行位于
 `agent/tools/execution/`。Windows 上可用 Windows Python 运行同一流程；
 WSL 可以显式启动 Windows Python，也可以由 Linux Python 通过

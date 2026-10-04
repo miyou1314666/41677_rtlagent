@@ -31,6 +31,9 @@ class ChatClient:
     base_url: str
     name: str
     api_key: str = field(default="", repr=False)
+    # AMD 开发者平台的 Qwen3.8-27B API 在部分系统代理链路上会中断长请求。
+    # 该开关允许评测时显式直连；默认 system 保持其他模型服务的原有行为。
+    proxy_mode: str = "system"
 
     def __post_init__(self):
         parsed = urllib.parse.urlsplit(self.base_url)
@@ -39,13 +42,23 @@ class ChatClient:
             raise ValueError("LLM_BASE_URL must be an HTTP(S) URL without credentials or query")
         if not self.name.strip():
             raise ValueError("MODEL_NAME or LLM_MODEL is required")
+        if self.proxy_mode not in ("system", "direct"):
+            raise ValueError("LLM_PROXY must be system or direct")
 
     # 从系统环境变量中读取服务地址、模型名称与 API Key
     @classmethod
     def from_env(cls):
+        proxy_mode = os.environ.get("LLM_PROXY", "system").strip().lower()
         return cls(os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8000/v1"),
                    os.environ.get("MODEL_NAME") or os.environ.get("LLM_MODEL", ""),
-                   os.environ.get("LLM_API_KEY") or os.environ.get("AMD_API_KEY", ""))
+                   os.environ.get("LLM_API_KEY") or os.environ.get("AMD_API_KEY", ""),
+                   proxy_mode)
+
+    def _opener(self):
+        # direct 只绕过本模型客户端的系统代理，不修改电脑或其他程序的代理配置。
+        if self.proxy_mode == "direct":
+            return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+        return urllib.request.build_opener(NoRedirect)
 
     # 发送 HTTP POST 请求执行推理并解析返回结果
     def complete(self, messages, *, timeout, max_tokens):
@@ -57,7 +70,7 @@ class ChatClient:
         request = urllib.request.Request(self.base_url.rstrip("/") + "/chat/completions",
                                          json.dumps(payload).encode(), headers)
         try:
-            with urllib.request.build_opener(NoRedirect).open(request, timeout=timeout) as response:
+            with self._opener().open(request, timeout=timeout) as response:
                 raw = response.read(2_000_001)
             if len(raw) > 2_000_000:
                 raise ModelError("Model response exceeds 2 MB")
