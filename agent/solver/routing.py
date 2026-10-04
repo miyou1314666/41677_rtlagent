@@ -73,7 +73,7 @@ def can_repair(observation: dict, *, round_number: int, round_limit: int,
 
 
 def next_stage(stage: str, result: dict | None = None, *, round_number: int = 0,
-               round_limit: int = 0, remaining_s: float = 0) -> str:
+               round_limit: int = 0, remaining_s: float = 0, skills_enabled: bool = True) -> str:
     """Read the declared result field and select a route without changing state."""
     route = ROUTES[stage]
     if route.execution == "external":
@@ -89,4 +89,9 @@ def next_stage(stage: str, result: dict | None = None, *, round_number: int = 0,
     if target == "error_memory_retrieval" and not can_repair(
             result, round_number=round_number, round_limit=round_limit, remaining_s=remaining_s):
         return "candidate_selection"
+    if not skills_enabled:
+        # 跳过经验检索和提取，继续复用生成、检查、修复与发布流程。
+        target = {"design_memory_retrieval": "candidate_generation",
+                  "error_memory_retrieval": "candidate_repair",
+                  "experience_extraction": "complete"}.get(target, target)
     return target

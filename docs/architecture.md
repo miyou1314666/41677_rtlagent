@@ -79,6 +79,12 @@ Vivado 阶段。运行时判断再次调用模型是否有价值；工具本身�
 RTL 是否满足需求。
 
 当前组合链为 `agent.main` → `agent.bootstrap` → `agent.solver.runtime`。
+`agent.config` 在启动时解析 `AGENT_SKILLS=off|on`（默认 `on`），由 `bootstrap`
+注入 `Runtime.skills_enabled`。两种模式共用求解、验证和归档实现。关闭时路由直接
+从题目解析进入生成、从可修复失败进入修复，并在发布后结束；不读取 Skill 或知识
+目录，也不附加 Skill 正文、拆题指导或检索经验。核心解析、工具观测、候选身份、
+预算和发布检查仍由同一宿主代码执行。运行状态和结果记录模式，关闭知识状态为
+`disabled`，不会伪造 Skill 调用。开关不改变 Skill 文件或官方基线。
 `agent/solver/routing.py` 集中定义阶段与 Skill 的对应、结果字段和下一阶段，
 `Runtime.solve()` 读取该表，执行现有阶段函数、模型和工具调用。修复门禁由
 路由模块的 `can_repair()` 统一判断，候选身份、时间预算和归档仍由运行时负责。

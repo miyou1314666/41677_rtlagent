@@ -47,12 +47,16 @@ class Runtime:
     """Inject model/tool capabilities while the host enforces stage transitions."""
 
     def __init__(self, model: Model, verifier: Callable[..., ToolResult], limits: Limits,
-                 *, selftest_mode: str = "off", simulation_verifier=None,
+                 *, selftest_mode: str = "generate", simulation_verifier=None,
+                 skills_enabled: bool = True,
                  availability=None, skill_catalog: RuntimeSkillCatalog | None = None,
                  knowledge_catalog: Path | tuple[Path, ...] = DEFAULT_CATALOGS,
                  allow_unverified: bool = False,
                  verifier_identity: str = "injected-verifier"):
         self.model, self.verifier, self.limits = model, verifier, limits
+        if not isinstance(skills_enabled, bool):
+            raise ValueError("skills_enabled must be a boolean")
+        self.skills_enabled = skills_enabled
         if selftest_mode not in ("off", "auto", "generate"):
             raise ValueError("Self-test mode must be off, auto, or generate")
         self.selftest_mode = selftest_mode
@@ -103,7 +107,8 @@ class Runtime:
 
         def advance(stage, result=None, round_number=0, *, allowed=None):
             target = routing.next_stage(stage, result, round_number=round_number,
-                                        round_limit=self.limits.rounds, remaining_s=remaining())
+                                        round_limit=self.limits.rounds, remaining_s=remaining(),
+                                        skills_enabled=self.skills_enabled)
             if allowed is not None and target not in allowed:
                 raise ValueError(f"Unsupported transition from {stage} to {target}")
             return target
@@ -112,14 +117,18 @@ class Runtime:
             route = routing.ROUTES[stage]
             if route.execution == "external":
                 raise ValueError("Experience promotion runs outside the solve loop")
+            if state is not None:
+                state["phase"] = stage
+            if not self.skills_enabled:
+                # 只记录宿主阶段，不读取 Skill 文件，也不记录为 Skill 调用。
+                events.emit("solver_stage", "entered", phase=stage, execution=route.execution)
+                return None
             skill = self.skill_catalog.load(route.skill)
             identity = skill.identity()
             if not any(item["name"] == skill.name for item in invoked):
                 invoked.append(identity)
             events.emit("runtime_skill", "invoked", **identity,
                         phase=stage, execution=route.execution)
-            if state is not None:
-                state["phase"] = stage
             return skill
 
         def persist_state(state):
@@ -136,9 +145,14 @@ class Runtime:
             archive.write_record("state/solve-state.json", state)
 
         coordinator = use_stage("solving_workflow")
-        initializer = use_stage(advance("solving_workflow", allowed=("initialized",)))
+        use_stage(advance("solving_workflow", allowed=("initialized",)))
         try:
-            catalog, snapshot = catalog_snapshot(self.knowledge_catalog)
+            if self.skills_enabled:
+                catalog, snapshot = catalog_snapshot(self.knowledge_catalog)
+            else:
+                catalog = {"lessons": []}
+                snapshot = {"status": "disabled", "snapshot_id": None,
+                            "catalog_hash": None, "empty": True}
         except (OSError, ValueError, TypeError) as exc:
             catalog = {"lessons": []}
             snapshot = {"snapshot_id": "unavailable", "catalog_hash": None, "empty": True,
@@ -174,7 +188,8 @@ class Runtime:
                                                           "simulate", "synthesize"]}},
                  "storage": {"run_root_ref": str(archive.path)}, "knowledge": snapshot,
                  "attempts": [], "observations": [], "retrieved_memory_ids": [],
-                 "invoked_skills": [coordinator.name, initializer.name],
+                 "skills_enabled": self.skills_enabled,
+                 "invoked_skills": [item["name"] for item in invoked],
                  "selection": None, "initialization_failures": []}
         if snapshot.get("failure"):
             state["status"] = "blocked"
@@ -197,7 +212,8 @@ class Runtime:
             stop = "deadline"
         persist_state(state)
         events.emit("agent", "started", model=self.model.name,
-                    limits=asdict(self.limits), workflow_skill=coordinator.sha256)
+                    limits=asdict(self.limits), skills_enabled=self.skills_enabled,
+                    workflow_skill=coordinator.sha256 if coordinator else None)
 
         problem = None
         guidance = None
@@ -210,9 +226,11 @@ class Runtime:
             archive.write_record("state/problem-definition.json", problem)
             persist_state(state)
             problem_next = advance("problem_decomposition", problem,
-                                   allowed=("design_memory_retrieval", "candidate_selection"))
+                                   allowed=("design_memory_retrieval", "candidate_generation", "candidate_selection"))
             if problem_next == "candidate_selection":
                 stop = "problem_blocked"
+            elif problem_next == "candidate_generation":
+                generation_next = problem_next
             else:
                 use_stage(problem_next)
                 guidance = design_guidance(problem, catalog, snapshot)
@@ -266,25 +284,28 @@ class Runtime:
                         round_limit=self.limits.rounds, remaining_s=remaining()):
                     stop = "repair_blocked"
                     break
-                if not current_guidance:
-                    stop = "error_guidance_unavailable"
-                    break
-                code_stage = advance("error_memory_retrieval", current_guidance,
-                                     allowed=("candidate_repair", "candidate_selection"))
-                if code_stage == "candidate_selection":
-                    stop = "error_guidance_unavailable"
-                    break
+                code_stage = "candidate_repair"
+                if self.skills_enabled:
+                    if not current_guidance:
+                        stop = "error_guidance_unavailable"
+                        break
+                    code_stage = advance("error_memory_retrieval", current_guidance,
+                                         allowed=("candidate_repair", "candidate_selection"))
+                    if code_stage == "candidate_selection":
+                        stop = "error_guidance_unavailable"
+                        break
                 parent_record = archive.summary["attempts"][parent_attempt - 1]
                 if (repair_observation.get("attempt_id") != parent_record["attempt_id"]
                         or repair_observation.get("candidate_hash") != "sha256:" + parent_record["candidate_hash"]
-                        or current_guidance.get("attempt_id") != parent_record["attempt_id"]
-                        or current_guidance.get("observation_ref") != repair_observation.get("archive_ref")):
+                        or (self.skills_enabled and (
+                            current_guidance.get("attempt_id") != parent_record["attempt_id"]
+                            or current_guidance.get("observation_ref") != repair_observation.get("archive_ref")))):
                     raise ValueError("Repair handoff does not identify the failed candidate")
                 archive.validate_stage_evidence(parent_attempt,
                                                 require_verification=parent_attempt in observations)
                 candidate = archive.attempt_path(parent_attempt).read_text(encoding="utf-8")
             stage_skill = use_stage(code_stage)
-            stage_name = stage_skill.name
+            stage_name = stage_skill.name if stage_skill else code_stage
             persist_state(state)
             active_guidance = guidance if parent_attempt is None else current_guidance
             lesson_ids = [memory_id for item in (active_guidance or {}).get("guidance", [])
@@ -294,8 +315,9 @@ class Runtime:
                 context = messages(prompt, interface, candidate, feedback,
                                    self.limits.context_chars,
                                    stage_instructions=(stage_skill.instructions
-                                                       if routing.ROUTES[code_stage].execution == "model" else ""),
-                                   problem_definition=problem, guidance=active_guidance,
+                                                       if stage_skill is not None else ""),
+                                   problem_definition=problem if self.skills_enabled else None,
+                                   guidance=active_guidance if self.skills_enabled else None,
                                    observation=repair_observation)
             except ValueError:
                 stop = "context_limit"
@@ -319,7 +341,8 @@ class Runtime:
                         elapsed_s=time.monotonic() - call_started, stage=stage_name)
             archive.write_record(f"calls/{round_number:03d}.json",
                                  {"messages": context, "response": asdict(reply),
-                                  "stage_skill": stage_skill.identity()})
+                                  "stage": code_stage, "skills_enabled": self.skills_enabled,
+                                  "stage_skill": stage_skill.identity() if stage_skill else None})
             if reply.finish_reason != "stop":
                 stop = "incomplete_generation"
                 break
@@ -400,13 +423,17 @@ class Runtime:
             if interface_result is not None:
                 events.result("check_interface", interface_result, round=round_number)
             static_next = advance("static_check", observation, round_number)
-            if static_next not in ("vivado_verification", "error_memory_retrieval", "candidate_selection"):
+            if static_next not in ("vivado_verification", "error_memory_retrieval", "candidate_repair", "candidate_selection"):
                 raise ValueError(f"Unsupported transition from static_check to {static_next}")
             if observation["status"] == "passed":
                 unverified_candidates.append(attempt)
             if static_next != "vivado_verification":
                 feedback = "\n".join(gate["summary"] for gate in observation["gates"]
                                      if gate["status"] != "passed")
+                if static_next == "candidate_repair":
+                    parent_attempt = attempt
+                    repair_observation = observation
+                    continue
                 if static_next == "error_memory_retrieval":
                     use_stage(static_next)
                     current_guidance = error_guidance(observation, problem, catalog, snapshot)
@@ -512,6 +539,11 @@ class Runtime:
                     stop = "verification_" + result.status
                     verification = result.status
                 break
+            if verification_next == "candidate_repair":
+                feedback = result.summary
+                parent_attempt = attempt
+                repair_observation = vivado_observation
+                continue
             if verification_next == "error_memory_retrieval":
                 use_stage(verification_next)
                 current_guidance = error_guidance(vivado_observation, problem, catalog, snapshot)
@@ -630,7 +662,8 @@ class Runtime:
                       "storage_ref": "experience/candidates.json",
                       "content_hash": "sha256:" + hashlib.sha256(candidate_payload).hexdigest(),
                       "failure": extraction_failure,
-                      "disposition": ("Extraction failed; published solution retained" if extraction_failure else
+                      "disposition": ("Skills disabled" if not self.skills_enabled else
+                                      "Extraction failed; published solution retained" if extraction_failure else
                                       "Extraction skipped by route" if after_selection == "complete" else
                                       "No remaining extraction budget" if extraction_status == "skipped" else
                                       "Sanitized candidate retained for out-of-band review"
@@ -646,6 +679,7 @@ class Runtime:
         persist_state(state)
 
         summary = {"schema_version": 2, "stop_reason": stop,
+                   "skills_enabled": self.skills_enabled,
                    "selected_attempt": selected_number, "verification": verification,
                    "official_level": None, "selftest": selftest_status,
                    "unverified_publication": unverified_publication,

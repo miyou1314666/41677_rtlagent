@@ -12,6 +12,7 @@ from agent.verification import candidate, selftest_flow
 
 # 依赖装配工厂：根据环境变量组装 Model、Verifier 与求解器运行时
 def build_runtime(limits):
+    skills_enabled = config.skills_from_env()
     backend = os.environ.get("LLM_BACKEND", "openai")
     if backend not in ("openai", "mock"):
         raise ValueError("LLM_BACKEND must be openai or mock")
@@ -22,7 +23,11 @@ def build_runtime(limits):
     execution = os.environ.get("FODEX_VIVADO_BACKEND", "native")
     return Runtime(model, partial(verify_candidate, part=target_part,
                                   required_version=required_version), limits,
-                   selftest_mode=os.environ.get("AGENT_SELFTEST", "auto"),
+                   # 两个开关独立传入，本次运行不再读取环境变量。
+                   skills_enabled=skills_enabled,
+                   # 测试台默认 generate 开启生成；按需设 AGENT_SELFTEST=off 关闭，
+                   # 或 auto 在工具可用时生成。环境变量覆盖默认值，重启后生效。
+                   selftest_mode=os.environ.get("AGENT_SELFTEST", "generate"),
                    simulation_verifier=partial(selftest_flow.verify_selftest,
                                                run_design=run_flow,
                                                check_availability=availability,

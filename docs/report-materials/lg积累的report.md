@@ -67,6 +67,7 @@ HTTP / CLI
 - **状态：已接入，效果待真实题集验证。** 扫描基线为 Git `9715b0d22729c704ad2ee621a335b8f588a70a3f`；扫描时未提交改动只涉及 coding-agent Skill 和协作文档，比赛运行时代码以该提交为依据。
 - `agent.main` 是单题入口，读取 `prompt.txt` 和可选 `interface.txt`，在输出目录创建独立运行归档，然后调用 `bootstrap.build_runtime()`。`bootstrap` 只在组合边界选择 OpenAI 兼容模型、原生 Vivado 或 WSL→Windows 后端；求解器不依赖具体客户端或适配器。
 - `agent.solver.routing.ROUTES` 集中声明阶段、运行方式、结果字段与跳转；`Runtime.solve()` 负责截止时间、尝试次数、候选身份、阶段执行和发布。只有候选生成与修复把当前运行时 Skill 正文加入模型提示词，其余阶段由宿主确定性执行并记录 Skill 身份。
+- 2026-10-04 同步后的公共运行时增加独立 `AGENT_SKILLS=on/off` 开关，并在启动时冻结选择：关闭时不读取 Skill 文件、经验目录，也不执行设计/错误经验检索和经验提取，但继续使用相同的生成、静态/Vivado 检查、工具反馈修复和发布门禁。该开关与自测模式正交，可用于同一 Agent 内的 Skill 消融对照，不等同于官方 baseline。
 - `agent.run.RunArtifacts` 保存候选、父子关系、源码哈希、静态/Vivado 观测、最终选择与经验提取处置；选择前重新校验候选和验证证据，避免篡改或跨轮次错配。
 - `serve/` 负责鉴权、请求校验、单并发准入、nonce 防重放、独立工作区与进程组监管。Agent 和官方基线共用冻结的模型配置，但基线绕过 Agent、工具与 Skill。
 - 原生 Vivado 能力归 `agent/tools/`；`adapter/windows/` 只负责 WSL/Windows 传输、证据包校验和 Windows Job Object 生命周期，不复制求解策略或 Vivado 判定逻辑。
@@ -76,6 +77,7 @@ HTTP / CLI
 - 默认采用“宿主控制阶段、模型只负责生成/修复”的方案，原因是阶段顺序、候选身份、截止时间和发布条件需要确定性约束；模型原生工具调用尚未证明更可靠。
 - 默认只发布完成匹配验证计划的候选。只有显式设置 `AGENT_ALLOW_UNVERIFIED=1`，才允许静态门禁通过且验证未失败的候选以 `unverified` 发布；验证失败的候选不能借该开关发布。
 - 解题期间知识只读：初始化时一次冻结设计/错误经验目录及组合哈希，提取结果只写入本次运行；经验晋升在活动求解外完成，避免当前任务修改自身判断依据。
+- Skill 与自测分别由 `AGENT_SKILLS` 和 `AGENT_SELFTEST` 控制；两者都在组合边界解析并传入单次运行，修复过程中不重新读取环境变量。默认 Skill 开启、自测使用 `generate`，便于正常方案保留运行时知识和模型测试台；对照实验必须显式记录两个开关。
 - 官方参考测试台不可见，因此仓库区分“自生成测试通过”“DUT 编译/综合通过”和“官方 L2/L3”。`official_level` 当前保持 `null`，不从本地工具结果推断官方得分。
 - 个人相关实现证据见下表。其他仓库能力按项目公共事实描述，不主张由本人独立完成。
 
@@ -155,6 +157,8 @@ HTTP / CLI
 
 生成与修复各自产出完整 RTL，并以 SHA-256 作为候选身份。修复记录父候选、失败观测和源码差异；错误指导必须与同一父候选及观测引用匹配，否则运行时拒绝继续。
 
+关闭 Skill 时，状态机跳过设计/错误经验检索与发布后提取，模型提示词也不包含阶段 Skill、结构化题目定义或历史指导；题目拆解、候选身份、工具反馈修复、轮次/deadline 和发布策略仍由同一宿主流程执行。归档记录 `skills_enabled=false`、空的 Skill/经验调用清单及禁用状态，避免把“未调用”误报成空命中。
+
 ### 4.2 重试与回退策略
 
 *失败之后做什么。是重新生成、局部修补，还是换一条思路？重试上限是多少，依据是什么？
@@ -180,7 +184,7 @@ HTTP / CLI
 
 *参考测试台不予下发，参赛智能体通过何种方式判断生成结果的正确性？自行编写测试台、时序断言、行为级参考模型对拍，还是只靠详细描述与综合通过与否？这个选择的代价是什么？L1 到 L2 的系数差是 0.5，全表最大的一跳，这一节的答案基本决定了成绩。*
 
-- 自测模式为 `off / auto / generate`。需要自测时，在候选生成前从题目创建并冻结测试台；同一修复链不得为了让候选通过而静默改变预期。
+- 自测模式为 `off / auto / generate`，当前默认是 `generate`。需要自测时，在候选生成前从题目创建并冻结测试台；同一修复链不得为了让候选通过而静默改变预期。
 - 静态门禁检查完整 module、支持的依赖形态、顶层和公开接口。通过后，配置了冻结测试台时执行预检、编译、展开、仿真和综合；没有测试台时只做 DUT 编译/展开/综合，明确标记功能未验证。
 - 仿真必须退出码正常、没有 ERROR/FATAL/CRITICAL WARNING、存在 WDB/VCD，并且测试台最终输出精确的 `FODEX_TB_PASS`。综合还拒绝空设计、黑盒和未经题目明确允许的锁存器。
 - `NSTD-1`、`UCIO-1`、`CFGBVS-1` 在缺少板级约束的示例中保留为延期检查；其他严重 DRC 会阻止成功。流程不执行布局布线、位流生成或上板验证，时序只标记为 `not_verified`。
@@ -222,13 +226,13 @@ HTTP / CLI
 
 *怎么确认这条技能真的有用，而不是碰巧。开关对照、样本量、结果差异。*
 
-2026-10-03 在 Windows NT 10.0.26200、Python 3.11.9 上重新运行：
+2026-10-04 在 Windows NT 10.0.26200、Python 3.11.9 上重新运行：
 
 ```text
-python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience_catalog tests.unit.test_routing tests.unit.test_runtime.RuntimeTests tests.unit.test_runtime_skills tests.unit.test_selftest tests.unit.test_agent_tools tests.integration.test_runtime_safety tests.contract.test_artifacts tests.contract.test_windows_bridge
+python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience_catalog tests.unit.test_routing tests.unit.test_runtime.RuntimeTests tests.unit.test_runtime_skills tests.unit.test_selftest tests.unit.test_skill_switch tests.unit.test_agent_tools tests.integration.test_runtime_safety tests.contract.test_artifacts tests.contract.test_windows_bridge
 ```
 
-结果：135 项，132 项通过，3 项 Linux/WSL 专用测试按条件跳过，退出码 0，耗时约 6.0 秒。覆盖正常生成、失败后修复、轮次与 deadline、阶段 Skill 记录、严格经验目录读取、否定语义特征识别、设计检索相关性/排序/合并、首次成功设计候选提取、解题外分类发布及失败回滚、经验快照、严格与显式未验证候选发布、归档完整性、凭据脱敏及 Windows 桥接合同。该结果主要使用模拟模型/工具验证程序控制流，另有本地 Vivado 2026.1 完成来源题独立穷举验证和发布后相似题验证；仍不能证明 Skill 对真实题集正确率有提升，题集开关对照、样本量和 pass@1/pass@5 仍待评测。
+结果：145 项，142 项通过，3 项 Linux/WSL 专用测试按条件跳过，退出码 0，耗时约 7.0 秒。除正常生成、失败后修复、阶段 Skill、严格经验目录、经验提取/发布和证据归档外，还覆盖 Skill 开/关与 `off / auto / generate` 自测模式的组合、关闭 Skill 后禁止知识读取/检索/提取、两种模式共用工具修复和发布门禁，以及启动后环境变量不改变当前运行。该结果主要使用模拟模型/工具验证程序控制流，另有本地 Vivado 2026.1 完成来源题独立穷举验证和发布后相似题验证；仍未执行真实题集的 `AGENT_SKILLS=on/off` 成绩对照，不能据此声称 Skill 带来正确率增益。
 
 *说明：技能包不必涉及大模型。确定性的校验脚本与结构化的踩坑清单同样计分，标准在于
 他人能否复用。*
@@ -241,7 +245,7 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 
 已保留的两类证据：
 
-- **本轮软件回归（2026-10-04）：** Windows NT 10.0.26200，Python 3.11.9；135 项中 132 项通过、3 项平台跳过。来源题独立穷举验证和发布后相似题另行调用真实 Vivado 2026.1；模型传输使用固定、可审计响应端点，不代表真实模型效果。
+- **本轮软件回归（2026-10-04）：** Windows NT 10.0.26200，Python 3.11.9；145 项中 142 项通过、3 项平台跳过。来源题独立穷举验证和发布后相似题另行调用真实 Vivado 2026.1；模型传输使用固定、可审计响应端点，不代表真实模型效果。
 - **项目历史真实工具验证（2026-09-29）：** Windows Python 3.14.3、Vivado 2026.1，演示器件因本机安装情况使用 `xczu3eg-sbva484-1-e`；35 项中 34 项通过、1 项 Linux 专属测试跳过，5 项真实 Vivado 用例均执行。证据与命令见 `docs/migration-plan.md`，不代表官方题集 L2/L3。
 
 - **数据集：** [VerilogEval v2 / 其他题集，题量]
@@ -329,7 +333,7 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 ./run_baseline.sh <input_dir> <output_dir>   # 基线，同一推理服务
 ```
 
-Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_URL`；真实验证还需选择 `FODEX_VIVADO_BACKEND=native|windows` 及相应 Vivado 路径。只检查无网络合同可设置 `LLM_BACKEND=mock`，但该模式故意不生成 RTL。
+Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_URL`；真实验证还需选择 `FODEX_VIVADO_BACKEND=native|windows` 及相应 Vivado 路径。`AGENT_SKILLS=on/off` 控制运行时 Skill 与经验，`AGENT_SELFTEST=off/auto/generate` 独立控制模型测试台，二者均需重启运行后生效。只检查无网络合同可设置 `LLM_BACKEND=mock`，但该模式故意不生成 RTL。
 
 ### 7.4 自测复现
 
@@ -337,7 +341,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - 参考实现判到满级（`--reference`）：[ ] 是 [ ] 否
 - 报告中的分级结果可复现：[ ] 是 [ ] 否
 
-当前只确认上述 118 项离线回归可复现；官方分级结果尚不存在，因此后两项不能勾选为“是”。
+当前只确认上述 145 项离线回归可复现；官方分级结果尚不存在，因此后两项不能勾选为“是”。
 
 ### 7.5 已知的环境依赖
 
@@ -397,7 +401,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 *与「把模型接上工具跑一圈」这个基线做法相比，本方案实质上不同的地方在哪里。
 每条都应能对应到第 6 节的某个数字，否则只是主张。*
 
-1. **阶段化运行时 Skill 与宿主强制路由：** 生成/修复只加载当前阶段的一个 Skill，宿主用显式路由和结构化交接控制顺序、预算与停止；135 项软件回归覆盖当前控制流与经验接口，但对比赛得分的提升仍待第 6 节对照实验。
+1. **阶段化运行时 Skill、宿主强制路由与可控消融：** 生成/修复只加载当前阶段的一个 Skill，宿主用显式路由和结构化交接控制顺序、预算与停止；独立 `AGENT_SKILLS` 开关允许在保留同一工具修复流程的条件下关闭 Skill 和经验。145 项软件回归覆盖当前控制流、经验接口与开关组合，但对比赛得分的提升仍待第 6 节真实题集对照。
 2. **候选—观测—发布的可核验证据链：** 每轮候选、父子关系、源码哈希、静态/Vivado 观测和选择记录绑定，发布前重新校验；归档契约测试覆盖证据被改写、跨候选错配和未验证发布门禁。
 3. **只读知识快照与解题外晋升：** 运行时只能读取启动时冻结的 `promoted` 经验，发布后只产生 `candidate`，避免一次任务把未经审查的经验立即反馈给自身。该机制的安全路径已测，知识带来的收益尚未测量。
 
@@ -409,7 +413,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 
 *对照 1.1 设定的目标，逐条说明达成情况。没达成的也写。*
 
-- 已完成：单题 CLI、HTTP 服务、可替换模型边界、阶段化求解、运行时 Skill 加载、候选修复、Vivado 验证、证据归档、严格/显式未验证发布、运行内经验提取以及原生/Windows 后端组合。
+- 已完成：单题 CLI、HTTP 服务、可替换模型边界、阶段化求解、可独立关闭的运行时 Skill/经验路径、候选修复、Vivado 验证、证据归档、严格/显式未验证发布、运行内经验提取以及原生/Windows 后端组合。
 - 已验证到的范围：离线控制流与合同回归；项目历史记录中的 Windows Vivado 2026.1 完整流程和 WSL→Windows 桥接。
 - 未完成：最终模型与离线镜像、完整题集 Agent/基线对照、官方等级/增益、经验审核与保留题评价自动化、真实精选经验内容、自测约束传递和硬件级验证。
 
@@ -418,7 +422,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 *如果再给一个月，先做哪一件？依据是什么？*
 
 1. 固定最终模型、量化和推理服务，补齐 `model/MODEL.md` 与 Docker 离线依赖，并用健康检查验证实际模型和显存。
-2. 在同一模型/题集/参数下运行 Agent 与原样 baseline，统计 L0～L3、pass@1/pass@5、墙钟、模型调用次数和修复收益。
+2. 在同一模型/题集/参数和自测模式下分别运行 `AGENT_SKILLS=on`、`AGENT_SKILLS=off` 与原样 baseline，统计 L0～L3、pass@1/pass@5、墙钟、模型调用次数和修复收益。
 3. 优先处理自生成测试台误判：为关键题型增加独立参考模型或性质检查，并把测试台来源和覆盖范围带入选择证据。
 4. 接通题目约束到运行时验证计划，明确时钟、器件和 XDC 的来源，避免固定 5 ns 或开发示例器件污染比赛结论。
 5. 在现有解题外存储发布器之上补齐经验审核、重复项合并和 held-out 评价；只从可追溯的新证据重新整理条目，再比较无经验、仅错误经验和错误+设计经验。
@@ -460,7 +464,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 *最能说明问题的几段 `trace.jsonl` 摘录：一次成功的修复循环、一次失败的震荡。
 这些记录同时是工程质量项与作弊复核的依据。*
 
-- 当前离线回归：2026-10-03，118 项，115 通过、3 跳过；本次终端命令见第 5.3 节。
+- 当前离线回归：2026-10-04，145 项，142 通过、3 跳过；覆盖经验闭环与独立 Skill/自测开关组合，命令见第 5.3 节。
 - 运行时 Skill 初稿与阶段验证范围：`docs/skill-draft.md`。
 - 架构融合、真实 Windows 桥接与历史全量回归：`docs/fusion-record.md`。
 - 真实 Vivado 迁移验证、命令和外部证据根：`docs/migration-plan.md`。

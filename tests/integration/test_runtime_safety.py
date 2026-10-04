@@ -55,7 +55,7 @@ class TraceSafetyTests(unittest.TestCase):
             root = Path(directory)
             events = Events(root / "trace.jsonl")
             try:
-                result = Runtime(model, Mock(), Limits()).solve(
+                result = Runtime(model, Mock(), Limits(), selftest_mode="off").solve(
                     prompt="Implement module TopModule(input a, output y).", interface="",
                     output=Workspace(root), events=events,
                     archive=RunArtifacts(root / "runs", "fixture", {"problem": "fixture"}))

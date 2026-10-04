@@ -91,6 +91,18 @@
 
 ### 2.1 设计依据
 
+#### 2026-10-03：补充现有运行基础设施
+
+以下为全仓源码与覆盖检查补录的项目事实，不表示这些模块均由本人开发，也不表示本轮重新完成真实环境验证。
+
+| 能力 | 当前实现与接线 | 证据与边界 |
+| --- | --- | --- |
+| 服务隔离 | `serve/service.py` 为请求创建独立工作目录，拒绝忙时请求和重复 nonce，将剩余预算传给 worker；worker 异常、超时或清理失败时返回空方案 | 服务测试位于 `tests/integration/test_service.py` 和 `test_service_edges.py`；本轮仅检查源码，未重跑 HTTP 端到端测试 |
+| 就绪检查 | `serve/health.py` 检查本地模型列表与匹配模型的外部 GPU 遥测；遥测缺失或过期不报 ready | 遥测来自部署监测文件，代码不把配置值当成测量值；最终部署仍待验证 |
+| Windows 工具适配 | `bootstrap` 选择后端，Windows worker 调用核心工具；`adapter/windows/protocol.py` 只打包声明的日志和产物，以哈希及传输大小边界检查证据 | 历史融合范围见 `docs/fusion-record.md`，测试入口为 `tests/contract/test_windows_bridge.py`；本轮未启动真实 Windows Vivado |
+| 批量评估 | `scripts/batch_eval.py` 调用指定 runner，在各题独立目录汇总；未知 token 用量保留为空，级别需与输出哈希匹配 | 此层属于评估命令，不进入求解循环；软件测试在 `tests/unit/test_batch_eval.py`，不代表已经取得全题集成绩 |
+| 交付准备 | 当前 `Dockerfile` 和 `model/MODEL.md` 尚为空；模型客户端可配置不等于离线模型和镜像已交付 | 保留待完成状态，不能用本轮 Skill 开关软件测试替代部署验收 |
+
 **这次主要沿用和调整的设计：**
 
 1. **沿用现有架构。** 队友已建立 Skill 骨架和分阶段运行时；这次重点是补充内容、核对接口、完善门禁及失败分支，没有另建一套调度框架。
@@ -211,7 +223,7 @@
 当前工具配置为 Vivado 2026.1、器件 `xczu3eg-sbva484-1-e`。源码和接口检查后，再执行配置中的验证阶段。
 
 - **本次真实路由试跑关闭了模型自生成测试台。** Agent 只做 DUT 预检、编译、展开和综合，成功状态保留“功能未验证”。第 27 题的功能结果来自输出保存后的独立题集测试。
-- 项目默认自测模式仍为 `auto`。启用时，先根据题目生成测试台并冻结其哈希，候选及其修复沿用同一份测试台。
+- 本阶段试跑时项目默认自测模式为 `auto`；当前默认已改为 `generate`，显式环境变量仍可覆盖。启用时，先根据题目生成测试台并冻结其哈希，候选及其修复沿用同一份测试台。
 - 队友此前观察到模型生成的测试台可能把正确 RTL 判错，因此这次先核对路由和状态。该问题尚未解决，也没有形成同条件对照成绩。
 - DUT 检查路径给 `clk`/`clock` 加 5 ns 时钟；底层完整验证支持 XDC，当前 Agent 自测接口尚未接入约束传递。
 - 结果选择检查候选哈希、验证阶段及其结果。编译、综合通过只说明相应工具检查通过；功能仍需有效测试来判断。
@@ -270,6 +282,15 @@
 **经验目录的实际状态：** 设计目录为空；错误目录保留 8 条旧 `verified` 记录，而新检索规则要求 `trust_state=promoted`。因此本次默认可检索经验为零，不能把已有目录数量当成经验效果。新提取内容先写入本次运行，审查晋升后才能供后续题目使用。
 
 ### 5.3 有效性验证
+
+#### 2026-10-03：独立的 Skill 开关
+
+- 新增 `AGENT_SKILLS=on|off`，默认 `on`，启动时经 `config`、`bootstrap` 传入同一个求解器。
+- 关闭时不读取 Skill 正文或两份经验目录，跳过经验检索及提取，不向模型附加 Skill 和结构化拆题指导；保留原题、接口、工具反馈、静态检查、验证、修复预算与发布条件。所有 Skill 文件保留。
+- `AGENT_SELFTEST` 独立控制测试台，默认 `generate`，仍支持 `off/auto`；组合测试覆盖两个 Skill 状态、三种自测模式、工具可用性及冻结测试台的修复。
+- 状态、模型调用归档与最终结果记录 `skills_enabled`，关闭时没有 Skill 调用，知识状态标为 `disabled`。这提供同一 Agent 的功能消融条件；尚未完成真实模型效果对照。
+- 定向软件回归执行 91 项，88 项通过，3 项 Linux 专属测试跳过；使用假模型和假验证器。检查命令为 `python -X utf8 -B -m unittest tests.unit.test_skill_switch tests.unit.test_selftest tests.unit.test_runtime.RuntimeTests tests.unit.test_routing tests.unit.test_runtime_skills tests.integration.test_runtime_safety`。
+- 默认开启测试台后，空回复 Mock 模型会在自测生成阶段停止；离线入口契约测试显式设置 `AGENT_SELFTEST=off`，保持该测试只验证入口契约。
 
 *怎么确认这条技能真的有用，而不是碰巧。开关对照、样本量、结果差异。*
 

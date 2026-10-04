@@ -27,7 +27,11 @@
 共用的信任、证据和快照规则保存在[运行时经验策略](runtime-experience-policy.md)；
 检索、提取和晋升 Skill 在各自阶段应用这些规则。
 
-比赛求解器现在通过固定白名单按阶段加载这些 Skill，并在运行归档中记录 Skill
+运行时 Skill 默认开启，使用 `AGENT_SKILLS=off` 关闭、`on` 开启，配置方法见
+[README](../README.md)。关闭只跳过加载、附加指导和经验阶段，保留所有 Skill 文件，
+并继续执行 Agent 核心检查与修复循环。
+
+启用后，比赛求解器通过固定白名单按阶段加载这些 Skill，并在运行归档中记录 Skill
 的调用。阶段对应与跳转定义在 [routing.py](../agent/solver/routing.py)，由
 `runtime.py` 使用；固定白名单仅负责限制可加载的名称。归档保留 Skill
 哈希、`SolveState`、各阶段结构化交接、选择记录和经验提取处置。它不会扫描
