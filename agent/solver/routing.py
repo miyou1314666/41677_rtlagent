@@ -34,7 +34,7 @@ ROUTES = MappingProxyType({
         {"ready": "design_memory_retrieval", "ready_with_assumptions": "design_memory_retrieval"}),
     "design_memory_retrieval": StageRoute(
         "rtl-design-memory-retrieval", "host", "status",
-        {"matched": "candidate_generation", "empty": "candidate_generation"}),
+        {status: "candidate_generation" for status in ("matched", "empty", "skipped")}),
     "candidate_generation": StageRoute(
         "rtl-candidate-generation", "model", "status", {"generated": "static_check"}),
     "static_check": StageRoute(
@@ -50,7 +50,7 @@ ROUTES = MappingProxyType({
         "rtl-candidate-repair", "model", "status", {"repaired": "static_check"}),
     "candidate_selection": StageRoute(
         "rtl-candidate-selection", "host", "status",
-        {"published": "experience_extraction", "published_empty": "experience_extraction"},
+        {"published": "experience_extraction", "published_empty": "complete"},
         fallback="complete"),
     "experience_extraction": StageRoute(
         "rtl-experience-extraction", "host", "status",

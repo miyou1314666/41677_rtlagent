@@ -9,7 +9,8 @@ from pathlib import Path
 import time
 from typing import Callable
 
-from agent.context.prompts import DEFAULT_CATALOGS, messages
+from agent.context.experience import DEFAULT_CATALOGS, catalog_snapshot
+from agent.context.prompts import messages
 from agent.context.runtime_skills import RuntimeSkillCatalog
 from agent.models.base import Model, ModelError
 from agent.run.artifacts import RunArtifacts
@@ -17,8 +18,8 @@ from agent.run.events import Events
 from agent.run.workspace import Workspace
 from agent.solver.candidates import extract_rtl
 from agent.solver import routing
-from agent.solver.stages import (catalog_snapshot, decompose_problem,
-                                 design_guidance, error_guidance, extract_experience,
+from agent.solver.stages import (decompose_problem, design_guidance, error_guidance,
+                                 extract_experience,
                                  static_observation, verification_observation)
 from agent.verification.base import ToolResult
 from agent.verification.rtl import review_text
@@ -311,7 +312,7 @@ class Runtime:
                           for memory_id in item.get("memory_ids", [])]
             events.emit("lessons", "result", round=round_number, ids=lesson_ids)
             try:
-                context = messages(prompt, interface, candidate, feedback, [],
+                context = messages(prompt, interface, candidate, feedback,
                                    self.limits.context_chars,
                                    stage_instructions=(stage_skill.instructions
                                                        if stage_skill is not None else ""),
@@ -642,8 +643,10 @@ class Runtime:
                 use_stage(after_selection)
                 persist_state(state)
                 experience = extract_experience(
-                    problem or {}, archive.summary["attempts"], observations,
-                    selected_number, selected_verified, state["retrieved_memory_ids"])
+                    problem=problem or {}, attempts=archive.summary["attempts"],
+                    observations=observations, selected_number=selected_number,
+                    selected_verified=selected_verified, selected_source=selected,
+                    retrieved_memory_ids=state["retrieved_memory_ids"])
                 extraction_status = "extracted" if experience else "empty"
             except Exception as exc:
                 extraction_status = "failed"

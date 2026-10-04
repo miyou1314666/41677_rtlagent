@@ -67,8 +67,10 @@ A successful write of one does not imply both completed. The logical
 `publication_failed` state identifies a failure at either boundary; its failure
 detail should preserve which part was retained and which was not.
 
-Experience extraction starts only after `published` or `published_empty`.
-A later extraction error cannot change the source or its selection record.
+Experience extraction starts only after `published`. For `published_empty`, the
+coordinator records extraction as skipped and completes because there is no
+selected source. A later extraction error cannot change a published source or
+its selection record.
 
 ## Implementation Mapping
 

@@ -16,7 +16,7 @@ The selected solution is already final when this stage starts.
 
 | Input | Use |
 | --- | --- |
-| `SelectionRecord` with `published` or `published_empty` | Identify the completed run and its selected result |
+| `SelectionRecord` with `published` | Identify the selected verified source and completed run |
 | `ProblemDefinition` and original problem/interface references | Recover the requirements and assumptions behind each claim |
 | Archived `CandidateAttempt` records, parents, hashes and diffs | Connect an implementation decision or repair to exact source |
 | `StaticObservation` and `VerificationObservation` records | Establish the observed failure and the scope of fresh verification |
@@ -38,8 +38,9 @@ conclusion. Review completed records from that run; keep a missing or changed
 reference as an extraction failure with its reason.
 
 Use the configured budget. When there is no time for the optional work, record
-`skipped`. A published empty result can still be inspected, but an unresolved
-failure usually provides no verified repair or successful design claim.
+`skipped`. The runtime records extraction as skipped for `published_empty`, because
+there is no selected source from which to form a verified design or repair claim;
+an authorized later audit can still inspect that immutable run.
 
 ### 2. Identify a Reusable Decision
 
@@ -49,6 +50,11 @@ Choose the kind from the evidence:
   change and fresh rerun that passes the claimed scope.
 - `design_pattern`: a requirement-driven design decision, the behavior it must
   preserve, applicable conditions and verification supporting the stated result.
+
+Design extraction does not require an earlier failure. A first candidate can
+produce a design candidate when its selected source identity matches the archive,
+the configured verification plan passed, and the implementation exposes a small
+recognized structure whose conditions are also present in ProblemDefinition.
 
 Write one claim per cause or design decision. State what changes in a future
 implementation when the lesson applies. A summary such as "check the code and

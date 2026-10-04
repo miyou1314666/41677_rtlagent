@@ -36,6 +36,9 @@
 `runtime.py` 使用；固定白名单仅负责限制可加载的名称。归档保留 Skill
 哈希、`SolveState`、各阶段结构化交接、选择记录和经验提取处置。它不会扫描
 `.agents/skills/`。阶段 10 仍按设计留在活动求解之外，不会自动晋升或修改共享知识。
+设计检索要求具体特征相关性并按匹配强度排序、合并重复决定；验证通过的所选源码
+可以产生运行内 `design_pattern` 候选，修复链可以同时产生 `error_lesson`。空发布
+直接记录提取跳过，所有候选仍须在解题外审核后才能进入共享目录。
 
 ## 编码智能体 Skill
 
@@ -54,21 +57,24 @@
 
 原有十四条经验的目录仍保存在[开发经验库](../.agents/skills/verilog-error-memory/references/error-memory.json)。
 其验证字段保留带日期的证据和原始本地路径；这些路径不代表当前输出目录要求。
-[错误经验目录](../skill/rtl-error-memory-retrieval/experiences/lessons.json)包含八条历史上已经审查的
-RTL 及工具诊断经验，不含贡献者命令。它们仍是旧 `verified` 格式，并未经过新
-策略要求的类型化 `promoted` 晋升，因此当前快照会把它们视为不可检索；不能用
-旧状态绕过阶段 10。加载器从不读取开发经验库或编码 Skill。任务失败证据保留在
+[错误经验目录](../skill/rtl-error-memory-retrieval/experiences/lessons.json)和
+[设计经验目录](../skill/rtl-design-memory-retrieval/experiences/lessons.json)按类型独立维护；
+错误目录当前为空，设计目录已有两条经过独立行为复核和解题外发布的 `promoted` 条目；
+原有八条旧 `verified` 错误记录已从比赛运行时目录移除，未冒充新策略要求的
+`promoted` 条目。加载器从不读取开发经验库或编码 Skill。任务失败证据保留在
 各自运行中；更新共享知识必须经过有意的独立审查。
 
-[设计经验目录](../skill/rtl-design-memory-retrieval/experiences/lessons.json)当前为空。
-初始化一次读取两份目录，以有长度边界的原始内容计算组合哈希，再按原有晋升规则
-形成只读快照。设计与错误检索各自按类型和适用条件选择少量条目，不增加模型调用。
+初始化通过 `agent.context.experience` 一次读取两份目录，以有长度边界的原始内容
+计算组合哈希，并严格校验条目的类型、晋升状态、证据与审查元数据后形成只读快照。
+设计与错误检索各自按类型和适用条件选择少量条目，不增加模型调用。
 任一目录缺失或损坏时，沿用经验不可用的处置；不会静默只加载另一份。
-不再维护独立的 `rtl-knowledge` 目录或自动加载通用教程。单文件注入接口仍兼容。
+不再维护独立的 `rtl-knowledge` 目录、旧 `matched_lessons()` 入口或自动加载通用教程。
 
 工作流保持同一边界：一次解题以后在安全发布后写入带哈希的运行内经验处置；
 证据不足时明确记录 `empty`，不猜测经验。只有单独的整理操作完成校验和晋升后，
-后续解题才能从新的不可变知识快照检索该经验。
+才能通过 `python -B -m scripts.experience_catalog publish-reviewed` 发布；该命令要求
+父快照哈希、审查者、策略版本、评价与证据引用，保存发布前后不可变快照和
+`PromotionResult`。后续解题才能从新的不可变知识快照检索该经验。
 
 开发故障记录和回归日志使用源码树外的 `FODEX_INCIDENTS_DIR`。
 `scripts.incident_memory` 读写开发记录；`scripts.closeout` 审计这些记录和显式选中的

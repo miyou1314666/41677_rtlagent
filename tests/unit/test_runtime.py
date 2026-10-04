@@ -225,6 +225,20 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("[VRFC 10-4982]", extracted["candidates"][0]["claim"])
         self.assertNotEqual(extracted["candidates"][0]["trust_state"], "promoted")
 
+    def test_verified_first_candidate_extracts_run_local_design_experience(self):
+        result, output, _, _, _ = self.run_solve(
+            [GOOD], [ToolResult("passed", "checked")])
+        extracted = json.loads(
+            (output.root / "runs/test/experience/candidates.json").read_text())
+        design = [item for item in extracted["candidates"]
+                  if item["kind"] == "design_pattern"]
+        self.assertEqual(result["experience_extraction"]["status"], "extracted")
+        self.assertEqual(len(design), 1)
+        self.assertEqual(design[0]["trust_state"], "candidate")
+        self.assertEqual(design[0]["evidence"]["source_hashes"],
+                         ["sha256:" + hashlib.sha256(GOOD.encode()).hexdigest()])
+        self.assertIn("synthesize", design[0]["evidence"]["verification_scope"])
+
     def test_timeout_is_not_misclassified_as_candidate_repair(self):
         result, _, model, calls, _ = self.run_solve(
             [GOOD], [ToolResult("failed", "wall clock timeout", True)])

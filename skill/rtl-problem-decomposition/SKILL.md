@@ -120,6 +120,14 @@ and simultaneous behavior. Reconcile formulas with examples and table rows.
 Summarize the task features used to find relevant experience. List what later
 verification must check, using requirement IDs that exist in this result.
 Keep the result proportional to the task while retaining every mandatory detail.
+Use stable semantic feature names shared with retrieval. Current host-recognized
+examples include `combinational`, `sequential`, `counter`, `pipeline`, `handshake`,
+`level_sensitive_storage`, `vector_bitwise_logic`, `scalar_logical_logic` and
+`vector_packing`; add one only when the problem text affirmatively establishes
+that condition. A statement that forbids or removes a clock, reset, latency,
+latch or other structure is a constraint against that feature, not positive
+evidence for retrieving it. Preserve coordinated negation such as "no clock,
+reset, state, or latency" across every listed term.
 
 ## ProblemDefinition Handoff
 

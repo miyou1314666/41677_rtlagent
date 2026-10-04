@@ -18,12 +18,22 @@
 
 ## 当前实现与接入待办
 
-代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-03 的代码核对。
+代码入口：[experience.py](../../agent/context/experience.py)、
+[experience_catalog.py](../../scripts/experience_catalog.py)。以下状态依据 2026-10-03 的代码核对。
 
-- 当前有 skill 和加载白名单，尚无完整晋升执行器、版本发布及回滚实现。
-- `catalog_snapshot()` 合并两份目录，检查 ID 唯一性，只保留 promoted 条目。
-- 当前检索按简单字符串条件和目录顺序选择条目，经验条件应与这些接口的实际能力对齐。
-- 两个目录目前顺序读取；接入并发发布前，需要保证读到同一版本。
+- `agent.context.experience` 是活动求解唯一的共享经验读取器，严格校验 typed promoted
+  条目、证据、审查元数据、目录类型和全局唯一 ID，再冻结组合哈希。
+- `python -B -m scripts.experience_catalog inspect` 可只读检查当前快照；
+  `publish-reviewed` 在解题外发布一条已经完成审查和评价的条目。
+- 发布要求预期父哈希、审查者、策略版本、评价引用、证据引用、候选 ID 和原因码；
+  对同一目录对串行化发布，先保存父快照，再原子替换对应类型目录，重新读取校验并
+  保存新快照与 `PromotionResult`。目录、历史指针或结果写入失败会恢复原目录和指针。
+- 发布器依据 `kind=design_pattern|error_lesson` 只写对应类型目录，并保持另一目录字节不变；
+  设计条目发布路径已有独立回归覆盖。
+- 设计检索按严格特征/前提过滤和匹配强度排序，经验条件应使用 ProblemDefinition 已知
+  的稳定特征词；复杂自然语言前提仍不能假定运行时会自动推理。
+- 命令只负责发布已经审查完毕的单条经验，不自动判断因果、重复合并或评价是否充分；
+  这些决定仍由授权审查流程负责。批量跨类型原子发布尚未实现。
 - 入库后用保留题目比较正确率、误匹配、修复次数、耗时和上下文开销；微调更新模型后重新比较。
 
 详细规则：[review.md](../../skill/rtl-experience-promotion/references/review.md)、[handoff.md](../../skill/rtl-experience-promotion/references/handoff.md)。
