@@ -27,7 +27,7 @@
 共用的信任、证据和快照规则保存在[运行时经验策略](runtime-experience-policy.md)；
 检索、提取和晋升 Skill 在各自阶段应用这些规则。
 
-运行时 Skill 默认开启，使用 `AGENT_SKILLS=off` 关闭、`on` 开启，配置方法见
+运行时 Skill 默认开启，使用 `AGENT_SKILLS=on` 开启、`off` 关闭，配置方法见
 [README](../README.md)。关闭只跳过加载、附加指导和经验阶段，保留所有 Skill 文件，
 并继续执行 Agent 核心检查与修复循环。
 

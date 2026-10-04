@@ -8,7 +8,6 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-import urllib.request
 from unittest.mock import patch
 
 from agent.models.chat import ChatClient
@@ -411,13 +410,6 @@ class TransportTests(unittest.TestCase):
         self.assertIn("401", str(context.exception))
         self.assertNotIn("test-secret", str(context.exception))
         self.assertEqual(len(self.requests), 1)
-
-    def test_direct_mode_bypasses_system_proxy(self):
-        client = ChatClient("https://example.test/v1", "test", proxy_mode="direct")
-        opener = client._opener()
-        proxy_handlers = [handler for handler in opener.handlers
-                          if isinstance(handler, urllib.request.ProxyHandler)]
-        self.assertEqual(proxy_handlers, [])
 
     def test_empty_choices_are_protocol_error(self):
         self.body = {"choices": []}

@@ -44,7 +44,7 @@
 
 ### 运行时 Skill 开关
 
-`AGENT_SKILLS` 默认为 `on`，按需设为 `off` 关闭。关闭时不读取 Skill 正文和经验库，不注入 Skill 指导，
+`AGENT_SKILLS` 默认 `on`，消融测试显式设为 `off`。关闭时不读取 Skill 正文和经验库，不注入 Skill 指导，
 跳过设计/错误经验检索及经验提取；所有 `skill/` 文件保留。题目解析、静态检查、
 Vivado 验证、错误反馈修复、预算和发布检查继续执行。
 
@@ -120,24 +120,6 @@ Agent 默认开启模型自生成测试台（`AGENT_SELFTEST=generate`）。按�
 测试台哈希。`generate` 保留显式强制语义，在 RTL 生成前生成测试台，即使可用性检测
 未通过也会尝试，但不保证后续工具验证可用。
 只比较 Skill 效果时，两组应使用相同的测试台配置。
-
-### 模型服务与代理
-
-模型端点、模型名和凭据分别使用 `LLM_BASE_URL`、`MODEL_NAME`（或 `LLM_MODEL`）和
-`LLM_API_KEY` 配置。`LLM_PROXY` 控制模型 HTTP 请求是否使用操作系统代理：
-
-- `system`：默认值，沿用操作系统代理设置，适合需要代理访问的模型服务。
-- `direct`：仅模型 HTTP 请求绕过操作系统代理。该设置最初用于连接 AMD 开发者平台的
-  Qwen3.8-27B API，避免系统代理链路中断耗时较长的生成请求。
-
-例如，只让模型请求直连：
-
-```powershell
-$env:LLM_PROXY = 'direct'
-```
-
-该设置不修改系统代理，也不影响 Codex、浏览器或其他程序。使用其他模型服务时，
-不设置 `LLM_PROXY` 即保持原有行为。配置在 Agent 启动时读取，修改后需要重启 Agent。
 
 核心 Vivado 流程位于 `agent/tools/vivado/`，原生进程执行位于
 `agent/tools/execution/`。Windows 上可用 Windows Python 运行同一流程；
