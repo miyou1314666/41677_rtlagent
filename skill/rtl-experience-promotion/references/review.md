@@ -16,6 +16,7 @@ separates those fields into the existing retrieval vocabulary:
 | Approved trust state | `trust_state = promoted` | `trust_state = promoted` |
 | Cause/decision in `claim` | `cause` | `design_decision` and `rationale` |
 | Stable diagnostic in evidence | `diagnostic_codes` and `stable_phrases` | Applicable `features` from requirements |
+| Failed observation producer, stage and RTL facts | `match_conditions` | Not applicable |
 | `applicability` | `applicability` | `applicability` |
 | `preconditions` | Retain relevant conditions with applicability | `preconditions` |
 | `invariants_or_actions` | `actions` | `invariants` |
@@ -41,11 +42,14 @@ feature such as `counter` or `sequential` does not establish reset semantics,
 rollover behavior or latency.
 
 The current design matcher requires its `preconditions` strings to occur in the
-feature set. The error matcher currently uses diagnostic text and simple exclusion
-checks. These implementations do not evaluate arbitrary English conditions.
-When a lesson needs conditions the matcher cannot yet check, keep it out of the
-runtime-visible catalog until the retrieval contract can enforce those conditions.
-Preserve the needed condition rather than deleting it to obtain a match.
+feature set. The error matcher requires normalized `stages`, `tools`, `languages`
+and `rtl_constructs` arrays in `match_conditions`; `tool_versions` must also be
+present and uses an empty array to state version portability. Populate these
+fields only from retained observations and source facts. These implementations
+do not evaluate arbitrary English conditions. When a lesson needs conditions the
+matcher cannot yet check, keep it out of the runtime-visible catalog until the
+retrieval contract can enforce those conditions. Preserve the needed condition
+rather than deleting it to obtain a match.
 
 Use historical requirement IDs as provenance. Retrieval must bind an applicable
 lesson to the current problem's requirement IDs before generation or repair uses
@@ -82,9 +86,10 @@ first/final pass rates, repair attempts and time/context/tool cost alongside the
 evaluation reference. Any evidence from model fine-tuning should be identified
 when defining the held-out set.
 
-Current retrieval follows catalog order up to its item limit. Preserve intentional
-entry order while producing deterministic catalog bytes; sorting entries by ID
-can change which experience the solver receives.
+Current error retrieval hard-filters its structured conditions and ranks exact
+diagnostic codes before stable phrases, using condition specificity and stable ID
+as deterministic tie breakers. Catalog order must not affect which error lesson
+the solver receives. Design retrieval has its own documented feature ranking.
 
 For a catalog split across files, publication must make the approved version
 available as a coherent set. Initialization must not observe one new source and

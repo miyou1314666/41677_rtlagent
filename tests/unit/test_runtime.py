@@ -127,6 +127,16 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("Required module", model.contexts[1][-1]["content"])
         self.assertEqual(output.read("solution.v"), GOOD)
         self.assertTrue(list((output.root / "runs/test/attempts").glob("*/inputs.json")))
+        extracted = json.loads(
+            (output.root / "runs/test/experience/candidates.json").read_text())
+        errors = [item for item in extracted["candidates"]
+                  if item["kind"] == "error_lesson"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("static interface", errors[0]["claim"])
+        self.assertEqual(errors[0]["evidence"]["observation_refs"], [
+            "attempts/attempt_001/observations/static.json",
+            "attempts/attempt_002/observations/vivado.json",
+        ])
 
     def test_three_rounds_route_generation_then_two_repairs(self):
         second = BAD.replace("Wrong", "StillWrong")
@@ -175,11 +185,42 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(calls)
         self.assertEqual(output.read("solution.v"), "")
 
+    def test_runtime_archives_full_guidance_but_prompts_with_compact_view(self):
+        guidance = {"schema_version": 1, "status": "matched",
+                    "snapshot": {"snapshot_id": "sha256:catalog"},
+                    "query": {"features": ["combinational"]},
+                    "limits": {"max_items": 2},
+                    "guidance": [{
+                        "guidance_id": "DG1", "memory_ids": ["direct"],
+                        "applies_to_requirement_ids": ["R1"],
+                        "design_decision": "Use direct combinational logic.",
+                        "invariants": ["Preserve the truth table."],
+                        "preconditions": ["combinational"],
+                        "avoid_when": ["State is required"],
+                        "limitations": ["Does not establish timing closure"],
+                        "selection_basis": ["matched feature: combinational"],
+                    }],
+                    "rejection_summary": {"outside_budget": 0}, "failure": None}
+        limits = Limits(guidance_chars=1_234)
+        with patch("agent.solver.runtime.design_guidance",
+                   return_value=guidance) as retrieve:
+            _, output, model, _, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], limits=limits)
+
+        self.assertEqual(retrieve.call_args.kwargs["max_context_chars"], 1_234)
+        archived = json.loads((output.root / "runs/test/state/design-guidance.json").read_text())
+        self.assertEqual(archived["guidance"][0]["memory_ids"], ["direct"])
+        prompt = model.contexts[0][-1]["content"].split(
+            "Bounded stage guidance:\n", 1)[1]
+        self.assertIn("design_decision", prompt)
+        self.assertNotIn("memory_ids", prompt)
+        self.assertNotIn("selection_basis", prompt)
+
     def test_nonactionable_static_failure_stops_before_repair(self):
         from agent.solver.stages import static_observation
 
-        def nonactionable(*args):
-            value = static_observation(*args)
+        def nonactionable(*args, **kwargs):
+            value = static_observation(*args, **kwargs)
             value["cause"]["actionable"] = False
             return value
 
@@ -292,7 +333,9 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(any(row.get("rc") == 1 for row in trace))
 
     def test_invalid_configuration_rejected(self):
-        for kwargs in ({"rounds": 0}, {"rounds": 5}, {"deadline_s": 4}, {"max_tokens": 0}):
+        for kwargs in ({"rounds": 0}, {"rounds": 5}, {"deadline_s": 4},
+                       {"max_tokens": 0}, {"guidance_chars": 0},
+                       {"guidance_chars": 60_001}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 Limits(**kwargs)
 

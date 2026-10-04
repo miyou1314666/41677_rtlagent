@@ -17,12 +17,22 @@
 
 ## 当前实现与接入待办
 
-代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-03 的代码核对。
+代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)、
+[guidance.py](../../agent/context/guidance.py)。以下状态依据 2026-10-04 的代码核对。
 
-- `stages.py` 的 `error_guidance()` 用长度至少 8 的诊断代码或短语匹配摘要，默认最多取两条。
-- 静态失败已从 `gates[].summary` 取得检索文字；Vivado 结果使用 `diagnostic.summary`。
-- 查询使用失败阶段和该阶段已有诊断代码；更细的位置与期望/实际值仍由观察构造阶段补充。
-- 工具版本、适用前提、去重排序、冲突处理和上下文预算仍需补齐。
+- 共享错误条目必须声明 `match_conditions`：阶段、工具、语言和 RTL 构造非空；
+  `tool_versions` 非空时精确匹配，空数组表示该条经验跨版本可移植。
+- 静态与 Vivado 观察都会记录诊断生产者和由当前源码/诊断建立的 RTL 构造；DUT-only
+  Vivado 预检通过后也会把已核验版本写入报告。
+- `error_guidance()` 先执行阶段、工具、版本、语言、RTL 构造和禁用条件硬过滤，再按
+  精确诊断代码优先于稳定短语的规则确定性排序；目录顺序不参与排序。
+- 原因、动作和条件一致的重复条目会在应用条数限额前合并，并保留全部 memory ID；
+  拒绝计数按具体不匹配维度记录。
+- 静态失败从 `gates[].summary` 取得检索文字；Vivado 结果使用 `diagnostic.summary`。
+  查询同时保留失败阶段、诊断代码、生产者、RTL 构造、题目特征和当前需求 ID。
+- 完整 `ErrorGuidance` 保留匹配依据和审计元数据；模型只收到当前需求 ID、支持的
+  原因、修复动作、适用条件、禁用条件和局限，并受默认 4000 字符精简视图预算约束。
+- 更细的源位置、期望/实际值、显式冲突经验组和 token/时间预算仍需补齐。
 - 旧 `verified` 历史记录和旧 `matched_lessons()` 入口已经删除；共享错误目录当前为空。
 - 后续只接受由解题外审查流程发布、含类型、证据、验证范围和晋升元数据的
   `trust_state=promoted` 条目。

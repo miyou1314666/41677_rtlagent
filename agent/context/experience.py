@@ -105,6 +105,23 @@ def validate_catalog_entry(entry: dict, *, expected_kind: str | None = None) -> 
         _text(entry.get("cause"), f"{identifier}.cause")
         _text_list(entry.get("actions"), f"{identifier}.actions", nonempty=True)
         _text_list(entry.get("counterindications"), f"{identifier}.counterindications")
+        conditions = entry.get("match_conditions")
+        if not isinstance(conditions, dict):
+            raise ExperienceCatalogError(
+                f"{identifier}.match_conditions must be an object")
+        for field in ("stages", "tools", "languages", "rtl_constructs"):
+            values = _text_list(
+                conditions.get(field), f"{identifier}.match_conditions.{field}",
+                nonempty=True)
+            if any(not _ID.fullmatch(value) for value in values):
+                raise ExperienceCatalogError(
+                    f"{identifier}.match_conditions.{field} must contain normalized tokens")
+        versions = _text_list(
+            conditions.get("tool_versions"),
+            f"{identifier}.match_conditions.tool_versions")
+        if any(not _ID.fullmatch(value) for value in versions):
+            raise ExperienceCatalogError(
+                f"{identifier}.match_conditions.tool_versions must contain normalized versions")
 
 
 def validate_catalog_document(value: dict, *, expected_kind: str | None = None) -> None:

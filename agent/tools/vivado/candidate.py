@@ -146,4 +146,7 @@ exit 0
             environment = (name == "preflight" or result.timed_out or result.cleanup_error
                            or license_failure(log))
             return finish("unavailable" if environment else "failed", diagnostic, not environment)
+        if name == "preflight":
+            # The preflight Tcl exits successfully only after exact-version validation.
+            report["vivado_version"] = required_version
     return finish("passed", "DUT compiled, elaborated and synthesized; no functional test was run")

@@ -20,6 +20,12 @@ limits, then retains the result with the run.
     "stage": "static | preflight | compile | elaborate | simulate | synthesize",
     "diagnostic_codes": [],
     "stable_phrases": [],
+    "producer": {
+      "tool": "fodex-static | vivado",
+      "version": "normalized version or unknown",
+      "language": "systemverilog"
+    },
+    "rtl_constructs": [],
     "features": [],
     "requirement_ids": []
   },
@@ -44,6 +50,11 @@ limits, then retains the result with the run.
   ],
   "rejection_summary": {
     "wrong_kind_or_trust": 0,
+    "stage_mismatch": 0,
+    "tool_mismatch": 0,
+    "version_mismatch": 0,
+    "language_mismatch": 0,
+    "rtl_construct_mismatch": 0,
     "diagnostic_mismatch": 0,
     "counterindicated_or_conflicting": 0,
     "outside_budget": 0
@@ -72,6 +83,5 @@ The runtime freezes and reads the catalogs and records selected IDs. Retrieval
 selects only promoted error lessons; it does not write experience entries or
 revise the observation's failure ownership.
 
-The code currently implements a smaller set of matching and record fields than
-this logical contract. The exact mapping and remaining work are listed in the
+The implementation mapping and remaining limits are listed in the
 [project notes](../../../docs/skill-references/rtl-error-memory-retrieval.md).

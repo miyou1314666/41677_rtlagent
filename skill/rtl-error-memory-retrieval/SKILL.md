@@ -63,6 +63,14 @@ Require a supported cause, usable corrective actions and their verification
 scope. The host validates snapshot content and evidence references before an
 entry is considered for matching.
 
+Every promoted error lesson has a required `match_conditions` object. Its
+`stages`, `tools`, `languages` and `rtl_constructs` arrays contain one or more
+normalized tokens. `tool_versions` is also present; an empty array explicitly
+means that the lesson is portable across versions. A nonempty version list is
+an exact allowlist. Retrieval rejects a lesson when any required token is not
+established by the current observation; an unknown producer or construct never
+satisfies a required condition.
+
 A required condition may be supported, contradicted or unknown. Include a lesson
 only when its required conditions are supported and its counterindications are
 absent. Keep portable language lessons separate from device-, primitive- or
@@ -75,10 +83,11 @@ determine whether the historical cause applies. Broad words such as `error`,
 
 ### 3. Rank and Combine Useful Matches
 
-Rank exact diagnostic codes first, then distinctive phrases, then compatible
-stage and RTL features. Within those groups, prefer the lesson that explains the
-observed source construct and gives a concrete applicable correction. Use the
-stable memory ID to break otherwise equal matches.
+First hard-filter tool, version, language, failing stage and RTL constructs.
+Among eligible lessons, rank an exact diagnostic-code match before a distinctive
+phrase match. Then prefer more specific compatible construct/version conditions
+and the longer distinctive phrase. Use the stable memory ID to break otherwise
+equal matches. Catalog order is never a ranking signal.
 
 Merge duplicate lessons only when cause, actions and conditions agree, retaining
 all memory IDs. Keep unrelated causes separate. When the evidence cannot choose

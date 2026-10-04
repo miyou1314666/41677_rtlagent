@@ -116,12 +116,14 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertGreaterEqual(calls[0][2], calls[-1][2])
         self.assertEqual(result.evidence["report"]["simulation"], "not_run")
         self.assertIsNone(result.evidence["report"]["official_level"])
+        self.assertEqual(result.evidence["report"]["vivado_version"], "2026.1")
 
     def test_zero_exit_error_blocks_dependent_stages(self):
         result, calls = self.run_flow(bad_stage="compile", diagnostic="ERROR: [VRFC 10-4982] syntax error")
         self.assertEqual(result.status, "failed")
         self.assertTrue(result.retryable)
         self.assertEqual(len(calls), 2)
+        self.assertEqual(result.evidence["report"]["vivado_version"], "2026.1")
 
     def test_license_error_is_environment_even_with_zero_exit(self):
         result, _ = self.run_flow(bad_stage="synthesize", diagnostic="License checkout failed")

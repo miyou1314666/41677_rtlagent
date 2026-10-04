@@ -17,11 +17,13 @@ ProblemDefinition + 本题经验快照 → DesignGuidance（设计建议）→ �
 
 ## 当前实现与接入待办
 
-代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-04 的代码核对。
+代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)、
+[guidance.py](../../agent/context/guidance.py)。以下状态依据 2026-10-04 的代码核对。
 
 - `design_guidance()` 同时要求前提满足且经验 features 与当前题目特征有交集；空前提不再让无关经验进入提示词。
-- 候选按匹配特征数、对应需求数和稳定 ID 排序；设计决定、前提、适用条件和排除条件均相同的条目合并 memory IDs，再应用默认两条上限。
+- 候选按匹配特征数、对应需求数和稳定 ID 排序；设计决定、前提、适用条件和排除条件均相同的条目合并 memory IDs，再应用默认两条和 4000 字符精简视图上限。
 - 常用检索特征带有需求文字提示词映射，用于绑定当前需求编号；更复杂的跨句语义、冲突推理和 token/时间预算仍需补齐。
+- 完整 `DesignGuidance` 保留快照、查询、选择依据和拒绝统计用于归档；模型只收到需求 ID、设计决策、不变量、前提、禁用条件和局限。
 - `skipped` 作为有意省略可继续进入首次生成；损坏或不可用的知识快照仍在初始化边界阻塞。
 - 设计经验目录当前含两条已审核晋升经验：向量按位/标量逻辑运算语义和显式向量拼接。
   2026-10-04 的发布后相似题运行从快照 `sha256:5c379319584a76f0` 命中两条经验，

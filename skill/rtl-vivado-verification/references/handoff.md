@@ -13,6 +13,12 @@ hashes, tool outcomes or artifact references.
   "candidate_hash": "sha256:...",
   "plan_id": "frozen_plan_id",
   "outcome": "passed | failed | unavailable | unknown",
+  "producer": {
+    "tool": "vivado",
+    "version": "version-short or unknown",
+    "language": "systemverilog"
+  },
+  "rtl_constructs": [],
   "cause": {
     "owner": "none | candidate | testbench | configuration | tool | environment | license | invocation | cancellation | internal",
     "kind": "stable_cause_code",
@@ -59,6 +65,10 @@ and static observation. `plan_id` identifies the frozen verification plan.
 `diagnostic` holds the first useful cause and observed context. Leave unavailable
 locations, values and requirement mappings empty. Retain complete stage logs
 through `evidence_refs` and the archived artifact manifest.
+
+`producer` records only tool identity and version established by the retained
+report. `rtl_constructs` contains normalized facts conservatively recognized in
+the exact candidate source or diagnostic; absence means unknown, not a match.
 
 `scope.established` records executed checks and supported requirement evidence.
 `scope.not_established` includes untested behavior and unfinished physical stages.
