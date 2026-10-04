@@ -75,7 +75,7 @@
 | 顺序 | 要做什么 | 主要位置 |
 | --- | --- | --- |
 | 1 | 补充拆题语义、接口检查和验证诊断能力 | stages.py、agent/tools/ |
-| 2 | 明确按阶段需要的参考内容及加载方式 | runtime_skills.py、prompts.py |
+| 2 | 在固定题集上验证 Skill 模型投影的正确率与 token 收益 | runtime_skills.py、prompts.py、batch_eval.py |
 | 3 | 统一两条 Vivado 路径的配置与时钟记录 | agent/verification/、agent/tools/vivado/ |
 | 4 | 建立解题外审查、因果判断和候选到正式条目的字段转换流程 | rtl-experience-promotion、维护流程 |
 | 5 | 增加目录级重复/冲突处置及跨类型批量原子发布 | scripts/experience_catalog.py |

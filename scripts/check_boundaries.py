@@ -14,7 +14,7 @@ def boundary_error(module, dependency):
     rules = (
         ("agent.solver.", ("agent.solver", "agent.context", "agent.run",
                            "agent.models.base", "agent.verification")),
-        ("agent.context.", ("agent.context",)),
+        ("agent.context.", ("agent.context", "agent.run.context_metrics")),
         ("agent.models.", ("agent.models",)),
         ("agent.verification.", ("agent.verification", "agent.models.base",
                                  "agent.tools", "agent.run")),

@@ -22,6 +22,11 @@ from agent.solver.runtime import Limits, Runtime
 PROMPT = "Implement a module named TopModule.\n - input a\n - output y\nAssign y = a."
 GOOD = "module TopModule(input a, output y); assign y = a; endmodule\n"
 BAD = "module Wrong(input a, output y); assign y = a; endmodule\n"
+PATCH_BAD_TO_GOOD = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                     "@@ -1 +1 @@\n"
+                     "-module Wrong(input a, output y); assign y = a; endmodule\n"
+                     "+module TopModule(input a, output y); assign y = a; endmodule\n"
+                     "```")
 INTERFACE = "module TopModule(input a, output y);"
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -138,6 +143,43 @@ class RuntimeTests(unittest.TestCase):
             "attempts/attempt_002/observations/vivado.json",
         ])
 
+    def test_localized_repair_patch_is_reconstructed_before_archival_and_tools(self):
+        result, output, _, calls, trace = self.run_solve(
+            [BAD, PATCH_BAD_TO_GOOD], [ToolResult("passed", "checked")])
+        self.assertEqual(result["selected_attempt"], 2)
+        self.assertEqual(calls, [GOOD])
+        self.assertEqual(output.read("solution.v"), GOOD)
+        generation = json.loads((output.root /
+            "runs/test/attempts/attempt_002/generation.json").read_text())
+        self.assertEqual(generation["response_format"], "unified_diff")
+        self.assertEqual(generation["patch_hunks"], 1)
+        self.assertEqual(generation["reconstructed_candidate_chars"], len(GOOD))
+        attempt = json.loads((output.root /
+            "runs/test/attempts/attempt_002/candidate-attempt.json").read_text())
+        self.assertEqual(attempt["repair"]["response_format"], "unified_diff")
+        self.assertEqual(attempt["repair"]["patch_hunks"], 1)
+        extracted = [row for row in trace
+                     if row.get("tool") == "extract_rtl" and row.get("rc") == 0]
+        self.assertEqual(extracted[-1]["response_format"], "unified_diff")
+        self.assertEqual(extracted[-1]["candidate_chars"], len(GOOD))
+
+    def test_invalid_patch_is_not_archived_and_format_feedback_reaches_retry(self):
+        invalid = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                   "@@ -1 +1 @@\n-module Missing(); endmodule\n"
+                   "+module TopModule(); endmodule\n```")
+        result, output, model, calls, trace = self.run_solve(
+            [BAD, invalid, PATCH_BAD_TO_GOOD], [ToolResult("passed", "checked")])
+        self.assertEqual(result["selected_attempt"], 2)
+        self.assertEqual(len(model.contexts), 3)
+        self.assertEqual(calls, [GOOD])
+        self.assertIn("Previous model response was rejected", model.contexts[2][-1]["content"])
+        self.assertIn("patch context does not exactly match", model.contexts[2][-1]["content"])
+        attempts = json.loads((output.root / "runs/test/result.json").read_text())["attempts"]
+        self.assertEqual(len(attempts), 2)
+        rejected = [row for row in trace
+                    if row.get("tool") == "extract_rtl" and row.get("rc") == 1]
+        self.assertEqual(rejected[-1]["response_format"], "invalid")
+
     def test_three_rounds_route_generation_then_two_repairs(self):
         second = BAD.replace("Wrong", "StillWrong")
         result, output, model, calls, trace = self.run_solve(
@@ -153,8 +195,11 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(model.contexts), 3)
         self.assertEqual(len(calls), 1)
         self.assertEqual(result["selected_attempt"], 3)
-        self.assertIn("name: rtl-candidate-generation", model.contexts[0][0]["content"])
-        self.assertIn("name: rtl-candidate-repair", model.contexts[1][0]["content"])
+        self.assertIn("Choose the simplest complete structure", model.contexts[0][0]["content"])
+        self.assertIn("smallest evidence-supported correction", model.contexts[1][0]["content"])
+        for context in model.contexts:
+            self.assertNotIn("## Maintainer Reference", context[0]["content"])
+            self.assertNotIn("name: rtl-candidate-", context[0]["content"])
         observation = model.contexts[1][-1]["content"].split(
             "Current candidate observation (data):\n", 1)[1].split("\n", 1)[0]
         self.assertEqual(json.loads(observation)["attempt_id"], "attempt_001")
@@ -185,7 +230,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(calls)
         self.assertEqual(output.read("solution.v"), "")
 
-    def test_runtime_archives_full_guidance_but_prompts_with_compact_view(self):
+    def test_runtime_archives_full_records_but_prompts_with_compact_views(self):
         guidance = {"schema_version": 1, "status": "matched",
                     "snapshot": {"snapshot_id": "sha256:catalog"},
                     "query": {"features": ["combinational"]},
@@ -204,17 +249,58 @@ class RuntimeTests(unittest.TestCase):
         limits = Limits(guidance_chars=1_234)
         with patch("agent.solver.runtime.design_guidance",
                    return_value=guidance) as retrieve:
-            _, output, model, _, _ = self.run_solve(
-                [GOOD], [ToolResult("passed", "checked")], limits=limits)
+            _, output, model, _, trace = self.run_solve(
+                [Completion(GOOD, "test-model", "stop", 20, 10, 12, 3)],
+                [ToolResult("passed", "checked")], limits=limits)
 
         self.assertEqual(retrieve.call_args.kwargs["max_context_chars"], 1_234)
         archived = json.loads((output.root / "runs/test/state/design-guidance.json").read_text())
         self.assertEqual(archived["guidance"][0]["memory_ids"], ["direct"])
-        prompt = model.contexts[0][-1]["content"].split(
+        archived_problem = json.loads((
+            output.root / "runs/test/state/problem-definition.json").read_text())
+        self.assertIn("requirement", archived_problem["requirements"][0])
+        self.assertIn("verification_obligations", archived_problem)
+        self.assertEqual(archived_problem["requirements"][0]["source_line"], 1)
+
+        model_prompt = model.contexts[0][-1]["content"]
+        self.assertIn("[R1] Implement a module named TopModule.", model_prompt)
+        self.assertNotIn("[R2]", model_prompt)
+        self.assertNotIn("[R3]", model_prompt)
+        self.assertNotIn("[R4]", model_prompt)
+        self.assertNotIn("Traceable problem view:", model_prompt)
+        self.assertNotIn("verification_obligations", model_prompt)
+        prompt = model_prompt.split(
             "Bounded stage guidance:\n", 1)[1]
         self.assertIn("design_decision", prompt)
         self.assertNotIn("memory_ids", prompt)
         self.assertNotIn("selection_basis", prompt)
+        call = json.loads((output.root / "runs/test/calls/001.json").read_text())
+        full_skill = ROOT / "skill/rtl-candidate-generation/SKILL.md"
+        self.assertEqual(call["stage_skill"], {
+            "name": "rtl-candidate-generation",
+            "sha256": hashlib.sha256(full_skill.read_bytes()).hexdigest(),
+            "path": "skill/rtl-candidate-generation/SKILL.md",
+        })
+        self.assertNotIn("Maintainer Reference", call["messages"][0]["content"])
+        context = call["context_manifest"]
+        self.assertEqual(context["reported_tokens_in"], 20)
+        self.assertEqual(context["reported_tokens_out"], 10)
+        self.assertEqual(context["reported_cached_tokens_in"], 12)
+        self.assertEqual(context["reported_cache_write_tokens_in"], 3)
+        self.assertEqual(context["total_chars"], sum(
+            len(message["content"]) for message in call["messages"]))
+        generation = json.loads((output.root /
+                                 "runs/test/attempts/attempt_001/generation.json").read_text())
+        self.assertEqual(generation["context_manifest"], context)
+        candidate_record = json.loads((output.root /
+                                       "runs/test/attempts/attempt_001/candidate-attempt.json"
+                                       ).read_text())
+        self.assertEqual(candidate_record["basis"]["guidance_ids"], ["DG1"])
+        llm_result = next(row for row in trace
+                          if row.get("tool") == "llm" and row.get("event") == "result")
+        self.assertEqual(llm_result["context_manifest"], context)
+        self.assertEqual(llm_result["cached_tokens_in"], 12)
+        self.assertEqual(llm_result["cache_write_tokens_in"], 3)
 
     def test_nonactionable_static_failure_stops_before_repair(self):
         from agent.solver.stages import static_observation
@@ -235,7 +321,26 @@ class RuntimeTests(unittest.TestCase):
         result, output, model, calls, _ = self.run_solve(
             [GOOD, alternate], [ToolResult("failed", "syntax error", True),
                                ToolResult("passed", "checked")])
-        self.assertIn("syntax error", model.contexts[1][-1]["content"])
+        repair_prompt = model.contexts[1][-1]["content"]
+        self.assertEqual(repair_prompt.count("syntax error"), 1)
+        self.assertNotIn("Observed feedback (data):", repair_prompt)
+        observation_payload = repair_prompt.split(
+            "Current candidate observation (data):\n", 1)[1].splitlines()[0]
+        model_observation = json.loads(observation_payload)
+        self.assertEqual(model_observation["failed_stage"], "synthesize")
+        self.assertEqual(model_observation["owner"], "candidate")
+        self.assertEqual(model_observation["causal_message"], "syntax error")
+        self.assertEqual(set(model_observation), {
+            "attempt_id", "failed_stage", "owner", "diagnostic_codes",
+            "causal_message", "location", "expected", "actual",
+            "requirement_ids",
+        })
+        archived = json.loads((output.root /
+            "runs/test/attempts/attempt_001/observations/vivado.json").read_text())
+        for retained in ("candidate_hash", "producer", "stages", "scope",
+                         "artifact_manifest_ref"):
+            self.assertIn(retained, archived)
+        self.assertEqual(archived["diagnostic"]["summary"], "syntax error")
         self.assertEqual(output.read("solution.v"), alternate)
         self.assertEqual(result["stop_reason"], "checks_passed")
 
@@ -332,9 +437,22 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(model.contexts), 1)
         self.assertTrue(any(row.get("rc") == 1 for row in trace))
 
+    def test_estimated_context_limit_stops_before_model_call(self):
+        result, output, model, calls, trace = self.run_solve(
+            [GOOD], [], limits=Limits(context_tokens=1_000))
+        self.assertEqual(result["stop_reason"], "context_limit")
+        self.assertEqual(model.contexts, [])
+        self.assertEqual(calls, [])
+        self.assertEqual(output.read("solution.v"), "")
+        rejected = next(row for row in trace
+                        if row.get("tool") == "llm_context")
+        self.assertTrue(rejected["context_manifest"]["over_token_budget"])
+        self.assertFalse(rejected["context_manifest"]["over_char_budget"])
+
     def test_invalid_configuration_rejected(self):
         for kwargs in ({"rounds": 0}, {"rounds": 5}, {"deadline_s": 4},
-                       {"max_tokens": 0}, {"guidance_chars": 0},
+                       {"max_tokens": 0}, {"context_tokens": 999},
+                       {"guidance_chars": 0},
                        {"guidance_chars": 60_001}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 Limits(**kwargs)
@@ -419,15 +537,15 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.solve.call_args.kwargs["hard_deadline"], 460.0)
 
     def test_context_assembly_cannot_start_model_after_work_deadline(self):
-        from agent.context.prompts import messages
+        from agent.context.prompts import build_messages
         clock = [0.0]
 
         def slow_messages(*args, **kwargs):
             clock[0] = 356.0
-            return messages(*args, **kwargs)
+            return build_messages(*args, **kwargs)
 
         with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \
-                patch("agent.solver.runtime.messages", side_effect=slow_messages):
+                patch("agent.solver.runtime.build_messages", side_effect=slow_messages):
             result, _, model, calls, _ = self.run_solve([], [])
         self.assertEqual(result["stop_reason"], "deadline")
         self.assertFalse(model.contexts)

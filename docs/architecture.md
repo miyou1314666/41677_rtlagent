@@ -45,12 +45,21 @@ flowchart TD
 ```
 
 宿主程序控制初始工具顺序：先执行成本较低的源码与接口检查，再执行已配置的
-Vivado 阶段。运行时判断再次调用模型是否有价值；工具本身不得启动修复循环。
+Vivado 阶段。`AGENT_SELFTEST=auto` 只在模拟后端可用且候选通过静态门禁后，才
+调用模型生成测试台；测试台仍只从原题和接口推导，不接收候选源码。显式
+`generate` 模式保留在 RTL 生成前强制生成测试台的语义。运行时判断再次调用模型
+是否有价值；工具本身不得启动修复循环。
 以后可以评估模型原生工具调用，但无须把工具定义移入平台适配层。
 
 启用自测时，应从题目推导预期并记录来源。一个候选—修复序列必须冻结测试台。
 如果怀疑测试台有缺陷，应停止该序列，或启动一套单独留痕的验证计划；不得为让
 候选通过而静默修改预期。
+
+惰性自测不改变候选所有权：求解器负责在静态通过后发起生成，验证层负责测试台
+生成与完整性检查，归档层只允许在静态通过、Vivado 尚未开始且本轮尚无测试台时，
+一次性把冻结测试台加入该尝试的验证输入。RTL 候选哈希不变；`inputs.json`、
+`candidate-attempt.json` 与运行索引同步记录实际验证输入，Vivado 结果继续按角色和
+SHA-256 与其逐项匹配。修复尝试在创建时直接携带同一冻结测试台。
 
 ## 模块职责与依赖方向
 
@@ -72,6 +81,71 @@ Vivado 阶段。运行时判断再次调用模型是否有价值；工具本身�
 | `agent/main.py`、`bootstrap.py`、`config.py` | 命令行与启动组合、具体模型和后端选择 | 必需的运行时组件和选中的适配器 |
 | `serve/` | HTTP 校验、就绪状态与 worker 监管 | 公共解题 API 和隔离的基线调用 |
 | `scripts/` | 开发验证、回归、故障审计、绘图、电路图导出、批量评估及解题外经验发布 | 只依赖生产公共 API；生产模块不得导入 `scripts` |
+
+`agent.run.context_metrics` 对实际发送给模型的每个提示词片段记录稳定名称、角色、
+字符数、UTF-8 字节数和内容哈希，不在度量清单中复制题面、候选或诊断正文。
+它另用实际 UTF-8 字节数加每条最终消息固定封装余量生成保守的整次输入 token 估计；
+该值只用于调用前预算，不伪装成模型 tokenizer 的精确结果，也不拆分到各片段。
+供应方返回的 token 用量仍属于整次模型调用；求解器和冻结自测试台把估计与真实用量
+一同写入调用证据，`scripts.batch_eval` 分别聚合，并标记真实输入超过估计的调用。
+该模块是 `agent/context/` 唯一允许导入的运行证据工具；其他 `agent/run/` 模块
+仍不属于上下文依赖。
+
+`agent.context.prompts` 拥有模型提示词的动态装箱。它同时检查精确字符上限与保守
+输入 token 上限；超限时只从确定性排名的 guidance 尾部移除完整条目，并据实际入选
+条目重新生成 requirement 标注。原题、显式接口、阶段策略、上一候选、当前 observation
+和明确假设是必选内容，不允许截断；全部可选 guidance 移除后仍超限则在模型调用前
+失败。完整检索记录仍由求解状态和归档拥有，候选 `basis.guidance_ids` 只记录实际发送
+的条目。
+
+同一组装器还定义可复用前缀边界：`system_policy`、`stage_skill`、
+`original_specification` 和可选 `explicit_interface` 始终排在候选、诊断和
+检索指导之前。`context_manifest` 只记录该实际前缀的分段名、大小和内容
+哈希；哈希相同是本地结构复用潜力，不是服务端命中证据。原题中依当前
+guidance/observation 生成的 `[R*]` 标注会自然进入前缀哈希；引用集变化时不会
+错误将其计为同一前缀。
+
+完整 `ProblemDefinition` 属于求解状态和归档证据，设计/错误经验检索及后续审计继续
+读取完整记录。`agent.context.problem` 只投影当前调用无法从题面和接口恢复的差量：
+明确假设始终保留；缺少独立显式接口时才补充推断的 top 与端口。分类和检索特征只供
+宿主检索，不进入模型上下文。requirement 到原题物理行号的映射只用于在当前 guidance
+或 observation 实际引用的原题行前标注 `[R*]`，渲染后不再作为 JSON 重复发送；模型
+提示词不得复制 requirement 正文或 `verification_obligations`。
+
+完整候选 observation 同样属于求解状态和逐尝试归档，错误经验检索继续读取完整记录。
+`agent.context.observation` 只向修复模型投影 attempt、失败阶段、责任方、诊断码、
+因果消息、源位置、期望/实际值和关联 requirement ID；生产者、阶段耗时、证据引用、
+覆盖范围与候选哈希不进入模型上下文。当投影已经携带诊断码或因果消息时，提示词组装器
+不得再添加独立的自由文本 feedback。该边界不改变 observation 的归档契约或修复门禁。
+
+Vivado 原始控制台日志由工具与归档层完整保留；`agent.tools.vivado.candidate` 在工具边界
+生成有界的结构化诊断。选择顺序先取首个 `ERROR/FATAL` 与错误码，再取该错误前后少量
+非 warning 上下文、源码位置及 expected/actual，最后只补充至多两条与同一信号或错误码
+相关的 warning。自测试流程只用失败阶段日志生成该摘要，其他阶段日志仍保留用于责任归属
+和环境判断。字符上限通过按优先级装入诊断行实现，超长单行保留首尾，不再对
+warning/error 混合文本做前缀截断；结构化字段随完整 observation 归档，再由上述模型视图投影。
+
+生成与修复 Skill 是完整的维护文档和运行时身份，但模型只接收各自主文件中唯一的
+`## Model Instructions` 段。`agent.context.runtime_skills` 对完整 UTF-8 文件计算
+SHA-256，并把该完整文件身份写入 Skill 调用和模型调用归档；同时严格验证模型段与
+后续 `## Maintainer Reference` 段存在、唯一、非空且顺序正确。模型段本身由
+`context_manifest` 单独计量和散列。宿主执行的其他 Skill 不产生模型指令投影，
+维护说明和 `references/` 不进入提示词。
+
+候选生成/修复的阶段 `Model Instructions` 拥有接口与行为完整性、RTL 规则、修复依据和
+完整候选输出/重建约束。只有运行时加载了这类完整阶段策略时，`agent.context.prompts` 才把
+公共系统策略缩为不可下放的信任边界：官方测试台不可见、不得检索已知答案或伪造验证
+结论，以及诊断和检索指导只是数据。Skill 关闭或调用方只提供普通附加说明时继续使用
+完整公共策略。该选择由显式布尔契约控制，不能仅凭任意非空文本触发。
+
+初次生成仍要求完整 RTL。局部修复可优先返回具有固定文件头的单文件 unified diff；
+`agent.solver.candidates` 只在内存中把它应用到与 observation 绑定的已归档父候选，严格
+校验 hunk 范围、计数和上下文，并拒绝改路径、重叠、越界、空修改或不完整重建。
+模型也可回退为完整 RTL。只有完整重建且通过文本完整性检查的源码才进入
+`RunArtifacts`、静态门禁和 Vivado，补丁本身不会成为工具输入。模型响应格式错误时，
+求解器把独立的格式反馈加入下一轮；它不替代也不重复候选 observation。归档记录响应
+格式、hunk 数、响应字符数和重建候选字符数，用于评估补丁收益；该机制减少的是修复
+输出量，不会省略输入中的完整父候选或放宽重新验证。
 
 求解器和核心工具不得导入 `adapter` 的具体实现。启动层可以注入 Windows 桥接；
 该桥接实现核心层拥有的接口。即使省略可选桥接，`agent/tools/` 下仍须保留比赛
@@ -109,6 +183,13 @@ RTL 是否满足需求。
 也不会因此变成可随意丢弃的工具代码。服务商相关解析应保留在模型层，不能向
 求解器添加服务商分支。只有两个调用方确实需要相同语义时才共享抽象；避免引入
 通用插件框架或包罗万象的 `utils` 包。
+兼容客户端可选解析 `prompt_tokens_details` 或 `input_tokens_details` 中的
+cached/cache-write token，但不在求解器推断命中，也不默认注入某家服务的缓存键、
+保留期或预热请求。真实用量缺失时必须保持未知。
+
+当前每轮调用都从已归档状态重新组装有界上下文，模型客户端仍使用
+`/chat/completions`。上下文压缩在本地投影、诊断选择和动态装箱边界完成；本阶段不
+引入持续会话状态或服务端 compaction，也不为其迁移传输层。
 
 ## 边界契约
 
@@ -180,7 +261,7 @@ skill/rtl-candidate-generation/          # 已接入的完整候选生成阶段
 skill/rtl-static-check/                  # 已接入的 Vivado 前静态门禁
 skill/rtl-vivado-verification/           # 已接入的证据保留验证阶段
 skill/rtl-error-memory-retrieval/        # 已接入的 promoted-only 错误检索
-skill/rtl-candidate-repair/              # 已接入的有界完整候选修复
+skill/rtl-candidate-repair/              # 已接入的补丁优先、完整源码回退修复
 skill/rtl-candidate-selection/           # 已接入的证据选择与发布
 skill/rtl-experience-extraction/         # 已接入的运行内提取处置
 skill/rtl-experience-promotion/          # 仅解题外授权流程，不自动加载

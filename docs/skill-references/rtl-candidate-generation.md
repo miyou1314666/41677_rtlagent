@@ -17,9 +17,12 @@ prompt + ProblemDefinition + DesignGuidance → CandidateAttempt（候选记录�
 
 ## 当前实现与接入待办
 
-代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-03 的代码核对。
+代码入口：[runtime.py](../../agent/solver/runtime.py)、[runtime_skills.py](../../agent/context/runtime_skills.py)。以下状态依据 2026-10-04 的代码核对。
 
-- `prompts.py` 已组装原题、接口、拆题结果、经验和主 skill；`runtime.py` 调用模型后归档并静态检查。
+- `prompts.py` 已组装原题、接口、按调用生成的问题差量、经验和主 Skill 的 `Model Instructions`；完整 Skill 文件哈希保留在调用归档，维护段不进入模型。
+- `examples/mod10_pulse` 固定结构样例在 Skill 核心投影后为 4816 字符，问题差量投影后为 4086 字符；阶段 Skill 与公共系统策略去重后进一步降至 3726 字符（再减少 360 字符、8.8%）。这是结构回归，不是题集正确率或真实 token 结论。
+- 系统/阶段规则、原题与显式接口构成可复用前缀；归档只记录其哈希和大小。
+  该指纹用于检测结构重复，真实缓存命中仍只信任模型服务的用量字段。
 - 交接定义使用 `basis.design_guidance_ids`，当前归档使用 `basis.guidance_ids`，接入时需要统一映射。
 - 模型用量和 finish_reason 在调用记录中；归档 generation 保存 model_name、model_version、parameters、prompt。
 - 失败状态需要对应 runtime 的实际停止原因。

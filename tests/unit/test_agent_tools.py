@@ -1,5 +1,6 @@
 """Tests for protocol, filesystem, process, and FPGA text boundaries."""
 
+import hashlib
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
@@ -12,12 +13,14 @@ from unittest.mock import patch
 from agent.models.chat import ChatClient
 from agent.models.base import ModelError
 from agent.tools.rtl import check_interface
-from agent.solver.candidates import extract_rtl
+from agent.solver.candidates import CandidateResponseError, extract_candidate, extract_rtl
 from agent.run.workspace import Workspace
-from agent.tools.vivado.candidate import availability
-from agent.tools.vivado.candidate import verify_candidate
+from agent.tools.vivado.candidate import availability, diagnostic_record, verify_candidate
 from agent.tools.vivado.flow import run_flow
 from agent.tools.execution.base import ProcessResult
+from agent.verification.base import ToolResult
+from agent.verification.selftest import TestbenchArtifact
+from agent.verification.selftest_flow import verify_selftest
 
 
 class RtlTests(unittest.TestCase):
@@ -29,6 +32,52 @@ class RtlTests(unittest.TestCase):
     def test_incomplete_module_rejected(self):
         self.assertEqual(extract_rtl("module TopModule();"), "")
         self.assertEqual(extract_rtl("Here is code: module TopModule(); endmodule"), "")
+
+    def test_strict_repair_patch_reconstructs_complete_rtl(self):
+        parent = ("module TopModule(input a, output y);\n"
+                  "  assign y = 1'b0;\n"
+                  "endmodule\n")
+        response = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                    "@@ -1,3 +1,3 @@\n"
+                    " module TopModule(input a, output y);\n"
+                    "-  assign y = 1'b0;\n"
+                    "+  assign y = a;\n"
+                    " endmodule\n```")
+        extracted = extract_candidate(
+            response, parent_source=parent, allow_patch=True)
+        self.assertEqual(extracted.source, parent.replace("1'b0", "a"))
+        self.assertEqual(extracted.response_format, "unified_diff")
+        self.assertEqual(extracted.patch_hunks, 1)
+
+    def test_repair_can_fall_back_to_complete_rtl(self):
+        code = "module TopModule(input a, output y); assign y = a; endmodule"
+        extracted = extract_candidate(
+            f"```verilog\n{code}\n```", parent_source="unused", allow_patch=True)
+        self.assertEqual(extracted.source, code + "\n")
+        self.assertEqual(extracted.response_format, "full_rtl")
+        self.assertEqual(extracted.patch_hunks, 0)
+
+    def test_repair_patch_rejects_unsafe_or_mismatched_input(self):
+        parent = "module TopModule();\nendmodule\n"
+        invalid = [
+            ("--- a/solution.sv\n+++ b/solution.sv\n"
+             "@@ -1,2 +1,2 @@\n-module TopModule();\n+module Other();\n endmodule"),
+            ("--- previous.sv\n+++ revised.sv\n"
+             "@@ -1,2 +1,2 @@\n-module Wrong();\n+module Other();\n endmodule"),
+            ("--- previous.sv\n+++ revised.sv\n"
+             "@@ -1,2 +1,2 @@\n module TopModule();\n endmodule"),
+        ]
+        for patch_text in invalid:
+            with self.subTest(patch=patch_text), self.assertRaises(CandidateResponseError):
+                extract_candidate(
+                    f"```diff\n{patch_text}\n```",
+                    parent_source=parent, allow_patch=True)
+
+    def test_initial_generation_cannot_apply_a_patch(self):
+        response = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                    "@@ -0,0 +1 @@\n+module TopModule(); endmodule\n```")
+        with self.assertRaises(CandidateResponseError):
+            extract_candidate(response)
 
     def test_inherited_width_and_reordered_ports(self):
         result = check_interface("module TopModule(output [7:0] z, input [7:0] a,b); endmodule", "",
@@ -125,6 +174,54 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(result.evidence["report"]["vivado_version"], "2026.1")
 
+    def test_warning_flood_cannot_displace_structured_error(self):
+        log = "\n".join([
+            *[f"WARNING: unrelated generated clock warning {index}" for index in range(300)],
+            "source context before the failure",
+            ("ERROR: [VRFC 10-4982] syntax error near 'count'; "
+             "Expected 8'h0A, got 8'h09 [solution.sv:42]"),
+            "source context after the failure",
+            "WARNING: signal 'count' has no driver [solution.sv:42]",
+            "WARNING: unrelated reset warning [solution.sv:3]",
+        ])
+
+        details = diagnostic_record(log, limit=400, stage="compile")
+
+        self.assertTrue(details["summary"].startswith("ERROR: [VRFC 10-4982]"))
+        self.assertLessEqual(len(details["summary"]), 400)
+        self.assertIn("source context before", details["summary"])
+        self.assertIn("source context after", details["summary"])
+        self.assertNotIn("generated clock warning", details["summary"])
+        self.assertNotIn("unrelated reset warning", details["summary"])
+        self.assertEqual(details["diagnostic_codes"], ["[VRFC 10-4982]"])
+        self.assertEqual(details["location"], {"file": "solution.sv", "line": 42})
+        self.assertEqual(details["expected"], "8'h0A")
+        self.assertEqual(details["actual"], "8'h09")
+        self.assertEqual(details["warnings"], [
+            "WARNING: signal 'count' has no driver [solution.sv:42]"])
+
+    def test_single_line_error_preserves_location_and_values(self):
+        details = diagnostic_record(
+            "ERROR: [VRFC 10-4982] Expected: identifier; actual: ; [solution.sv:12]")
+
+        self.assertEqual(details["location"], {"file": "solution.sv", "line": 12})
+        self.assertEqual(details["expected"], "identifier")
+        self.assertEqual(details["actual"], ";")
+
+    def test_candidate_report_retains_structured_diagnostic(self):
+        diagnostic = "\n".join([
+            *[f"WARNING: unrelated warning {index}" for index in range(200)],
+            "FATAL: [Synth 8-2715] width mismatch [solution.sv:17]",
+        ])
+
+        result, _ = self.run_flow(bad_stage="synthesize", diagnostic=diagnostic)
+
+        details = result.evidence["report"]["diagnostic"]
+        self.assertTrue(result.summary.startswith("FATAL: [Synth 8-2715]"))
+        self.assertEqual(details["stage"], "synthesize")
+        self.assertEqual(details["diagnostic_codes"], ["[Synth 8-2715]"])
+        self.assertEqual(details["location"], {"file": "solution.sv", "line": 17})
+
     def test_license_error_is_environment_even_with_zero_exit(self):
         result, _ = self.run_flow(bad_stage="synthesize", diagnostic="License checkout failed")
         self.assertEqual(result.status, "unavailable")
@@ -145,6 +242,46 @@ class CandidateFlowTests(unittest.TestCase):
         result, calls = self.run_flow(bad_stage="preflight", diagnostic="ERROR: Required Vivado version is 2026.1")
         self.assertEqual(result.status, "unavailable")
         self.assertEqual(len(calls), 1)
+
+
+class SelftestDiagnosticTests(unittest.TestCase):
+    def test_only_failed_stage_log_is_summarized(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "solution.sv"
+            source.write_text("module TopModule(input a, output y); assign y=a; endmodule")
+            testbench_path = root / "tb_fodex.sv"
+            testbench_path.write_text(
+                "module tb_fodex; TopModule dut(); initial $finish; endmodule")
+            testbench = TestbenchArtifact(
+                testbench_path, hashlib.sha256(testbench_path.read_bytes()).hexdigest(), ())
+            preflight_log = root / "preflight.console.log"
+            compile_log = root / "compile.console.log"
+            preflight_log.write_text("\n".join(
+                f"WARNING: passed-stage noise {index}" for index in range(300)))
+            compile_log.write_text(
+                "ERROR: [VRFC 10-4982] syntax error [solution.sv:23]\n")
+            report = {
+                "success": False,
+                "status": "failed",
+                "current_stage": "compile",
+                "result_file": str(root / "result.json"),
+                "stages": [
+                    {"name": "preflight", "success": True, "log": str(preflight_log)},
+                    {"name": "compile", "success": False, "log": str(compile_log)},
+                ],
+            }
+
+            result = verify_selftest(
+                source, testbench=testbench, top="TopModule", timeout=10,
+                run_design=lambda **_kwargs: report,
+                check_availability=lambda: ToolResult("passed", "available"))
+
+        self.assertEqual(result.status, "failed")
+        self.assertIn("ERROR: [VRFC 10-4982]", result.summary)
+        self.assertNotIn("passed-stage noise", result.summary)
+        self.assertEqual(result.evidence["report"]["diagnostic"]["location"],
+                         {"file": "solution.sv", "line": 23})
 
 
 class FullFlowPolicyTests(unittest.TestCase):
@@ -195,7 +332,9 @@ class TransportTests(unittest.TestCase):
         outer = self
         self.status = 200
         self.body = {"choices": [{"message": {"content": "rtl"}, "finish_reason": "stop"}],
-                     "usage": {"prompt_tokens": 12, "completion_tokens": 4}}
+                     "usage": {"prompt_tokens": 12, "completion_tokens": 4,
+                               "prompt_tokens_details": {
+                                   "cached_tokens": 8, "cache_write_tokens": 2}}}
         self.requests = []
 
         class Handler(BaseHTTPRequestHandler):
@@ -221,9 +360,26 @@ class TransportTests(unittest.TestCase):
     def test_request_and_usage(self):
         reply = self.client.complete([{"role": "user", "content": "test"}], timeout=3, max_tokens=100)
         self.assertEqual(reply.tokens_in, 12)
+        self.assertEqual(reply.cached_tokens_in, 8)
+        self.assertEqual(reply.cache_write_tokens_in, 2)
         self.assertEqual(self.requests[0]["max_tokens"], 100)
         self.assertFalse(self.requests[0]["stream"])
         self.assertNotIn("test-secret", repr(self.client))
+
+    def test_responses_style_usage_details_are_accepted_from_compatible_backend(self):
+        self.body["usage"] = {
+            "input_tokens": 20,
+            "output_tokens": 5,
+            "input_tokens_details": {"cached_tokens": 10, "cache_write_tokens": 4},
+        }
+        reply = self.client.complete([], timeout=3, max_tokens=10)
+        self.assertEqual((reply.tokens_in, reply.tokens_out), (20, 5))
+        self.assertEqual((reply.cached_tokens_in, reply.cache_write_tokens_in), (10, 4))
+
+    def test_invalid_cache_usage_is_protocol_error(self):
+        self.body["usage"]["prompt_tokens_details"]["cached_tokens"] = 13
+        with self.assertRaisesRegex(ModelError, "cache tokens exceed input"):
+            self.client.complete([], timeout=3, max_tokens=10)
 
     def test_http_failure_has_no_retry_or_body_leak(self):
         self.status, self.body = 401, {"error": "test-secret"}

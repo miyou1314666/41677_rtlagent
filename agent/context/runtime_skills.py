@@ -21,15 +21,23 @@ RUNTIME_SKILL_IDS = (
     "rtl-experience-promotion",
 )
 
+MODEL_EXECUTION_SKILL_IDS = frozenset({
+    "rtl-candidate-generation",
+    "rtl-candidate-repair",
+})
+
+_MODEL_INSTRUCTIONS_TITLE = "Model Instructions"
+_MAINTAINER_REFERENCE_TITLE = "Maintainer Reference"
+
 
 @dataclass(frozen=True)
 class RuntimeSkill:
-    """One validated, immutable view of a runtime Skill file."""
+    """One validated runtime Skill identity and its model-facing projection."""
 
     name: str
     path: Path
     sha256: str
-    instructions: str
+    model_instructions: str
 
     def identity(self) -> dict[str, str]:
         return {"name": self.name, "sha256": self.sha256,
@@ -64,6 +72,33 @@ class RuntimeSkillCatalog:
                             "Audience: an explicitly authorized runtime-knowledge curator" in text)
         if not (runtime_audience or curator_audience):
             raise ValueError(f"Runtime Skill has the wrong audience: {name}")
-        skill = RuntimeSkill(name, path, hashlib.sha256(data).hexdigest(), text)
+        model_instructions = self._model_instructions(name, text)
+        skill = RuntimeSkill(
+            name, path, hashlib.sha256(data).hexdigest(), model_instructions)
         self._loaded[name] = skill
         return skill
+
+    @staticmethod
+    def _model_instructions(name: str, text: str) -> str:
+        """Project only the explicit execution section of model-run Skills."""
+        if name not in MODEL_EXECUTION_SKILL_IDS:
+            return ""
+        headings = [(match.group(1).strip(), match.start()) for match in re.finditer(
+            r"(?m)^##[ \t]+(.+?)[ \t]*$", text)]
+        model_headings = [(index, position) for index, (title, position) in enumerate(headings)
+                          if title == _MODEL_INSTRUCTIONS_TITLE]
+        maintainer_headings = [(index, position) for index, (title, position) in enumerate(headings)
+                               if title == _MAINTAINER_REFERENCE_TITLE]
+        if len(model_headings) != 1 or len(maintainer_headings) != 1:
+            raise ValueError(
+                f"Model-executed Runtime Skill needs one Model Instructions and "
+                f"one Maintainer Reference section: {name}")
+        model_index, model_position = model_headings[0]
+        maintainer_index, end = maintainer_headings[0]
+        start = text.find("\n", model_position)
+        if start < 0 or maintainer_index != model_index + 1:
+            raise ValueError(f"Runtime Skill sections are out of order: {name}")
+        instructions = text[start + 1:end].strip()
+        if not instructions:
+            raise ValueError(f"Runtime Skill Model Instructions are empty: {name}")
+        return instructions + "\n"

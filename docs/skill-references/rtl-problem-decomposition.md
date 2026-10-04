@@ -20,7 +20,10 @@
 代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-04 的代码核对。
 
 - `stages.py` 的 `decompose_problem()` 当前使用规则和关键词，尚未独立调用模型拆题。
-- 需求主要来自前 100 个非空行；文字端口列表、跨行语义、表格和波形还需要补充解析。
+- 需求主要来自前 100 个非空行，并保留原题物理行号；文字端口列表、跨行语义、表格和波形还需要补充解析。
+- 完整 `ProblemDefinition` 继续归档并供宿主检索、验证与审计；模型只接收无法从当前
+  题面/接口恢复的差量：明确假设，以及缺少独立接口时推断的 top/端口。分类和检索特征
+  只供宿主使用；行号映射仅标注当前 guidance/observation 引用的 `[R*]`，不再发送 JSON。
 - `behavioral_evidence` 当前为空；缺少独立接口文件时的状态判断，需要改为检查题目是否已提供完整接口。
 - 拆题与设计检索共享稳定特征词；除组合/时序、计数器、流水线等原有词外，当前还识别
   `vector_bitwise_logic`、`scalar_logical_logic` 和 `vector_packing`，供设计提取与后续检索闭环使用。

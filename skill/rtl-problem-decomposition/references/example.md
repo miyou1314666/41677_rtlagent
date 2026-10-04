@@ -29,11 +29,11 @@ y equals a; when sel is 1, y equals b. Only binary input values are required.
   "classification": "combinational",
   "behavioral_evidence": [],
   "requirements": [
-    {"id": "R1", "category": "interface", "requirement": "Use module Pick with the ordered unsigned ports and widths recorded above.", "source": "problem", "conditions": [], "dependencies": [], "status": "specified"},
-    {"id": "R2", "category": "data", "requirement": "The required input domain is binary values.", "source": "problem", "conditions": [], "dependencies": [], "status": "specified"},
-    {"id": "R3", "category": "behavior", "requirement": "y equals a.", "source": "problem", "conditions": ["sel = 0"], "dependencies": ["R2"], "status": "specified"},
-    {"id": "R4", "category": "behavior", "requirement": "y equals b.", "source": "problem", "conditions": ["sel = 1"], "dependencies": ["R2"], "status": "specified"},
-    {"id": "R5", "category": "timing", "requirement": "y responds combinationally to the current inputs.", "source": "problem", "conditions": [], "dependencies": ["R3", "R4"], "status": "specified"}
+    {"id": "R1", "source_line": 1, "category": "interface", "requirement": "Use module Pick with the ordered unsigned ports and widths recorded above.", "source": "problem", "conditions": [], "dependencies": [], "status": "specified"},
+    {"id": "R2", "source_line": 3, "category": "data", "requirement": "The required input domain is binary values.", "source": "problem", "conditions": [], "dependencies": [], "status": "specified"},
+    {"id": "R3", "source_line": 3, "category": "behavior", "requirement": "y equals a.", "source": "problem", "conditions": ["sel = 0"], "dependencies": ["R2"], "status": "specified"},
+    {"id": "R4", "source_line": 3, "category": "behavior", "requirement": "y equals b.", "source": "problem", "conditions": ["sel = 1"], "dependencies": ["R2"], "status": "specified"},
+    {"id": "R5", "source_line": 2, "category": "timing", "requirement": "y responds combinationally to the current inputs.", "source": "problem", "conditions": [], "dependencies": ["R3", "R4"], "status": "specified"}
   ],
   "ambiguities": [],
   "retrieval_features": ["combinational"],

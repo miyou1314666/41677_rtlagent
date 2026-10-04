@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 from agent.models.base import Model, ModelError
+from agent.run.context_metrics import context_manifest, with_reported_usage
 from agent.tools.rtl import strip_comments
 from agent.run.workspace import Workspace
 from agent.run.events import Events
@@ -103,22 +104,44 @@ def parse_testbench(content: str, *, design_top: str) -> tuple[str, tuple[dict, 
 # 调度大模型生成自测试台，并在归档区冻结落盘（计算不可篡改 SHA-256 哈希）
 def generate_testbench(model: Model, *, prompt: str, interface: str, design_top: str,
                        archive: Path, events: Events, timeout: float,
-                       max_tokens: int, context_chars: int) -> TestbenchArtifact:
-    user = f"Required DUT top: {design_top}\nOriginal specification:\n{prompt}\nExplicit interface:\n{interface}"
-    if len(SYSTEM) + len(user) > context_chars:
+                       max_tokens: int, context_chars: int,
+                       context_tokens: int | None = None) -> TestbenchArtifact:
+    sections = [
+        ("system", "testbench_system_policy", SYSTEM),
+        ("user", "required_dut_top", f"Required DUT top: {design_top}\n"),
+        ("user", "original_specification", f"Original specification:\n{prompt}\n"),
+        ("user", "explicit_interface", f"Explicit interface:\n{interface}"),
+    ]
+    manifest = context_manifest(
+        sections, max_chars=context_chars,
+        max_estimated_tokens=context_tokens)
+    if manifest["over_budget"]:
+        events.emit("llm_context", "rejected", purpose="testbench",
+                    context_manifest=manifest)
         raise TestbenchError("Testbench context exceeds budget")
+    user = "".join(text for role, _, text in sections if role == "user")
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
-    events.emit("llm", "started", purpose="testbench")
+    events.emit("llm", "started", purpose="testbench", context_manifest=manifest)
     try:
         reply = model.complete(messages, timeout=timeout, max_tokens=max_tokens)
     except ModelError as exc:
-        events.emit("llm", "result", purpose="testbench", rc=1, reason=str(exc))
+        events.emit("llm", "result", purpose="testbench", rc=1, reason=str(exc),
+                    context_manifest=manifest)
         raise
+    measured_context = with_reported_usage(
+        manifest, tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
+        cached_tokens_in=reply.cached_tokens_in,
+        cache_write_tokens_in=reply.cache_write_tokens_in)
     events.emit("llm", "result", purpose="testbench", tokens_in=reply.tokens_in,
-                tokens_out=reply.tokens_out, finish_reason=reply.finish_reason, model=reply.model)
+                tokens_out=reply.tokens_out, finish_reason=reply.finish_reason,
+                cached_tokens_in=reply.cached_tokens_in,
+                cache_write_tokens_in=reply.cache_write_tokens_in,
+                model=reply.model, context_manifest=measured_context)
     workspace = Workspace(archive)
     workspace.write("selftest/generation.json", json.dumps(
-        {"messages": messages, "response": reply.content, "finish_reason": reply.finish_reason}, indent=2))
+        {"messages": messages, "response": reply.content,
+         "finish_reason": reply.finish_reason,
+         "context_manifest": measured_context}, indent=2))
     if reply.finish_reason != "stop":
         raise TestbenchError("Testbench generation was incomplete")
     source, requirements = parse_testbench(reply.content, design_top=design_top)

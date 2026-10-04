@@ -17,6 +17,8 @@ class Completion:
     finish_reason: str
     tokens_in: int | None = None
     tokens_out: int | None = None
+    cached_tokens_in: int | None = None
+    cache_write_tokens_in: int | None = None
 
 
 # 模型客户端抽象协议：解耦推理后端（OpenAI 端点/本地 vLLM/离线 Mock 等）

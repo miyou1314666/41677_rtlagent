@@ -172,6 +172,7 @@ on a small problem. Scale the requirements to the task while keeping this format
   "requirements": [
     {
       "id": "R1",
+      "source_line": 1,
       "category": "interface | behavior | timing | control | data | boundary | evidence",
       "requirement": "one implementation-neutral obligation",
       "source": "problem | interface | evidence:E1",
@@ -202,7 +203,9 @@ on a small problem. Scale the requirements to the task while keeping this format
 }
 ```
 
-Use the existing fields and enum values. Record parameter domains and structural
+`source_line` is the one-based physical line in the original problem that supports
+the requirement; several requirements may reference the same line. Use the existing
+fields and enum values. Record parameter domains and structural
 restrictions in requirements; record unresolved facts in ambiguities. Keep source
 references concise and consistent with the source vocabulary. All dependency and
 verification requirement IDs must resolve within this object.

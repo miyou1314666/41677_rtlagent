@@ -32,10 +32,24 @@ def verify_selftest(source: Path, *, testbench: TestbenchArtifact,
     if report["success"]:
         return ToolResult("passed", "Model-origin self-test and synthesis passed; official level unknown",
                           evidence=evidence)
-    logs = "\n".join(Path(stage["log"]).read_text(encoding="utf-8", errors="replace")
-                     for stage in report.get("stages", []))
-    diagnostic = native_candidate.summarize(report.get("error", "") + "\n" + logs)
     stage = report.get("current_stage")
+    stage_logs = {
+        item.get("name"): Path(item["log"]).read_text(encoding="utf-8", errors="replace")
+        for item in report.get("stages", []) if item.get("name") and item.get("log")
+    }
+    logs = "\n".join(stage_logs.values())
+    failed_log = stage_logs.get(stage, "")
+    if not failed_log:
+        failed_record = next((item for item in report.get("stages", [])
+                              if not item.get("success") and item.get("name")), None)
+        if failed_record:
+            stage = stage or failed_record["name"]
+            failed_log = stage_logs.get(failed_record["name"], "")
+    details = native_candidate.diagnostic_record(
+        report.get("error", "") + "\n" + failed_log, stage=stage)
+    diagnostic = details["summary"] or f"{stage or 'verification'} failed without diagnostic output"
+    details["summary"] = diagnostic
+    report["diagnostic"] = details
     if (stage == "preflight" or any(s.get("timed_out") or s.get("cleanup_error")
                                     for s in report.get("stages", []))
             or native_candidate.license_failure(logs) or "wall clock timeout" in report.get("error", "").lower()):

@@ -79,6 +79,17 @@ class BoundaryCheckerTests(unittest.TestCase):
         })
         self.assertEqual(errors, [])
 
+    def test_context_can_use_only_the_shared_run_measurement_utility(self):
+        _, errors = self.check_tree({
+            "agent/context/prompts.py": (
+                "from agent.run.context_metrics import context_manifest\n"
+                "from agent.run.events import Events\n"),
+            "agent/run/context_metrics.py": "def context_manifest(): pass\n",
+            "agent/run/events.py": "class Events: pass\n",
+        })
+        self.assertFalse(any("agent.run.context_metrics" in error for error in errors), errors)
+        self.assertTrue(any("agent.run.events" in error for error in errors), errors)
+
     def test_wildcard_import_is_reported(self):
         _, errors = self.check_tree({
             "agent/__init__.py": "",

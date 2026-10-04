@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "purpose": "mod10_runtime_skill_projection_regression",
+  "skills": {
+    "rtl-candidate-generation": {
+      "full_skill_chars": 4075,
+      "full_skill_sha256": "sha256:fb9e5aec468afd8ac5d531f0da0b7e2746e56af6b6e239326d79d892dbc85585",
+      "model_instructions_chars": 2491,
+      "context_total_chars": 3726,
+      "context_sections": {
+        "system_policy": 182,
+        "stage_skill": 2551,
+        "original_specification": 784,
+        "explicit_interface": 209
+      }
+    },
+    "rtl-candidate-repair": {
+      "full_skill_chars": 5229,
+      "full_skill_sha256": "sha256:3ad87d09d8469a6ed946199e198dee50e8fac39d8ca671f4efd446ddb9d2d162",
+      "model_instructions_chars": 3086,
+      "context_total_chars": 5374,
+      "context_sections": {
+        "system_policy": 182,
+        "stage_skill": 3146,
+        "original_specification": 789,
+        "explicit_interface": 209,
+        "previous_candidate": 671,
+        "candidate_observation": 377
+      },
+      "pre_observation_projection_context_chars": 5940,
+      "observation_projection_saved_chars": 566
+    }
+  }
+}

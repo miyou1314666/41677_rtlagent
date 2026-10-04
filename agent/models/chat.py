@@ -11,6 +11,14 @@ import urllib.request
 from agent.models.base import Completion, ModelError
 
 
+def _usage_count(value, name: str) -> int | None:
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ModelError(f"Malformed model response: invalid {name}")
+    return value
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # Never forward credentials to a different endpoint implicitly.
@@ -60,8 +68,28 @@ class ChatClient:
             if not isinstance(content, str) or not isinstance(finish, str):
                 raise ModelError("Model response lacks text content or finish_reason")
             usage = value.get("usage") or {}
-            return Completion(content, self.name, finish,
-                              usage.get("prompt_tokens"), usage.get("completion_tokens"))
+            if not isinstance(usage, dict):
+                raise ModelError("Malformed model response")
+            tokens_in = _usage_count(
+                usage.get("prompt_tokens", usage.get("input_tokens")), "input tokens")
+            tokens_out = _usage_count(
+                usage.get("completion_tokens", usage.get("output_tokens")), "output tokens")
+            details = usage.get("prompt_tokens_details")
+            if details is None:
+                details = usage.get("input_tokens_details")
+            if details is None:
+                details = {}
+            if not isinstance(details, dict):
+                raise ModelError("Malformed model response")
+            cached_tokens = _usage_count(details.get("cached_tokens"), "cached tokens")
+            cache_write_tokens = _usage_count(
+                details.get("cache_write_tokens"), "cache-write tokens")
+            if (tokens_in is not None
+                    and ((cached_tokens or 0) + (cache_write_tokens or 0) > tokens_in)):
+                raise ModelError("Malformed model response: cache tokens exceed input tokens")
+            return Completion(
+                content, self.name, finish, tokens_in, tokens_out,
+                cached_tokens, cache_write_tokens)
         except urllib.error.HTTPError as exc:
             status = exc.code
             exc.close()
