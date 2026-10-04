@@ -139,7 +139,7 @@ warning/error 混合文本做前缀截断；结构化字段随完整 observation
 生成与修复 Skill 是完整的维护文档和运行时身份，但模型只接收各自主文件中唯一的
 `## Model Instructions` 段。`agent.context.runtime_skills` 对完整 UTF-8 文件计算
 SHA-256，并把该完整文件身份写入 Skill 调用和模型调用归档；同时严格验证模型段与
-后续 `## Maintainer Reference` 段存在、唯一、非空且顺序正确。模型段本身由
+后续 `## Maintainer Reference` 标题存在、唯一且顺序正确，并要求模型段非空。模型段本身由
 `context_manifest` 单独计量和散列。宿主执行的其他 Skill 不产生模型指令投影，
 维护说明和 `references/` 不进入提示词。
 
@@ -174,6 +174,7 @@ RTL 是否满足需求。
 `Runtime.solve()` 读取该表，执行现有阶段函数、模型和工具调用。修复门禁由
 路由模块的 `can_repair()` 统一判断，候选身份、时间预算和归档仍由运行时负责。
 路由模块只依赖标准库；Skill 加载器继续只读 `skill/`，不依赖开发文档。
+
 公开接口的确定性检查归 `agent/tools/rtl.py`：简单显式 ANSI 声明核对名称、方向、
 数字范围端点和 signed 属性；题面列表只比对实际抽取的名称、方向、位宽。
 复杂声明仍返回 unknown，已知差异才进入候选修复。检查器不要求端口声明顺序，
