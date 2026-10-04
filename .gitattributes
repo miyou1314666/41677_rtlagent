@@ -1,0 +1,4 @@
+# These runtime instruction bytes and context sizes have a regression fixture.
+# Keep them identical across Windows and Linux checkouts.
+skill/rtl-candidate-generation/SKILL.md text eol=lf
+skill/rtl-candidate-repair/SKILL.md text eol=lf

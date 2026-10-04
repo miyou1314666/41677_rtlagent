@@ -3,13 +3,13 @@
   "purpose": "mod10_runtime_skill_projection_regression",
   "skills": {
     "rtl-candidate-generation": {
-      "full_skill_chars": 4075,
-      "full_skill_sha256": "sha256:fb9e5aec468afd8ac5d531f0da0b7e2746e56af6b6e239326d79d892dbc85585",
-      "model_instructions_chars": 2491,
-      "context_total_chars": 3726,
+      "full_skill_chars": 5005,
+      "full_skill_sha256": "sha256:54b4cc1f610c83133bd392e661736bc8365f4ab6492b89fa346dafa616f833d6",
+      "model_instructions_chars": 3421,
+      "context_total_chars": 4656,
       "context_sections": {
         "system_policy": 182,
-        "stage_skill": 2551,
+        "stage_skill": 3481,
         "original_specification": 784,
         "explicit_interface": 209
       }
