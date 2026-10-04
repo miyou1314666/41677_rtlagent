@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import threading
+from typing import Any
 import unittest
 from unittest.mock import patch
 
@@ -353,11 +354,11 @@ class TransportTests(unittest.TestCase):
     def setUp(self):
         outer = self
         self.status = 200
-        self.body = {"choices": [{"message": {"content": "rtl"}, "finish_reason": "stop"}],
+        self.body: dict[str, Any] = {"choices": [{"message": {"content": "rtl"}, "finish_reason": "stop"}],
                      "usage": {"prompt_tokens": 12, "completion_tokens": 4,
                                "prompt_tokens_details": {
                                    "cached_tokens": 8, "cache_write_tokens": 2}}}
-        self.requests = []
+        self.requests: list[dict[str, Any]] = []
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
@@ -366,7 +367,7 @@ class TransportTests(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(json.dumps(outer.body).encode())
 
-            def log_message(self, *args):
+            def log_message(self, format: str, *args: object) -> None:
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
