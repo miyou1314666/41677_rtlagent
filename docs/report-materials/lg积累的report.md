@@ -195,6 +195,14 @@ HTTP / CLI
 - 固定结构夹具 `tests/fixtures/context_prompt_baseline.json` 当前为 1126 字符、1128 UTF-8 字节，其中 `system_policy` 542 字符、`stage_guidance` 102 字符、`previous_candidate` 101 字符。该数字只用于提示词变更回归，不代表真实题集平均值、正确率或官方 baseline 成绩。
 - 2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行 `python3 -B -m unittest discover -s tests`，283 项通过、9 项环境相关测试跳过；边界检查为 0 个错误，28 份指南的本地链接检查为 0 个错误。官方 `baseline.py` 未修改，SHA-256 仍为 `537783e39db22079c33c19af475dbdb760a29ff1656a48c481d434131f84fb51`。
 
+#### 2026-10-04 P1：ProblemDefinition 模型视图压缩
+
+- **状态：结构压缩和离线回归已通过，真实题集质量待验证。** 完整 `ProblemDefinition` 继续写入运行归档，保留原始 requirement 文本、verification obligations 和新增的物理 `source_line`；模型侧改为接收带 `[R*]` 行标注的完整原题，以及仅含 top、端口、分类、requirement ID→原题行号、明确假设和检索特征的精简视图。
+- `agent/context/problem.py` 集中负责模型视图投影和原题行标注，`agent/context/prompts.py` 只消费该接口；题目拆解仍由 `agent/solver/stages.py` 拥有，避免提示词层重新解释需求。运行时 Skill 同步声明新的追溯合同，归档结构不因压缩丢失审计信息。
+- 固定结构样例中，“原题 + 完整 ProblemDefinition”由 1671 字符降为“带标签原题 + 精简视图”的 532 字符，减少 1139 字符（68.2%）。该数字只比较相关提示词片段，不代表真实题集平均 token、正确率或官方得分。
+- 2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行完整软件回归，287 项通过、9 项环境相关测试跳过；边界检查 0 个错误、28 份指南本地链接检查 0 个错误、coding-agent Skill 同步检查通过。未调用真实模型或 Vivado，不能据此声称正确率提升。
+- 证据位置：`agent/context/problem.py`、`agent/context/prompts.py`、`agent/solver/stages.py`、`tests/unit/test_context.py`、`tests/unit/test_runtime.py`、`tests/unit/test_runtime_skills.py`，以及 `skill/rtl-problem-decomposition/SKILL.md`。
+
 ### 4.4 自我验证
 
 *参考测试台不予下发，参赛智能体通过何种方式判断生成结果的正确性？自行编写测试台、时序断言、行为级参考模型对拍，还是只靠详细描述与综合通过与否？这个选择的代价是什么？L1 到 L2 的系数差是 0.5，全表最大的一跳，这一节的答案基本决定了成绩。*
@@ -260,7 +268,7 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 
 已保留的三类证据：
 
-- **上下文测量回归（2026-10-04）：** WSL2 Linux 6.6.87.2、Python 3.10.12；完整软件回归 283 项通过、9 项环境相关测试跳过，边界和文档链接检查通过。固定夹具为 1126 字符/1128 UTF-8 字节，只证明测量与归档链，不代表真实模型或题集效果。
+- **上下文测量与 P1 压缩回归（2026-10-04）：** WSL2 Linux 6.6.87.2、Python 3.10.12；完整软件回归 287 项通过、9 项环境相关测试跳过，边界、文档链接和 coding-agent Skill 同步检查通过。历史固定夹具为 1126 字符/1128 UTF-8 字节；P1 固定结构样例的相关片段由 1671 字符降至 532 字符（减少 68.2%）。两组数字都只证明结构、测量与归档链，不代表真实模型或题集效果。
 - **本轮软件回归（2026-10-04）：** Windows NT 10.0.26200，Python 3.11.9；159 项中 156 项通过、3 项平台跳过。来源题独立穷举验证和发布后相似题另行调用真实 Vivado 2026.1；模型传输使用固定、可审计响应端点，不代表真实模型效果。
 - **项目历史真实工具验证（2026-09-29）：** Windows Python 3.14.3、Vivado 2026.1，演示器件因本机安装情况使用 `xczu3eg-sbva484-1-e`；35 项中 34 项通过、1 项 Linux 专属测试跳过，5 项真实 Vivado 用例均执行。证据与命令见 `docs/migration-plan.md`，不代表官方题集 L2/L3。
 
@@ -357,7 +365,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - 参考实现判到满级（`--reference`）：[ ] 是 [ ] 否
 - 报告中的分级结果可复现：[ ] 是 [ ] 否
 
-当前确认上述历史 159 项定向回归及本次 283 项完整软件回归可复现；官方分级结果尚不存在，因此后两项不能勾选为“是”。
+当前确认上述历史 159 项定向回归及本次 287 项完整软件回归可复现；官方分级结果尚不存在，因此后两项不能勾选为“是”。
 
 ### 7.5 已知的环境依赖
 
@@ -463,6 +471,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `agent/solver/stages.py`：题目拆解、设计/错误经验检索、失败归属和经验候选提取。
 - `agent/context/experience.py`：共享设计/错误经验目录的严格模式校验、组合哈希和只读快照。
 - `agent/context/guidance.py`：完整检索记录到精简模型视图的字段投影、字符计量和排名前缀预算。
+- `agent/context/problem.py`：完整题目归档到精简模型视图的字段投影，以及原题 requirement 行标签注入。
 - `agent/context/runtime_skills.py`：12 项运行时 Skill 固定白名单、身份和 SHA-256。
 - `agent/context/prompts.py`：原始需求、阶段 Skill、候选、观测和有界指导的提示词组装。
 - `agent/run/context_metrics.py`：实际提示词分段的字符、UTF-8 字节、哈希及服务端 token 用量清单。
@@ -484,7 +493,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 这些记录同时是工程质量项与作弊复核的依据。*
 
 - 当前离线回归：2026-10-04，159 项，156 通过、3 跳过；覆盖经验闭环、精简经验上下文与独立 Skill/自测开关组合，命令见第 5.3 节。
-- 上下文压缩前结构基线：`tests/fixtures/context_prompt_baseline.json`；本次完整回归为 283 项通过、9 项环境相关测试跳过，边界与文档检查通过，真实固定题集对照仍待运行。
+- 上下文压缩前结构基线：`tests/fixtures/context_prompt_baseline.json`；P1 固定结构样例相关片段由 1671 字符降至 532 字符（减少 68.2%），本次完整回归为 287 项通过、9 项环境相关测试跳过，边界、文档与 coding-agent Skill 同步检查通过，真实固定题集对照仍待运行。
 - 运行时 Skill 初稿与阶段验证范围：`docs/skill-draft.md`。
 - 架构融合、真实 Windows 桥接与历史全量回归：`docs/fusion-record.md`。
 - 真实 Vivado 迁移验证、命令和外部证据根：`docs/migration-plan.md`。

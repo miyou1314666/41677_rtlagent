@@ -380,6 +380,15 @@ class StructuredStageTests(unittest.TestCase):
         self.assertEqual(problem["design_top"]["name"], "Demo")
         self.assertEqual([port["name"] for port in problem["ports"]], ["a", "y"])
 
+    def test_requirement_ids_retain_original_physical_line_numbers(self):
+        problem = decompose_problem(
+            "Implement module Demo(input a, output y).\n\nAssign y to a.\n", "")
+        self.assertEqual([(item["id"], item["source_line"])
+                          for item in problem["requirements"]],
+                         [("R1", 1), ("R2", 3)])
+        self.assertEqual(problem["verification_obligations"][1]["observable"],
+                         "Assign y to a.")
+
     def test_latch_exception_requires_positive_problem_evidence(self):
         required = decompose_problem(
             "Design a D latch as module Hold(input d, input en, output q).", "")

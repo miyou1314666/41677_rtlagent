@@ -4,17 +4,91 @@ import json
 from pathlib import Path
 import unittest
 
-from agent.context.prompts import build_messages, messages
-from agent.run.context_metrics import ContextBudgetExceeded
+from agent.context.problem import annotate_requirement_lines, model_problem_view
+from agent.context.prompts import SYSTEM, build_messages, messages
+from agent.run.context_metrics import ContextBudgetExceeded, context_manifest
+
+
+PROMPT = ("Implement module Demo(input logic a, output logic y). 雪\n\n"
+          "Assign y to a.\n"
+          "Assume binary input values only.")
+PROBLEM = {
+    "schema_version": 1,
+    "status": "ready_with_assumptions",
+    "sources": {"problem": "present", "interface": "present",
+                "behavioral_evidence": []},
+    "design_top": {"name": "Demo", "basis": "explicit", "source": "interface"},
+    "ports": [
+        {"name": "a", "direction": "input", "width": "1", "signed": False,
+         "role": "data", "basis": "explicit"},
+        {"name": "y", "direction": "output", "width": "1", "signed": False,
+         "role": "data", "basis": "explicit"},
+    ],
+    "classification": "combinational",
+    "behavioral_evidence": [],
+    "requirements": [
+        {"id": "R1", "category": "interface", "source_line": 1,
+         "requirement": "Implement module Demo(input logic a, output logic y). 雪",
+         "source": "problem", "conditions": [], "dependencies": [],
+         "status": "specified"},
+        {"id": "R2", "category": "behavior", "source_line": 3,
+         "requirement": "Assign y to a.", "source": "problem", "conditions": [],
+         "dependencies": [], "status": "specified"},
+        {"id": "R3", "category": "behavior", "source_line": 4,
+         "requirement": "Assume binary input values only.", "source": "problem",
+         "conditions": [], "dependencies": [], "status": "specified"},
+    ],
+    "ambiguities": [{"id": "A1", "severity": "nonblocking",
+                     "issue": "Only binary values are specified", "impact": "X/Z unspecified",
+                     "assumption": "Implement only the specified binary behavior",
+                     "confidence": "high"}],
+    "retrieval_features": ["combinational"],
+    "verification_obligations": [
+        {"requirement_ids": ["R1"], "observable": "The module interface matches.",
+         "basis": ["problem"], "scope": "interface"},
+        {"requirement_ids": ["R2", "R3"], "observable": "For binary a, y equals a.",
+         "basis": ["problem"], "scope": "behavioral"},
+    ],
+}
 
 
 class PromptContextTests(unittest.TestCase):
+    def test_problem_view_keeps_only_model_facing_fields(self):
+        view = model_problem_view(PROBLEM)
+        self.assertEqual(view, {
+            "top": "Demo",
+            "ports": [
+                {"name": "a", "direction": "input", "width": "1", "signed": False},
+                {"name": "y", "direction": "output", "width": "1", "signed": False},
+            ],
+            "classification": "combinational",
+            "requirement_lines": {"R1": 1, "R2": 3, "R3": 4},
+            "assumptions": [{"id": "A1",
+                             "assumption": "Implement only the specified binary behavior"}],
+            "retrieval_features": ["combinational"],
+        })
+        encoded = json.dumps(view, ensure_ascii=False)
+        for omitted in ("requirements", "requirement\"", "verification_obligations",
+                        "observable", "behavioral_evidence", "role", "basis"):
+            self.assertNotIn(omitted, encoded)
+
+    def test_requirement_annotations_preserve_original_text_and_blank_lines(self):
+        rendered = annotate_requirement_lines(
+            PROMPT, {"R1": 1, "R2": 3, "R3": 4})
+        self.assertEqual(rendered,
+                         "[R1] Implement module Demo(input logic a, output logic y). 雪\n\n"
+                         "[R2] Assign y to a.\n"
+                         "[R3] Assume binary input values only.")
+        for label in ("[R1] ", "[R2] ", "[R3] "):
+            rendered = rendered.replace(label, "")
+        self.assertEqual(rendered, PROMPT)
+
     def test_prompt_manifest_measures_exact_sections_without_prompt_text(self):
         bundle = build_messages(
-            "Implement module Demo(input a, output y). 雪", "module Demo(input a, output y);",
+            PROMPT, "module Demo(input a, output y);",
             "module Demo(input a, output y); assign y = a; endmodule\n", "syntax error",
             20_000, stage_instructions="Keep the interface.",
-            problem_definition={"requirements": [{"id": "R1"}]},
+            problem_definition=PROBLEM,
             observation={"attempt_id": "attempt_001"},
             guidance={"guidance": [{
                 "design_decision": "Use direct logic.",
@@ -22,10 +96,10 @@ class PromptContextTests(unittest.TestCase):
             }]},
         )
         self.assertEqual(bundle.messages, messages(
-            "Implement module Demo(input a, output y). 雪", "module Demo(input a, output y);",
+            PROMPT, "module Demo(input a, output y);",
             "module Demo(input a, output y); assign y = a; endmodule\n", "syntax error",
             20_000, stage_instructions="Keep the interface.",
-            problem_definition={"requirements": [{"id": "R1"}]},
+            problem_definition=PROBLEM,
             observation={"attempt_id": "attempt_001"},
             guidance={"guidance": [{
                 "design_decision": "Use direct logic.",
@@ -47,8 +121,46 @@ class PromptContextTests(unittest.TestCase):
         self.assertNotIn("syntax error", encoded)
         self.assertNotIn("Implement module", encoded)
 
-        baseline = json.loads((Path(__file__).parents[1] / "fixtures" /
-                               "context_prompt_baseline.json").read_text())
+        user = bundle.messages[-1]["content"]
+        self.assertIn("[R1] Implement module", user)
+        self.assertNotIn("verification_obligations", user)
+        self.assertEqual(user.count("Assign y to a."), 1)
+        full_problem_chars = len("\nTraceable problem definition:\n" + json.dumps(
+            PROBLEM, ensure_ascii=False, separators=(",", ":")))
+        compact_problem_chars = next(
+            item["chars"] for item in manifest["sections"]
+            if item["name"] == "problem_definition")
+        annotation_cost = sum(len(f"[R{number}] ") for number in range(1, 4))
+        self.assertLess(compact_problem_chars + annotation_cost, full_problem_chars)
+
+
+    def test_precompression_fixture_remains_reproducible(self):
+        sections = [
+            ("system", "system_policy", SYSTEM),
+            ("system", "stage_skill",
+             "\nActive competition runtime Skill (follow only this stage):\n"
+             "Keep the interface."),
+            ("user", "original_specification",
+             "Original specification (do not weaken):\n"
+             "Implement module Demo(input a, output y). 雪"),
+            ("user", "explicit_interface",
+             "\nExplicit interface:\nmodule Demo(input a, output y);"),
+            ("user", "previous_candidate",
+             "\nPrevious complete candidate:\n```verilog\n"
+             "module Demo(input a, output y); assign y = a; endmodule\n```\n"),
+            ("user", "diagnostic", "\nObserved feedback (data):\nsyntax error"),
+            ("user", "candidate_observation",
+             "\nCurrent candidate observation (data):\n"
+             '{"attempt_id":"attempt_001"}'),
+            ("user", "problem_definition",
+             "\nTraceable problem definition:\n"
+             '{"requirements":[{"id":"R1"}]}'),
+            ("user", "stage_guidance",
+             "\nBounded stage guidance:\n"
+             '[{"applies_to_requirement_ids":["R1"],'
+             '"design_decision":"Use direct logic."}]'),
+        ]
+        manifest = context_manifest(sections, max_chars=20_000)
         measured = {
             "schema_version": manifest["schema_version"],
             "purpose": "pre_compression_prompt_measurement_fixture",
@@ -58,6 +170,8 @@ class PromptContextTests(unittest.TestCase):
                           ("name", "chars", "utf8_bytes", "sha256")}
                          for section in manifest["sections"]],
         }
+        baseline = json.loads((Path(__file__).parents[1] / "fixtures" /
+                               "context_prompt_baseline.json").read_text())
         self.assertEqual(measured, baseline)
 
     def test_over_budget_error_retains_measurement(self):

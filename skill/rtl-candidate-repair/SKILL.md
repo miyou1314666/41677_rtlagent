@@ -14,8 +14,9 @@ routes it through the checks again.
 
 ## Inputs and Output
 
-Use the original problem and interface, ProblemDefinition, complete previous RTL,
-current feedback and any selected ErrorGuidance. The coordinator supplies feedback
+Use the requirement-annotated original problem and interface, compact model-facing
+ProblemDefinition view, complete previous RTL, current feedback and any selected
+ErrorGuidance. The coordinator supplies feedback
 for the archived parent candidate. Empty ErrorGuidance is sufficient for a
 correction supported by the task and diagnostic.
 

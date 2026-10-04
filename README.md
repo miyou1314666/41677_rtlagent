@@ -191,8 +191,9 @@ token 用量完整时，才用总量比较压缩幅度；正确率、停止原�
 汇总，不重新调用模型。
 
 `tests/fixtures/context_prompt_baseline.json` 冻结了一组固定输入在压缩前的分段
-字符数、字节数和哈希，供单元回归直接显示提示词变化。它只是结构测量参照，不是
-题集正确率或官方 baseline 成绩；真实压缩结论仍以上述固定题集对照为准。
+字符数、字节数和哈希，供单元回归保留可复现的历史参照。它只是结构测量参照，不是
+题集正确率或官方 baseline 成绩；P1 后该历史快照保持不变，单元测试另行验证完整
+ProblemDefinition 到精简模型视图的净字符节省。真实压缩结论仍以上述固定题集对照为准。
 
 开发 RTL 遇到具体故障后，按
 [Verilog 错误经验 Skill](.agents/skills/verilog-error-memory/SKILL.md)查询历史

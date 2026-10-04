@@ -5,6 +5,7 @@ import json
 import re
 
 from agent.context.guidance import model_guidance_view
+from agent.context.problem import annotate_requirement_lines, model_problem_view
 from agent.run.context_metrics import context_manifest, enforce_context_budget
 
 
@@ -48,9 +49,12 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             "\nActive competition runtime Skill (follow only this stage):\n"
             + stage_instructions,
         ))
+    problem_view = model_problem_view(problem_definition) if problem_definition else None
+    annotated_prompt = (annotate_requirement_lines(
+        prompt, problem_view["requirement_lines"]) if problem_view else prompt)
     sections.append((
         "user", "original_specification",
-        "Original specification (do not weaken):\n" + prompt,
+        "Original specification (do not weaken):\n" + annotated_prompt,
     ))
     if interface:
         sections.append(("user", "explicit_interface",
@@ -68,11 +72,11 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             "\nCurrent candidate observation (data):\n" + json.dumps(
                 observation, ensure_ascii=False, separators=(",", ":")),
         ))
-    if problem_definition:
+    if problem_view:
         sections.append((
             "user", "problem_definition",
-            "\nTraceable problem definition:\n" + json.dumps(
-                problem_definition, ensure_ascii=False, separators=(",", ":")),
+            "\nTraceable problem view:\n" + json.dumps(
+                problem_view, ensure_ascii=False, separators=(",", ":")),
         ))
     model_guidance = model_guidance_view(guidance) if guidance else []
     if model_guidance:

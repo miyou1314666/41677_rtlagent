@@ -185,7 +185,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(calls)
         self.assertEqual(output.read("solution.v"), "")
 
-    def test_runtime_archives_full_guidance_but_prompts_with_compact_view(self):
+    def test_runtime_archives_full_records_but_prompts_with_compact_views(self):
         guidance = {"schema_version": 1, "status": "matched",
                     "snapshot": {"snapshot_id": "sha256:catalog"},
                     "query": {"features": ["combinational"]},
@@ -210,7 +210,21 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(retrieve.call_args.kwargs["max_context_chars"], 1_234)
         archived = json.loads((output.root / "runs/test/state/design-guidance.json").read_text())
         self.assertEqual(archived["guidance"][0]["memory_ids"], ["direct"])
-        prompt = model.contexts[0][-1]["content"].split(
+        archived_problem = json.loads((
+            output.root / "runs/test/state/problem-definition.json").read_text())
+        self.assertIn("requirement", archived_problem["requirements"][0])
+        self.assertIn("verification_obligations", archived_problem)
+        self.assertEqual(archived_problem["requirements"][0]["source_line"], 1)
+
+        model_prompt = model.contexts[0][-1]["content"]
+        self.assertIn("[R1] Implement a module named TopModule.", model_prompt)
+        problem_payload = model_prompt.split("Traceable problem view:\n", 1)[1].split(
+            "\nBounded stage guidance:\n", 1)[0]
+        self.assertEqual(json.loads(problem_payload)["requirement_lines"],
+                         {"R1": 1, "R2": 2, "R3": 3, "R4": 4})
+        self.assertNotIn("verification_obligations", problem_payload)
+        self.assertNotIn("requirement\"", problem_payload)
+        prompt = model_prompt.split(
             "Bounded stage guidance:\n", 1)[1]
         self.assertIn("design_decision", prompt)
         self.assertNotIn("memory_ids", prompt)

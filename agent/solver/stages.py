@@ -105,12 +105,15 @@ def decompose_problem(prompt: str, interface: str) -> dict:
         r"\btruth\s+table\b", r"\bbitwise\b", r"\blogical[- ](?:or|and)\b",
         r"\bcomputes?\b", r"\binverse\s*\(not\)")
     classification = "mixed" if sequential and combinational else "sequential" if sequential else "combinational" if combinational else "ambiguous"
-    source_lines = [line.strip() for line in prompt.splitlines() if line.strip()]
+    source_lines = [(line_number, line.strip())
+                    for line_number, line in enumerate(prompt.splitlines(), 1)
+                    if line.strip()]
     requirements = []
-    for number, line in enumerate(source_lines[:100], 1):
+    for number, (line_number, line) in enumerate(source_lines[:100], 1):
         category = "interface" if re.search(r"\b(?:input|output|inout|module)\b", line, re.I) else "behavior"
         requirements.append({"id": f"R{number}", "category": category,
                              "requirement": line, "source": "problem",
+                             "source_line": line_number,
                              "conditions": [], "dependencies": [], "status": "specified"})
     ambiguities = []
     status = "ready"

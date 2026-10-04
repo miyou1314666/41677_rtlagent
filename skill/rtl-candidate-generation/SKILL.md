@@ -14,8 +14,10 @@ the source and archives a CandidateAttempt before checks run.
 
 ## Inputs and Output
 
-Use the original problem, supplied interface and behavioral evidence, the ready
-ProblemDefinition, selected DesignGuidance, and supplied tool constraints.
+Use the original problem with requirement IDs annotated on its source lines,
+the supplied interface and behavioral evidence, the compact model-facing view of
+the ready ProblemDefinition, selected DesignGuidance, and supplied tool constraints.
+The host retains the complete ProblemDefinition for audit and deterministic stages.
 An empty DesignGuidance is sufficient: implement the requirements directly.
 
 Return one complete `verilog` code fence containing the DUT and all required
@@ -29,8 +31,8 @@ other stages.
 ### 1. Confirm the Requirements
 
 Use the explicit interface for the top name, ports and parameters, and the
-original statement and supplied evidence for behavior. ProblemDefinition
-organizes these requirements and records assumptions; DesignGuidance supplies
+original statement and supplied evidence for behavior. The compact problem view
+maps requirement IDs to annotated source lines and records assumptions; DesignGuidance supplies
 optional implementation advice. Apply guidance only where its conditions fit
 this task and preserve the stated behavior.
 
