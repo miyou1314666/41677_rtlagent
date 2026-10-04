@@ -16,6 +16,126 @@ from agent.tools.vivado.flow import ERROR_LINE, IDENTIFIER, tcl_quote, discover_
 
 PART = "xczu3eg-sbva484-1-e"
 
+_DIAGNOSTIC_CODE = re.compile(r"\[[A-Za-z][A-Za-z0-9_ ]*\d+-\d+\]")
+_ERROR_OR_FATAL = re.compile(r"\b(?:ERROR|FATAL)\b", re.I)
+_WARNING = re.compile(r"\bWARNING\b", re.I)
+_IMPORTANT_FALLBACK = re.compile(
+    r"\blicense\b|\b(?:failed|failure|timeout|timed out)\b|FODEX_\w*FAIL", re.I)
+_LOCATION_PATTERNS = (
+    re.compile(
+        r"\[(?P<file>(?:[A-Za-z]:)?[^\[\]\r\n]+?\."
+        r"(?:sv|svh|v|vh|xdc|tcl)):(?P<line>\d+)(?::\d+)?\]", re.I),
+    re.compile(
+        r"(?:^|[\s\[(])(?P<file>(?:[A-Za-z]:)?[^\s\[\]():]+?\."
+        r"(?:sv|svh|v|vh|xdc|tcl)):(?P<line>\d+)(?::\d+)?", re.I),
+    re.compile(
+        r"(?:^|[\s\[])(?P<file>(?:[A-Za-z]:)?[^\s\[\]():]+?\."
+        r"(?:sv|svh|v|vh|xdc|tcl))\((?P<line>\d+)\)", re.I),
+)
+
+
+def _unique(values):
+    return list(dict.fromkeys(
+        value for value in values if value is not None and value != ""))
+
+
+def _location_from_line(line: str) -> dict | None:
+    for pattern in _LOCATION_PATTERNS:
+        match = pattern.search(line)
+        if match:
+            return {"file": match.group("file").strip(" '\""),
+                    "line": int(match.group("line"))}
+    return None
+
+
+def _shorten_line(line: str, limit: int) -> tuple[str, bool]:
+    text = line.strip()
+    if len(text) <= limit:
+        return text, False
+    marker = " ... "
+    if limit <= len(marker):
+        return text[:limit], True
+    head = (limit - len(marker)) // 2
+    tail = limit - len(marker) - head
+    return text[:head] + marker + text[-tail:], True
+
+
+def _expected_actual(lines: list[str], preferred: list[int]
+                     ) -> tuple[str | None, str | None, list[int]]:
+    expected = actual = None
+    evidence = []
+    ordered = _unique(preferred)
+    combined = re.compile(
+        r"\bexpected\b\s*(?::|=)?\s*(?P<expected>.+?)\s*"
+        r"(?:,|;|\bbut\b)?\s*\b(?:got|actual)\b\s*(?::|=)?\s*"
+        r"(?P<actual>.+?)(?:\s+\[[^]]+\])?\s*$", re.I)
+    for index in ordered:
+        match = combined.search(lines[index])
+        if match:
+            return (_shorten_line(match.group("expected"), 500)[0],
+                    _shorten_line(match.group("actual"), 500)[0], [index])
+    for index in ordered:
+        if expected is None:
+            match = re.search(r"\bexpected\b\s*[:=]\s*(.+)$", lines[index], re.I)
+            if match:
+                expected = _shorten_line(match.group(1), 500)[0]
+                evidence.append(index)
+        if actual is None:
+            match = re.search(r"\bactual\b\s*[:=]\s*(.+)$", lines[index], re.I)
+            if match:
+                actual = _shorten_line(match.group(1), 500)[0]
+                evidence.append(index)
+        if expected is not None and actual is not None:
+            break
+    return expected, actual, _unique(evidence)
+
+
+def _related_warning_indices(lines: list[str], primary: int,
+                             primary_codes: list[str], limit: int = 2) -> list[int]:
+    causal = lines[primary]
+    signal_terms = re.findall(r"['\"]([A-Za-z_][A-Za-z0-9_$]*)['\"]", causal)
+    signal_terms.extend(re.findall(
+        r"\b(?:signal|port|net|variable|identifier|module)\s+"
+        r"['\"]?([A-Za-z_][A-Za-z0-9_$]*)", causal, re.I))
+    terms = _unique(term.lower() for term in signal_terms if len(term) > 1)
+    codes = {code.lower() for code in primary_codes}
+    selected = []
+    for index, line in enumerate(lines):
+        if index == primary or not _WARNING.search(line):
+            continue
+        lowered = line.lower()
+        if any(term in lowered for term in terms) or any(code in lowered for code in codes):
+            selected.append(index)
+            if len(selected) == limit:
+                break
+    return selected
+
+
+def _pack_lines(lines: list[str], indices: list[int], limit: int) -> tuple[str, bool]:
+    selected = []
+    seen = set()
+    truncated = False
+    for index in indices:
+        if index in seen or not lines[index].strip():
+            continue
+        seen.add(index)
+        available = limit - sum(len(item) for item in selected) - len(selected)
+        if available <= 0:
+            truncated = True
+            continue
+        line, shortened = _shorten_line(lines[index], min(800, available))
+        if not line:
+            continue
+        if len(line) > available:
+            truncated = True
+            continue
+        selected.append(line)
+        truncated = truncated or shortened
+    marker = "[additional diagnostics omitted; see full log]"
+    if truncated and selected and len("\n".join(selected)) + 1 + len(marker) <= limit:
+        selected.append(marker)
+    return "\n".join(selected), truncated
+
 
 # 检查 Vivado 运行日志是否触发许可证（License）获取失败
 def license_failure(log: str) -> bool:
@@ -43,11 +163,70 @@ def availability(*, vivado_root=None, use_environment=True, search_path=None) ->
 
 
 # 提取过滤 Vivado 核心错误与警告日志，生成用于大模型反思修复的精炼反馈
-def summarize(log: str, limit: int = 2000) -> str:
+def diagnostic_record(log: str, limit: int = 2000, *, stage: str | None = None) -> dict:
+    """Select causal diagnostics by priority while the full log remains evidence."""
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
+        raise ValueError("diagnostic character limit must be a positive integer")
     lines = log.splitlines()
-    relevant = [line for line in lines if re.search(r"error|fatal|warning|license|FODEX_", line, re.I)]
-    text = "\n".join(relevant or lines[-20:])
-    return text if len(text) <= limit else text[:limit] + "\n[diagnostic truncated; see full log]"
+    error_indices = [index for index, line in enumerate(lines)
+                     if _ERROR_OR_FATAL.search(line)]
+    code_indices = [index for index, line in enumerate(lines)
+                    if _DIAGNOSTIC_CODE.search(line)]
+    fallback_indices = [index for index, line in enumerate(lines)
+                        if _IMPORTANT_FALLBACK.search(line)]
+    warning_indices = [index for index, line in enumerate(lines) if _WARNING.search(line)]
+    primary = next(iter(error_indices or code_indices or fallback_indices or warning_indices), None)
+
+    if primary is None:
+        candidates = [index for index, line in enumerate(lines) if line.strip()][-20:]
+        summary, truncated = _pack_lines(lines, candidates, limit)
+        return {"schema_version": 1, "stage": stage, "summary": summary,
+                "diagnostic_codes": [], "location": None,
+                "expected": None, "actual": None, "warnings": [],
+                "truncated": truncated}
+
+    context_indices = list(range(max(0, primary - 3), min(len(lines), primary + 4)))
+    priority_for_metadata = _unique([
+        primary, *error_indices[:4], *code_indices[:4], *context_indices])
+    location = None
+    location_index = None
+    for index in priority_for_metadata:
+        location = _location_from_line(lines[index])
+        if location:
+            location_index = index
+            break
+    expected, actual, value_indices = _expected_actual(lines, priority_for_metadata)
+
+    error_codes = [code for index in error_indices
+                   for code in _DIAGNOSTIC_CODE.findall(lines[index])]
+    diagnostic_codes = _unique(error_codes or [
+        code for index in code_indices
+        for code in _DIAGNOSTIC_CODE.findall(lines[index])])[:8]
+    primary_codes = _DIAGNOSTIC_CODE.findall(lines[primary])
+    related_warnings = _related_warning_indices(lines, primary, primary_codes)
+
+    candidates = [primary]
+    candidates.extend(index for index in code_indices[:4]
+                      if index != primary and (
+                          not _WARNING.search(lines[index]) or index in related_warnings))
+    for index in range(max(0, primary - 2), min(len(lines), primary + 3)):
+        if not _WARNING.search(lines[index]) or index in related_warnings:
+            candidates.append(index)
+    candidates.extend(index for index in error_indices[:3] if index != primary)
+    if location_index is not None:
+        candidates.append(location_index)
+    candidates.extend(value_indices)
+    candidates.extend(related_warnings)
+    summary, truncated = _pack_lines(lines, candidates, limit)
+    return {"schema_version": 1, "stage": stage, "summary": summary,
+            "diagnostic_codes": diagnostic_codes, "location": location,
+            "expected": expected, "actual": actual,
+            "warnings": [lines[index].strip() for index in related_warnings],
+            "truncated": truncated}
+
+
+def summarize(log: str, limit: int = 2000, *, stage: str | None = None) -> str:
+    return diagnostic_record(log, limit, stage=stage)["summary"]
 
 
 # 调度 Vivado 对候选代码执行语法预检、xvlog 编译、xelab 分析与轻量综合
@@ -84,8 +263,14 @@ def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART
               "scope": "DUT-only compilation, elaboration and synthesis; functional correctness unverified",
               "official_level": None, "simulation": "not_run"}
 
-    def finish(status: str, diagnostic: str, retryable: bool = False):
+    def finish(status: str, diagnostic: str, retryable: bool = False,
+               details: dict | None = None):
         report.update(status=status, success=status == "passed", error=diagnostic)
+        if status != "passed":
+            details = details or diagnostic_record(
+                diagnostic, stage=report.get("current_stage"))
+            details["summary"] = diagnostic
+            report["diagnostic"] = details
         report["artifacts"] = {name: str(work / name) for name in
                                ("synthesized.dcp", "utilization.rpt", "timing_summary.rpt")
                                if (work / name).is_file()}
@@ -142,10 +327,13 @@ exit 0
                   "command": [tools[executable], *arguments], "marker_found": marker_ok}
         records.append(record)
         if not ok:
-            diagnostic = summarize(log) or f"{name} failed without diagnostic output"
+            details = diagnostic_record(log, stage=name)
+            diagnostic = details["summary"] or f"{name} failed without diagnostic output"
+            details["summary"] = diagnostic
             environment = (name == "preflight" or result.timed_out or result.cleanup_error
                            or license_failure(log))
-            return finish("unavailable" if environment else "failed", diagnostic, not environment)
+            return finish("unavailable" if environment else "failed", diagnostic,
+                          not environment, details)
         if name == "preflight":
             # The preflight Tcl exits successfully only after exact-version validation.
             report["vivado_version"] = required_version

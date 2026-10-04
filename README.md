@@ -73,6 +73,12 @@ SHA-256；模型只接收文件内唯一、非空的 `## Model Instructions` 段
 诊断码、因果消息、位置、期望/实际值和关联 requirement ID。该精简 observation 已含
 诊断时，不再额外附加同内容的 `feedback`。
 
+Vivado 失败反馈不再把 warning 与 error 合并后截取前 2000 字符。工具先选择首个
+`ERROR/FATAL`、错误码、相邻上下文、源码位置和 expected/actual，再补充少量相关
+warning；完整阶段日志仍写入归档。当前模型调用仍由本地状态逐轮重建并使用
+`/chat/completions`，本阶段没有接入[服务端 compaction](https://developers.openai.com/api/docs/guides/compaction)；
+后续先评估 token-aware 动态装箱。
+
 Agent 默认开启模型自生成测试台（`AGENT_SELFTEST=generate`）。按需设置 `off` 关闭后，继续进行 RTL 静态检查、编译和综合；这些检查不证明功能正确。
 如需根据工具可用性决定是否生成测试台，可设置 `AGENT_SELFTEST=auto`。已有环境变量会覆盖默认值。
 

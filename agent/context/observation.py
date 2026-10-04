@@ -93,7 +93,7 @@ def model_observation_view(observation: dict) -> dict:
         "failed_stage": failed_stage,
         "owner": owner if isinstance(owner, str) else None,
         "diagnostic_codes": diagnostic_codes,
-        "causal_message": causal_message[:2000] if causal_message else None,
+        "causal_message": causal_message,
         "location": _model_location(location),
         "expected": expected,
         "actual": actual,

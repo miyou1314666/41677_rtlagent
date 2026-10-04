@@ -40,6 +40,12 @@ RTL 和测试台分别传入，综合只读取 RTL。当前支持独立 `.v`/`.s
 每次运行复制源码到 `EDA_TMP`（未设置时为系统临时目录）并记录 SHA-256，不修改原文件。目录默认保留，终端 JSON 的 `result_file` 指向当次结果。
 产物包括波形 `simulation.wdb` 和 `simulation.vcd`、`synthesized.dcp`、`synthesized.v`、资源/时序/DRC 报告和各阶段日志。仿真脚本从测试台顶层记录一级信号变化到 VCD；WDB 保留 Vivado 的完整波形数据。
 
+失败结果的 `report.diagnostic` 是面向修复的结构化视图，不代替原始日志。它优先保留
+首个 `ERROR/FATAL`、错误码、错误附近行、源码文件与行号、expected/actual；warning
+只保留与失败信号或错误码相关的至多两条。DUT-only 检查从当前失败阶段提取，
+模型自测试同样不会把已通过阶段的 warning 混入摘要。需要复核或重新诊断时始终以
+各阶段 `*.console.log` 为准。
+
 ## 从归档生成辅助图片
 
 Agent 执行这一流程时使用 [波形与资源统计图 Skill](../.agents/skills/verification-plots/SKILL.md)。

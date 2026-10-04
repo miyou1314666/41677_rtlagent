@@ -365,7 +365,13 @@ class StructuredStageTests(unittest.TestCase):
         result = ToolResult(
             "failed", "ERROR: [VRFC 10-4982] syntax error", True,
             evidence={"report": {"vivado_version": "2026.1", "stages": [
-                {"name": "compile", "success": False}]}})
+                {"name": "compile", "success": False}], "diagnostic": {
+                    "summary": "ERROR: [VRFC 10-4982] syntax error near count",
+                    "diagnostic_codes": ["[VRFC 10-4982]"],
+                    "location": {"file": "solution.sv", "line": 12},
+                    "expected": "identifier", "actual": ";",
+                    "requirement_ids": ["R3"],
+                }}})
         observation = verification_observation(
             "attempt_001", "a" * 64, result,
             source=("module Demo(input logic a, output logic y); assign y = a; endmodule "
@@ -375,6 +381,14 @@ class StructuredStageTests(unittest.TestCase):
         self.assertTrue({"declaration_or_syntax", "module_declaration",
                          "continuous_assignment"}.issubset(observation["rtl_constructs"]))
         self.assertNotIn("sequential_logic", observation["rtl_constructs"])
+        self.assertEqual(observation["diagnostic"], {
+            "summary": "ERROR: [VRFC 10-4982] syntax error near count",
+            "source_ref": None,
+            "location": {"file": "solution.sv", "line": 12},
+            "requirement_ids": ["R3"],
+            "expected": "identifier",
+            "actual": ";",
+        })
 
     def test_design_guidance_uses_current_requirement_text_not_historical_ids(self):
         problem = {"retrieval_features": ["counter"], "requirements": [

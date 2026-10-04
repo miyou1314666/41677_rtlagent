@@ -1,5 +1,6 @@
 """Tests for protocol, filesystem, process, and FPGA text boundaries."""
 
+import hashlib
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
@@ -14,10 +15,12 @@ from agent.models.base import ModelError
 from agent.tools.rtl import check_interface
 from agent.solver.candidates import extract_rtl
 from agent.run.workspace import Workspace
-from agent.tools.vivado.candidate import availability
-from agent.tools.vivado.candidate import verify_candidate
+from agent.tools.vivado.candidate import availability, diagnostic_record, verify_candidate
 from agent.tools.vivado.flow import run_flow
 from agent.tools.execution.base import ProcessResult
+from agent.verification.base import ToolResult
+from agent.verification.selftest import TestbenchArtifact
+from agent.verification.selftest_flow import verify_selftest
 
 
 class RtlTests(unittest.TestCase):
@@ -125,6 +128,54 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(result.evidence["report"]["vivado_version"], "2026.1")
 
+    def test_warning_flood_cannot_displace_structured_error(self):
+        log = "\n".join([
+            *[f"WARNING: unrelated generated clock warning {index}" for index in range(300)],
+            "source context before the failure",
+            ("ERROR: [VRFC 10-4982] syntax error near 'count'; "
+             "Expected 8'h0A, got 8'h09 [solution.sv:42]"),
+            "source context after the failure",
+            "WARNING: signal 'count' has no driver [solution.sv:42]",
+            "WARNING: unrelated reset warning [solution.sv:3]",
+        ])
+
+        details = diagnostic_record(log, limit=400, stage="compile")
+
+        self.assertTrue(details["summary"].startswith("ERROR: [VRFC 10-4982]"))
+        self.assertLessEqual(len(details["summary"]), 400)
+        self.assertIn("source context before", details["summary"])
+        self.assertIn("source context after", details["summary"])
+        self.assertNotIn("generated clock warning", details["summary"])
+        self.assertNotIn("unrelated reset warning", details["summary"])
+        self.assertEqual(details["diagnostic_codes"], ["[VRFC 10-4982]"])
+        self.assertEqual(details["location"], {"file": "solution.sv", "line": 42})
+        self.assertEqual(details["expected"], "8'h0A")
+        self.assertEqual(details["actual"], "8'h09")
+        self.assertEqual(details["warnings"], [
+            "WARNING: signal 'count' has no driver [solution.sv:42]"])
+
+    def test_single_line_error_preserves_location_and_values(self):
+        details = diagnostic_record(
+            "ERROR: [VRFC 10-4982] Expected: identifier; actual: ; [solution.sv:12]")
+
+        self.assertEqual(details["location"], {"file": "solution.sv", "line": 12})
+        self.assertEqual(details["expected"], "identifier")
+        self.assertEqual(details["actual"], ";")
+
+    def test_candidate_report_retains_structured_diagnostic(self):
+        diagnostic = "\n".join([
+            *[f"WARNING: unrelated warning {index}" for index in range(200)],
+            "FATAL: [Synth 8-2715] width mismatch [solution.sv:17]",
+        ])
+
+        result, _ = self.run_flow(bad_stage="synthesize", diagnostic=diagnostic)
+
+        details = result.evidence["report"]["diagnostic"]
+        self.assertTrue(result.summary.startswith("FATAL: [Synth 8-2715]"))
+        self.assertEqual(details["stage"], "synthesize")
+        self.assertEqual(details["diagnostic_codes"], ["[Synth 8-2715]"])
+        self.assertEqual(details["location"], {"file": "solution.sv", "line": 17})
+
     def test_license_error_is_environment_even_with_zero_exit(self):
         result, _ = self.run_flow(bad_stage="synthesize", diagnostic="License checkout failed")
         self.assertEqual(result.status, "unavailable")
@@ -145,6 +196,46 @@ class CandidateFlowTests(unittest.TestCase):
         result, calls = self.run_flow(bad_stage="preflight", diagnostic="ERROR: Required Vivado version is 2026.1")
         self.assertEqual(result.status, "unavailable")
         self.assertEqual(len(calls), 1)
+
+
+class SelftestDiagnosticTests(unittest.TestCase):
+    def test_only_failed_stage_log_is_summarized(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "solution.sv"
+            source.write_text("module TopModule(input a, output y); assign y=a; endmodule")
+            testbench_path = root / "tb_fodex.sv"
+            testbench_path.write_text(
+                "module tb_fodex; TopModule dut(); initial $finish; endmodule")
+            testbench = TestbenchArtifact(
+                testbench_path, hashlib.sha256(testbench_path.read_bytes()).hexdigest(), ())
+            preflight_log = root / "preflight.console.log"
+            compile_log = root / "compile.console.log"
+            preflight_log.write_text("\n".join(
+                f"WARNING: passed-stage noise {index}" for index in range(300)))
+            compile_log.write_text(
+                "ERROR: [VRFC 10-4982] syntax error [solution.sv:23]\n")
+            report = {
+                "success": False,
+                "status": "failed",
+                "current_stage": "compile",
+                "result_file": str(root / "result.json"),
+                "stages": [
+                    {"name": "preflight", "success": True, "log": str(preflight_log)},
+                    {"name": "compile", "success": False, "log": str(compile_log)},
+                ],
+            }
+
+            result = verify_selftest(
+                source, testbench=testbench, top="TopModule", timeout=10,
+                run_design=lambda **_kwargs: report,
+                check_availability=lambda: ToolResult("passed", "available"))
+
+        self.assertEqual(result.status, "failed")
+        self.assertIn("ERROR: [VRFC 10-4982]", result.summary)
+        self.assertNotIn("passed-stage noise", result.summary)
+        self.assertEqual(result.evidence["report"]["diagnostic"]["location"],
+                         {"file": "solution.sv", "line": 23})
 
 
 class FullFlowPolicyTests(unittest.TestCase):

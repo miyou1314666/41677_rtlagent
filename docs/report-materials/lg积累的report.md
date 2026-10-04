@@ -213,10 +213,18 @@ HTTP / CLI
 #### 2026-10-04 P2：修复 observation 模型视图压缩
 
 - **状态：结构压缩和归档不变性已通过离线回归，真实修复收益待题集验证。** 完整静态/Vivado observation 仍写入逐尝试归档，并继续供修复门禁、错误经验检索和审计使用；`agent.context.observation` 只向模型投影 attempt ID、失败阶段、责任方、诊断码、因果消息、源文件/行号、期望/实际值和关联 requirement ID。
-- `agent.context.prompts` 在精简 observation 已携带诊断码或因果消息时省略独立 feedback，避免同一诊断同时出现在 feedback、`diagnostic.summary` 和完整 observation；若结构化诊断缺失，仍保留 bounded feedback 作为兼容回退。完整上一候选继续保留，未用压缩掩盖待修源码。
+- `agent.context.prompts` 在精简 observation 已携带诊断码或因果消息时省略独立 feedback，避免同一诊断同时出现在 feedback、`diagnostic.summary` 和完整 observation；若结构化诊断缺失，仍保留兼容 feedback，并由整次上下文预算门禁统一处理，不再单独做前缀截断。完整上一候选继续保留，未用压缩掩盖待修源码。
 - 对一份含候选哈希、生产者、阶段耗时、日志引用、范围和 artifact 引用的固定结构 observation，同输入旧组装为 6721 字符，新投影为 6155 字符，减少 566 字符（8.4%）。这与 P1 使用最小 observation 的 6005 字符夹具输入不同，两个修复总数不能直接互比。
 - 2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行完整软件回归，293 项通过、9 项环境相关测试跳过；边界检查 0 个错误、28 份指南本地链接检查 0 个错误、coding-agent Skill 同步检查通过。未调用真实模型或 Vivado。
 - 证据位置：`agent/context/observation.py`、`agent/context/prompts.py`、`tests/unit/test_context.py`、`tests/unit/test_runtime.py`、`tests/unit/test_runtime_skills.py`、`tests/fixtures/model_skill_projection.json`。
+
+#### 2026-10-04 P3：Vivado 诊断优先级提取
+
+- **状态：诊断选择、结构化传递和离线回归已通过，真实失败样本收益待验证。** `agent.tools.vivado.candidate.diagnostic_record()` 在完整阶段日志之外生成最多 2000 字符的修复视图：优先首个 `ERROR/FATAL` 和错误码，再装入错误前后少量非 warning 行、源码文件/行号及 expected/actual；超长单行保留首尾，warning 只有与当前错误信号或错误码相关时才保留，且最多两条。它不再把所有 warning/error 混合后截取前缀。
+- DUT-only 候选验证把结构化诊断写入 `report.diagnostic`；模型自测试只用当前失败阶段日志生成摘要，已通过阶段的完整日志仍用于许可证、超时、测试台归属等责任判断和归档。`verification_observation()` 优先消费该结构，再由 `model_observation_view()` 投影给修复模型；完整阶段日志和完整 observation 均未删除。
+- 回归构造了 300 条前置 warning 后才出现 `VRFC 10-4982` 的日志，验证首个真实错误、前后上下文、`solution.sv:42`、expected/actual 和一条相关 warning 仍被保留；另覆盖候选报告接线、单行诊断和 self-test 已通过阶段 warning 隔离。2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行 `python3 -B -m unittest discover -s tests -p 'test_*.py'`，297 项通过、9 项环境相关测试跳过，退出码 0；28 份指南本地链接检查和 `git diff --check` 通过。未调用真实模型或 Vivado。
+- 当前模型客户端仍调用 `/chat/completions`，每个生成/修复轮从运行状态重新组装上下文；本阶段没有为面向长会话、通过 Responses API 使用的[服务端 compaction](https://developers.openai.com/api/docs/guides/compaction)迁移传输层。下一压缩优先项仍是 token-aware 动态装箱。
+- 证据位置：`agent/tools/vivado/candidate.py`、`agent/verification/selftest_flow.py`、`agent/solver/stages.py`、`agent/context/observation.py`、`agent/context/prompts.py`、`tests/unit/test_agent_tools.py`、`tests/unit/test_runtime_skills.py`、`docs/architecture.md` 和 `docs/运行产物结构.md`。
 
 ### 4.4 自我验证
 
@@ -511,6 +519,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - 当前离线回归：2026-10-04，159 项，156 通过、3 跳过；覆盖经验闭环、精简经验上下文与独立 Skill/自测开关组合，命令见第 5.3 节。
 - 上下文压缩前结构基线：`tests/fixtures/context_prompt_baseline.json`；P1 固定结构样例相关片段由 1671 字符降至 532 字符（减少 68.2%），本次完整回归为 287 项通过、9 项环境相关测试跳过，边界、文档与 coding-agent Skill 同步检查通过，真实固定题集对照仍待运行。
 - Skill/修复上下文结构夹具：`tests/fixtures/model_skill_projection.json`；P1 Skill 投影的同输入历史测量为生成 9545→4816、修复 9931→6005，P2 含完整审计字段的 observation 同输入测量为 6721→6155（减少 566 字符、8.4%）。P2 完整软件回归为 293 项通过、9 项环境相关测试跳过，真实模型与题集对照仍待运行。
+- P3 Vivado 诊断选择：`agent/tools/vivado/candidate.py` 与 `tests/unit/test_agent_tools.py`；300 条 warning 洪泛、结构化位置/expected/actual、候选报告和 self-test 失败阶段隔离均有离线测试，本次完整软件回归为 297 项通过、9 项环境相关测试跳过，真实 Vivado 失败样本和题集修复率仍待验证。
 - 运行时 Skill 初稿与阶段验证范围：`docs/skill-draft.md`。
 - 架构融合、真实 Windows 桥接与历史全量回归：`docs/fusion-record.md`。
 - 真实 Vivado 迁移验证、命令和外部证据根：`docs/migration-plan.md`。

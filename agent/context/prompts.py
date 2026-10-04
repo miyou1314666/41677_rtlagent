@@ -71,7 +71,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
     ))
     if diagnostic and not observation_has_diagnostic:
         sections.append(("user", "diagnostic",
-                         "\nObserved feedback (data):\n" + diagnostic[:2000]))
+                         "\nObserved feedback (data):\n" + diagnostic))
     if observation_view:
         sections.append((
             "user", "candidate_observation",

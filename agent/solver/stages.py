@@ -358,7 +358,10 @@ def static_observation(attempt_id: str, candidate_hash: str, standalone, interfa
 def verification_observation(attempt_id: str, candidate_hash: str, result,
                              *, plan_id: str | None = None, source: str = "") -> dict:
     report = result.evidence.get("report") or {}
-    diagnostic = result.summary or report.get("error", "")
+    status_message = result.summary or report.get("error", "")
+    structured = result.evidence.get("diagnostic") or report.get("diagnostic") or {}
+    structured = structured if isinstance(structured, dict) else {}
+    diagnostic = structured.get("summary") or status_message
     # Process metadata remains reliable when tool output is empty or truncated.
     records = report.get("stages", [])
     stopped = any(item.get("timed_out") for item in records)
@@ -366,14 +369,14 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
     deadline_messages = {"wall clock timeout", "total verification wall clock timeout",
                          "verification deadline exhausted"}
     stopped = stopped or any(text.strip().lower() in deadline_messages
-                             for text in (diagnostic, report.get("error", "")))
+                             for text in (status_message, diagnostic, report.get("error", "")))
     if result.status == "passed":
         owner = "none"
     elif stopped:
         owner = "cancellation"
     elif cleanup_failed:
         owner = "environment"
-    elif result.status == "unknown" and diagnostic.startswith("Frozen testbench needs review;"):
+    elif result.status == "unknown" and status_message.startswith("Frozen testbench needs review;"):
         owner = "testbench"
     elif result.status == "failed":
         owner = "candidate"
@@ -381,12 +384,16 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
         owner = "license" if re.search(
             r"\blicense (?:checkout (?:failed|denied)|expired|missing)\b"
             r"|\bflexnet licensing error\b|\bunable to obtain a license\b"
-            r"|\ba valid license was not found\b", diagnostic, re.I) else "environment"
+            r"|\ba valid license was not found\b", status_message, re.I) else "environment"
     else:
         owner = "internal"
     actionable = owner == "candidate" and bool(result.retryable)
-    diagnostic_codes = sorted(set(re.findall(
-        r"\[[A-Za-z][A-Za-z0-9_ ]*\d+-\d+\]", diagnostic)))
+    structured_codes = structured.get("diagnostic_codes", [])
+    structured_codes = structured_codes if isinstance(structured_codes, list) else []
+    diagnostic_codes = list(dict.fromkeys([
+        *[code for code in structured_codes if isinstance(code, str) and code],
+        *re.findall(r"\[[A-Za-z][A-Za-z0-9_ ]*\d+-\d+\]", diagnostic),
+    ]))
     stages = []
     for item in report.get("stages", []):
         outcome = "passed" if item.get("success") else "unavailable" if item.get("timed_out") or item.get("cleanup_error") else "failed"
@@ -415,9 +422,12 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
             "cause": {"owner": owner, "kind": f"{owner}_{result.status}",
                       "retryable": actionable, "actionable": actionable},
             "stages": stages,
-            "diagnostic": {"summary": diagnostic[:2000], "source_ref": None,
-                           "location": None, "requirement_ids": [],
-                           "expected": None, "actual": None},
+            "diagnostic": {"summary": diagnostic,
+                           "source_ref": structured.get("source_ref"),
+                           "location": structured.get("location"),
+                           "requirement_ids": structured.get("requirement_ids", []),
+                           "expected": structured.get("expected"),
+                           "actual": structured.get("actual")},
             "scope": {"established": established,
                       "not_established": [item for item in ("functional_behavior", "timing_closure", "bitstream", "hardware")
                                           if item not in established],
