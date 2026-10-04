@@ -13,6 +13,12 @@ hashes, tool outcomes or artifact references.
   "candidate_hash": "sha256:...",
   "status": "passed | failed | unavailable | unknown",
   "eligible_for_vivado": true,
+  "producer": {
+    "tool": "fodex-static",
+    "version": "1",
+    "language": "systemverilog"
+  },
+  "rtl_constructs": [],
   "cause": {
     "owner": "none | candidate | input | tool | internal",
     "kind": "stable_cause_code",
@@ -44,6 +50,10 @@ hashes, tool outcomes or artifact references.
 Use the single-source hash defined by candidate generation and repair.
 `gates` contains the configured checks actually attempted. A finding that is
 outside those gate names stays in referenced evidence.
+
+`producer` identifies the deterministic host checker. `rtl_constructs` contains
+normalized facts conservatively recognized in the exact candidate source or a
+failed gate; absence means unknown, not a match.
 
 `scope.established` states the precise support achieved. A text-only port check
 can establish names, directions and numeric widths it understood; it cannot

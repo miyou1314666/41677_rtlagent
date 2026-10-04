@@ -20,6 +20,13 @@ def _error_entry(identifier="compile-syntax") -> dict:
         "applicability": ["Vivado compile failure in candidate RTL"],
         "diagnostic_codes": ["[VRFC 10-4982]"],
         "stable_phrases": ["syntax error"],
+        "match_conditions": {
+            "stages": ["compile"],
+            "tools": ["vivado"],
+            "tool_versions": ["2026.1"],
+            "languages": ["systemverilog"],
+            "rtl_constructs": ["declaration_or_syntax"],
+        },
         "cause": "A candidate declaration is syntactically incomplete.",
         "actions": ["Correct the first causal declaration error and rerun the frozen plan."],
         "counterindications": ["The diagnostic belongs to the testbench."],
@@ -144,6 +151,18 @@ class ExperienceCatalogTests(unittest.TestCase):
                 _error_entry(), expected_parent_hash=parent["catalog_hash"],
                 reviewer="reviewer-1", policy_version="policy-v1",
                 evaluation_ref="evaluation/held-out.json", evidence_refs=[],
+                candidate_id="exp_001", reason_codes=["reviewed"],
+                history_root=self.root / "history", sources=self.sources)
+
+    def test_error_publication_requires_structured_match_conditions(self):
+        parent = inspect_catalogs(self.sources)
+        entry = _error_entry()
+        del entry["match_conditions"]
+        with self.assertRaisesRegex(ExperienceCatalogError, "match_conditions"):
+            publish_reviewed_entry(
+                entry, expected_parent_hash=parent["catalog_hash"],
+                reviewer="reviewer-1", policy_version="policy-v1",
+                evaluation_ref="evaluation/held-out.json", evidence_refs=["evidence/ref"],
                 candidate_id="exp_001", reason_codes=["reviewed"],
                 history_root=self.root / "history", sources=self.sources)
 

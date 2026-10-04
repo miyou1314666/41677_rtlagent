@@ -178,8 +178,8 @@ class RuntimeTests(unittest.TestCase):
     def test_nonactionable_static_failure_stops_before_repair(self):
         from agent.solver.stages import static_observation
 
-        def nonactionable(*args):
-            value = static_observation(*args)
+        def nonactionable(*args, **kwargs):
+            value = static_observation(*args, **kwargs)
             value["cause"]["actionable"] = False
             return value
 

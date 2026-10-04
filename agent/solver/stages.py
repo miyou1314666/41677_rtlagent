@@ -214,6 +214,42 @@ def _merge_design_guidance(items: list[dict]) -> list[dict]:
     return merged
 
 
+def _rtl_constructs(source: str, diagnostic: str) -> list[str]:
+    """Return conservative normalized RTL facts for error-lesson filtering."""
+    facts = set()
+    lowered_source = re.sub(
+        r'//[^\r\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', " ", source,
+        flags=re.S).lower()
+    lowered_diagnostic = diagnostic.lower()
+    source_patterns = {
+        "module_declaration": r"\bmodule\b",
+        "net_or_variable_declaration": r"\b(?:input|output|inout|wire|reg|logic)\b",
+        "continuous_assignment": r"\bassign\b",
+        "procedural_assignment": r"\balways(?:_comb|_ff|_latch)?\b",
+        "sequential_logic": r"\b(?:always_ff|posedge|negedge)\b",
+        "combinational_logic": r"\b(?:assign|always_comb)\b",
+        "signed_arithmetic": r"\bsigned\b",
+        "vector_width": r"\[[^\]\r\n]+:[^\]\r\n]+\]",
+        "packed_concatenation": r"\{[^{}\r\n]+\}",
+    }
+    facts.update(name for name, pattern in source_patterns.items()
+                 if re.search(pattern, lowered_source))
+    diagnostic_patterns = {
+        "module_interface": r"\b(?:required module|top module|ports?|black box|binding)\b",
+        "external_dependency": (
+            r"\b(?:external (?:files?|dependenc(?:y|ies))|host operations?"
+            r"|include|readmem)\b"),
+        "declaration_or_syntax": r"\b(?:syntax|declar(?:ation|ed)|not declared)\b",
+        "width_or_signedness": r"\b(?:width|signed|unsigned|operand|shift)\b",
+        "procedural_driver": r"\b(?:multiple drivers?|multi-driven|driver conflict)\b",
+        "combinational_assignment": r"\b(?:latch|incomplete assignment)\b",
+        "memory_or_index": r"\b(?:memory|array|index|address)\b",
+    }
+    facts.update(name for name, pattern in diagnostic_patterns.items()
+                 if re.search(pattern, lowered_diagnostic))
+    return sorted(facts)
+
+
 def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2) -> dict:
     features = _normalized_terms(problem.get("retrieval_features", []))
     problem_text = "\n".join(item.get("requirement", "")
@@ -271,7 +307,8 @@ def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2
             "rejection_summary": rejected, "failure": None}
 
 
-def static_observation(attempt_id: str, candidate_hash: str, standalone, interface_result) -> dict:
+def static_observation(attempt_id: str, candidate_hash: str, standalone, interface_result,
+                       *, source: str = "") -> dict:
     results = (("source_support", standalone), ("interface", interface_result))
     gates = []
     statuses = []
@@ -286,9 +323,19 @@ def static_observation(attempt_id: str, candidate_hash: str, standalone, interfa
     status = "failed" if "failed" in statuses else "unavailable" if "unavailable" in statuses else "unknown" if "unknown" in statuses else "passed"
     owner = "candidate" if status == "failed" else "tool" if status in ("unknown", "unavailable") else "none"
     retryable = status == "failed" and any(getattr(result, "retryable", False) for _, result in results if result)
+    failed_gates = [gate for gate in gates if gate["status"] == "failed"]
+    diagnostic = "\n".join(gate["summary"] for gate in failed_gates)
+    rtl_constructs = set(_rtl_constructs(source, diagnostic))
+    if any(gate["name"] == "interface" for gate in failed_gates):
+        rtl_constructs.add("module_interface")
+    if any(gate["name"] == "source_support" for gate in failed_gates):
+        rtl_constructs.add("external_dependency")
     return {"schema_version": 1, "attempt_id": attempt_id,
             "candidate_hash": f"sha256:{candidate_hash}", "status": status,
             "eligible_for_vivado": status == "passed",
+            "producer": {"tool": "fodex-static", "version": "1",
+                         "language": "systemverilog"},
+            "rtl_constructs": sorted(rtl_constructs),
             "cause": {"owner": owner, "kind": "static_" + status,
                       "retryable": retryable, "actionable": retryable},
             "gates": gates,
@@ -298,7 +345,7 @@ def static_observation(attempt_id: str, candidate_hash: str, standalone, interfa
 
 
 def verification_observation(attempt_id: str, candidate_hash: str, result,
-                             *, plan_id: str | None = None) -> dict:
+                             *, plan_id: str | None = None, source: str = "") -> dict:
     report = result.evidence.get("report") or {}
     diagnostic = result.summary or report.get("error", "")
     # Process metadata remains reliable when tool output is empty or truncated.
@@ -350,6 +397,10 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
     return {"schema_version": 1, "attempt_id": attempt_id,
             "candidate_hash": f"sha256:{candidate_hash}",
             "plan_id": plan_id, "outcome": result.status,
+            "producer": {"tool": "vivado",
+                         "version": str(report.get("vivado_version") or "unknown"),
+                         "language": "systemverilog"},
+            "rtl_constructs": _rtl_constructs(source, diagnostic),
             "cause": {"owner": owner, "kind": f"{owner}_{result.status}",
                       "retryable": actionable, "actionable": actionable},
             "stages": stages,
@@ -366,6 +417,39 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
             "artifact_manifest_ref": result.evidence.get("result_file")}
 
 
+def _error_rejection_summary() -> dict:
+    return {"wrong_kind_or_trust": 0, "stage_mismatch": 0, "tool_mismatch": 0,
+            "version_mismatch": 0, "language_mismatch": 0,
+            "rtl_construct_mismatch": 0, "diagnostic_mismatch": 0,
+            "counterindicated_or_conflicting": 0, "outside_budget": 0}
+
+
+def _merge_error_guidance(items: list[dict]) -> list[dict]:
+    merged = []
+    by_cause_action_and_conditions = {}
+    for item in items:
+        key = (
+            item["supported_cause"].strip().lower(),
+            tuple(value.strip().lower() for value in item["corrective_actions"]),
+            tuple(sorted(_normalized_terms(item["applicability"]))),
+            tuple(sorted(_normalized_terms(item["counterindications"]))),
+            tuple((field, tuple(values)) for field, values in
+                  sorted(item["match_conditions"].items())),
+        )
+        existing = by_cause_action_and_conditions.get(key)
+        if existing is None:
+            by_cause_action_and_conditions[key] = item
+            merged.append(item)
+            continue
+        for field in ("memory_ids", "match_basis", "preserve_requirement_ids",
+                      "limitations", "verification_scope"):
+            existing[field] = list(dict.fromkeys([*existing[field], *item[field]]))
+    for number, item in enumerate(merged, 1):
+        item["guidance_id"] = f"EG{number}"
+        item.pop("match_conditions", None)
+    return merged
+
+
 def error_guidance(observation: dict, problem: dict, catalog: dict,
                    snapshot: dict, limit: int = 2) -> dict:
     cause = observation.get("cause", {})
@@ -374,53 +458,114 @@ def error_guidance(observation: dict, problem: dict, catalog: dict,
         diagnostic = "\n".join(gate.get("summary", "")
                                for gate in observation.get("gates", [])
                                if gate.get("status") == "failed")
+    failed_stages = [item for item in observation.get("stages", [])
+                     if item.get("outcome") == "failed"]
+    stage = next((item.get("name") for item in failed_stages
+                  if item.get("name")),
+                 "static" if observation.get("gates") else "unknown")
+    diagnostic_code_values = {
+        str(code).strip() for code in (
+            [code for item in failed_stages for code in item.get("diagnostic_codes", [])]
+            + [gate.get("diagnostic_code") for gate in observation.get("gates", [])
+               if gate.get("status") == "failed"])
+        if isinstance(code, str) and code.strip()}
+    diagnostic_code_lookup = {code.lower(): code for code in diagnostic_code_values}
+    diagnostic_codes = set(diagnostic_code_lookup)
+    producer = observation.get("producer", {})
+    tool = str(producer.get("tool", "unknown")).strip().lower()
+    version = str(producer.get("version", "unknown")).strip().lower()
+    language = str(producer.get("language", "unknown")).strip().lower()
+    rtl_constructs = _normalized_terms(observation.get("rtl_constructs", []))
+    query = {"stage": stage, "diagnostic_codes": sorted(diagnostic_code_values),
+             "stable_phrases": [diagnostic[:200]],
+             "producer": {"tool": tool, "version": version,
+                          "language": language},
+             "rtl_constructs": sorted(rtl_constructs),
+             "features": problem.get("retrieval_features", []),
+             "requirement_ids": [item["id"] for item in problem.get("requirements", [])]}
     if cause.get("owner") != "candidate" or not cause.get("actionable"):
         return {"schema_version": 1, "status": "skipped",
                 "attempt_id": observation.get("attempt_id"), "observation_ref": None,
-                "snapshot": snapshot, "query": {}, "limits": {"max_items": limit},
-                "guidance": [], "rejection_summary": {}, "failure": None}
-    selected = []
-    rejected = {"wrong_kind_or_trust": 0, "diagnostic_mismatch": 0,
-                "counterindicated_or_conflicting": 0, "outside_budget": 0}
+                "snapshot": snapshot, "query": query, "limits": {"max_items": limit},
+                "guidance": [], "rejection_summary": _error_rejection_summary(),
+                "failure": None}
+    eligible = []
+    rejected = _error_rejection_summary()
+    diagnostic_lowered = diagnostic.lower()
+    features = _normalized_terms(problem.get("retrieval_features", []))
     for lesson in catalog.get("lessons", []):
         if lesson.get("kind") != "error_lesson" or lesson.get("trust_state") != "promoted":
             rejected["wrong_kind_or_trust"] += 1
             continue
-        phrases = [*lesson.get("diagnostic_codes", []), *lesson.get("stable_phrases", [])]
-        matched = [phrase for phrase in phrases if len(phrase) >= 8 and phrase.lower() in diagnostic.lower()]
-        if not matched:
+        conditions = lesson.get("match_conditions", {})
+        if stage.lower() not in _normalized_terms(conditions.get("stages", [])):
+            rejected["stage_mismatch"] += 1
+            continue
+        if tool not in _normalized_terms(conditions.get("tools", [])):
+            rejected["tool_mismatch"] += 1
+            continue
+        required_versions = _normalized_terms(conditions.get("tool_versions", []))
+        if required_versions and version not in required_versions:
+            rejected["version_mismatch"] += 1
+            continue
+        if language not in _normalized_terms(conditions.get("languages", [])):
+            rejected["language_mismatch"] += 1
+            continue
+        required_constructs = _normalized_terms(conditions.get("rtl_constructs", []))
+        if not required_constructs.issubset(rtl_constructs):
+            rejected["rtl_construct_mismatch"] += 1
+            continue
+        matching_codes = sorted(
+            diagnostic_codes & _normalized_terms(lesson.get("diagnostic_codes", [])))
+        matching_phrases = sorted(
+            (phrase for phrase in lesson.get("stable_phrases", [])
+             if len(phrase) >= 8 and phrase.lower() in diagnostic_lowered),
+            key=lambda phrase: (-len(phrase), phrase.lower()))
+        if not matching_codes and not matching_phrases:
             rejected["diagnostic_mismatch"] += 1
             continue
         counterindications = [str(item).lower()
                               for item in lesson.get("counterindications", [])]
-        features = {str(item).lower() for item in problem.get("retrieval_features", [])}
-        if any(item in features or (item and item in diagnostic.lower())
+        if any(item in features or (item and item in diagnostic_lowered)
                for item in counterindications):
             rejected["counterindicated_or_conflicting"] += 1
             continue
-        if len(selected) >= limit:
-            rejected["outside_budget"] += 1
-            continue
-        selected.append({"guidance_id": f"EG{len(selected) + 1}",
-                         "memory_ids": [lesson["id"]], "match_basis": matched,
-                         "supported_cause": lesson.get("cause", ""),
-                         "corrective_actions": lesson.get("actions", []),
-                         "applicability": lesson.get("applicability", []),
-                         "counterindications": lesson.get("counterindications", []),
-                         "preserve_requirement_ids": [item["id"] for item in problem.get("requirements", [])],
-                         "limitations": lesson.get("limitations", []),
-                         "verification_scope": lesson.get("verification_scope", [])})
+        diagnostic_basis = ([f"diagnostic code: {diagnostic_code_lookup[code]}"
+                             for code in matching_codes]
+                            if matching_codes else
+                            [f"stable phrase: {phrase}" for phrase in matching_phrases])
+        match_basis = [*diagnostic_basis, f"stage: {stage}", f"tool: {tool}",
+                       f"language: {language}"]
+        if required_versions:
+            match_basis.append(f"tool version: {version}")
+        match_basis.extend(f"rtl construct: {item}"
+                           for item in sorted(required_constructs))
+        item = {"guidance_id": "", "memory_ids": [lesson["id"]],
+                "match_basis": match_basis,
+                "supported_cause": lesson.get("cause", ""),
+                "corrective_actions": lesson.get("actions", []),
+                "applicability": lesson.get("applicability", []),
+                "counterindications": lesson.get("counterindications", []),
+                "preserve_requirement_ids": [item["id"] for item in problem.get("requirements", [])],
+                "limitations": lesson.get("limitations", []),
+                "verification_scope": lesson.get("verification_scope", []),
+                "match_conditions": {
+                    field: sorted(_normalized_terms(conditions.get(field, [])))
+                    for field in ("stages", "tools", "tool_versions", "languages",
+                                  "rtl_constructs")}}
+        diagnostic_rank = 2 if matching_codes else 1
+        phrase_specificity = max((len(phrase) for phrase in matching_phrases), default=0)
+        scope_specificity = len(required_constructs) + bool(required_versions)
+        eligible.append((diagnostic_rank, scope_specificity, phrase_specificity,
+                         lesson["id"], item))
+    eligible.sort(key=lambda candidate: (-candidate[0], -candidate[1],
+                                         -candidate[2], candidate[3]))
+    merged = _merge_error_guidance([item for *_, item in eligible])
+    selected = merged[:limit]
+    rejected["outside_budget"] = max(len(merged) - len(selected), 0)
     return {"schema_version": 1, "status": "matched" if selected else "empty",
             "attempt_id": observation.get("attempt_id"), "observation_ref": None,
-            "snapshot": snapshot,
-            "query": {"stage": next((item.get("name") for item in observation.get("stages", [])
-                                       if item.get("outcome") == "failed"), "static"),
-                      "diagnostic_codes": sorted({code for item in observation.get("stages", [])
-                                                   if item.get("outcome") == "failed"
-                                                   for code in item.get("diagnostic_codes", [])}),
-                      "stable_phrases": [diagnostic[:200]],
-                      "features": problem.get("retrieval_features", []),
-                      "requirement_ids": [item["id"] for item in problem.get("requirements", [])]},
+            "snapshot": snapshot, "query": query,
             "limits": {"max_items": limit}, "guidance": selected,
             "rejection_summary": rejected, "failure": None}
 

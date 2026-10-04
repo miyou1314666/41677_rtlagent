@@ -9,7 +9,8 @@ import unittest
 from agent.context.experience import DEFAULT_CATALOGS, ExperienceCatalogError, catalog_snapshot
 from agent.context.runtime_skills import RUNTIME_SKILL_IDS, RuntimeSkillCatalog
 from agent.solver.stages import (decompose_problem, design_guidance, error_guidance,
-                                 extract_experience, verification_observation)
+                                 extract_experience, static_observation,
+                                 verification_observation)
 from agent.verification.base import ToolResult
 
 
@@ -39,6 +40,10 @@ def _promoted_error(identifier="error"):
     return {"id": identifier, "kind": "error_lesson", "trust_state": "promoted",
             "applicability": ["Candidate RTL compile failure"],
             "diagnostic_codes": ["[VRFC 10-4982]"], "stable_phrases": ["syntax error"],
+            "match_conditions": {
+                "stages": ["compile"], "tools": ["vivado"],
+                "tool_versions": ["2026.1"], "languages": ["systemverilog"],
+                "rtl_constructs": ["declaration_or_syntax"]},
             "cause": "A candidate declaration is syntactically incomplete.",
             "actions": ["Correct the first causal declaration and rerun the frozen plan."],
             "counterindications": ["The source role is a testbench."],
@@ -122,15 +127,105 @@ class StructuredStageTests(unittest.TestCase):
     def test_static_failure_summary_reaches_error_retrieval(self):
         observation = {"attempt_id": "attempt_001",
                        "cause": {"owner": "candidate", "actionable": True},
+                       "producer": {"tool": "fodex-static", "version": "1",
+                                    "language": "systemverilog"},
+                       "rtl_constructs": ["module_interface"],
                        "gates": [{"status": "passed", "summary": "irrelevant diagnostic"},
                                  {"status": "failed", "summary": "Required module TopModule missing"}]}
         catalog = {"lessons": [{"id": "module-name", "kind": "error_lesson",
                                 "trust_state": "promoted", "stable_phrases": ["Required module"],
+                                "match_conditions": {
+                                    "stages": ["static"], "tools": ["fodex-static"],
+                                    "tool_versions": ["1"], "languages": ["systemverilog"],
+                                    "rtl_constructs": ["module_interface"]},
                                 "actions": ["Restore the requested module name"]}]}
         result = error_guidance(observation, {}, catalog, {})
         self.assertEqual(result["status"], "matched")
         self.assertEqual(result["guidance"][0]["memory_ids"], ["module-name"])
         self.assertNotIn("irrelevant", result["query"]["stable_phrases"][0])
+
+    def test_static_observation_records_matching_context(self):
+        observation = static_observation(
+            "attempt_001", "a" * 64,
+            ToolResult("failed", "Generated RTL uses host operations or external files", True),
+            None, source="module Demo; initial $readmemh(\"data.hex\", memory); endmodule")
+        self.assertEqual(observation["producer"], {
+            "tool": "fodex-static", "version": "1", "language": "systemverilog"})
+        self.assertIn("external_dependency", observation["rtl_constructs"])
+
+    def test_error_guidance_ranks_exact_code_before_phrase_and_merges_duplicates(self):
+        observation = {
+            "attempt_id": "attempt_001",
+            "cause": {"owner": "candidate", "actionable": True},
+            "producer": {"tool": "vivado", "version": "2026.1",
+                         "language": "systemverilog"},
+            "rtl_constructs": ["declaration_or_syntax", "module_declaration"],
+            "stages": [{"name": "compile", "outcome": "failed",
+                        "diagnostic_codes": ["[VRFC 10-4982]"]}],
+            "diagnostic": {"summary": "ERROR: [VRFC 10-4982] syntax error"},
+        }
+        phrase = _promoted_error("a-phrase")
+        phrase["diagnostic_codes"] = []
+        phrase["cause"] = "The diagnostic may reflect a different parser context."
+        phrase["actions"] = ["Inspect the parser context before changing a declaration."]
+        exact = _promoted_error("z-exact")
+        duplicate = _promoted_error("y-exact-duplicate")
+        result = error_guidance(
+            observation, {}, {"lessons": [phrase, exact, duplicate]}, {}, limit=1)
+        self.assertEqual(result["guidance"][0]["memory_ids"],
+                         ["y-exact-duplicate", "z-exact"])
+        self.assertTrue(result["guidance"][0]["match_basis"][0].startswith(
+            "diagnostic code:"))
+        self.assertEqual(result["rejection_summary"]["outside_budget"], 1)
+
+    def test_error_guidance_hard_filters_scope_before_diagnostic_matching(self):
+        observation = {
+            "attempt_id": "attempt_001",
+            "cause": {"owner": "candidate", "actionable": True},
+            "producer": {"tool": "vivado", "version": "2026.1",
+                         "language": "systemverilog"},
+            "rtl_constructs": ["declaration_or_syntax"],
+            "stages": [{"name": "compile", "outcome": "failed",
+                        "diagnostic_codes": ["[VRFC 10-4982]"]}],
+            "diagnostic": {"summary": "ERROR: [VRFC 10-4982] syntax error"},
+        }
+        lessons = []
+        mismatches = {
+            "stage": ("stages", ["elaborate"]),
+            "tool": ("tools", ["other-tool"]),
+            "version": ("tool_versions", ["2025.2"]),
+            "language": ("languages", ["verilog"]),
+            "construct": ("rtl_constructs", ["memory_or_index"]),
+        }
+        for identifier, (field, value) in mismatches.items():
+            lesson = _promoted_error(identifier)
+            lesson["match_conditions"] = {**lesson["match_conditions"], field: value}
+            lessons.append(lesson)
+        diagnostic = _promoted_error("diagnostic")
+        diagnostic["diagnostic_codes"] = ["[VRFC 10-9999]"]
+        diagnostic["stable_phrases"] = ["unrelated distinctive diagnostic"]
+        lessons.append(diagnostic)
+        result = error_guidance(observation, {}, {"lessons": lessons}, {})
+        self.assertEqual(result["status"], "empty")
+        for reason in ("stage_mismatch", "tool_mismatch", "version_mismatch",
+                       "language_mismatch", "rtl_construct_mismatch",
+                       "diagnostic_mismatch"):
+            self.assertEqual(result["rejection_summary"][reason], 1)
+
+    def test_verification_observation_records_matching_context(self):
+        result = ToolResult(
+            "failed", "ERROR: [VRFC 10-4982] syntax error", True,
+            evidence={"report": {"vivado_version": "2026.1", "stages": [
+                {"name": "compile", "success": False}]}})
+        observation = verification_observation(
+            "attempt_001", "a" * 64, result,
+            source=("module Demo(input logic a, output logic y); assign y = a; endmodule "
+                    "// always_ff signed [7:0] is only commentary"))
+        self.assertEqual(observation["producer"], {
+            "tool": "vivado", "version": "2026.1", "language": "systemverilog"})
+        self.assertTrue({"declaration_or_syntax", "module_declaration",
+                         "continuous_assignment"}.issubset(observation["rtl_constructs"]))
+        self.assertNotIn("sequential_logic", observation["rtl_constructs"])
 
     def test_design_guidance_uses_current_requirement_text_not_historical_ids(self):
         problem = {"retrieval_features": ["counter"], "requirements": [

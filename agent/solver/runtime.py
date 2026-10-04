@@ -415,7 +415,8 @@ class Runtime:
             archived_code = archived_source.read_text(encoding="utf-8")
             standalone, interface_result = review_text(archived_code, prompt, interface, top)
             observation = static_observation(attempt_record["attempt_id"], digest,
-                                             standalone, interface_result)
+                                             standalone, interface_result,
+                                             source=archived_code)
             observation["archive_ref"] = archive.add_static_observation(attempt, observation)
             static_observations[attempt] = observation
             persist_state(state)
@@ -509,7 +510,8 @@ class Runtime:
                         evidence=result.evidence)
             vivado_observation = verification_observation(attempt_record["attempt_id"],
                                                           digest, result,
-                                                          plan_id=verification_plan["plan_id"])
+                                                          plan_id=verification_plan["plan_id"],
+                                                          source=archived_code)
             vivado_observation["artifact_manifest_ref"] = verification_ref
             vivado_observation["archive_ref"] = archive.add_verification_observation(
                 attempt, vivado_observation)
