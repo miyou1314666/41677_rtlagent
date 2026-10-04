@@ -15,10 +15,22 @@ def strip_comments(text: str) -> str:
                   lambda m: m[0] if m[0].startswith('"') else " ", text, flags=re.S)
 
 
+def code_tokens(text: str) -> str:
+    """Mask non-code text for conservative keyword checks, preserving offsets.
+
+    This is not preprocessing or parsing. Escaped identifiers are opaque tokens:
+    their spelling may contain comment markers, keywords or system-task names.
+    Callers needing string contents (such as a simulation pass marker) must
+    inspect those separately. Never use this view as the archived RTL source.
+    """
+    return re.sub(r'"(?:\\[\s\S]|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/|\\[^\s]+',
+                  lambda match: re.sub(r"[^\r\n]", " ", match[0]), text)
+
+
 # 独立性前置检查：禁止生成的 RTL 依赖外部文件或使用非综合主机操作 ($fopen, `include 等)
 def check_standalone(code: str) -> ToolResult:
     """Generated DUTs must not access the host or depend on external files."""
-    clean = strip_comments(code)
+    clean = code_tokens(code)
     denied = re.search(r"\$(?:system|fopen|fclose|fwrite|fread|readmem[bh]|writemem[bh])\b|`include\b|\bDPI\b", clean)
     if denied:
         return ToolResult("failed", "Standalone generated RTL cannot use host operations or external files", True)
@@ -28,7 +40,7 @@ def check_standalone(code: str) -> ToolResult:
 # 解析 ANSI 风格端口签名，提取端口方向与位宽
 def _ports(code: str, top: str) -> dict[str, tuple[str, int]] | None:
     """Simple ANSI ports only. Symbolic ranges/non-ANSI remain unknown."""
-    clean = strip_comments(code)
+    clean = code_tokens(code)
     match = re.search(r"\bmodule\s+" + re.escape(top) + r"\s*\((.*?)\)\s*;", clean, re.S)
     if not match:
         return None
@@ -57,7 +69,7 @@ def _ports(code: str, top: str) -> dict[str, tuple[str, int]] | None:
 
 # 端口接口一致性检查：比对生成的代码端口与题目规格要求是否吻合
 def check_interface(code: str, prompt: str, interface: str, top: str) -> ToolResult:
-    clean = strip_comments(code)
+    clean = code_tokens(code)
     if not re.search(r"\bmodule\s+" + re.escape(top) + r"\b", clean):
         return ToolResult("failed", f"Required module {top} is missing", True)
     actual = _ports(code, top)

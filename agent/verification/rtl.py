@@ -7,7 +7,7 @@ from agent.tools import rtl
 
 # 纯文本快速完整性检查：验证 module 声明合法性与 module/endmodule 数量闭合平衡
 def complete_module_text(code: str) -> bool:
-    clean = rtl.strip_comments(code)
+    clean = rtl.code_tokens(code)
     return bool(re.search(r"\bmodule\s+" + rtl.IDENT, clean) and
                 re.match(r"(?:module\b|package\b|`timescale\b|`default_nettype\b)", clean.lstrip()) and
                 len(re.findall(r"\bmodule\b", clean)) == len(re.findall(r"\bendmodule\b", clean)))

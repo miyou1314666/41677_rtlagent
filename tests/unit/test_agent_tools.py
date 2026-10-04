@@ -129,12 +129,13 @@ class FoundationTests(unittest.TestCase):
 class CandidateFlowTests(unittest.TestCase):
     """Fake executable results verify orchestration, never actual RTL behavior."""
 
-    def run_flow(self, *, bad_stage=None, diagnostic="", missing_artifact=False):
+    def run_flow(self, *, bad_stage=None, diagnostic="", missing_artifact=False,
+                 code="module TopModule(input a, output y); assign y=a; endmodule"):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         source = root / "source.sv"
-        source.write_text("module TopModule(input a, output y); assign y=a; endmodule")
+        source.write_text(code, encoding="utf-8")
         calls = []
 
         def fake_execute(argv, *, cwd, log, timeout):
@@ -166,6 +167,27 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertEqual(result.evidence["report"]["simulation"], "not_run")
         self.assertIsNone(result.evidence["report"]["official_level"])
         self.assertEqual(result.evidence["report"]["vivado_version"], "2026.1")
+
+    def test_dependency_words_in_notes_do_not_block_verification(self):
+        result, calls = self.run_flow(code=(
+            'module TopModule(input a, output y);\n'
+            '// no `include or $readmemh dependency\n'
+            '/* $readmemb is not used */\n'
+            'localparam NOTE = "$readmemh `include";\n'
+            'assign y = a; endmodule\n'))
+        self.assertEqual(result.status, "passed")
+        self.assertEqual([item[0] for item in calls],
+                         ["preflight", "compile", "elaborate", "synthesize"])
+
+    def test_real_external_dependencies_still_stop_before_tool_execution(self):
+        for statement in ('`include "helper.svh"',
+                          'initial $readmemh("image.hex", data);',
+                          'initial $readmemb("image.bin", data);'):
+            with self.subTest(statement=statement):
+                result, calls = self.run_flow(code=(
+                    'module TopModule();\n' + statement + '\nendmodule\n'))
+                self.assertEqual(result.status, "unknown")
+                self.assertEqual(calls, [])
 
     def test_zero_exit_error_blocks_dependent_stages(self):
         result, calls = self.run_flow(bad_stage="compile", diagnostic="ERROR: [VRFC 10-4982] syntax error")
@@ -388,6 +410,8 @@ class TransportTests(unittest.TestCase):
         self.assertIn("401", str(context.exception))
         self.assertNotIn("test-secret", str(context.exception))
         self.assertEqual(len(self.requests), 1)
+
+
 
     def test_empty_choices_are_protocol_error(self):
         self.body = {"choices": []}

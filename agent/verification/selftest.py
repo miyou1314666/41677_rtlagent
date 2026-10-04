@@ -8,7 +8,7 @@ import re
 
 from agent.models.base import Model, ModelError
 from agent.run.context_metrics import context_manifest, with_reported_usage
-from agent.tools.rtl import strip_comments
+from agent.tools.rtl import code_tokens, strip_comments
 from agent.run.workspace import Workspace
 from agent.run.events import Events
 
@@ -80,7 +80,7 @@ def parse_testbench(content: str, *, design_top: str) -> tuple[str, tuple[dict, 
             raise TestbenchError("Requirement checks must be nonempty labels")
     if not isinstance(source, str) or not 1 <= len(source) <= 100_000:
         raise TestbenchError("Missing or oversized testbench source")
-    clean = strip_comments(source)
+    clean = code_tokens(source)
     modules = re.findall(r"\bmodule\s+([A-Za-z_]\w*)", clean)
     if modules != [TESTBENCH_TOP] or len(re.findall(r"\bendmodule\b", clean)) != 1:
         raise TestbenchError("Exactly one tb_fodex module is required; do not define the DUT")
@@ -90,7 +90,8 @@ def parse_testbench(content: str, *, design_top: str) -> tuple[str, tuple[dict, 
                "isunknown", "urandom", "urandom_range", "random"}
     if set(re.findall(r"\$(\w+)", clean)) - allowed or re.search(r'`include\b|\bDPI\b', clean):
         raise TestbenchError("Testbench uses unsupported external or system operations")
-    if not all(token in clean for token in ("$fatal", "$finish", "FODEX_TB_PASS", "#")):
+    if (not all(token in clean for token in ("$fatal", "$finish", "#"))
+            or "FODEX_TB_PASS" not in strip_comments(source)):
         raise TestbenchError("Missing failure, completion, or finite-time constructs")
     if not re.search(r"!==|===|\bassert\s*\(", clean):
         raise TestbenchError("An X/Z-aware comparison or assertion is required")

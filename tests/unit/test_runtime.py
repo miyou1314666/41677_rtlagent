@@ -117,6 +117,27 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual([row["seq"] for row in trace], list(range(1, len(trace) + 1)))
 
+    def test_documentation_string_does_not_spend_a_repair_attempt(self):
+        code = GOOD.replace('assign y', 'localparam NOTE = "module $fopen"; assign y')
+        result, output, model, calls, _ = self.run_solve(
+            [code], [ToolResult("passed", "DUT checks passed")])
+        self.assertEqual(result["selected_attempt"], 1)
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(calls, [code])
+        self.assertEqual(output.read("solution.v"), code)
+
+
+    def test_string_cannot_supply_top_module_before_tool_call(self):
+        code = ('module Other(); localparam NOTE = '
+                '"module TopModule(input a, output y); endmodule"; endmodule\n')
+        result, output, model, calls, _ = self.run_solve(
+            [code, GOOD], [ToolResult("passed", "DUT checks passed")])
+        self.assertEqual(result["selected_attempt"], 2)
+        self.assertEqual(calls, [GOOD])
+        self.assertIn("Required module", model.contexts[1][-1]["content"])
+        self.assertEqual(output.read("solution.v"), GOOD)
+
+
     def test_missing_tool_publishes_only_with_explicit_unverified_policy(self):
         result, output, _, _, _ = self.run_solve(
             [GOOD], [ToolResult("unavailable", "no native toolchain")],

@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from agent.tools.types import ToolResult
+from agent.tools.rtl import code_tokens
 from agent.tools.execution import native
 from agent.tools.vivado.flow import ERROR_LINE, IDENTIFIER, tcl_quote, discover_tools
 
@@ -244,7 +245,7 @@ def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART
     if capability.status != "passed":
         return capability
     code = source.read_text(encoding="utf-8")
-    if re.search(r'`include\b|\$readmem[bh]\b', code):
+    if re.search(r'`include\b|\$readmem[bh]\b', code_tokens(code)):
         return ToolResult("unknown", "External RTL dependencies require an explicit manifest")
     if scratch is None and use_environment:
         scratch = os.environ.get("EDA_TMP")

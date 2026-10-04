@@ -27,6 +27,22 @@
 
 详细规则：[checks.md](../../skill/rtl-static-check/references/checks.md)、[handoff.md](../../skill/rtl-static-check/references/handoff.md)。
 
+## 2026-10-05：文本检查只读取实际代码
+
+参照 [ROSS RTL lint 对注释误读的说明](https://github.com/Xilinx/ross-ai-assistant/blob/2cdc9eef1b6b5b17fa45f5e4d468e5483a1c92de/skills/vivado-rtl-lint/SKILL.md)，在本地复现并修正了相邻的文本边界问题：字符串里的 `$fopen` 会触发外部操作拒绝，字符串里的模块声明会冒充实际顶层，字符串里的 `module/endmodule` 还会影响候选完整性计数。
+
+`agent.tools.rtl.code_tokens` 为已有关键字检查生成等长视图，遮去注释、字符串和转义标识符，保留换行与位置。源码支持、接口和模块完整性检查复用这一实现；归档、模型修复与 Vivado 仍收到原始源码。自测结构检查也使用该视图，DUT 实例、结束调用、比较和 watchdog 不能仅由消息字符串提供；成功消息标记仍单独读取含字符串的文本。
+
+该改动沿用原来的静态门禁、修复预算及自测配置，不增加模型调用、工具阶段或依赖。文本检查仍不负责宏展开、完整语法与功能证明。`tests/unit/test_rtl_lexical.py` 覆盖文本边界，`test_runtime.py` 检查合法消息不消耗修复轮次、缺失顶层不进入工具；均使用假模型和验证器。
+
+验证命令：
+
+```powershell
+python -X utf8 -B -m unittest tests.unit.test_rtl_lexical tests.unit.test_agent_tools tests.unit.test_selftest tests.unit.test_runtime.RuntimeTests tests.unit.test_runtime_skills tests.unit.test_routing
+```
+
+144 项全部通过（12.103 秒）；另有 28 篇指南链接检查、95 个模块依赖边界检查通过。完整 `scripts.closeout run` 执行 335 项，仍报告 9 个失败、8 个错误、17 个跳过，涉及 15 个失败测试方法。用修改前源码的临时副本对照，14 个方法仍失败；剩余 HTTP 方法在旧版和新版单独重跑均通过，暂按间歇问题保留证据。失败主要涉及 Windows 命令/路径、换行符和既有默认 Skill 开关差异；全量回归及故障审计未通过，不能以定向检查代替。未启动真实模型或 Vivado，本轮没有题集得分或实际耗时收益结论。
+
 ## 参考资料
 
 下表保留前期整理采用的资料和方法，便于队友回看。
