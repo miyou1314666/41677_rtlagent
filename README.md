@@ -58,6 +58,12 @@ PowerShell 中使用 `$env:AGENT_SKILLS = 'on'` 开启，使用
 对照实验应固定题集、模型、采样设置、预算、自测配置和工具环境，并记录启用组的
 Skill 与经验版本。无 Skill 的 Agent 仍有工具修复能力，是独立于官方 baseline 的实验组。
 
+生成和修复 Skill 的完整 `SKILL.md` 用于维护与运行身份，归档记录其完整文件
+SHA-256；模型只接收文件内唯一、非空的 `## Model Instructions` 段。
+`## Maintainer Reference` 与 `references/` 不进入提示词，实际投影仍由
+`context_manifest.stage_skill` 记录字符数、字节数和内容哈希。分段缺失、重复或
+顺序错误会在模型调用前失败，避免静默回退到完整正文。
+
 运行时只把检索结果的精简模型视图加入提示词，完整经验与完整检索记录继续保留在
 知识快照和运行归档中。`AGENT_GUIDANCE_CHARS` 默认为 `4000`，限制精简指导 JSON 的
 总字符数，且不得大于 `AGENT_CONTEXT_CHARS`；超限时按检索排名保留可容纳的前缀，
@@ -194,6 +200,11 @@ token 用量完整时，才用总量比较压缩幅度；正确率、停止原�
 字符数、字节数和哈希，供单元回归保留可复现的历史参照。它只是结构测量参照，不是
 题集正确率或官方 baseline 成绩；P1 后该历史快照保持不变，单元测试另行验证完整
 ProblemDefinition 到精简模型视图的净字符节省。真实压缩结论仍以上述固定题集对照为准。
+
+`tests/fixtures/model_skill_projection.json` 进一步冻结 `examples/mod10_pulse` 在生成和
+修复调用中的 Skill 投影与总字符数。相对上一版完整 Skill 注入，当前结构样例的生成
+上下文由 9545 降至 4816 字符（减少 49.5%），修复由 9931 降至 6005 字符（减少
+39.5%）。该结果只证明投影生效并位于目标量级，不代表真实题集 token 或正确率。
 
 开发 RTL 遇到具体故障后，按
 [Verilog 错误经验 Skill](.agents/skills/verilog-error-memory/SKILL.md)查询历史

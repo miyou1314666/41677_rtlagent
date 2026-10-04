@@ -8,11 +8,16 @@ import unittest
 
 from agent.context.experience import DEFAULT_CATALOGS, ExperienceCatalogError, catalog_snapshot
 from agent.context.guidance import model_guidance_chars
-from agent.context.runtime_skills import RUNTIME_SKILL_IDS, RuntimeSkillCatalog
+from agent.context.prompts import build_messages
+from agent.context.runtime_skills import (MODEL_EXECUTION_SKILL_IDS, RUNTIME_SKILL_IDS,
+                                          RuntimeSkillCatalog)
 from agent.solver.stages import (decompose_problem, design_guidance, error_guidance,
                                  extract_experience, static_observation,
                                  verification_observation)
 from agent.verification.base import ToolResult
+
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def _evidence():
@@ -61,6 +66,83 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                             for item in identities))
         with self.assertRaisesRegex(ValueError, "Unknown competition runtime Skill"):
             catalog.load("rtl-development-workflow")
+
+    def test_model_execution_skills_project_only_explicit_instructions(self):
+        catalog = RuntimeSkillCatalog()
+        expected_markers = {
+            "rtl-candidate-generation": "Choose the simplest complete structure",
+            "rtl-candidate-repair": "smallest evidence-supported correction",
+        }
+        for name in MODEL_EXECUTION_SKILL_IDS:
+            with self.subTest(name=name):
+                skill = catalog.load(name)
+                full_bytes = skill.path.read_bytes()
+                self.assertEqual(skill.sha256, hashlib.sha256(full_bytes).hexdigest())
+                self.assertIn(expected_markers[name], skill.model_instructions)
+                self.assertNotIn("## Model Instructions", skill.model_instructions)
+                self.assertNotIn("## Maintainer Reference", skill.model_instructions)
+                self.assertNotIn("The loader hashes this complete", skill.model_instructions)
+                self.assertLess(len(skill.model_instructions), len(full_bytes.decode("utf-8")))
+        self.assertEqual(catalog.load("rtl-solving-workflow").model_instructions, "")
+
+    def test_model_execution_skill_requires_one_ordered_nonempty_projection(self):
+        front = ("---\nname: rtl-candidate-generation\n---\n"
+                 "# Test\nAudience: the competition RTL agent\n")
+        cases = {
+            "missing": front + "No model section.\n",
+            "duplicate": (front + "## Model Instructions\nFirst\n"
+                          "## Model Instructions\nSecond\n"
+                          "## Maintainer Reference\nNotes\n"),
+            "reversed": (front + "## Maintainer Reference\nNotes\n"
+                         "## Model Instructions\nExecute\n"),
+            "intervening": (front + "## Model Instructions\nExecute\n"
+                            "## Extra Notes\nShould not reach the model.\n"
+                            "## Maintainer Reference\nNotes\n"),
+            "empty": (front + "## Model Instructions\n\n"
+                      "## Maintainer Reference\nNotes\n"),
+        }
+        for label, content in cases.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "rtl-candidate-generation" / "SKILL.md"
+                path.parent.mkdir()
+                path.write_text(content, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    RuntimeSkillCatalog(Path(directory)).load("rtl-candidate-generation")
+
+    def test_mod10_fixed_sample_uses_projected_skill_context(self):
+        prompt = (ROOT / "examples/mod10_pulse/task.md").read_text(encoding="utf-8")
+        source = (ROOT / "examples/mod10_pulse/mod10_pulse.v").read_text(encoding="utf-8")
+        interface = source.split(");", 1)[0] + ");"
+        problem = decompose_problem(prompt, interface)
+        self.assertEqual(problem["status"], "ready")
+        catalog = RuntimeSkillCatalog()
+        measured = {}
+        for name in sorted(MODEL_EXECUTION_SKILL_IDS):
+            skill = catalog.load(name)
+            repairing = name == "rtl-candidate-repair"
+            bundle = build_messages(
+                prompt, interface, source if repairing else "",
+                ("Observed mismatch: tick remains low when count wraps from 9 to 0."
+                 if repairing else ""),
+                100_000, stage_instructions=skill.model_instructions,
+                problem_definition=problem,
+                observation=({"attempt_id": "attempt_001", "cause": {
+                    "owner": "candidate", "actionable": True, "retryable": True}}
+                    if repairing else None),
+            )
+            measured[name] = {
+                "full_skill_chars": len(skill.path.read_text(encoding="utf-8")),
+                "full_skill_sha256": "sha256:" + skill.sha256,
+                "model_instructions_chars": len(skill.model_instructions),
+                "context_total_chars": bundle.manifest["total_chars"],
+                "context_sections": {
+                    section["name"]: section["chars"]
+                    for section in bundle.manifest["sections"]
+                },
+            }
+            self.assertLessEqual(bundle.manifest["total_chars"], 8_000)
+        expected = json.loads((ROOT / "tests/fixtures/model_skill_projection.json").read_text())
+        self.assertEqual(measured, expected["skills"])
 
     def test_wrong_audience_cannot_enter_runtime_context(self):
         with tempfile.TemporaryDirectory() as directory:

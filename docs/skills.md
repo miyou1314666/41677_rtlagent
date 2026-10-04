@@ -34,7 +34,9 @@
 启用后，比赛求解器通过固定白名单按阶段加载这些 Skill，并在运行归档中记录 Skill
 的调用。阶段对应与跳转定义在 [routing.py](../agent/solver/routing.py)，由
 `runtime.py` 使用；固定白名单仅负责限制可加载的名称。归档保留 Skill
-哈希、`SolveState`、各阶段结构化交接、选择记录和经验提取处置。它不会扫描
+完整文件哈希、`SolveState`、各阶段结构化交接、选择记录和经验提取处置。生成和
+修复主文件明确分为 `Model Instructions` 与 `Maintainer Reference`；加载器只把
+前者投影给模型，后者及 `references/` 仍供维护审计，不进入提示词。它不会扫描
 `.agents/skills/`。阶段 10 仍按设计留在活动求解之外，不会自动晋升或修改共享知识。
 设计检索要求具体特征相关性并按匹配强度排序、合并重复决定；验证通过的所选源码
 可以产生运行内 `design_pattern` 候选，修复链可以同时产生 `error_lesson`。空发布
@@ -100,4 +102,5 @@ python3 -B .agents/skills/rtl-development-workflow/scripts/check_skill_sync.py
 路由或工具能力。
 
 初稿内容、已加入的路由及待审核事项见[Skill 初稿与路由接入（待审核）](skill-draft.md)。
-只有生成与修复将 Skill 正文交给模型，其余阶段按现有 Python 函数执行。
+只有生成与修复将各自的 `Model Instructions` 投影交给模型，其余阶段按现有 Python
+函数执行。完整 Skill 文件哈希仍作为运行时身份归档。

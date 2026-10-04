@@ -326,7 +326,7 @@ class Runtime:
                 prompt_bundle = build_messages(
                     prompt, interface, candidate, feedback,
                     self.limits.context_chars,
-                    stage_instructions=(stage_skill.instructions
+                    stage_instructions=(stage_skill.model_instructions
                                         if stage_skill is not None else ""),
                     problem_definition=problem if self.skills_enabled else None,
                     guidance=active_guidance if self.skills_enabled else None,

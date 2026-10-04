@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from agent.context.runtime_skills import RUNTIME_SKILL_IDS
+from agent.context.runtime_skills import MODEL_EXECUTION_SKILL_IDS, RUNTIME_SKILL_IDS
 from agent.solver.routing import ROUTES, next_stage
 
 
@@ -30,6 +30,10 @@ class RoutingTests(unittest.TestCase):
                         load.assert_not_called()
 
     def test_default_routes_follow_stage_contracts(self):
+        self.assertEqual(
+            {route.skill for route in ROUTES.values() if route.execution == "model"},
+            set(MODEL_EXECUTION_SKILL_IDS),
+        )
         cases = {
             "initialized": ("status", {"ready": "problem_decomposition", "blocked": "candidate_selection"}),
             "problem_decomposition": ("status", {

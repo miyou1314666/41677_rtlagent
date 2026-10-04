@@ -86,6 +86,13 @@ Vivado 阶段。运行时判断再次调用模型是否有价值；工具本身�
 到原题物理行号的映射、明确假设和检索特征，并在仍然完整的原题行前标注 `[R*]`；
 模型提示词不得再次复制 requirement 正文或 `verification_obligations`。
 
+生成与修复 Skill 是完整的维护文档和运行时身份，但模型只接收各自主文件中唯一的
+`## Model Instructions` 段。`agent.context.runtime_skills` 对完整 UTF-8 文件计算
+SHA-256，并把该完整文件身份写入 Skill 调用和模型调用归档；同时严格验证模型段与
+后续 `## Maintainer Reference` 段存在、唯一、非空且顺序正确。模型段本身由
+`context_manifest` 单独计量和散列。宿主执行的其他 Skill 不产生模型指令投影，
+维护说明和 `references/` 不进入提示词。
+
 求解器和核心工具不得导入 `adapter` 的具体实现。启动层可以注入 Windows 桥接；
 该桥接实现核心层拥有的接口。即使省略可选桥接，`agent/tools/` 下仍须保留比赛
 环境的原生执行能力。平台适配器负责路径转换、文件传输和执行控制，不负责判断

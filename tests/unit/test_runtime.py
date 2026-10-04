@@ -153,8 +153,11 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(model.contexts), 3)
         self.assertEqual(len(calls), 1)
         self.assertEqual(result["selected_attempt"], 3)
-        self.assertIn("name: rtl-candidate-generation", model.contexts[0][0]["content"])
-        self.assertIn("name: rtl-candidate-repair", model.contexts[1][0]["content"])
+        self.assertIn("Choose the simplest complete structure", model.contexts[0][0]["content"])
+        self.assertIn("smallest evidence-supported correction", model.contexts[1][0]["content"])
+        for context in model.contexts:
+            self.assertNotIn("## Maintainer Reference", context[0]["content"])
+            self.assertNotIn("name: rtl-candidate-", context[0]["content"])
         observation = model.contexts[1][-1]["content"].split(
             "Current candidate observation (data):\n", 1)[1].split("\n", 1)[0]
         self.assertEqual(json.loads(observation)["attempt_id"], "attempt_001")
@@ -230,6 +233,13 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn("memory_ids", prompt)
         self.assertNotIn("selection_basis", prompt)
         call = json.loads((output.root / "runs/test/calls/001.json").read_text())
+        full_skill = ROOT / "skill/rtl-candidate-generation/SKILL.md"
+        self.assertEqual(call["stage_skill"], {
+            "name": "rtl-candidate-generation",
+            "sha256": hashlib.sha256(full_skill.read_bytes()).hexdigest(),
+            "path": "skill/rtl-candidate-generation/SKILL.md",
+        })
+        self.assertNotIn("Maintainer Reference", call["messages"][0]["content"])
         context = call["context_manifest"]
         self.assertEqual(context["reported_tokens_in"], 20)
         self.assertEqual(context["reported_tokens_out"], 10)

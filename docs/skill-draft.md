@@ -43,8 +43,8 @@
 
 ### Skill 怎么用上
 
-- **生成代码**：把 `rtl-candidate-generation` 正文放进模型提示词。
-- **修复代码**：把 `rtl-candidate-repair` 正文、上一版代码和报错放进模型提示词。
+- **生成代码**：把 `rtl-candidate-generation` 的 `Model Instructions` 投影放进模型提示词。
+- **修复代码**：把 `rtl-candidate-repair` 的 `Model Instructions` 投影、上一版代码和报错放进模型提示词。
 - **其他阶段**：由现有 Python 函数执行，并记录对应 Skill 的加载情况。
   修改这些 Skill 的文字后，还需要检查 Python 实现是否同步。
 

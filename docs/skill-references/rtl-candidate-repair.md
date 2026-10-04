@@ -17,9 +17,10 @@
 
 ## 当前实现与接入待办
 
-代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-03 的代码核对。
+代码入口：[runtime.py](../../agent/solver/runtime.py)、[runtime_skills.py](../../agent/context/runtime_skills.py)。以下状态依据 2026-10-04 的代码核对。
 
-- `prompts.py` 已提供原题、接口、完整上一版、拆题结果和经验；失败反馈目前截取至 2000 字符。
+- `prompts.py` 已提供原题、接口、完整上一版、精简拆题视图、经验和 Skill 的 `Model Instructions`；失败反馈目前截取至 2000 字符，完整 Skill 文件哈希仍保留在调用归档。
+- `examples/mod10_pulse` 固定结构样例的修复上下文由上一版完整 Skill 注入的 9931 字符降至 6005 字符（减少 39.5%）；这是结构回归，不是题集正确率或真实 token 结论。
 - 修复现已接收完整结构化观察和归档引用；其中期望/实际值等字段由上游实际填写。
 - `artifacts.py` 已保存 parent_attempt_id、origin=repair 和 repair 子记录；affected_requirement_ids 目前为空。
 - runtime 记录最多 8000 字符的差异；handoff 中 repair_basis、change、generation 等分组需要映射到现有归档与调用记录。
