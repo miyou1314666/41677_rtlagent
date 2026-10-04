@@ -176,8 +176,8 @@ HTTP / CLI
 保留什么丢弃什么。*
 
 - 每轮保留原始题目和显式接口，不为满足上下文预算而截断原始需求；超出默认 60000 字符预算时明确失败。
-- 提示词按当前阶段加入一个运行时 Skill。生成阶段使用题目定义和设计指导；修复阶段另外加入上一候选、当前失败观测和错误指导。`skill/*/references/` 不会被自动整体塞入提示词。
-- 工具诊断作为不可信数据处理，反馈截取到 2000 字符；检索指导最多两条，并受独立的精简视图总字符预算约束，避免历史审计字段和长经验挤占需求上下文。
+- 提示词按当前阶段加入一个运行时 Skill 的 `Model Instructions` 核心。完整 Skill 用于身份散列和归档，维护说明与 `skill/*/references/` 不会自动进入提示词。生成阶段使用题目定义和设计指导；修复阶段另外加入上一候选、当前失败观测和错误指导。
+- 工具诊断作为不可信数据处理；修复轮只投影当前因果字段，结构化 observation 已含诊断时不再复制自由文本 feedback。检索指导最多两条，并受独立的精简视图总字符预算约束，避免历史审计字段和长经验挤占需求上下文。
 - `Events` 对凭据字段、Bearer token 和常见密钥表达式做脱敏，并对诊断字段按 UTF-8 字节限制；调用用量未知时保留 `null`，不按 0 计算。
 
 #### 2026-10-04 精简经验模型视图
@@ -203,6 +203,21 @@ HTTP / CLI
 - 2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行完整软件回归，287 项通过、9 项环境相关测试跳过；边界检查 0 个错误、28 份指南本地链接检查 0 个错误、coding-agent Skill 同步检查通过。未调用真实模型或 Vivado，不能据此声称正确率提升。
 - 证据位置：`agent/context/problem.py`、`agent/context/prompts.py`、`agent/solver/stages.py`、`tests/unit/test_context.py`、`tests/unit/test_runtime.py`、`tests/unit/test_runtime_skills.py`，以及 `skill/rtl-problem-decomposition/SKILL.md`。
 
+#### 2026-10-04 P1：运行时 Skill 模型执行核心
+
+- **状态：结构压缩和离线回归已通过，真实题集质量待验证。** 候选生成与修复 Skill 明确拆为 `Model Instructions` 和 `Maintainer Reference`；`agent.context.runtime_skills` 继续对完整 UTF-8 文件计算身份哈希并写入调用归档，但只把唯一、非空且顺序正确的模型段投影到实际调用。维护说明、交接解释和外部 references 不再重复占用每轮模型上下文。
+- 模型段保留接口和行为不得弱化、返回完整 RTL、组合/时序/位宽原则、诊断驱动修复以及不得修改测试预期等执行约束。分段缺失、重复、逆序或夹入其他二级章节时，加载器在调用前拒绝，避免静默回退到完整正文。
+- `examples/mod10_pulse` 的 P1 同输入结构样例中，生成上下文由 9545 降至 4816 字符（减少 49.5%），修复由 9931 降至 6005 字符（减少 39.5%）。该数字只证明 Skill 投影生效并进入 5～8 KB 目标区间，不代表真实 token、题集正确率或官方得分。
+- 证据位置：`agent/context/runtime_skills.py`、`agent/solver/runtime.py`、`skill/rtl-candidate-generation/SKILL.md`、`skill/rtl-candidate-repair/SKILL.md`、`tests/fixtures/model_skill_projection.json`、`tests/unit/test_runtime_skills.py`。
+
+#### 2026-10-04 P2：修复 observation 模型视图压缩
+
+- **状态：结构压缩和归档不变性已通过离线回归，真实修复收益待题集验证。** 完整静态/Vivado observation 仍写入逐尝试归档，并继续供修复门禁、错误经验检索和审计使用；`agent.context.observation` 只向模型投影 attempt ID、失败阶段、责任方、诊断码、因果消息、源文件/行号、期望/实际值和关联 requirement ID。
+- `agent.context.prompts` 在精简 observation 已携带诊断码或因果消息时省略独立 feedback，避免同一诊断同时出现在 feedback、`diagnostic.summary` 和完整 observation；若结构化诊断缺失，仍保留 bounded feedback 作为兼容回退。完整上一候选继续保留，未用压缩掩盖待修源码。
+- 对一份含候选哈希、生产者、阶段耗时、日志引用、范围和 artifact 引用的固定结构 observation，同输入旧组装为 6721 字符，新投影为 6155 字符，减少 566 字符（8.4%）。这与 P1 使用最小 observation 的 6005 字符夹具输入不同，两个修复总数不能直接互比。
+- 2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行完整软件回归，293 项通过、9 项环境相关测试跳过；边界检查 0 个错误、28 份指南本地链接检查 0 个错误、coding-agent Skill 同步检查通过。未调用真实模型或 Vivado。
+- 证据位置：`agent/context/observation.py`、`agent/context/prompts.py`、`tests/unit/test_context.py`、`tests/unit/test_runtime.py`、`tests/unit/test_runtime_skills.py`、`tests/fixtures/model_skill_projection.json`。
+
 ### 4.4 自我验证
 
 *参考测试台不予下发，参赛智能体通过何种方式判断生成结果的正确性？自行编写测试台、时序断言、行为级参考模型对拍，还是只靠详细描述与综合通过与否？这个选择的代价是什么？L1 到 L2 的系数差是 0.5，全表最大的一跳，这一节的答案基本决定了成绩。*
@@ -225,11 +240,11 @@ HTTP / CLI
 | `rtl-run-initialization` | 冻结输入、能力、截止时间、限制和知识快照 | 解题开始 | 已验证状态归档、统一 deadline 和阻塞路径 |
 | `rtl-problem-decomposition` | 生成可追溯需求、接口、歧义和检索特征 | 初始化成功 | 已验证缺失独立接口时保留假设、无法确定顶层时阻塞 |
 | `rtl-design-memory-retrieval` | 只选择适用且已晋升的设计经验 | 题目定义完成 | 已测特征相关性、排序、重复决定合并和精简视图字符预算；当前两条正式设计经验已在发布后相似题中命中，模型收益仍待题集对照 |
-| `rtl-candidate-generation` | 约束模型生成完整、可综合、接口不变的 RTL | 进入首次生成 | Skill 正文实际进入模型提示词，候选完整性与哈希归档已测 |
+| `rtl-candidate-generation` | 约束模型生成完整、可综合、接口不变的 RTL | 进入首次生成 | `Model Instructions` 实际进入模型提示词，完整 Skill 哈希与候选归档已测 |
 | `rtl-static-check` | 在 Vivado 前拒绝残缺源码、依赖和接口问题 | 每个新候选 | 通过/失败/不可用以及修复门禁已有离线测试 |
 | `rtl-vivado-verification` | 保留验证计划、范围、失败归属和工具证据 | 静态门禁通过 | 模拟路径已测；历史真实 Vivado 2026.1 流程另有记录 |
 | `rtl-error-memory-retrieval` | 用稳定诊断匹配已晋升错误经验 | 候选自有可修复失败 | 匹配、排除、空结果和精简视图字符预算路径已测；旧格式入口与 8 条未晋升记录已移除，当前目录为空 |
-| `rtl-candidate-repair` | 依据同一候选的失败证据产生完整子候选 | 修复门禁通过 | Skill 正文实际进入修复提示词，父子身份和返回静态门禁已测 |
+| `rtl-candidate-repair` | 依据同一候选的失败证据产生完整子候选 | 修复门禁通过 | `Model Instructions` 和精简 observation 实际进入修复提示词，完整观察归档、诊断去重、父子身份和返回静态门禁已测 |
 | `rtl-candidate-selection` | 按证据选择并原子发布候选或空结果 | 停止生成/验证时 | 已验证严格发布、显式未验证发布和证据篡改拒绝 |
 | `rtl-experience-extraction` | 发布后提取带证据的运行内候选经验 | 已验证候选安全发布且仍有预算 | 已验证首次成功候选的设计模式提取、聚焦修复链错误提取、源码哈希拒绝及失败不影响已发布答案 |
 | `rtl-experience-promotion` | 审核并发布后续运行使用的不可变知识快照 | 活动解题之外、显式授权 | 已提供严格校验、同目录对发布锁、父快照保护、原子写入、失败回滚和前后快照归档；审核与保留题评价仍由外部流程完成 |
@@ -472,7 +487,8 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `agent/context/experience.py`：共享设计/错误经验目录的严格模式校验、组合哈希和只读快照。
 - `agent/context/guidance.py`：完整检索记录到精简模型视图的字段投影、字符计量和排名前缀预算。
 - `agent/context/problem.py`：完整题目归档到精简模型视图的字段投影，以及原题 requirement 行标签注入。
-- `agent/context/runtime_skills.py`：12 项运行时 Skill 固定白名单、身份和 SHA-256。
+- `agent/context/observation.py`：完整失败 observation 到修复模型因果字段的投影。
+- `agent/context/runtime_skills.py`：12 项运行时 Skill 固定白名单、完整文件身份和生成/修复模型段投影。
 - `agent/context/prompts.py`：原始需求、阶段 Skill、候选、观测和有界指导的提示词组装。
 - `agent/run/context_metrics.py`：实际提示词分段的字符、UTF-8 字节、哈希及服务端 token 用量清单。
 - `agent/run/artifacts.py`：不可变候选及验证证据、哈希复核和最终选择。
@@ -494,6 +510,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 
 - 当前离线回归：2026-10-04，159 项，156 通过、3 跳过；覆盖经验闭环、精简经验上下文与独立 Skill/自测开关组合，命令见第 5.3 节。
 - 上下文压缩前结构基线：`tests/fixtures/context_prompt_baseline.json`；P1 固定结构样例相关片段由 1671 字符降至 532 字符（减少 68.2%），本次完整回归为 287 项通过、9 项环境相关测试跳过，边界、文档与 coding-agent Skill 同步检查通过，真实固定题集对照仍待运行。
+- Skill/修复上下文结构夹具：`tests/fixtures/model_skill_projection.json`；P1 Skill 投影的同输入历史测量为生成 9545→4816、修复 9931→6005，P2 含完整审计字段的 observation 同输入测量为 6721→6155（减少 566 字符、8.4%）。P2 完整软件回归为 293 项通过、9 项环境相关测试跳过，真实模型与题集对照仍待运行。
 - 运行时 Skill 初稿与阶段验证范围：`docs/skill-draft.md`。
 - 架构融合、真实 Windows 桥接与历史全量回归：`docs/fusion-record.md`。
 - 真实 Vivado 迁移验证、命令和外部证据根：`docs/migration-plan.md`。
