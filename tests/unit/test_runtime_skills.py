@@ -400,6 +400,90 @@ class StructuredStageTests(unittest.TestCase):
             selected_number=2, selected_verified=False, selected_source="",
             retrieved_memory_ids=[]), [])
 
+    def test_extraction_accepts_static_failure_followed_by_verified_repair(self):
+        attempts = [
+            {"attempt_id": "attempt_001", "parent_attempt_id": None,
+             "candidate_hash": "a" * 64, "repair": None},
+            {"attempt_id": "attempt_002", "parent_attempt_id": "attempt_001",
+             "candidate_hash": "b" * 64,
+             "repair": {"change_summary": "--- attempt_001\n+++ attempt_002\n-old\n+new\n",
+                        "change_summary_truncated": False}},
+        ]
+        static_observations = {
+            1: {"status": "failed", "cause": {"owner": "candidate", "actionable": True},
+                "gates": [{"name": "interface", "status": "failed",
+                           "diagnostic_code": None,
+                           "summary": "Required module SecretTaskTop is missing"}],
+                "archive_ref": "attempts/attempt_001/observations/static.json"},
+        }
+        verification_observations = {
+            2: {"outcome": "passed", "scope": {"established": ["compile", "synthesize"]},
+                "archive_ref": "attempts/attempt_002/observations/vivado.json"},
+        }
+        candidates = extract_experience(
+            problem={"retrieval_features": ["combinational"]}, attempts=attempts,
+            observations=verification_observations,
+            static_observations=static_observations,
+            selected_number=2, selected_verified=True, selected_source="",
+            retrieved_memory_ids=[])
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertEqual(candidate["kind"], "error_lesson")
+        self.assertIn("static interface", candidate["claim"])
+        self.assertIn("required top module is missing", candidate["claim"])
+        self.assertNotIn("SecretTaskTop", json.dumps(candidate))
+        self.assertEqual(candidate["evidence"]["observation_refs"], [
+            "attempts/attempt_001/observations/static.json",
+            "attempts/attempt_002/observations/vivado.json",
+        ])
+
+    def test_extraction_rejects_nonactionable_static_failure(self):
+        attempts = [
+            {"attempt_id": "attempt_001", "parent_attempt_id": None,
+             "candidate_hash": "a" * 64, "repair": None},
+            {"attempt_id": "attempt_002", "parent_attempt_id": "attempt_001",
+             "candidate_hash": "b" * 64,
+             "repair": {"change_summary": "-old\n+new\n",
+                        "change_summary_truncated": False}},
+        ]
+        candidates = extract_experience(
+            problem={}, attempts=attempts,
+            observations={2: {"outcome": "passed",
+                              "scope": {"established": ["synthesize"]},
+                              "archive_ref": "success.json"}},
+            static_observations={1: {"status": "failed",
+                                    "cause": {"owner": "tool", "actionable": False},
+                                    "gates": [{"name": "interface", "status": "failed",
+                                               "summary": "internal checker failure"}],
+                                    "archive_ref": "static.json"}},
+            selected_number=2, selected_verified=True, selected_source="",
+            retrieved_memory_ids=[])
+        self.assertEqual(candidates, [])
+
+    def test_extraction_rejects_static_failure_without_stable_diagnostic(self):
+        attempts = [
+            {"attempt_id": "attempt_001", "parent_attempt_id": None,
+             "candidate_hash": "a" * 64, "repair": None},
+            {"attempt_id": "attempt_002", "parent_attempt_id": "attempt_001",
+             "candidate_hash": "b" * 64,
+             "repair": {"change_summary": "-old\n+new\n",
+                        "change_summary_truncated": False}},
+        ]
+        candidates = extract_experience(
+            problem={}, attempts=attempts,
+            observations={2: {"outcome": "passed",
+                              "scope": {"established": ["synthesize"]},
+                              "archive_ref": "success.json"}},
+            static_observations={1: {"status": "failed",
+                                    "cause": {"owner": "candidate", "actionable": True},
+                                    "gates": [{"name": "future_gate", "status": "failed",
+                                               "diagnostic_code": None,
+                                               "summary": "task-specific finding"}],
+                                    "archive_ref": "static.json"}},
+            selected_number=2, selected_verified=True, selected_source="",
+            retrieved_memory_ids=[])
+        self.assertEqual(candidates, [])
+
     def test_verified_first_candidate_extracts_design_patterns_without_a_repair(self):
         source = ("module TopModule(input [2:0] a, b, output [2:0] y, "
                   "output truth, output [5:0] packed); "

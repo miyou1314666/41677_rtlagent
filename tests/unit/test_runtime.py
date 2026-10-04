@@ -127,6 +127,16 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("Required module", model.contexts[1][-1]["content"])
         self.assertEqual(output.read("solution.v"), GOOD)
         self.assertTrue(list((output.root / "runs/test/attempts").glob("*/inputs.json")))
+        extracted = json.loads(
+            (output.root / "runs/test/experience/candidates.json").read_text())
+        errors = [item for item in extracted["candidates"]
+                  if item["kind"] == "error_lesson"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("static interface", errors[0]["claim"])
+        self.assertEqual(errors[0]["evidence"]["observation_refs"], [
+            "attempts/attempt_001/observations/static.json",
+            "attempts/attempt_002/observations/vivado.json",
+        ])
 
     def test_three_rounds_route_generation_then_two_repairs(self):
         second = BAD.replace("Wrong", "StillWrong")

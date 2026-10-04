@@ -570,8 +570,84 @@ def error_guidance(observation: dict, problem: dict, catalog: dict,
             "rejection_summary": rejected, "failure": None}
 
 
+def _stable_static_diagnostic(gate: dict) -> str | None:
+    """Generalize a retained static summary without leaking task identifiers."""
+    summary = str(gate.get("summary", "")).strip().lower()
+    if summary.startswith("required module ") and summary.endswith(" is missing"):
+        return "required top module is missing"
+    if summary.startswith("expected ports ") and "; observed " in summary:
+        return "public interface does not match the explicit contract"
+    if "host operations or external files" in summary:
+        return "generated RTL uses a forbidden host operation or external dependency"
+    return None
+
+
+def _repair_failure_context(static_observations: dict[int, dict],
+                            verification_observations: dict[int, dict],
+                            parent_number: int) -> dict | None:
+    """Return one normalized candidate-owned failure for experience extraction."""
+    verification = verification_observations.get(parent_number, {})
+    if (verification.get("outcome") == "failed"
+            and verification.get("cause", {}).get("owner") == "candidate"
+            and verification.get("cause", {}).get("actionable")
+            and verification.get("archive_ref")):
+        failed_stages = [stage for stage in verification.get("stages", [])
+                         if stage.get("outcome") == "failed"]
+        diagnostics = list(dict.fromkeys(
+            value for stage in failed_stages
+            for field in ("diagnostic_codes", "stable_phrases")
+            for value in stage.get(field, [])
+            if isinstance(value, str) and value.strip()))
+        if not diagnostics:
+            return None
+        return {
+            "stage": next((stage.get("name") for stage in failed_stages
+                           if stage.get("name")), "verification"),
+            "diagnostics": diagnostics,
+            "diagnostic_kind": "diagnostic code or stable phrase",
+            "archive_ref": verification["archive_ref"],
+            "limitations": [],
+        }
+
+    static = static_observations.get(parent_number, {})
+    if (static.get("status") != "failed"
+            or static.get("cause", {}).get("owner") != "candidate"
+            or not static.get("cause", {}).get("actionable")
+            or not static.get("archive_ref")):
+        return None
+    failed_gates = [gate for gate in static.get("gates", [])
+                    if gate.get("status") == "failed"]
+    if not failed_gates:
+        return None
+    codes = list(dict.fromkeys(
+        code for gate in failed_gates
+        for code in [gate.get("diagnostic_code")]
+        if isinstance(code, str) and code.strip()))
+    phrases = list(dict.fromkeys(
+        phrase for gate in failed_gates
+        for phrase in [_stable_static_diagnostic(gate)]
+        if phrase))
+    diagnostics = [*codes, *phrases]
+    if not diagnostics:
+        return None
+    gate_names = list(dict.fromkeys(
+        str(gate.get("name", "unknown")) for gate in failed_gates))
+    return {
+        "stage": "static " + "/".join(gate_names),
+        "diagnostics": diagnostics,
+        "diagnostic_kind": ("diagnostic code or stable phrase" if codes
+                            else "stable diagnostic phrase"),
+        "archive_ref": static["archive_ref"],
+        "limitations": [
+            "The static diagnostic phrase was generalized from a retained gate summary; "
+            "a curator must confirm the exact cause before promotion",
+        ],
+    }
+
+
 def _error_experience_candidate(problem: dict, attempts: list[dict],
-                                observations: dict[int, dict],
+                                static_observations: dict[int, dict],
+                                verification_observations: dict[int, dict],
                                 selected_number: int,
                                 retrieved_memory_ids: list[str]) -> dict | None:
     """Extract one focused repair lesson when the retained chain supports causality."""
@@ -584,36 +660,34 @@ def _error_experience_candidate(problem: dict, attempts: list[dict],
     if parent_number < 1 or parent_number > len(attempts):
         return None
     parent = attempts[parent_number - 1]
-    failure = observations.get(parent_number, {})
-    success = observations.get(selected_number, {})
-    if (failure.get("outcome") != "failed"
-            or failure.get("cause", {}).get("owner") != "candidate"
-            or not failure.get("cause", {}).get("actionable")
+    failure = _repair_failure_context(
+        static_observations, verification_observations, parent_number)
+    success = verification_observations.get(selected_number, {})
+    if (failure is None
             or success.get("outcome") != "passed"
             or not success.get("scope", {}).get("established")
-            or not failure.get("archive_ref") or not success.get("archive_ref")):
+            or not success.get("archive_ref")):
         return None
     change_summary = repair.get("change_summary", "")
     changed_lines = [line for line in change_summary.splitlines()
                      if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))]
     if not changed_lines or len(changed_lines) > 20 or repair.get("change_summary_truncated"):
         return None
-    codes = sorted({code for stage in failure.get("stages", [])
-                    for code in stage.get("diagnostic_codes", [])})
-    if not codes:
-        return None
-    failed_stage = next((stage.get("name") for stage in failure.get("stages", [])
-                         if stage.get("outcome") == "failed"), "verification")
+    diagnostics = failure["diagnostics"]
+    failed_stage = failure["stage"]
     identity = hashlib.sha256((parent["candidate_hash"] + child["candidate_hash"]
-                               + "|".join(codes)).encode()).hexdigest()[:16]
+                               + "|".join(diagnostics)).encode()).hexdigest()[:16]
     return {
         "candidate_id": "exp_" + identity,
         "kind": "error_lesson", "trust_state": "candidate",
-        "claim": (f"A candidate-owned {failed_stage} rejection with diagnostic code "
-                  f"{', '.join(codes)} was followed by a focused RTL change and a fresh "
+        "claim": (f"A candidate-owned {failed_stage} rejection with "
+                  f"{failure['diagnostic_kind']} {', '.join(diagnostics)} was followed "
+                  "by a focused RTL change and a fresh "
                   "pass of the configured verification plan."),
-        "applicability": sorted(set(problem.get("retrieval_features", []))),
-        "preconditions": ["same stable diagnostic code", "candidate-owned failure",
+        "applicability": [*sorted(set(problem.get("retrieval_features", []))),
+                          f"failing stage: {failed_stage}",
+                          *[f"diagnostic: {value}" for value in diagnostics]],
+        "preconditions": [f"same {failure['diagnostic_kind']}", "candidate-owned failure",
                           "focused RTL-only change"],
         "invariants_or_actions": ["Preserve the public interface and unaffected requirements",
                                   "Use the retained diagnostic location to bound the source change",
@@ -622,12 +696,13 @@ def _error_experience_candidate(problem: dict, attempts: list[dict],
             "failure is owned by the testbench, tool, environment, license or cancellation",
             "repair changes checks or the public interface"],
         "limitations": ["Candidate wording is not promoted knowledge",
-                        "Evidence supports only the recorded verification scope"],
+                        "Evidence supports only the recorded verification scope",
+                        *failure["limitations"]],
         "evidence": {
             "source_hashes": ["sha256:" + parent["candidate_hash"],
                               "sha256:" + child["candidate_hash"]],
             "attempt_ids": [parent["attempt_id"], child["attempt_id"]],
-            "observation_refs": [failure.get("archive_ref"), success.get("archive_ref")],
+            "observation_refs": [failure["archive_ref"], success["archive_ref"]],
             "verification_scope": success.get("scope", {}).get("established", []),
         },
         "retrieved_memory_ids": list(dict.fromkeys(retrieved_memory_ids)),
@@ -786,13 +861,15 @@ def _validate_experience_candidate(candidate: dict) -> None:
 def extract_experience(*, problem: dict, attempts: list[dict],
                        observations: dict[int, dict], selected_number: int | None,
                        selected_verified: bool, selected_source: str,
-                       retrieved_memory_ids: list[str]) -> list[dict]:
+                       retrieved_memory_ids: list[str],
+                       static_observations: dict[int, dict] | None = None) -> list[dict]:
     """Route verified run evidence to design and repair candidate extractors."""
     if (not selected_number or not selected_verified
             or selected_number < 1 or selected_number > len(attempts)):
         return []
     error = _error_experience_candidate(
-        problem, attempts, observations, selected_number, retrieved_memory_ids)
+        problem, attempts, static_observations or {}, observations,
+        selected_number, retrieved_memory_ids)
     designs = _design_experience_candidates(
         problem, attempts, observations, selected_number, selected_source,
         retrieved_memory_ids)

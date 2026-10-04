@@ -648,7 +648,8 @@ class Runtime:
                     problem=problem or {}, attempts=archive.summary["attempts"],
                     observations=observations, selected_number=selected_number,
                     selected_verified=selected_verified, selected_source=selected,
-                    retrieved_memory_ids=state["retrieved_memory_ids"])
+                    retrieved_memory_ids=state["retrieved_memory_ids"],
+                    static_observations=static_observations)
                 extraction_status = "extracted" if experience else "empty"
             except Exception as exc:
                 extraction_status = "failed"
