@@ -78,12 +78,60 @@ def _interface(prompt: str, interface: str) -> tuple[str | None, str, list[dict]
     return match.group(1), "explicit" if interface.strip() else "inferred", ports
 
 
+_NEGATION_WORDS = {"no", "not", "without", "avoid", "avoids", "avoiding", "never",
+                   "neither"}
+_NEGATION_SCOPE_WORDS = {
+    "a", "an", "the", "any", "all", "and", "or", "nor", "to", "be", "with",
+    "clock", "clocked", "clocks", "reset", "resets", "state", "states", "cycle",
+    "cycles", "latency", "latencies", "pipeline", "pipelined", "pipelining",
+    "latch", "latches", "storage", "logic", "sequential", "combinational",
+    "use", "uses", "using", "used", "infer", "infers", "inferred", "include",
+    "includes", "included", "require", "requires", "required", "need", "needs",
+    "needed", "have", "has", "having", "is", "are",
+}
+
+
+def _negated_feature_occurrence(text: str, start: int, end: int) -> bool:
+    """Recognize bounded natural-language denial without masking later clauses."""
+    prefix = text[:start]
+    clause = re.split(r"[.;:!?]|\b(?:but|however|except|instead)\b", prefix)[-1]
+    words = re.findall(r"[a-z]+(?:-[a-z]+)?", clause)
+    for index in range(len(words) - 1, -1, -1):
+        if words[index] not in _NEGATION_WORDS:
+            continue
+        intervening = words[index + 1:]
+        if len(intervening) <= 12 and all(
+                word in _NEGATION_SCOPE_WORDS for word in intervening):
+            return True
+        break
+    if prefix.endswith("non-"):
+        return True
+    suffix = text[end:end + 80]
+    return bool(re.match(
+        r"\s*(?:-|\bis\s+|\bare\s+|\bshould\s+be\s+|\bmust\s+be\s+)"
+        r"(?:not\s+)?(?:free|unused|unneeded|unnecessary|absent|not\s+required)\b",
+        suffix))
+
+
+def _has_affirmed_feature(text: str, *patterns: str) -> bool:
+    return any(
+        not _negated_feature_occurrence(text, match.start(), match.end())
+        for pattern in patterns
+        for match in re.finditer(pattern, text)
+    )
+
+
 def decompose_problem(prompt: str, interface: str) -> dict:
     """Conservative, traceable decomposition without inventing observable behavior."""
     top, basis, ports = _interface(prompt, interface)
     lowered = prompt.lower()
-    sequential = any(word in lowered for word in ("posedge", "negedge", "clock", "reset", "always_ff"))
-    combinational = any(word in lowered for word in ("assign ", "combinational", "always_comb"))
+    sequential = _has_affirmed_feature(
+        lowered, r"\bposedge\b", r"\bnegedge\b", r"\bclock(?:ed|ing)?\b",
+        r"\breset\b", r"\balways_ff\b")
+    combinational = _has_affirmed_feature(
+        lowered, r"\bassign\b", r"\bcombinational(?:ly)?\b", r"\balways_comb\b",
+        r"\btruth\s+table\b", r"\bbitwise\b", r"\blogical[- ](?:or|and)\b",
+        r"\bcomputes?\b", r"\binverse\s*\(not\)")
     classification = "mixed" if sequential and combinational else "sequential" if sequential else "combinational" if combinational else "ambiguous"
     source_lines = [line.strip() for line in prompt.splitlines() if line.strip()]
     requirements = []
@@ -108,17 +156,29 @@ def decompose_problem(prompt: str, interface: str) -> dict:
                             "assumption": "Use only module and port declarations stated in the problem",
                             "confidence": "medium"})
     features = [classification]
-    for feature, tokens in (("reset", ("reset", "rst")), ("counter", ("counter", "count")),
-                            ("pipeline", ("pipeline", "latency")),
-                            ("handshake", ("valid", "ready"))):
-        if any(token in lowered for token in tokens):
-            features.append(feature)
-    latch_forbidden = re.search(r"\b(?:no|avoid|without|unintended|must\s+not\s+infer)\s+(?:a\s+)?latch", lowered)
-    latch_required = re.search(
-        r"\b(?:(?:d|sr|jk|transparent|level[- ]sensitive)\s+latch|"
-        r"(?:implement|design|infer|require|use)\s+(?:a\s+)?(?:transparent\s+)?latch)\b",
-        lowered)
-    if latch_required and not latch_forbidden:
+    if _has_affirmed_feature(lowered, r"\breset\b", r"\brst\b"):
+        features.append("reset")
+    if re.search(r"\b(?:counter|count)\b", lowered):
+        features.append("counter")
+    if _has_affirmed_feature(
+            lowered, r"\bpipeline(?:d|s|ing)?\b", r"\blatenc(?:y|ies)\b"):
+        features.append("pipeline")
+    if re.search(r"\b(?:valid|ready)\b", lowered):
+        features.append("handshake")
+    if _has_affirmed_feature(lowered, r"\bbitwise\b"):
+        features.append("vector_bitwise_logic")
+    if _has_affirmed_feature(lowered, r"\blogical[- ](?:or|and)\b"):
+        features.append("scalar_logical_logic")
+    if _has_affirmed_feature(
+            lowered, r"\bconcatenat\w*\b", r"\bupper\s+half\b",
+            r"\blower\s+half\b", r"\bbit\s+packing\b"):
+        features.append("vector_packing")
+    latch_required = _has_affirmed_feature(
+        lowered,
+        r"\b(?:d|sr|jk|transparent|level[- ]sensitive)\s+latch(?:es)?\b",
+        r"\b(?:implement|design|infer|require|use)\s+(?:a\s+)?"
+        r"(?:transparent\s+)?latch(?:es)?\b")
+    if latch_required:
         features.append("level_sensitive_storage")
     obligations = [{"requirement_ids": [item["id"]],
                     "observable": item["requirement"], "basis": ["problem"],

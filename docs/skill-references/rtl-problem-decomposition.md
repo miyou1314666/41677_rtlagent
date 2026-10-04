@@ -17,12 +17,15 @@
 
 ## 当前实现与接入待办
 
-代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-03 的代码核对。
+代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-04 的代码核对。
 
 - `stages.py` 的 `decompose_problem()` 当前使用规则和关键词，尚未独立调用模型拆题。
 - 需求主要来自前 100 个非空行；文字端口列表、跨行语义、表格和波形还需要补充解析。
 - `behavioral_evidence` 当前为空；缺少独立接口文件时的状态判断，需要改为检查题目是否已提供完整接口。
-- 拆题输出的特征词需要与经验检索的条件对应。
+- 拆题与设计检索共享稳定特征词；除组合/时序、计数器、流水线等原有词外，当前还识别
+  `vector_bitwise_logic`、`scalar_logical_logic` 和 `vector_packing`，供设计提取与后续检索闭环使用。
+- 时钟、复位、延迟和 latch 等特征采用有界否定语义检查；`no clock, reset, state, or latency`
+  和 `do not infer a latch` 不再产生相反的时序、reset、pipeline 或 latch 检索特征。
 
 详细规则：[example.md](../../skill/rtl-problem-decomposition/references/example.md)、[interface.md](../../skill/rtl-problem-decomposition/references/interface.md)、[behavior.md](../../skill/rtl-problem-decomposition/references/behavior.md)。
 

@@ -164,6 +164,27 @@ class StructuredStageTests(unittest.TestCase):
         self.assertIn("level_sensitive_storage", required["retrieval_features"])
         self.assertNotIn("level_sensitive_storage", forbidden["retrieval_features"])
 
+    def test_negated_timing_reset_and_latch_terms_do_not_create_features(self):
+        problem = decompose_problem(
+            "Design a purely combinational module named Logic. Produce current outputs with no "
+            "clock, reset, state, or cycle latency. Use complete combinational dataflow and do "
+            "not infer a latch. Compute a bitwise result, a logical AND, and concatenate fields.",
+            "module Logic(input logic [7:0] a, output logic [7:0] y);")
+        self.assertEqual(problem["classification"], "combinational")
+        self.assertEqual(problem["retrieval_features"], [
+            "combinational", "vector_bitwise_logic", "scalar_logical_logic",
+            "vector_packing",
+        ])
+
+    def test_affirmed_sequential_features_remain_detectable_after_negation_fix(self):
+        problem = decompose_problem(
+            "Design module Seq with state updated on the posedge clock. A synchronous reset is "
+            "required and the output has one cycle latency. Implement a D latch helper.",
+            "module Seq(input logic clock, input logic reset, output logic q);")
+        self.assertEqual(problem["classification"], "sequential")
+        self.assertTrue({"sequential", "reset", "pipeline", "level_sensitive_storage"}
+                        .issubset(problem["retrieval_features"]))
+
     def test_snapshot_exposes_only_typed_promoted_entries(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "lessons.json"
