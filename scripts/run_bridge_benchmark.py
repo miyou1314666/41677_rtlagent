@@ -431,7 +431,7 @@ def render_markdown(summary: dict) -> str:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--dataset-dir", type=Path,
                         default=ROOT / "problems/verilog-eval/dataset_spec-to-rtl")
     parser.add_argument("--filter", default=DEFAULT_FILTER)

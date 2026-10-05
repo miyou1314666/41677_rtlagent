@@ -681,7 +681,7 @@ def render_markdown(summary: dict) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--tasks-dir", type=Path, default=None)
     parser.add_argument("--runner", type=Path, default=Path("./run.sh"))
     parser.add_argument("--output-dir", type=Path, default=None)
