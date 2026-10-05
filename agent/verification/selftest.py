@@ -90,6 +90,8 @@ def parse_testbench(content: str, *, design_top: str) -> tuple[str, tuple[dict, 
                "isunknown", "urandom", "urandom_range", "random"}
     if set(re.findall(r"\$(\w+)", clean)) - allowed or re.search(r'`include\b|\bDPI\b', clean):
         raise TestbenchError("Testbench uses unsupported external or system operations")
+    # $fatal、$finish 和 # 必须写在代码里，只在注释或字符串里提到不算。
+    # FODEX_TB_PASS 是要打印出来的文字，因此检查它时要保留字符串内容。
     if (not all(token in clean for token in ("$fatal", "$finish", "#"))
             or "FODEX_TB_PASS" not in strip_comments(source)):
         raise TestbenchError("Missing failure, completion, or finite-time constructs")

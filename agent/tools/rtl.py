@@ -16,6 +16,8 @@ def strip_comments(text: str) -> str:
                   lambda m: m[0] if m[0].startswith('"') else " ", text, flags=re.S)
 
 
+# 注释、字符串或转义名称里写着 module、$fopen 等词，不代表代码真的使用了这些语句。
+# 检查前把这些内容换成同样长度的空格，保留原来的行号和位置；保存、编译仍用原代码。
 def code_tokens(text: str) -> str:
     """Mask non-code text for conservative keyword checks, preserving offsets.
 
@@ -77,9 +79,9 @@ def _ports(code: str, top: str) -> dict[str, _Port] | None:
         packed_range = (int(rng[1]), int(rng[2])) if rng else None
         if rng:
             item = item[rng.end():].strip()
-        # IEEE 1800-2017 23.2.2.3: a bare name inherits the whole declaration.
-        # A new kind/type/range inherits only omitted direction; its data type
-        # starts afresh (default unsigned scalar logic when otherwise omitted).
+        # 例如 input signed [7:0] a, b：b 沿用 a 的输入方向、8 位宽度和有符号类型。
+        # 如果 b 前面写了新的类型或范围，就要重新判断，不能直接复制 a 的全部属性。
+        # 规则依据：IEEE 1800-2017 23.2.2.3。
         if declared or qualifiers.end() or rng:
             if declared:
                 direction = declared[1]
@@ -112,10 +114,11 @@ def check_interface(code: str, prompt: str, interface: str, top: str) -> ToolRes
     else:
         expected = _ports(interface, top)
     if expected is None or actual is None:
+        # 这里看不懂参数化位宽等复杂写法时，留给后续编译、展开检查，不直接判代码错误。
         return ToolResult("unknown", "Port syntax not fully supported by textual check; requires elaboration")
     if advisory:
-        # Prose rows contain only names, directions and widths. Do not invent
-        # signedness or range direction that the task did not declare here.
+        # 题面表格只写了端口名、方向和位宽，就只检查这三项。
+        # 只有题目给出了完整端口声明，才进一步检查 [7:0]/[0:7] 和 signed 是否一致。
         actual = {name: (port.direction, port.width) for name, port in actual.items()}
     if expected == actual:
         return ToolResult("passed", "Textual port check matches; functional behavior unverified",

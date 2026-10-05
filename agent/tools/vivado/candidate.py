@@ -245,6 +245,7 @@ def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART
     if capability.status != "passed":
         return capability
     code = source.read_text(encoding="utf-8")
+    # 注释里提到 include/readmem 不算读取外部文件，只有实际使用这些语句才需要检查。
     if re.search(r'`include\b|\$readmem[bh]\b', code_tokens(code)):
         return ToolResult("unknown", "External RTL dependencies require an explicit manifest")
     if scratch is None and use_environment:
