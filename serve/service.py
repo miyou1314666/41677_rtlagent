@@ -142,12 +142,21 @@ class SolveService:
                     raise ValueError("Malformed trace")
                 if result.returncode != 0 or result.cleanup_error or result.timed_out:
                     solution = ""
-                trace = trace.replace(str(workspace.root), "[run]")
-                trace = trace.replace(str(Path(__file__).resolve().parents[1]), "[repository]")
-                for secret in {self.config.token, *(self.config.environment.get(key, "")
-                                                    for key in ("LLM_API_KEY", "AMD_API_KEY"))}:
-                    if secret:
-                        trace = trace.replace(secret, "[redacted]")
+                replacements = [
+                    (str(workspace.root), "[run]"),
+                    (str(Path(__file__).resolve().parents[1]), "[repository]"),
+                    *((secret, "[redacted]") for secret in
+                      {self.config.token, *(self.config.environment.get(key, "")
+                                            for key in ("LLM_API_KEY", "AMD_API_KEY"))}
+                      if secret),
+                ]
+                for value, marker in replacements:
+                    # JSON escapes Windows paths, quotes and Unicode. Replace
+                    # their encoded forms too, preserving safe trace bytes.
+                    forms = {value, *(json.dumps(value, ensure_ascii=ascii_only)[1:-1]
+                                      for ascii_only in (True, False))}
+                    for form in sorted(forms, key=len, reverse=True):
+                        trace = trace.replace(form, marker)
             except Exception as exc:
                 solution, trace = "", ""
                 workspace.write("service-error.json", json.dumps({"exception_type": type(exc).__name__}))

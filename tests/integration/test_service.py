@@ -27,6 +27,7 @@ PROMPT = "Implement module TopModule."
 INTERFACE = "module TopModule(input a, output y);"
 TRACE = '{"tool":"llm","model":"test-model"}\n'
 SOLUTION = "module TopModule; endmodule\n"
+ESCAPED_SECRET = 'key-"\\\n\u6d4b\u8bd5'
 
 
 def request_body(*, task_id="task-1", nonce="nonce-1", mode="agent", prompt=PROMPT,
@@ -94,13 +95,14 @@ class ServiceHTTPTests(unittest.TestCase):
         def runner(**kwargs):
             self.calls.append(kwargs)
             out_dir = kwargs["out_dir"]
-            out_dir.joinpath("solution.v").write_text(SOLUTION, encoding="utf-8")
-            out_dir.joinpath("trace.jsonl").write_text(TRACE, encoding="utf-8")
+            out_dir.joinpath("solution.v").write_text(SOLUTION, encoding="utf-8", newline="\n")
+            out_dir.joinpath("trace.jsonl").write_text(TRACE, encoding="utf-8", newline="\n")
             return JobResult(0, False, 0.01)
 
         self.config = ServiceConfig(
             work_root=self.root / "work", model=MODEL, token=TOKEN,
             environment={"LLM_API_KEY": "model-key-test", "FPGACHINA_TOKEN": "worker-token-test",
+                         "AMD_API_KEY": ESCAPED_SECRET,
                          "LLM_BASE_URL": "http://127.0.0.1:8000/v1"},
             max_deadline_s=60)
         self.service = SolveService(self.config, runner=runner,
@@ -181,11 +183,17 @@ class ServiceHTTPTests(unittest.TestCase):
         self.assertNotIn("FPGACHINA_TOKEN", call["environment"])
 
     def test_trace_redacts_credentials_and_private_paths(self):
+        escaped_secret = ESCAPED_SECRET
+
         def sensitive_runner(**kwargs):
             out = kwargs["out_dir"]
-            trace = (f'{{"path":"{kwargs["task_dir"].parent}","repo":"{Path(__file__).resolve().parents[2]}",'
-                     '"token":"service-test-token-do-not-log","api":"model-key-test"}\n')
-            out.joinpath("solution.v").write_text(SOLUTION, encoding="utf-8")
+            trace = json.dumps({
+                "path": str(kwargs["task_dir"].parent),
+                "repo": str(Path(__file__).resolve().parents[2]),
+                "token": TOKEN, "api": "model-key-test",
+                "nested": {"credential": escaped_secret},
+            }) + "\n"
+            out.joinpath("solution.v").write_text(SOLUTION, encoding="utf-8", newline="\n")
             out.joinpath("trace.jsonl").write_text(trace, encoding="utf-8")
             return JobResult(0, False, 0.01)
 
@@ -198,6 +206,7 @@ class ServiceHTTPTests(unittest.TestCase):
         self.assertNotIn(str(Path(__file__).resolve().parents[2]), result["trace"])
         self.assertIn("[run]", result["trace"])
         self.assertIn("[repository]", result["trace"])
+        self.assertEqual(json.loads(result["trace"])["nested"]["credential"], "[redacted]")
 
     def test_each_request_has_separate_workspace_and_reused_nonce_is_rejected(self):
         first_status, first = self.http("POST", "/v1/solve", payload=request_body(nonce="unique"))
