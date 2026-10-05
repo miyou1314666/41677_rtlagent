@@ -710,7 +710,7 @@ def main() -> int:
     if args.collect_only:
         if not output_dir.is_dir():
             raise SystemExit(f"output dir not found: {output_dir}")
-        runner = ""
+        runner = None
         tasks = [Path(entry["task_dir"]) for entry in
                  (json.loads((output_dir / "summary.json").read_text(encoding="utf-8")).get("tasks", []))] \
             if (output_dir / "summary.json").is_file() else \
@@ -735,6 +735,7 @@ def main() -> int:
         else:
             print(f"[{index}/{len(tasks)}] {task_dir.name} ... ", end="", flush=True)
             try:
+                assert runner is not None  # 执行分支已在前面解析运行入口。
                 record = evaluate_task(task_dir, output_dir, runner, args.timeout_per_task)
             except FileExistsError:
                 record = {"task_id": task_dir.name, "task_dir": str(task_dir), "status": "ERROR",
@@ -745,7 +746,7 @@ def main() -> int:
               f"solution: {fmt(record.get('solution_bytes'))}B, "
               f"stop: {fmt(record.get('stop_reason'))})", flush=True)
 
-    meta.setdefault("runner", str(runner))
+    meta.setdefault("runner", str(runner) if runner is not None else "")
     summary = aggregate(records, meta)
     (output_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2),
                                              encoding="utf-8")
