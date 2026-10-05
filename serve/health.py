@@ -35,8 +35,9 @@ class Readiness:
             if self.client.name not in [item["id"] for item in models]:
                 return result
         except Exception as exc:
-            if hasattr(exc, "close"):
-                exc.close()
+            close = getattr(exc, "close", None)
+            if callable(close):
+                close()
             return result
         result["reason"] = "fresh_gpu_measurement_required"
         if self.telemetry_file is None:
