@@ -37,7 +37,7 @@ class TraceSafetyTests(unittest.TestCase):
                                       "message": 'api_key="quoted-secret"'})
             finally:
                 events.close()
-            raw = path.read_text()
+            raw = path.read_text(encoding="utf-8")
             row = json.loads(raw)
             self.assertEqual(row["excerpt"], "[redacted]")
             self.assertEqual(row["evidence"]["api_key"], "[redacted]")
@@ -62,7 +62,7 @@ class TraceSafetyTests(unittest.TestCase):
             finally:
                 events.close()
             self.assertEqual(result["stop_reason"], "model_error")
-            rows = [json.loads(line) for line in (root / "trace.jsonl").read_text().splitlines()]
+            rows = [json.loads(line) for line in (root / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
             failure = next(row for row in rows if row.get("rc") == 1)
             self.assertNotIn("fixture-model-key", failure["excerpt"])
             self.assertLessEqual(len(failure["excerpt"].encode("utf-8")), 2048)
@@ -78,7 +78,7 @@ class TraceSafetyTests(unittest.TestCase):
                             tokens_in=42, tokens_out=None, evidence={"log": "/tmp/run/stage.log"})
             finally:
                 events.close()
-            row = json.loads(path.read_text())
+            row = json.loads(path.read_text(encoding="utf-8"))
             for field in ("reason", "summary"):
                 self.assertLessEqual(len(row[field].encode()), 2048)
             self.assertEqual(row["tokens_in"], 42)
