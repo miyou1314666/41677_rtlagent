@@ -68,7 +68,9 @@ class ChatClient:
             finish = choice.get("finish_reason")
             if not isinstance(content, str) or not isinstance(finish, str):
                 raise ModelError("Model response lacks text content or finish_reason")
-            usage = value.get("usage") or {}
+            usage = value.get("usage")
+            if usage is None:
+                usage = {}
             if not isinstance(usage, dict):
                 raise ModelError("Malformed model response")
             tokens_in = _usage_count(

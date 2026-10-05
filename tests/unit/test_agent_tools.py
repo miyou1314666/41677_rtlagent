@@ -410,6 +410,26 @@ class TransportTests(unittest.TestCase):
         with self.assertRaisesRegex(ModelError, "cache tokens exceed input"):
             self.client.complete([], timeout=3, max_tokens=10)
 
+    def test_invalid_usage_container_is_protocol_error(self):
+        for value in ([], False, 0, "", [1], True, 1, "invalid"):
+            with self.subTest(value=value):
+                self.body["usage"] = value
+                with self.assertRaises(ModelError):
+                    self.client.complete([], timeout=3, max_tokens=10)
+        self.assertEqual(len(self.requests), 8)
+
+    def test_missing_or_null_usage_keeps_counts_unknown(self):
+        for value in (None, {}):
+            with self.subTest(value=value):
+                self.body["usage"] = value
+                reply = self.client.complete([], timeout=3, max_tokens=10)
+                self.assertIsNone(reply.tokens_in)
+                self.assertIsNone(reply.tokens_out)
+        del self.body["usage"]
+        reply = self.client.complete([], timeout=3, max_tokens=10)
+        self.assertIsNone(reply.tokens_in)
+        self.assertIsNone(reply.tokens_out)
+
     def test_truncated_chunked_response_is_safe_model_error_without_retry(self):
         self.truncated = True
         with self.assertRaises(ModelError) as context:
