@@ -502,6 +502,30 @@ python -B -m scripts.check_boundaries
 
 ## 8. 失败分析
 
+#### 2026-10-05：服务错误响应与轨迹脱敏
+
+状态：本地回环 HTTP 软件测试已验证。`serve/api.py` 提前拒绝鉴权、路径、
+内容类型或超大请求时，未读请求体曾导致客户端连接被重置，收不到预期错误。
+修复保留原拒绝顺序和状态码，先发送响应并半关闭写端，再以 64 KiB、0.1 秒
+双上限清理未读数据，避免无限等待请求体。正常解题请求不增加这一等待。
+
+`serve/service.py` 原来的字面替换无法遮掉 JSON 转义后的 Windows 路径。
+现在同时处理原文、JSON 转义和 ASCII 转义形式；测试覆盖嵌套凭据中的引号、
+反斜杠和中文，并确认返回 JSON 可解析、安全 baseline 轨迹保持原样。
+对应证据为 `tests/integration/test_service.py` 与 `test_service_edges.py`。
+
+当前优化工作区的软件回归在 Windows 共 368 项：346 通过、22 跳过；
+Linux/WSL 共 368 项：359 通过、9 跳过。WSL 补测最终转义凭据夹具 1 项通过，
+另行核对路由、加载及 Skill 开关 64 项通过。测试使用假模型、假工具与本地
+回环 HTTP；真实 Vivado/Windows bridge 未配置，WSL 缺少可选 Matplotlib。
+这些结果证明软件行为在所测范围内符合断言，不代表真实模型得分提升。
+原版和优化版的同模型、同题集效果对照仍待完成。
+
+完整日志保留于工作树外的 `remaining-tests-20261005/` 归档，关键文件为
+`verification-20261004T191236-b6bd739e.log`、
+`verification-20261004T190935-4fdf28a9.log` 和
+`remaining-wsl-redaction-final-20261005.log`；此前失败记录继续保留。
+
 **本节是工程质量项的评定重点。**
 
 ### 8.1 仍然做不出来的题目类型
