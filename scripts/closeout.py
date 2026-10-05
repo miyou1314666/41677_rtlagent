@@ -94,7 +94,7 @@ def audit(incidents_dir=DEFAULT_INCIDENTS, catalog_path=DEFAULT_CATALOG,
                 continue
             counts["archived_failures"] += 1
             link = (result.get("error_memory") or {}).get("incident")
-            if _has_text(link):
+            if isinstance(link, str) and _has_text(link):
                 incident = incident_records.get(Path(link).name)
                 if incident is None or not _has_text(result.get("result_file")) \
                         or incident.get("result_file") != result.get("result_file"):
