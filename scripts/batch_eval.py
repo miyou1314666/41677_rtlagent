@@ -472,7 +472,7 @@ def aggregate(records: list[dict], meta: dict) -> dict:
         stop_reasons[reason] = stop_reasons.get(reason, 0) + 1
 
     levels = {record["task_id"]: record.get("official_level") for record in records}
-    coefficients = [LEVEL_COEFFICIENT.get(level) for level in levels.values()
+    coefficients = [LEVEL_COEFFICIENT[level] for level in levels.values()
                     if isinstance(level, str) and level in LEVEL_COEFFICIENT]
     score_complete = (coefficients and len(coefficients) == len(records) and not usage_incomplete
                       and all(record.get("status") == "GENERATED" for record in records))
