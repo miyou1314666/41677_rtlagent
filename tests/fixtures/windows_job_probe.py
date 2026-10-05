@@ -14,7 +14,7 @@ from adapter.windows.worker import watch_request
 
 def main():
     folder = Path(sys.argv[1])
-    handle = contain_current_process()
+    _handle = contain_current_process()  # 保持作业句柄有效，直到进程退出。
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     write_json(folder / "pid.json", {"child": child.pid})
     threading.Thread(target=watch_request, args=(folder, 30), daemon=True).start()
