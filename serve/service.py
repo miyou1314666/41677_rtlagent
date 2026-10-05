@@ -152,8 +152,8 @@ class SolveService:
                       if secret),
                 ]
                 for value, marker in replacements:
-                    # JSON escapes Windows paths, quotes and Unicode. Replace
-                    # their encoded forms too, preserving safe trace bytes.
+                    # 路径和密钥写进 JSON 后，反斜杠、引号、中文可能换一种写法，只查原文会漏掉。
+                    # 所以把原文和 JSON 中的写法都替换掉；先处理长的，避免只替换了一部分。
                     forms = {value, *(json.dumps(value, ensure_ascii=ascii_only)[1:-1]
                                       for ascii_only in (True, False))}
                     for form in sorted(forms, key=len, reverse=True):
