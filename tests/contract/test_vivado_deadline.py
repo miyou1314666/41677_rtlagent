@@ -4,13 +4,14 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from typing import Any
 from unittest.mock import patch
 
 from agent.tools.vivado import flow
 
 
 class VivadoDeadlineTests(unittest.TestCase):
-    def settings(self, root):
+    def settings(self, root) -> dict[str, Any]:
         rtl = root / "design.v"
         tb = root / "tb.sv"
         rtl.write_text("module design; endmodule\n")
