@@ -116,7 +116,7 @@ class SkillSwitchTests(unittest.TestCase):
             disabled = bootstrap.build_runtime(Limits())
             self.assertFalse(disabled.skills_enabled)
             self.assertEqual(disabled.selftest_mode, "off")
-        direct = Runtime(None, None, Limits())
+        direct = Runtime(runtime.model, runtime.verifier, Limits())
         self.assertTrue(direct.skills_enabled)
         self.assertEqual(direct.selftest_mode, "generate")
 
