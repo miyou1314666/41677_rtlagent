@@ -29,10 +29,9 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
             try:
                 super().finish()
             finally:
-                # Early rejection leaves request bytes unread. Flush the reply,
-                # then half-close before draining so socket close does not reset
-                # the connection and discard the HTTP error at the client.
-                # Bound both time and bytes; never wait for an oversized body.
+                # 例如鉴权失败时，客户端可能还没发完请求。直接断开可能让它收不到错误说明。
+                # 先把错误回复发完，再清理还没读完的数据；最多等 0.1 秒、读 64 KiB。
+                # 请求正文已经读完时不做这一步。
                 if not self.body_consumed:
                     try:
                         self.connection.shutdown(socket.SHUT_WR)
