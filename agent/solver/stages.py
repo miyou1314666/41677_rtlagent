@@ -75,9 +75,9 @@ def _negated_feature_occurrence(text: str, start: int, end: int) -> bool:
     """Recognize bounded natural-language denial without masking later clauses."""
     prefix = text[:start]
     clause = re.split(r"[.;:!?]|\b(?:but|however|except|instead)\b", prefix)[-1]
-    # New requirement lines end scope; obvious grammatical continuations keep
-    # it, e.g. "do not use\nbitwise or\nlogical OR". This is bounded text
-    # recognition, not general natural-language parsing.
+    # “不要使用”后面即使换行，接着列出的操作也可能仍然是被禁止的。
+    # 但下一行如果开始讲另一条需求，就不能继续套用前面的“不要”。
+    # 下面只处理能识别的续句写法，不能理解所有句式。
     lines = clause.splitlines(keepends=True)
     if clause.endswith(("\r", "\n")):
         lines.append("")
@@ -114,8 +114,7 @@ def _has_affirmed_feature(text: str, *patterns: str) -> bool:
     )
 
 
-# One vocabulary for decomposition and requirement evidence. A keyword in a
-# negated requirement must not later become positive retrieval evidence.
+# 拆题和查经验使用同一套判断规则，例如都不能把“不要时钟”当成“需要时钟”。
 _FEATURE_PATTERNS = {
     "sequential": (r"\bposedge\b", r"\bnegedge\b", r"\bclock(?:s|ed|ing)?\b",
                    r"\breset\b", r"\balways_ff\b", r"\bsequential\b",
@@ -195,6 +194,8 @@ def _normalized_terms(values) -> set[str]:
 
 
 def _requirement_ids_for_features(problem: dict, features: set[str]) -> list[str]:
+    # 把需求行连起来读，避免漏掉上一行的“不要”；找到符合条件的描述后，记下需求编号。
+    # 这样能说明选用某条经验是根据题目的哪句话。
     rows = problem.get("requirements", [])
     text = "\n".join(str(item.get("requirement", "")) for item in rows).lower()
     spans = []
@@ -297,6 +298,8 @@ def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2
             rejected["excluded_or_conflicting"] += 1
             continue
         requirement_ids = _requirement_ids_for_features(problem, matched_features)
+        # 经验要求的每个条件，都要在题目中找到依据。
+        # 例如经验仅适用于组合逻辑，不能只看到“拼接”一词就把它用于时序电路。
         if not requirement_ids or any(
                 not _requirement_ids_for_features(problem, {feature}) for feature in required):
             rejected["precondition_mismatch"] += 1

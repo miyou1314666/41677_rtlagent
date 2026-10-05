@@ -12,6 +12,7 @@ class DesignGuidanceConditionTests(unittest.TestCase):
         self.catalog, self.snapshot = catalog_snapshot(DEFAULT_CATALOGS)
 
     def retrieve(self, text, *, features=None, catalog=None):
+        # 故意给题目加上某个标签，检查程序是否仍会核对题目原文，而不是只看标签选经验。
         problem = decompose_problem("Implement module TopModule.\n" + text, "")
         if features is not None:
             problem["retrieval_features"] = features
