@@ -259,7 +259,7 @@ def publish_reviewed_entry(entry: dict, *, expected_parent_hash: str,
 def narrow_preconditions(entry_id: str, *, add_preconditions: list[str],
                          expected_parent_hash: str, reviewer: str, policy_version: str,
                          review_ref: str, validation_ref: str, reason_codes: list[str],
-                         history_root: Path, result_path: Path,
+                         history_root: Path, result_path: Path | None,
                          sources: tuple[Path, Path] = DEFAULT_CATALOGS) -> dict:
     """Record an authorized scope correction without creating or re-promoting a lesson.
 
