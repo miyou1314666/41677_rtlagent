@@ -712,7 +712,7 @@ def main() -> int:
             raise SystemExit(f"output dir not found: {output_dir}")
         runner = ""
         tasks = [Path(entry["task_dir"]) for entry in
-                 (json.loads((output_dir / "summary.json").read_text()).get("tasks", []))] \
+                 (json.loads((output_dir / "summary.json").read_text(encoding="utf-8")).get("tasks", []))] \
             if (output_dir / "summary.json").is_file() else \
             [path.parent for path in output_dir.glob("*/execution.json")]
     else:
