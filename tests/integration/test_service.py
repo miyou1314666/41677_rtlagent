@@ -120,7 +120,8 @@ class ServiceHTTPTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join(timeout=3)
 
-    def http(self, method, path, *, payload=None, token=TOKEN, content_type="application/json",
+    def http(self, method, path, *, payload=None, token: str | None = TOKEN,
+             content_type: str | None = "application/json",
              raw=None, headers=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
         self.addCleanup(connection.close)

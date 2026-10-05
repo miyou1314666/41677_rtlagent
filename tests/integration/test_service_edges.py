@@ -84,7 +84,8 @@ class ServiceEdgeCaseTests(unittest.TestCase):
     def port(self):
         return self.server.server_port
 
-    def http(self, method, path, *, payload=None, token=TOKEN, content_type="application/json",
+    def http(self, method, path, *, payload=None, token: str | None = TOKEN,
+             content_type: str | None = "application/json",
              raw=None, timeout=8):
         connection = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         self.addCleanup(connection.close)
