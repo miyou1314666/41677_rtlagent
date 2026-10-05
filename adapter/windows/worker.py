@@ -98,6 +98,7 @@ def main():
         raise SystemExit('This worker requires Windows Python')
     folder = Path(sys.argv[1]).resolve()
     try:
+        # 请求文件用 UTF-8 保存，也按 UTF-8 读取，避免 Windows 按其他编码读取时报错。
         response = {
             **serve_request(folder),
             'request_id': json.loads((folder / 'request.json').read_text(encoding='utf-8'))['request_id'],
