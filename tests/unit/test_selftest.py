@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from agent.models.base import Completion
 from agent.verification.base import ToolResult
+from agent.tools.types import Status
 from agent.run.workspace import Workspace
 from agent.run.artifacts import RunArtifacts
 from agent.run.events import Events
@@ -222,7 +223,7 @@ class GenerateTestbenchTests(unittest.TestCase):
 
 class RuntimeSelftestTests(unittest.TestCase):
     def run_runtime(self, replies, *, mode="generate", simulation=None,
-                    availability_status="passed", rounds=2, skills_enabled=False):
+                    availability_status: Status = "passed", rounds=2, skills_enabled=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
