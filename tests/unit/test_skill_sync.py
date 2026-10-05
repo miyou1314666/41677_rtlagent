@@ -34,10 +34,10 @@ class SkillSyncTests(unittest.TestCase):
             shutil.copytree(REPOSITORY / "examples", repository / "examples")
             shutil.copytree(REPOSITORY / "skill", repository / "skill")
             workflow_dir = skill_root / "rtl-development-workflow"
-            checker.SKILL_ROOT = skill_root
-            checker.WORKFLOW_DIR = workflow_dir
-            checker.WORKFLOW_SKILL = workflow_dir / "SKILL.md"
-            checker.REGISTRY = workflow_dir / "references" / "project-skill-registry.json"
+            setattr(checker, "SKILL_ROOT", skill_root)
+            setattr(checker, "WORKFLOW_DIR", workflow_dir)
+            setattr(checker, "WORKFLOW_SKILL", workflow_dir / "SKILL.md")
+            setattr(checker, "REGISTRY", workflow_dir / "references" / "project-skill-registry.json")
 
             with redirect_stdout(StringIO()):
                 self.assertEqual(checker.main(), 0)
