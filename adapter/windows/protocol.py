@@ -16,6 +16,7 @@ def write_json(path, value):
 
 
 def digest(path):
+    # 新旧 Python 用不同方法计算文件校验值，但同一个文件必须得到相同结果。
     with Path(path).open('rb') as stream:
         if sys.version_info >= (3, 11):
             return hashlib.file_digest(stream, 'sha256').hexdigest()
