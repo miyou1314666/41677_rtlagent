@@ -242,6 +242,7 @@ class RuntimeSelftestTests(unittest.TestCase):
         simulation_calls = []
 
         def run_simulation(path, **kwargs):
+            assert simulation is not None  # 仅在提供模拟结果时注册此回调。
             simulation_calls.append((Path(path).read_text(), kwargs))
             result = simulation.pop(0)
             if result.status in ("passed", "failed") and not result.evidence.get("report"):
