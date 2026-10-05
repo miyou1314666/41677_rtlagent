@@ -110,7 +110,7 @@ def discover_problems(dataset_dir: Path, pattern: str | None, max_tasks: int | N
 def adapt_testbench(source: Path, dest: Path) -> dict:
     """Attach a derived pass marker without changing any checker behaviour."""
     text = source.read_text(encoding="utf-8", errors="replace")
-    origin = {"sha256_source": sha256_file(source)}
+    origin: dict[str, str | bool | int] = {"sha256_source": sha256_file(source)}
     if "FODEX_TB_PASS" in text:
         origin.update({"origin": "upstream-marker", "sha256_output": sha256_file(source)})
         shutil.copyfile(source, dest)
