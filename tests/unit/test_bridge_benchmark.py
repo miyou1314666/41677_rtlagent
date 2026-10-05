@@ -13,6 +13,8 @@ import sys
 import tempfile
 import unittest
 
+from typing import Any
+
 from scripts.run_bridge_benchmark import (
     BenchmarkError, adapt_testbench, aggregate, decide, discover_problems,
     evaluate_problem, fix_forward_references, load_reference, render_markdown,
@@ -295,7 +297,7 @@ class EvaluateTests(FakePipeline):
     def test_existing_task_directory_is_never_reused(self):
         run_root = self.root / "run5"
         run_root.mkdir()
-        kwargs = dict(top="t", tb_top="tb", part="p", solve_timeout=5, stage_timeout=5,
+        kwargs: dict[str, Any] = dict(top="t", tb_top="tb", part="p", solve_timeout=5, stage_timeout=5,
                       total_timeout=5, solve=self._solve(),
                       verify=lambda *a, **k: self._report())
         evaluate_problem(self._dataset(), run_root, **kwargs)
