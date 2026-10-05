@@ -70,6 +70,7 @@ def _ports(code: str, top: str) -> dict[str, _Port] | None:
         qualifiers = re.match(
             r"(?:(?:wire\b\s*(?:logic\b\s*)?|(?:reg|logic)\b\s*))?"
             r"(?:(signed|unsigned)\b\s*)?", item)
+        assert qualifiers is not None  # 此正则允许空的类型限定前缀，必定匹配。
         signed = qualifiers[1] == "signed"
         item = item[qualifiers.end():].strip()
         rng = re.match(r"\[\s*(\d+)\s*:\s*(\d+)\s*\]", item)
@@ -80,7 +81,11 @@ def _ports(code: str, top: str) -> dict[str, _Port] | None:
         # A new kind/type/range inherits only omitted direction; its data type
         # starts afresh (default unsigned scalar logic when otherwise omitted).
         if declared or qualifiers.end() or rng:
-            direction = declared[1] if declared else declaration.direction
+            if declared:
+                direction = declared[1]
+            else:
+                assert declaration is not None  # 缺少方向且不能继承的声明已在前面拒绝。
+                direction = declaration.direction
             declaration = _Port(direction, packed_range, signed)
         if not re.fullmatch(IDENT, item) or item in ports:
             return None
