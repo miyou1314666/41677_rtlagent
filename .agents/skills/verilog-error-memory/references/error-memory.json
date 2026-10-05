@@ -235,6 +235,39 @@
         "Preserve production configuration immutability and rerun the failing redaction test and software regression."
       ],
       "verification": "Verified on 2026-10-05: python -B -m scripts.closeout run completed all 368 software tests on Windows (346 passed, 22 skipped) and Linux/WSL (359 passed, 9 skipped). Real Vivado/bridge tests were not configured; WSL also skipped optional Matplotlib. The final escaped-secret test passed separately on WSL after its fixture was updated."
+    },
+    {
+      "id": "utf8-json-read-with-windows-locale",
+      "stage": "test_suite",
+      "keywords": [
+        "UnicodeDecodeError",
+        "gbk",
+        "TraceSafetyTests",
+        "read_text"
+      ],
+      "cause": "Windows Python defaulted to cp936. Reading project-generated UTF-8 JSON/JSONL without an explicit encoding caused decoding failures or corrupted text, which also invalidated UTF-8 byte-length assertions.",
+      "actions": [
+        "Read project-generated UTF-8 JSON/JSONL with read_text(encoding='utf-8') to match the writer.",
+        "Preserve Unicode fixtures, diagnostic byte limits and existing assertions; verify with UTF-8 mode disabled rather than relying on global encoding settings."
+      ],
+      "verification": "Verified on 2026-10-05 with Windows Python 3.13, utf8_mode=0 and default cp936: python -B -m unittest tests.integration.test_runtime_safety tests.unit.test_batch_eval tests.contract.test_windows_bridge passed 26 tests and skipped 4. The complete 368-test software suite passed 346 tests and skipped 22. Original failure and validation logs are retained in the linked developer incident.",
+      "limitations": "Applies to project-generated files whose encoding is defined as UTF-8; it does not establish the encoding of Vivado or other external tool logs."
+    },
+    {
+      "id": "model-http-response-validation",
+      "stage": "model_transport_tests",
+      "keywords": [
+        "IncompleteRead",
+        "test_invalid_usage_container_is_protocol_error",
+        "ModelError not raised"
+      ],
+      "cause": "The model client did not catch HTTPException, allowing truncated chunked responses to bypass ModelError. Separately, usage or {} treated invalid false-valued containers such as an empty list, false, zero or an empty string as absent usage.",
+      "actions": [
+        "Catch HTTPException in the existing transport-error branch and raise a sanitized ModelError without response content or automatic retries.",
+        "Default usage to an empty dictionary only when missing or null, preserving the existing dictionary check. Test truncated chunked responses and valid and invalid usage containers with a local HTTP server."
+      ],
+      "verification": "Verified on 2026-10-05: TransportTests reproduced four assertion failures and one IncompleteRead error before repair. After repair, python -B -m unittest tests.unit.test_agent_tools.TransportTests tests.unit.test_runtime tests.integration.test_runtime_safety passed 46 tests and skipped 6. The complete 371-test software suite passed on Windows (349 passed, 22 skipped) and WSL (362 passed, 9 skipped). Original failure and validation logs are retained in the linked developer incident.",
+      "limitations": "Verification used a local HTTP server, not a live model provider. Retry and timeout policies are unchanged. The unrelated WSL startup incident remains unresolved."
     }
   ]
 }
