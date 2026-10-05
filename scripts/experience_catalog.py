@@ -111,6 +111,7 @@ def inspect_catalogs(sources: tuple[Path, Path] = DEFAULT_CATALOGS) -> dict:
 
 
 def _publication_paths(sources, history_root, result_path):
+    # 本次操作的结果文件要单独保存，不能覆盖经验库、版本记录或历史备份。
     sources = tuple(Path(path).resolve() for path in sources)
     if len(sources) != 2:
         raise ExperienceCatalogError("publication requires design and error catalog paths")
@@ -133,6 +134,8 @@ def _commit_catalog_update(*, sources, parent, history_root, target,
     """Commit one validated update while the caller holds the publication lock."""
     pointer = history_root / "current.json"
     previous_archive = _archive_snapshot(sources, parent, history_root)
+    # 调用前已加锁，防止两个维护操作同时写入。先备份旧版，再保存新版和版本记录。
+    # 写到一半出错时，下面会恢复原经验库和版本记录，避免留下不一致的文件。
     pointer_existed = pointer.is_file()
     pointer_original = pointer.read_bytes() if pointer_existed else b""
     try:
@@ -167,6 +170,7 @@ def _commit_catalog_update(*, sources, parent, history_root, target,
                 result, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
         return result
     except Exception as publication_error:
+        # 历史备份继续保留；把正在使用的经验库和版本记录恢复原样，恢复失败就报错。
         rollback_errors = []
         try:
             _atomic_write(target, original)
@@ -267,6 +271,8 @@ def narrow_preconditions(entry_id: str, *, add_preconditions: list[str],
     claims, evidence and promotion metadata are preserved. The separate maintenance
     record describes condition-gate software review, not a new model evaluation.
     """
+    # 人工审核后，用此命令给旧经验增加使用条件；Agent 解题时不会调用它。
+    # 新条件必须和旧条件一起满足。保留原经验和验证记录，另外记录这次改了什么。
     if result_path is None:
         raise ExperienceCatalogError("maintenance requires a retained result_path")
     sources, history_root, result_path = _publication_paths(
@@ -287,6 +293,7 @@ def narrow_preconditions(entry_id: str, *, add_preconditions: list[str],
 
     with _publication_lock(sources):
         current_catalog, parent = catalog_snapshot(sources)
+        # 确认经验库还是审核时的那个版本；如果别人已经改过，就停止，避免覆盖队友的修改。
         if parent["catalog_hash"] != expected_parent_hash:
             raise ExperienceCatalogError(
                 f"catalog changed: expected {expected_parent_hash}, found {parent['catalog_hash']}")
