@@ -279,6 +279,11 @@ Runner 从 `tests/` 发现 `test_*.py`，保存完整日志并审计指定的开
 设为工作树外的专用目录；子测试进程继承这些变量。测试命令失败会生成待处理
 开发现场；只审计现有记录时使用 `python -B -m scripts.closeout check`。
 
+Windows 原生运行会明确跳过 POSIX shell、进程组和信号测试；在 Linux/WSL
+中运行同一命令才能覆盖这些行为。其余软件测试使用假模型、假工具或本地
+回环 HTTP，不调用付费 API。`baseline.py` 和 shell 脚本按 LF 检出，保持
+基线字节校验与 Linux 入口一致。
+
 真实 Vivado 测试默认跳过。需要将它们纳入回归时，在当前终端设置测试工具路径并明确要求运行：
 
 ```powershell

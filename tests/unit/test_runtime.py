@@ -660,6 +660,7 @@ class EntryTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    @unittest.skipUnless(os.name == "posix", "Shell/process-group execution is a POSIX contract")
     def test_mock_cli_from_different_directory_with_spaces_and_repeat(self):
         with tempfile.TemporaryDirectory(prefix="fodex test ") as folder:
             root = Path(folder)
@@ -676,6 +677,7 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(len(list((root / "out/runs").iterdir())), 2)
             self.assertEqual(len(list((root / "out").glob("trace-previous-*"))), 1)
 
+    @unittest.skipUnless(os.name == "posix", "Shell/process-group execution is a POSIX contract")
     def test_bad_configuration_clears_stale_solution(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

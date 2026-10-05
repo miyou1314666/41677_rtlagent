@@ -57,8 +57,8 @@ class ServiceEdgeCaseTests(unittest.TestCase):
             if self.raises is not None:
                 raise self.raises
             out_dir = kwargs["out_dir"]
-            out_dir.joinpath("solution.v").write_text(SOLUTION, encoding="utf-8")
-            out_dir.joinpath("trace.jsonl").write_text(TRACE, encoding="utf-8")
+            out_dir.joinpath("solution.v").write_text(SOLUTION, encoding="utf-8", newline="\n")
+            out_dir.joinpath("trace.jsonl").write_text(TRACE, encoding="utf-8", newline="\n")
             return self.result
 
         self.config = ServiceConfig(
@@ -448,6 +448,7 @@ class ServiceEdgeCaseTests(unittest.TestCase):
                 for pid in pid_file.read_text().split():
                     self._kill_if_alive(int(pid))
 
+    @unittest.skipUnless(os.name == "posix", "SIGKILL cleanup is a POSIX contract")
     def test_cleanup_kills_live_process_and_tolerates_exit_race(self):
         with patch.object(type(self), "_process_is_running", return_value=True), \
                 patch("tests.integration.test_service_edges.os.kill") as kill:

@@ -2,3 +2,7 @@
 # Keep them identical across Windows and Linux checkouts.
 skill/rtl-candidate-generation/SKILL.md text eol=lf
 skill/rtl-candidate-repair/SKILL.md text eol=lf
+
+# Preserve the official baseline checksum and executable shell scripts.
+baseline.py text eol=lf
+*.sh text eol=lf

@@ -6,8 +6,10 @@ explicitly authorised milestone.
 """
 
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -124,13 +126,14 @@ class ReferenceTests(TemporaryCase):
 
 
 class ProcessTests(TemporaryCase):
+    @unittest.skipUnless(os.name == "posix", "Shell/process-group execution is a POSIX contract")
     def test_timeout_escalates_and_reaps_the_child(self):
         outcome = run_command(["sleep", "30"], log_path=self.root / "log.txt", timeout=1.0)
         self.assertTrue(outcome["timed_out"])
         self.assertIsNotNone(outcome["exit_code"])
 
     def test_normal_exit_is_recorded(self):
-        outcome = run_command(["true"], log_path=self.root / "log.txt", timeout=5)
+        outcome = run_command([sys.executable, "-c", "pass"], log_path=self.root / "log.txt", timeout=5)
         self.assertEqual((outcome["exit_code"], outcome["timed_out"]), (0, False))
 
 

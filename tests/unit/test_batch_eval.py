@@ -1,5 +1,6 @@
 """Offline regression for batch evidence and accounting; no model requests."""
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -257,6 +258,7 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertEqual(totals['known_tokens_out'], 20)
         self.assertIsNone(totals['tokens_out'])
 
+    @unittest.skipUnless(os.name == "posix", "Shell/process-group execution is a POSIX contract")
     def test_real_local_runner_and_collection_preserve_execution_evidence(self):
         runner = self.root / 'runner.sh'
         runner.write_text('#!/bin/sh\nprintf "module m; endmodule" > "$2/solution.v"\n')
