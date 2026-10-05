@@ -156,9 +156,11 @@ class RoutingTests(unittest.TestCase):
         cause = {"owner": "candidate", "actionable": True, "retryable": True}
         budget = {"round_number": 1, "round_limit": 3, "remaining_s": 10}
         self.assertEqual(next_stage("vivado_verification", {"outcome": "failed", "cause": cause},
-                                    **budget), "error_memory_retrieval")
+                                    round_number=budget["round_number"], round_limit=budget["round_limit"],
+                                    remaining_s=budget["remaining_s"]), "error_memory_retrieval")
         self.assertEqual(next_stage("vivado_verification", {"status": "failed", "cause": cause},
-                                    **budget), "candidate_selection")
+                                    round_number=budget["round_number"], round_limit=budget["round_limit"],
+                                    remaining_s=budget["remaining_s"]), "candidate_selection")
         for stage, value in (("candidate_generation", "generated"), ("candidate_repair", "repaired")):
             self.assertEqual(next_stage(stage, {"status": value}), "static_check")
         for status in ("matched", "empty"):
