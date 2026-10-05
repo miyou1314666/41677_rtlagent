@@ -125,6 +125,7 @@ def run_suite(tests, incidents_dir=DEFAULT_INCIDENTS):
             print(output_tail)
             stream.write(output_tail + "\n")
         else:
+            assert process.stdout is not None  # 创建子进程时已将标准输出设为 PIPE。
             with process.stdout:
                 for line in process.stdout:
                     print(line, end="", flush=True)
