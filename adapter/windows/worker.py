@@ -98,9 +98,11 @@ def main():
         raise SystemExit('This worker requires Windows Python')
     folder = Path(sys.argv[1]).resolve()
     try:
-        response = serve_request(folder)
-        response['request_id'] = json.loads((folder / 'request.json').read_text(encoding="utf-8"))['request_id']
-        response['schema_version'] = 1
+        response = {
+            **serve_request(folder),
+            'request_id': json.loads((folder / 'request.json').read_text(encoding='utf-8'))['request_id'],
+            'schema_version': 1,
+        }
         write_json(folder / 'response.json', response)
         return 0
     except Exception as exc:
