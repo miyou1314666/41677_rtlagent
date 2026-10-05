@@ -99,7 +99,7 @@ def main():
     folder = Path(sys.argv[1]).resolve()
     try:
         response = serve_request(folder)
-        response['request_id'] = json.loads((folder / 'request.json').read_text())['request_id']
+        response['request_id'] = json.loads((folder / 'request.json').read_text(encoding="utf-8"))['request_id']
         response['schema_version'] = 1
         write_json(folder / 'response.json', response)
         return 0
