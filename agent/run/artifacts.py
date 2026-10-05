@@ -1,5 +1,6 @@
 """Archive one RTL task's candidates and Vivado evidence with provenance."""
 
+from collections.abc import Iterable
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -161,7 +162,7 @@ class RunArtifacts:
             raise ValueError("Archived Vivado success status is inconsistent")
         return verification
 
-    def add_attempt(self, *, rtl, testbench=(), constraints=(), testbench_origin="unknown",
+    def add_attempt(self, *, rtl, testbench=(), constraints=(), testbench_origin: str | Iterable[str] = "unknown",
                     generation=None, parent_attempt=None, origin=None, basis=None,
                     repair=None):
         """Snapshot the exact files to be checked and the model's generation record."""
