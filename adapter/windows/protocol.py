@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import sys
 
 MAX_BYTES = 512 * 1024 * 1024
 
@@ -16,7 +17,9 @@ def write_json(path, value):
 
 def digest(path):
     with Path(path).open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest() if hasattr(hashlib, 'file_digest') else _digest(stream)
+        if sys.version_info >= (3, 11):
+            return hashlib.file_digest(stream, 'sha256').hexdigest()
+        return _digest(stream)
 
 
 def _digest(stream):
