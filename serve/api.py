@@ -50,7 +50,7 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
                     except OSError:
                         pass
 
-        def log_message(self, *args):
+        def log_message(self, format: str, *args: object) -> None:
             pass  # Never log Authorization headers or problem text.
 
         def reply(self, status: int, value: dict):

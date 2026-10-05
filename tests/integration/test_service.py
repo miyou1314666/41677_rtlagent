@@ -452,7 +452,7 @@ endmodule
         rtl = "module TopModule(input a, output y); assign y = a; endmodule\n"
 
         class ModelHandler(BaseHTTPRequestHandler):
-            def log_message(self, *args):
+            def log_message(self, format: str, *args: object) -> None:
                 pass
 
             def _respond(self, status, value):
