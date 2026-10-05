@@ -411,6 +411,7 @@ class TransportTests(unittest.TestCase):
             self.client.complete([], timeout=3, max_tokens=10)
 
     def test_invalid_usage_container_is_protocol_error(self):
+        # []、false、0、空字符串都算格式错误，不能被误当成 API 没有返回用量。
         for value in ([], False, 0, "", [1], True, 1, "invalid"):
             with self.subTest(value=value):
                 self.body["usage"] = value
@@ -431,6 +432,8 @@ class TransportTests(unittest.TestCase):
         self.assertIsNone(reply.tokens_out)
 
     def test_truncated_chunked_response_is_safe_model_error_without_retry(self):
+        # 用本地假服务模拟“回复发到一半就断开”，检查是否正确报出模型调用失败。
+        # 还要确认错误信息不泄露回复内容，并且没有自动重发请求。
         self.truncated = True
         with self.assertRaises(ModelError) as context:
             self.client.complete([], timeout=3, max_tokens=10)
