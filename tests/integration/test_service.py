@@ -134,7 +134,7 @@ class ServiceHTTPTests(unittest.TestCase):
         connection.request(method, path, body=body, headers=request_headers)
         response = connection.getresponse()
         content = response.read()
-        decoded = json.loads(content) if content else None
+        decoded = json.loads(content)
         return response.status, decoded
 
     def test_health_requires_auth_and_reports_rtl_model_and_measured_vram(self):

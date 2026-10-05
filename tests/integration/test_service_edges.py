@@ -98,7 +98,7 @@ class ServiceEdgeCaseTests(unittest.TestCase):
         connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()
         content = response.read()
-        return response.status, (json.loads(content) if content else None)
+        return response.status, json.loads(content)
 
     def raw(self, request_bytes, *, timeout=12):
         """Speak HTTP directly so tests control framing the client library hides."""
@@ -119,7 +119,7 @@ class ServiceEdgeCaseTests(unittest.TestCase):
         data = b"".join(chunks)
         head, _, body = data.partition(b"\r\n\r\n")
         status = int(head.split(b" ", 2)[1])
-        return status, (json.loads(body) if body else None), data
+        return status, json.loads(body), data
 
     def assert_service_alive(self):
         status, body = self.http("GET", "/v1/health")
