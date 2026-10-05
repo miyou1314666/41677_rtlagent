@@ -1,6 +1,7 @@
 """OpenAI-compatible transport; no implicit endpoint, credentials or retries."""
 
 from dataclasses import dataclass, field
+import http.client
 import json
 import os
 import urllib.error
@@ -94,7 +95,7 @@ class ChatClient:
             status = exc.code
             exc.close()
             raise ModelError(f"Model HTTP {status}; no automatic retry") from None
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
             raise ModelError("Model connection failed or timed out") from None
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise ModelError("Malformed model response") from None

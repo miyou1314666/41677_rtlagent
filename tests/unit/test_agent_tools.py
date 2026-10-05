@@ -354,6 +354,7 @@ class TransportTests(unittest.TestCase):
     def setUp(self):
         outer = self
         self.status = 200
+        self.truncated = False
         self.body: dict[str, Any] = {"choices": [{"message": {"content": "rtl"}, "finish_reason": "stop"}],
                      "usage": {"prompt_tokens": 12, "completion_tokens": 4,
                                "prompt_tokens_details": {
@@ -364,6 +365,11 @@ class TransportTests(unittest.TestCase):
             def do_POST(self):
                 outer.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
                 self.send_response(outer.status)
+                if outer.truncated:
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    self.wfile.write(b"20\r\ntest-secret")
+                    return
                 self.end_headers()
                 self.wfile.write(json.dumps(outer.body).encode())
 
@@ -403,6 +409,13 @@ class TransportTests(unittest.TestCase):
         self.body["usage"]["prompt_tokens_details"]["cached_tokens"] = 13
         with self.assertRaisesRegex(ModelError, "cache tokens exceed input"):
             self.client.complete([], timeout=3, max_tokens=10)
+
+    def test_truncated_chunked_response_is_safe_model_error_without_retry(self):
+        self.truncated = True
+        with self.assertRaises(ModelError) as context:
+            self.client.complete([], timeout=3, max_tokens=10)
+        self.assertNotIn("test-secret", str(context.exception))
+        self.assertEqual(len(self.requests), 1)
 
     def test_http_failure_has_no_retry_or_body_leak(self):
         self.status, self.body = 401, {"error": "test-secret"}
