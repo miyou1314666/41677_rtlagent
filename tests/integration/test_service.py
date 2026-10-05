@@ -30,8 +30,8 @@ SOLUTION = "module TopModule; endmodule\n"
 ESCAPED_SECRET = 'key-"\\\n\u6d4b\u8bd5'
 
 
-def request_body(*, task_id="task-1", nonce="nonce-1", mode="agent", prompt=PROMPT,
-                 interface="", deadline_s=15):
+def request_body(*, task_id="task-1", nonce="nonce-1", mode: object = "agent", prompt=PROMPT,
+                 interface="", deadline_s: object = 15):
     return {"task_id": task_id, "nonce": nonce, "mode": mode, "prompt": prompt,
             "interface": interface, "deadline_s": deadline_s}
 

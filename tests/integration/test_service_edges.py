@@ -29,8 +29,8 @@ TRACE = '{"tool":"llm","model":"edge-test-model"}\n'
 SOLUTION = "module TopModule; endmodule\n"
 
 
-def request_body(*, task_id="edge-task", nonce=None, mode="agent", prompt=PROMPT,
-                 interface="", deadline_s=15):
+def request_body(*, task_id="edge-task", nonce=None, mode: object = "agent", prompt=PROMPT,
+                 interface="", deadline_s: object = 15):
     if nonce is None:
         nonce = "edge-nonce-%s" % request_body.counter
         request_body.counter += 1

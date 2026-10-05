@@ -30,7 +30,7 @@ class SolveRequest:
     deadline_s: float
 
     @classmethod
-    def parse(cls, value: dict, *, max_deadline_s: float = 360):
+    def parse(cls, value: object, *, max_deadline_s: float = 360):
         if not isinstance(value, dict):
             raise ServiceError(400, "invalid_request")
         defaults = {"mode": "agent", "interface": "", "deadline_s": 360}
@@ -50,7 +50,8 @@ class SolveRequest:
         deadline = data["deadline_s"]
         if type(deadline) not in (float, int) or not math.isfinite(deadline) or not 2 <= deadline <= max_deadline_s:
             raise ServiceError(400, "invalid_deadline")
-        return cls(*(data[key] for key in ("task_id", "nonce", "mode", "prompt", "interface")), float(deadline))
+        return cls(data["task_id"], data["nonce"], data["mode"], data["prompt"],
+                   data["interface"], float(deadline))
 
 
 @dataclass(frozen=True)
