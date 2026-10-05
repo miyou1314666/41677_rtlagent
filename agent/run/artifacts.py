@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+from typing import Any
 
 
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
@@ -162,7 +163,8 @@ class RunArtifacts:
             raise ValueError("Archived Vivado success status is inconsistent")
         return verification
 
-    def add_attempt(self, *, rtl, testbench=(), constraints=(), testbench_origin: str | Iterable[str] = "unknown",
+    def add_attempt(self, *, rtl, testbench=(), constraints=(),
+                    testbench_origin: str | Iterable[str] = "unknown",
                     generation=None, parent_attempt=None, origin=None, basis=None,
                     repair=None):
         """Snapshot the exact files to be checked and the model's generation record."""
@@ -200,7 +202,7 @@ class RunArtifacts:
                 if role == "tb":
                     entry["origin"] = origins[index]
                 inputs.append(entry)
-        record = dict(generation or {"origin": "external", "model_name": None,
+        record: dict[str, Any] = dict(generation or {"origin": "external", "model_name": None,
                                      "model_version": None, "parameters": {}, "prompt_ref": None})
         record["candidate_number"] = number
         if "prompt" in record:
