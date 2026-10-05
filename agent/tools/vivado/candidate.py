@@ -9,7 +9,7 @@ import re
 import tempfile
 import time
 
-from agent.tools.types import ToolResult
+from agent.tools.types import Status, ToolResult
 from agent.tools.rtl import code_tokens
 from agent.tools.execution import native
 from agent.tools.vivado.flow import ERROR_LINE, IDENTIFIER, tcl_quote, discover_tools
@@ -264,7 +264,7 @@ def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART
               "scope": "DUT-only compilation, elaboration and synthesis; functional correctness unverified",
               "official_level": None, "simulation": "not_run"}
 
-    def finish(status: str, diagnostic: str, retryable: bool = False,
+    def finish(status: Status, diagnostic: str, retryable: bool = False,
                details: dict | None = None):
         report.update(status=status, success=status == "passed", error=diagnostic)
         if status != "passed":
