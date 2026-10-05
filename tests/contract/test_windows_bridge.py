@@ -1,5 +1,4 @@
 """Transport contracts independent of Windows/Vivado availability."""
-import json
 import os
 from pathlib import Path
 import tempfile

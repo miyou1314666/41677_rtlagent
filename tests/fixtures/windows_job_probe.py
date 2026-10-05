@@ -1,6 +1,5 @@
 """Real Windows Job Object cancellation fixture, launched with ``python -m``."""
 
-import os
 from pathlib import Path
 import subprocess
 import sys

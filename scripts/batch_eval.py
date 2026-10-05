@@ -25,7 +25,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -427,7 +426,6 @@ def _context_totals(calls: list[dict], unfinished: int) -> dict:
 
 
 def aggregate(records: list[dict], meta: dict) -> dict:
-    statuses = ("GENERATED", "EMPTY", "CANCELLED", "TIMEOUT", "ERROR", "UNCONFIRMED")
     calls = [call for record in records for call in record.get("llm_calls", [])]
     known_in = sum(call.get("tokens_in") or 0 for call in calls if call.get("tokens_in") is not None)
     known_out = sum(call.get("tokens_out") or 0 for call in calls if call.get("tokens_out") is not None)

@@ -10,7 +10,6 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from agent.models.base import Completion
 from agent.verification.base import ToolResult
