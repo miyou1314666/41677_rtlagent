@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
+import time
 
 from agent.models.chat import ChatClient
 from serve.health import Readiness
@@ -21,6 +23,32 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
         def setup(self):
             super().setup()
             self.connection.settimeout(5)
+            self.body_consumed = False
+
+        def finish(self):
+            try:
+                super().finish()
+            finally:
+                # Early rejection leaves request bytes unread. Flush the reply,
+                # then half-close before draining so socket close does not reset
+                # the connection and discard the HTTP error at the client.
+                # Bound both time and bytes; never wait for an oversized body.
+                if not self.body_consumed:
+                    try:
+                        self.connection.shutdown(socket.SHUT_WR)
+                        end = time.monotonic() + 0.1
+                        remaining = 64 * 1024
+                        while remaining > 0:
+                            budget = end - time.monotonic()
+                            if budget <= 0:
+                                break
+                            self.connection.settimeout(budget)
+                            chunk = self.connection.recv(min(8192, remaining))
+                            if not chunk:
+                                break
+                            remaining -= len(chunk)
+                    except OSError:
+                        pass
 
         def log_message(self, *args):
             pass  # Never log Authorization headers or problem text.
@@ -81,6 +109,7 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
                 raw = self.rfile.read(length)
                 if len(raw) != length:
                     raise ServiceError(400, "incomplete_body")
+                self.body_consumed = True
                 request = SolveRequest.parse(json.loads(raw), max_deadline_s=config.max_deadline_s)
                 response = service.solve(request)
             except ServiceError as exc:
