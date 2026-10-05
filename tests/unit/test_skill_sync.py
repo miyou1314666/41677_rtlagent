@@ -16,6 +16,8 @@ CHECKER = (REPOSITORY / ".agents" / "skills" / "rtl-development-workflow"
 
 def load_checker():
     spec = importlib.util.spec_from_file_location("fodex_check_skill_sync", CHECKER)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load skill checker: {CHECKER}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
