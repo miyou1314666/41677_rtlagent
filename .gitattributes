@@ -1,8 +1,13 @@
-# These runtime instruction bytes and context sizes have a regression fixture.
-# Keep them identical across Windows and Linux checkouts.
+# 解决的问题：Git 在 Windows 上拉取代码时，可能自动把 LF 换行改成 CRLF。
+# 即使代码一字没改，这也会改变文件长度和校验值，还可能让 Shell 脚本在 WSL 中启动失败。
+# 以下规则要求 Git 保留这些文件的 LF 换行。Windows 的 Python 可以正常读取，不影响 Windows 测试。
+# adapter 只在验证 RTL 时处理 RTL 文件的换行，不能解决这里的仓库文件问题。
+
+# 防止 Git 转换换行后，Skill 的内容校验和长度检查出现差异。
 skill/rtl-candidate-generation/SKILL.md text eol=lf
 skill/rtl-candidate-repair/SKILL.md text eol=lf
 
-# Preserve the official baseline checksum and executable shell scripts.
+# 防止 Git 只改了换行符，就导致“官方 baseline 文件未被修改”的校验失败。
 baseline.py text eol=lf
+# 防止 Shell 脚本带着 CRLF 换行进入 Linux / WSL 后启动报错。
 *.sh text eol=lf
