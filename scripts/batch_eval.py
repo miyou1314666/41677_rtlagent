@@ -470,6 +470,7 @@ def aggregate(records: list[dict], meta: dict) -> dict:
         stop_reasons[reason] = stop_reasons.get(reason, 0) + 1
 
     levels = {record["task_id"]: record.get("official_level") for record in records}
+    # 有明确等级才取对应分值；有题目缺少等级时，下面会把总评分标为不完整。
     coefficients = [LEVEL_COEFFICIENT[level] for level in levels.values()
                     if isinstance(level, str) and level in LEVEL_COEFFICIENT]
     score_complete = (coefficients and len(coefficients) == len(records) and not usage_incomplete
@@ -706,6 +707,7 @@ def main() -> int:
     }
 
     if args.collect_only:
+        # 这里只汇总已经保存的结果，不重新跑题；读取文件时使用保存它的 UTF-8 编码。
         if not output_dir.is_dir():
             raise SystemExit(f"output dir not found: {output_dir}")
         runner = None
