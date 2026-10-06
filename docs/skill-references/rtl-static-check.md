@@ -17,15 +17,48 @@
 
 ## 当前实现与接入待办
 
-代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-03 的代码核对。
+代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-05 的代码核对。
 
-- `agent/tools/rtl.py` 使用文本规则检查源码范围和有限 ANSI 接口，当前比较名称、方向、数字位宽。
-- signed、声明顺序、下标方向、参数语义和完整辅助模块层次尚未覆盖。
+- `agent/tools/rtl.py` 对显式简单 ANSI 接口按名称比较方向、数字范围的两端和 signed 属性，处理连续端口的声明继承；`wire/reg/logic` 不作为公开接口差异。
+- 仅有题面端口列表时，只核对实际抽取的名称、方向和位宽，不推测 signed 属性或下标方向。声明顺序、参数语义和完整辅助模块层次尚未覆盖；复杂声明保留 unknown。
 - `stages.py` 输出 source_support、interface 两个 gate；诊断位置和需求编号尚未完整填写。
 - passed 时的 established=public_interface 范围偏宽，需要按检查能力收窄或补齐实现。
 - `runtime.py` 当前直接检查归档源码；非 passed 结果不会进入 Vivado。
 
 详细规则：[checks.md](../../skill/rtl-static-check/references/checks.md)、[handoff.md](../../skill/rtl-static-check/references/handoff.md)。
+
+## 2026-10-05：文本检查只读取实际代码
+
+参照 [ROSS RTL lint 对注释误读的说明](https://github.com/Xilinx/ross-ai-assistant/blob/2cdc9eef1b6b5b17fa45f5e4d468e5483a1c92de/skills/vivado-rtl-lint/SKILL.md)，在本地复现并修正了相邻的文本边界问题：字符串里的 `$fopen` 会触发外部操作拒绝，字符串里的模块声明会冒充实际顶层，字符串里的 `module/endmodule` 还会影响候选完整性计数。
+
+`agent.tools.rtl.code_tokens` 为已有关键字检查生成等长视图，遮去注释、字符串和转义标识符，保留换行与位置。源码支持、接口和模块完整性检查复用这一实现；归档、模型修复与 Vivado 仍收到原始源码。自测结构检查也使用该视图，DUT 实例、结束调用、比较和 watchdog 不能仅由消息字符串提供；成功消息标记仍单独读取含字符串的文本。
+
+该改动沿用原来的静态门禁、修复预算及自测配置，不增加模型调用、工具阶段或依赖。文本检查仍不负责宏展开、完整语法与功能证明。`tests/unit/test_rtl_lexical.py` 覆盖文本边界，`test_runtime.py` 检查合法消息不消耗修复轮次、缺失顶层不进入工具；均使用假模型和验证器。
+
+验证命令：
+
+```powershell
+python -X utf8 -B -m unittest tests.unit.test_rtl_lexical tests.unit.test_agent_tools tests.unit.test_selftest tests.unit.test_runtime.RuntimeTests tests.unit.test_runtime_skills tests.unit.test_routing
+```
+
+144 项全部通过（12.103 秒）；另有 28 篇指南链接检查、95 个模块依赖边界检查通过。完整 `scripts.closeout run` 执行 335 项，仍报告 9 个失败、8 个错误、17 个跳过，涉及 15 个失败测试方法。用修改前源码的临时副本对照，14 个方法仍失败；剩余 HTTP 方法在旧版和新版单独重跑均通过，暂按间歇问题保留证据。失败主要涉及 Windows 命令/路径、换行符和既有默认 Skill 开关差异；全量回归及故障审计未通过，不能以定向检查代替。未启动真实模型或 Vivado，本轮没有题集得分或实际耗时收益结论。
+
+## 2026-10-05：接口差异进入现有修复路由
+
+原来的检查会把等宽但下标相反、signed 属性不同的显式接口判为通过。现在这些已知差异返回 candidate-owned failed，沿用 `static_check → error_memory_retrieval → candidate_repair → static_check`；Skill 关闭时直接进入修复。未知语法和预算耗尽继续结束候选检查，不盲目交给 DUT-only Vivado 推断公开接口。
+
+下游 `agent/tools/vivado/candidate.py` 的外部依赖检查也改为读取同一代码视图，避免前置静态检查已通过、随后又因注释或字符串里的 `$readmemh` / `` `include `` 被停止。真实文件操作仍被拦住。
+
+新增 `test_rtl_interface.py` 覆盖类型、范围、继承与保守边界；运行时测试验证开启/关闭 Skill 时，错误接口都先修复，只有修正版交给验证器。候选工具测试验证依赖名称的文本提及和真实调用走不同分支。测试使用假模型与工具结果。
+
+最终定向验证命令（Windows 子进程统一使用 UTF-8）：
+
+```powershell
+$env:PYTHONUTF8 = "1"
+python -X utf8 -B -m unittest tests.unit.test_rtl_interface tests.unit.test_rtl_lexical tests.unit.test_agent_tools tests.unit.test_selftest tests.unit.test_runtime.RuntimeTests tests.unit.test_runtime_skills tests.unit.test_routing
+```
+
+157 项通过（12.817 秒），28 篇指南无坏链，96 个模块无边界或循环依赖错误。全量 `scripts.closeout run` 执行 348 项，9 个失败、7 个错误、17 个跳过；故障审计仍有待处理记录。原有 Windows 命令/换行和默认开关差异未在本轮修改，额外出现的 HTTP 路径测试在改动前临时副本同样复现 `WinError 10053`。全量回归仍未通过。本轮未调用真实模型或 Vivado，未测量题集得分。
 
 ## 参考资料
 

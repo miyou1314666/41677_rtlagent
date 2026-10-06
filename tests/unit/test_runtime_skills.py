@@ -489,8 +489,8 @@ class StructuredStageTests(unittest.TestCase):
                 {"schema_version": 1, "lessons": [_promoted_error()]}))
             catalog, snapshot = catalog_snapshot((design, error))
             self.assertEqual([item["id"] for item in catalog["lessons"]], ["design", "error"])
-            problem = decompose_problem("Implement module Demo(input a, output y).", "")
-            problem["retrieval_features"].append("combinational")
+            problem = decompose_problem(
+                "Implement combinational module Demo(input a, output y).", "")
             guidance = design_guidance(problem, catalog, snapshot)
             self.assertEqual(guidance["guidance"][0]["memory_ids"], ["design"])
             error.write_text('{"schema_version": 1, "lessons": []}')
@@ -585,8 +585,8 @@ class StructuredStageTests(unittest.TestCase):
             catalog, snapshot = catalog_snapshot(path)
         self.assertEqual([item["id"] for item in catalog["lessons"]], ["promoted"])
         self.assertEqual(snapshot["promoted_entry_count"], 1)
-        problem = decompose_problem("Implement module Demo(input a, output y).", "")
-        problem["retrieval_features"].append("combinational")
+        problem = decompose_problem(
+            "Implement combinational module Demo(input a, output y).", "")
         guidance = design_guidance(problem, catalog, snapshot)
         self.assertEqual(guidance["guidance"][0]["memory_ids"], ["promoted"])
 

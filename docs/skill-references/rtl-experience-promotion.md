@@ -19,7 +19,7 @@
 ## 当前实现与接入待办
 
 代码入口：[experience.py](../../agent/context/experience.py)、
-[experience_catalog.py](../../scripts/experience_catalog.py)。以下状态依据 2026-10-03 的代码核对。
+[experience_catalog.py](../../scripts/experience_catalog.py)。以下状态依据 2026-10-05 的代码核对。
 
 - `agent.context.experience` 是活动求解唯一的共享经验读取器，严格校验 typed promoted
   条目、证据、审查元数据、目录类型和全局唯一 ID，再冻结组合哈希。
@@ -34,6 +34,10 @@
   的稳定特征词；复杂自然语言前提仍不能假定运行时会自动推理。
 - 命令只负责发布已经审查完毕的单条经验，不自动判断因果、重复合并或评价是否充分；
   这些决定仍由授权审查流程负责。批量跨类型原子发布尚未实现。
+- `narrow-preconditions` 只向既有 `promoted` 设计经验追加必需前提，用于排除已确认的
+  不适用场景；保留原证据与晋升记录，单独记录审查和检索门禁验证，复用发布器的
+  父哈希校验、不可变快照和失败回滚。它不能新增经验、修改动作或扩大适用范围。
+  具体边界见[运行时经验策略](../runtime-experience-policy.md)。
 - 入库后用保留题目比较正确率、误匹配、修复次数、耗时和上下文开销；微调更新模型后重新比较。
 
 详细规则：[review.md](../../skill/rtl-experience-promotion/references/review.md)、[handoff.md](../../skill/rtl-experience-promotion/references/handoff.md)。

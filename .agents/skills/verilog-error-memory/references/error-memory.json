@@ -168,6 +168,106 @@
         "Do not lower DRC severity or invent pin assignments to make the report clean."
       ],
       "verification": "Observed in the actual counter synthesis DRC report on xc7a35tcpg236-1."
+    },
+    {
+      "id": "platform-contract-fixtures-and-checkout-newlines",
+      "stage": "test_suite",
+      "keywords": [
+        "WinError 2",
+        "SIGKILL",
+        "baseline_script_hash_matches_official_contract",
+        "Shell/process-group execution is a POSIX contract"
+      ],
+      "cause": "POSIX shell and process-group tests were run as native Windows processes; Windows checkout also converted the unchanged official baseline to CRLF. Fake worker text files used platform newline translation, violating byte-preservation assertions.",
+      "actions": [
+        "Identify explicit OS contracts and skip only the unsupported POSIX operations on Windows; execute those assertions on Linux/WSL.",
+        "Use sys.executable for platform-independent process exit fixtures and explicit LF for fake worker output.",
+        "Enforce baseline.py and shell-script LF in .gitattributes; retain the original exact SHA-256 assertion and verify the Git blob has the same digest."
+      ],
+      "verification": "Verified on 2026-10-05: python -B -m scripts.closeout run completed all 368 software tests on Windows (346 passed, 22 skipped) and Linux/WSL (359 passed, 9 skipped). Real Vivado/bridge tests were not configured; WSL also skipped optional Matplotlib. The final escaped-secret test passed separately on WSL after its fixture was updated.",
+      "limitations": "Platform skips are not Windows implementations of POSIX contracts; no real model or EDA validation was performed."
+    },
+    {
+      "id": "http-early-rejection-unread-body-reset",
+      "stage": "http_transport",
+      "keywords": [
+        "WinError 10053",
+        "oversized_body_is_rejected_before_runner",
+        "unknown_paths_and_trailing_slashes_are_404"
+      ],
+      "cause": "Early HTTP rejection replied before reading the request body. Closing a connection with unread bytes intermittently reset it, preventing the client from receiving the intended JSON error.",
+      "actions": [
+        "Preserve rejection order, authentication, body limits and response codes.",
+        "Flush the reply and half-close the write side; drain unread socket data with both a byte limit and a short monotonic time limit.",
+        "Verify unauthorized, unknown-path, wrong-content-type, malformed framing, oversized and truncated requests with actual loopback clients, without invoking the solve runner."
+      ],
+      "verification": "Verified on 2026-10-05: python -B -m scripts.closeout run completed all 368 software tests on Windows (346 passed, 22 skipped) and Linux/WSL (359 passed, 9 skipped). Real Vivado/bridge tests were not configured; WSL also skipped optional Matplotlib. The final escaped-secret test passed separately on WSL after its fixture was updated.",
+      "limitations": "Drain is limited to 64 KiB and 0.1 seconds, not a promise to consume arbitrary hostile bodies. Managed service startup remains Linux/WSL-only."
+    },
+    {
+      "id": "json-escaped-trace-redaction",
+      "stage": "service_trace",
+      "keywords": [
+        "trace_redacts_credentials_and_private_paths",
+        "JSON escaped paths",
+        "[run] not found"
+      ],
+      "cause": "The path fixture originally built invalid JSON from Windows backslashes. After valid JSON serialization, raw-string replacement did not match escaped paths or escaped credentials.",
+      "actions": [
+        "Create trace fixtures through json.dumps rather than manual string interpolation.",
+        "Redact raw, JSON-escaped Unicode and ASCII-escaped forms, processing longest forms first.",
+        "Retain unchanged safe baseline trace bytes; verify returned JSON remains parseable and nested escaped credentials become redaction markers."
+      ],
+      "verification": "Verified on 2026-10-05: python -B -m scripts.closeout run completed all 368 software tests on Windows (346 passed, 22 skipped) and Linux/WSL (359 passed, 9 skipped). Real Vivado/bridge tests were not configured; WSL also skipped optional Matplotlib. The final escaped-secret test passed separately on WSL after its fixture was updated.",
+      "limitations": "This fixes standard json.dumps representations; it is not a full canonical JSON sanitizer for arbitrary alternate escape encodings."
+    },
+    {
+      "id": "immutable-service-config-test-fixture",
+      "stage": "test_suite",
+      "keywords": [
+        "mappingproxy",
+        "object does not support item assignment",
+        "ServiceConfig.environment"
+      ],
+      "cause": "A new redaction test tried to mutate ServiceConfig.environment after construction, but the service intentionally freezes configuration with MappingProxyType.",
+      "actions": [
+        "Provide the extra fake credential in the initial fixture configuration.",
+        "Preserve production configuration immutability and rerun the failing redaction test and software regression."
+      ],
+      "verification": "Verified on 2026-10-05: python -B -m scripts.closeout run completed all 368 software tests on Windows (346 passed, 22 skipped) and Linux/WSL (359 passed, 9 skipped). Real Vivado/bridge tests were not configured; WSL also skipped optional Matplotlib. The final escaped-secret test passed separately on WSL after its fixture was updated."
+    },
+    {
+      "id": "utf8-json-read-with-windows-locale",
+      "stage": "test_suite",
+      "keywords": [
+        "UnicodeDecodeError",
+        "gbk",
+        "TraceSafetyTests",
+        "read_text"
+      ],
+      "cause": "Windows Python defaulted to cp936. Reading project-generated UTF-8 JSON/JSONL without an explicit encoding caused decoding failures or corrupted text, which also invalidated UTF-8 byte-length assertions.",
+      "actions": [
+        "Read project-generated UTF-8 JSON/JSONL with read_text(encoding='utf-8') to match the writer.",
+        "Preserve Unicode fixtures, diagnostic byte limits and existing assertions; verify with UTF-8 mode disabled rather than relying on global encoding settings."
+      ],
+      "verification": "Verified on 2026-10-05 with Windows Python 3.13, utf8_mode=0 and default cp936: python -B -m unittest tests.integration.test_runtime_safety tests.unit.test_batch_eval tests.contract.test_windows_bridge passed 26 tests and skipped 4. The complete 368-test software suite passed 346 tests and skipped 22. Original failure and validation logs are retained in the linked developer incident.",
+      "limitations": "Applies to project-generated files whose encoding is defined as UTF-8; it does not establish the encoding of Vivado or other external tool logs."
+    },
+    {
+      "id": "model-http-response-validation",
+      "stage": "model_transport_tests",
+      "keywords": [
+        "IncompleteRead",
+        "test_invalid_usage_container_is_protocol_error",
+        "ModelError not raised"
+      ],
+      "cause": "The model client did not catch HTTPException, allowing truncated chunked responses to bypass ModelError. Separately, usage or {} treated invalid false-valued containers such as an empty list, false, zero or an empty string as absent usage.",
+      "actions": [
+        "Catch HTTPException in the existing transport-error branch and raise a sanitized ModelError without response content or automatic retries.",
+        "Default usage to an empty dictionary only when missing or null, preserving the existing dictionary check. Test truncated chunked responses and valid and invalid usage containers with a local HTTP server."
+      ],
+      "verification": "Verified on 2026-10-05: TransportTests reproduced four assertion failures and one IncompleteRead error before repair. After repair, python -B -m unittest tests.unit.test_agent_tools.TransportTests tests.unit.test_runtime tests.integration.test_runtime_safety passed 46 tests and skipped 6. The complete 371-test software suite passed on Windows (349 passed, 22 skipped) and WSL (362 passed, 9 skipped). Original failure and validation logs are retained in the linked developer incident.",
+      "limitations": "Verification used a local HTTP server, not a live model provider. Retry and timeout policies are unchanged. The unrelated WSL startup incident remains unresolved."
     }
   ]
 }

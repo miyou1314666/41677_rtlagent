@@ -1,6 +1,7 @@
 """OpenAI-compatible transport; no implicit endpoint, credentials or retries."""
 
 from dataclasses import dataclass, field
+import http.client
 import json
 import os
 import urllib.error
@@ -67,7 +68,11 @@ class ChatClient:
             finish = choice.get("finish_reason")
             if not isinstance(content, str) or not isinstance(finish, str):
                 raise ModelError("Model response lacks text content or finish_reason")
-            usage = value.get("usage") or {}
+            usage = value.get("usage")
+            # API 没有返回 usage 或返回 null 时，表示用量未知。
+            # 如果返回了 []、false、0 等错误格式，应报错，不能当成没有返回。
+            if usage is None:
+                usage = {}
             if not isinstance(usage, dict):
                 raise ModelError("Malformed model response")
             tokens_in = _usage_count(
@@ -94,7 +99,9 @@ class ChatClient:
             status = exc.code
             exc.close()
             raise ModelError(f"Model HTTP {status}; no automatic retry") from None
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
+            # HTTPException 也可能在读取不完整的 HTTP 回复时抛出，需要一起转成 ModelError。
+            # 这只负责报告调用失败，不会修复网络、切换代理或重连；错误信息不包含回复原文。
             raise ModelError("Model connection failed or timed out") from None
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise ModelError("Malformed model response") from None

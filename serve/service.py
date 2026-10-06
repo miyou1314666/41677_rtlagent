@@ -30,7 +30,7 @@ class SolveRequest:
     deadline_s: float
 
     @classmethod
-    def parse(cls, value: dict, *, max_deadline_s: float = 360):
+    def parse(cls, value: object, *, max_deadline_s: float = 360):
         if not isinstance(value, dict):
             raise ServiceError(400, "invalid_request")
         defaults = {"mode": "agent", "interface": "", "deadline_s": 360}
@@ -50,7 +50,8 @@ class SolveRequest:
         deadline = data["deadline_s"]
         if type(deadline) not in (float, int) or not math.isfinite(deadline) or not 2 <= deadline <= max_deadline_s:
             raise ServiceError(400, "invalid_deadline")
-        return cls(*(data[key] for key in ("task_id", "nonce", "mode", "prompt", "interface")), float(deadline))
+        return cls(data["task_id"], data["nonce"], data["mode"], data["prompt"],
+                   data["interface"], float(deadline))
 
 
 @dataclass(frozen=True)
@@ -142,12 +143,21 @@ class SolveService:
                     raise ValueError("Malformed trace")
                 if result.returncode != 0 or result.cleanup_error or result.timed_out:
                     solution = ""
-                trace = trace.replace(str(workspace.root), "[run]")
-                trace = trace.replace(str(Path(__file__).resolve().parents[1]), "[repository]")
-                for secret in {self.config.token, *(self.config.environment.get(key, "")
-                                                    for key in ("LLM_API_KEY", "AMD_API_KEY"))}:
-                    if secret:
-                        trace = trace.replace(secret, "[redacted]")
+                replacements = [
+                    (str(workspace.root), "[run]"),
+                    (str(Path(__file__).resolve().parents[1]), "[repository]"),
+                    *((secret, "[redacted]") for secret in
+                      {self.config.token, *(self.config.environment.get(key, "")
+                                            for key in ("LLM_API_KEY", "AMD_API_KEY"))}
+                      if secret),
+                ]
+                for value, marker in replacements:
+                    # 路径和密钥写进 JSON 后，反斜杠、引号、中文可能换一种写法，只查原文会漏掉。
+                    # 所以把原文和 JSON 中的写法都替换掉；先处理长的，避免只替换了一部分。
+                    forms = {value, *(json.dumps(value, ensure_ascii=ascii_only)[1:-1]
+                                      for ascii_only in (True, False))}
+                    for form in sorted(forms, key=len, reverse=True):
+                        trace = trace.replace(form, marker)
             except Exception as exc:
                 solution, trace = "", ""
                 workspace.write("service-error.json", json.dumps({"exception_type": type(exc).__name__}))

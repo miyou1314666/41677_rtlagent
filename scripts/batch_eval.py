@@ -25,7 +25,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -427,7 +426,6 @@ def _context_totals(calls: list[dict], unfinished: int) -> dict:
 
 
 def aggregate(records: list[dict], meta: dict) -> dict:
-    statuses = ("GENERATED", "EMPTY", "CANCELLED", "TIMEOUT", "ERROR", "UNCONFIRMED")
     calls = [call for record in records for call in record.get("llm_calls", [])]
     known_in = sum(call.get("tokens_in") or 0 for call in calls if call.get("tokens_in") is not None)
     known_out = sum(call.get("tokens_out") or 0 for call in calls if call.get("tokens_out") is not None)
@@ -472,7 +470,8 @@ def aggregate(records: list[dict], meta: dict) -> dict:
         stop_reasons[reason] = stop_reasons.get(reason, 0) + 1
 
     levels = {record["task_id"]: record.get("official_level") for record in records}
-    coefficients = [LEVEL_COEFFICIENT.get(level) for level in levels.values()
+    # 有明确等级才取对应分值；有题目缺少等级时，下面会把总评分标为不完整。
+    coefficients = [LEVEL_COEFFICIENT[level] for level in levels.values()
                     if isinstance(level, str) and level in LEVEL_COEFFICIENT]
     score_complete = (coefficients and len(coefficients) == len(records) and not usage_incomplete
                       and all(record.get("status") == "GENERATED" for record in records))
@@ -681,7 +680,7 @@ def render_markdown(summary: dict) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--tasks-dir", type=Path, default=None)
     parser.add_argument("--runner", type=Path, default=Path("./run.sh"))
     parser.add_argument("--output-dir", type=Path, default=None)
@@ -708,11 +707,12 @@ def main() -> int:
     }
 
     if args.collect_only:
+        # 这里只汇总已经保存的结果，不重新跑题；读取文件时使用保存它的 UTF-8 编码。
         if not output_dir.is_dir():
             raise SystemExit(f"output dir not found: {output_dir}")
-        runner = ""
+        runner = None
         tasks = [Path(entry["task_dir"]) for entry in
-                 (json.loads((output_dir / "summary.json").read_text()).get("tasks", []))] \
+                 (json.loads((output_dir / "summary.json").read_text(encoding="utf-8")).get("tasks", []))] \
             if (output_dir / "summary.json").is_file() else \
             [path.parent for path in output_dir.glob("*/execution.json")]
     else:
@@ -735,6 +735,7 @@ def main() -> int:
         else:
             print(f"[{index}/{len(tasks)}] {task_dir.name} ... ", end="", flush=True)
             try:
+                assert runner is not None  # 执行分支已在前面解析运行入口。
                 record = evaluate_task(task_dir, output_dir, runner, args.timeout_per_task)
             except FileExistsError:
                 record = {"task_id": task_dir.name, "task_dir": str(task_dir), "status": "ERROR",
@@ -745,7 +746,7 @@ def main() -> int:
               f"solution: {fmt(record.get('solution_bytes'))}B, "
               f"stop: {fmt(record.get('stop_reason'))})", flush=True)
 
-    meta.setdefault("runner", str(runner))
+    meta.setdefault("runner", str(runner) if runner is not None else "")
     summary = aggregate(records, meta)
     (output_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2),
                                              encoding="utf-8")

@@ -10,10 +10,10 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from agent.models.base import Completion
 from agent.verification.base import ToolResult
+from agent.tools.types import Status
 from agent.run.workspace import Workspace
 from agent.run.artifacts import RunArtifacts
 from agent.run.events import Events
@@ -222,7 +222,7 @@ class GenerateTestbenchTests(unittest.TestCase):
 
 class RuntimeSelftestTests(unittest.TestCase):
     def run_runtime(self, replies, *, mode="generate", simulation=None,
-                    availability_status="passed", rounds=2, skills_enabled=False):
+                    availability_status: Status = "passed", rounds=2, skills_enabled=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -241,6 +241,7 @@ class RuntimeSelftestTests(unittest.TestCase):
         simulation_calls = []
 
         def run_simulation(path, **kwargs):
+            assert simulation is not None  # 仅在提供模拟结果时注册此回调。
             simulation_calls.append((Path(path).read_text(), kwargs))
             result = simulation.pop(0)
             if result.status in ("passed", "failed") and not result.evidence.get("report"):

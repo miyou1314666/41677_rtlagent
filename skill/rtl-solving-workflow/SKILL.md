@@ -77,10 +77,11 @@ across this workflow and the stage documents.
 
 ## Candidate and Evidence Identity
 
-Initial generation and repair both supply one complete RTL source, including
-helpers, in a single code fence. The host saves it as `candidate.sv` and uses
-the SHA-256 of that source for current candidate identity. The attempt ID records
-where the source sits in the run history; a repair also records its parent.
+Initial generation supplies complete RTL and helpers in one `verilog` fence.
+Repair supplies either the strict single-source `diff` defined by its stage Skill
+or complete RTL. The host reconstructs complete source before saving
+`candidate.sv` and calculating its SHA-256 identity. The attempt ID locates the
+source in run history; a repair also records its parent.
 
 `CandidateAttempt.status = generated` describes successful initial generation.
 `RepairAttempt.status = repaired` describes successful repair. Both identify an
@@ -94,11 +95,12 @@ when recording affected behavior. A historical lesson's IDs remain historical.
 
 ## Verification Plan and Budgets
 
-The configured verification plan determines which checks are required. When
-optional self-testing is enabled, the host prepares and freezes the testbench
-from the task before generating candidate RTL. That preparation belongs to the
-existing verification capability. Generation and repair produce DUT source;
-verification consumes the frozen testbench and records its origin and coverage.
+The configured verification plan determines which checks are required. Self-test
+mode `generate` prepares the testbench before RTL generation; `auto` prepares it
+after the first static pass when tools are available. Both derive it from the task
+and reuse the frozen bench across repairs. Mode `off` prepares no bench. This
+preparation belongs to the existing verification capability; verification records
+the bench's origin and coverage. Generation and repair produce DUT source.
 
 Keep the plan, target, clocks and test expectations fixed across a repair chain.
 A plan change needs a distinct recorded plan; selection then compares evidence

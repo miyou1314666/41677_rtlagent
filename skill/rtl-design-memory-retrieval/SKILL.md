@@ -64,6 +64,17 @@ or leaves it unknown. Select an entry only when all required conditions are met.
 Check that the task's widths and allowed parameter values fall within the range
 supported by the experience.
 
+The host enforces normalized feature tokens in preconditions. Each required token
+also needs affirmative evidence in current requirement text; feature labels alone
+and empty requirement bindings are insufficient. Decomposition and binding use the
+same bounded patterns and negation context, including obvious wrapped clauses.
+Natural-language avoid_when text is retained for model review; literal matching
+does not establish that every paraphrased exclusion has been checked.
+
+The current packing entry requires a combinational classification. Sequential,
+mixed and ambiguous tasks do not receive that entry: the current matcher does not
+establish a separate combinational output's applicability inside a mixed design.
+
 A broad feature such as `counter` is a search hint, not sufficient applicability
 proof. Empty preconditions do not make unrelated advice relevant. There must be
 at least one concrete requirement that the design decision helps address.

@@ -32,7 +32,7 @@ def limits_from_env() -> Limits:
 
 def skills_from_env() -> bool:
     """Resolve the runtime Skill mode once at startup."""
-    # 默认开启 Skill；按需设置 AGENT_SKILLS=off 关闭，on 开启，与测试台开关独立。
+    # 默认开启 Skill；消融测试显式设置 AGENT_SKILLS=off，与测试台开关独立。
     # 环境变量优先于下方默认值；调整后重新启动 Agent 生效。
     value = os.environ.get("AGENT_SKILLS", "on").strip().lower()
     if value not in ("off", "on"):

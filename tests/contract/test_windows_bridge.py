@@ -1,5 +1,4 @@
 """Transport contracts independent of Windows/Vivado availability."""
-import json
 import os
 from pathlib import Path
 import tempfile
@@ -110,6 +109,7 @@ class RoutingTests(unittest.TestCase):
         with patch.dict(os.environ, {'FODEX_VIVADO_BACKEND': 'windows', 'LLM_BACKEND': 'mock'}), \
                 patch('adapter.windows.bridge.run_flow') as remote:
             runtime = bootstrap.build_runtime(Limits())
+            assert runtime.simulation_verifier is not None
             selected = runtime.simulation_verifier.keywords['run_design']
             self.assertIs(selected.func, remote)
             self.assertFalse(selected.keywords['read_environment'])

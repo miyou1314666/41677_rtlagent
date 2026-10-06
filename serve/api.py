@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
+import time
 
 from agent.models.chat import ChatClient
 from serve.health import Readiness
@@ -21,8 +23,33 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
         def setup(self):
             super().setup()
             self.connection.settimeout(5)
+            self.body_consumed = False
 
-        def log_message(self, *args):
+        def finish(self):
+            try:
+                super().finish()
+            finally:
+                # 例如鉴权失败时，客户端可能还没发完请求。直接断开可能让它收不到错误说明。
+                # 先把错误回复发完，再清理还没读完的数据；最多等 0.1 秒、读 64 KiB。
+                # 请求正文已经读完时不做这一步。
+                if not self.body_consumed:
+                    try:
+                        self.connection.shutdown(socket.SHUT_WR)
+                        end = time.monotonic() + 0.1
+                        remaining = 64 * 1024
+                        while remaining > 0:
+                            budget = end - time.monotonic()
+                            if budget <= 0:
+                                break
+                            self.connection.settimeout(budget)
+                            chunk = self.connection.recv(min(8192, remaining))
+                            if not chunk:
+                                break
+                            remaining -= len(chunk)
+                    except OSError:
+                        pass
+
+        def log_message(self, format: str, *args: object) -> None:
             pass  # Never log Authorization headers or problem text.
 
         def reply(self, status: int, value: dict):
@@ -81,6 +108,7 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
                 raw = self.rfile.read(length)
                 if len(raw) != length:
                     raise ServiceError(400, "incomplete_body")
+                self.body_consumed = True
                 request = SolveRequest.parse(json.loads(raw), max_deadline_s=config.max_deadline_s)
                 response = service.solve(request)
             except ServiceError as exc:

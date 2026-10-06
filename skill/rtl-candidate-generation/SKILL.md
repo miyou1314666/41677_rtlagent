@@ -11,46 +11,56 @@ invocation. The coordinator owns retries and stopping.
 
 ## Model Instructions
 
-Use the original problem and supplied interface as the authority for behavior
-and ports. Requirement IDs label only currently referenced lines. Compact
-problem additions contain explicit assumptions or a fallback interface. Apply
-supplied DesignGuidance only where its preconditions fit; an empty list does not
-relax the task.
+Use the original problem and supplied interface as the authority. Requirement IDs
+label referenced lines; compact problem additions supply assumptions or a fallback
+interface. Apply DesignGuidance only where its preconditions fit.
 
 Preserve every required behavior, mode, boundary, width, signedness, reset,
 priority, latency, throughput, parameter domain and public interface detail.
-Do not rename or reorder ports, narrow supported values, omit difficult cases,
-or infer unstated behavior from a familiar circuit. Resolve any summary
-discrepancy in favor of the original problem and explicit interface.
+Keep port names and order. Resolve summary discrepancies against the original
+inputs; a familiar circuit does not justify unstated behavior. Preserve supplied
+device and clock constraints; a timing target does not permit extra latency.
 
 Choose the simplest complete structure that meets the task:
 
+- Declare signals and helper returns in legal regions. Procedural outputs need
+  reg/logic, declared once in ANSI headers; drive required output nets from
+  explicitly declared internal variables.
 - Drive every combinational output on every required path. Use blocking
-  assignments for combinational procedures and infer a latch only when the task
-  explicitly requires level-sensitive storage.
-- Use nonblocking assignments for clocked state and one procedural owner per
-  stored signal. Match the exact edge, reset polarity and synchrony, reset value,
-  enable/hold behavior and stated control priority. Derive simultaneous updates
-  from the required pre-edge state and preserve cycle-visible timing.
-- Establish operand and intermediate widths before arithmetic. Widen before an
-  operation when its carry or full result is required; preserve specified
-  truncation and distinguish signed arithmetic/overflow from unsigned carry.
-- Keep declarations, slices, counters, indices and terminal comparisons valid
-  over the complete allowed parameter range, including depth one and
-  non-power-of-two boundaries where applicable.
-- Preserve specified selection priority, X/Z behavior, memory read latency and
-  collision behavior. Include every required helper module in the same
-  self-contained synthesizable source.
+  assignments in combinational procedures; self-assignment supplies no missing
+  value. Infer storage only when required. Check priority, X/Z, truth-table rows,
+  mask positions and concatenation/recurrence direction. Keep validity separate
+  from an index whose value zero may be valid.
+- Continuous assignments run concurrently. For chained calculations, use separate
+  stage nets or ordered blocking updates in one block. Check overlapping drivers
+  per bit; preserve specified resolved-net behavior.
+- Use nonblocking assignments for clocked state and one owner per stored signal.
+  Match edge, reset polarity/synchrony/value, initialization and control priority.
+  When outputs/thresholds refer to the current operation's result, use that next
+  value; otherwise use specified pre-edge state. Check that later assignments,
+  including pulses/flags, preserve reset and hold.
+- Check formula operators, coefficients and modulus. Derive intermediate ranges
+  and signedness; widen operands before operations needing the full result.
+  Preserve specified intermediate wrap, rounding and truncation. For specified
+  saturating add/subtract, compute this operation's full result, compare it with
+  prescribed bounds at matching widths and signedness, clamp, then assign back.
+  Clamp the new result before narrowing, with reset/hold/priority intact; keep wrap/modulo
+  modes unchanged. Distinguish signed overflow from carry/borrow; check required
+  high bits before narrowing. Low-bit slicing implements only
+  power-of-two modulo. Negation is `~x + 1` at the intended width, not `1 - x`;
+  check zero, -1 and the minimum negative input against the required result encoding.
+- Size counts, helper results and receivers for the inclusive maximum; distinguish
+  counts from indices. Keep declarations, slices and comparisons valid at depth
+  one and non-power-of-two parameters. Preserve memory latency and collisions.
 
-Before answering, trace each requirement through its implementing expression or
-state update. Check reset combined with other controls, terminal transitions,
-pulse duration, signed boundaries, parameter extremes and the next accepted
-transaction where relevant. Do not add or alter a testbench, constraints, test
-expectations, archive metadata or verification claims.
+Before answering, trace each requirement through its expression and a
+discriminating input. Check the edge before, at and after terminal transitions,
+simultaneous controls, hold, pulse duration, signed and parameter boundaries.
+Do not add or alter a testbench, constraints, test expectations or verification claims.
 
-Return only one complete `verilog` code fence containing the exact top module
-and all required helpers. Return full module bodies and declarations, not a
-patch, fragment, alternative proposal or explanation outside useful RTL comments.
+Return only one complete `verilog` code fence with the exact top and all required
+helpers in one self-contained synthesizable source; use full declarations and
+module bodies, not fragments or explanations outside useful RTL comments.
 
 ## Maintainer Reference
 

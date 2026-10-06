@@ -1,12 +1,16 @@
 """Runtime experience catalog validation and external publication."""
 
 import json
+from contextlib import redirect_stdout
+from copy import deepcopy
+import io
 from pathlib import Path
 import tempfile
 import unittest
 
 from agent.context.experience import ExperienceCatalogError, catalog_snapshot
-from scripts.experience_catalog import inspect_catalogs, publish_reviewed_entry
+from scripts.experience_catalog import (inspect_catalogs, main, narrow_preconditions,
+                                        publish_reviewed_entry)
 
 
 def _empty(path: Path) -> None:
@@ -65,6 +69,29 @@ class ExperienceCatalogTests(unittest.TestCase):
         _empty(self.design)
         _empty(self.error)
         self.sources = (self.design, self.error)
+
+    def _publish_for_maintenance(self, entry=None):
+        entry = _design_entry() if entry is None else entry
+        return publish_reviewed_entry(
+            entry, expected_parent_hash=inspect_catalogs(self.sources)["catalog_hash"],
+            reviewer="original-reviewer", policy_version="original-policy",
+            evaluation_ref="original-evaluation.json", evidence_refs=["original-evidence.json"],
+            candidate_id="exp_original", reason_codes=["reviewed"],
+            history_root=self.root / "history", sources=self.sources)
+
+    def _narrow(self, **overrides):
+        options = {
+            "entry_id": "vector-operator-semantics",
+            "add_preconditions": ["combinational"],
+            "expected_parent_hash": inspect_catalogs(self.sources)["catalog_hash"],
+            "reviewer": "maintenance-reviewer", "policy_version": "maintenance-policy",
+            "review_ref": "review/condition-correction.md",
+            "validation_ref": "review/retrieval-gate-tests.json",
+            "reason_codes": ["enforce_declared_scope"],
+            "history_root": self.root / "history", "sources": self.sources,
+            "result_path": self.root / "maintenance-result.json",
+        }
+        return narrow_preconditions(**{**options, **overrides})
 
     def test_empty_catalogs_form_a_stable_typed_snapshot(self):
         first = inspect_catalogs(self.sources)
@@ -177,6 +204,152 @@ class ExperienceCatalogTests(unittest.TestCase):
                 evaluation_ref="evaluation/held-out.json", evidence_refs=["evidence/ref"],
                 candidate_id="exp_001", reason_codes=["reviewed"],
                 history_root=self.root / "history", sources=self.sources)
+
+    def test_narrowing_preserves_claim_evidence_promotion_and_frozen_view(self):
+        self._publish_for_maintenance()
+        self._publish_for_maintenance(_design_entry("other-pattern"))
+        old_catalog, parent = catalog_snapshot(self.sources)
+        frozen = deepcopy(old_catalog)
+        before = self.design.read_bytes()
+        error_before = self.error.read_bytes()
+
+        result = self._narrow(add_preconditions=["combinational", "combinational"])
+
+        current, snapshot = catalog_snapshot(self.sources)
+        original = old_catalog["lessons"][0]
+        expected = {**original, "preconditions": [*original["preconditions"], "combinational"]}
+        self.assertEqual(current["lessons"], [expected, old_catalog["lessons"][1]])
+        self.assertEqual(old_catalog, frozen)
+        self.assertEqual(self.error.read_bytes(), error_before)
+        self.assertNotEqual(snapshot["catalog_hash"], parent["catalog_hash"])
+        self.assertEqual(result["parent_snapshot"]["catalog_hash"], parent["catalog_hash"])
+        previous_archive = Path(result["new_snapshot"]["rollback_manifest_ref"]).parent
+        new_archive = Path(result["new_snapshot"]["manifest_ref"]).parent
+        self.assertEqual((previous_archive / "design-lessons.json").read_bytes(), before)
+        self.assertEqual((new_archive / "design-lessons.json").read_bytes(), self.design.read_bytes())
+        self.assertEqual((new_archive / "error-lessons.json").read_bytes(), error_before)
+        self.assertEqual(json.loads((self.root / "maintenance-result.json").read_text()), result)
+        record = result["maintenance"]
+        self.assertEqual(record["operation"], "narrow_preconditions")
+        self.assertEqual(record["added_preconditions"], ["combinational"])
+        self.assertEqual(record["reviewer"], "maintenance-reviewer")
+        self.assertEqual(record["review_ref"], "review/condition-correction.md")
+        self.assertEqual(record["validation_ref"], "review/retrieval-gate-tests.json")
+        self.assertEqual(record["validation_scope"], "retrieval_gate_software_regression")
+        self.assertNotIn("evaluation_ref", result)
+        self.assertNotIn("decisions", result)
+        pointer = json.loads((self.root / "history/current.json").read_text())
+        self.assertEqual(pointer["catalog_hash"], snapshot["catalog_hash"])
+
+    def test_narrowing_cannot_create_an_entry_or_modify_an_error_lesson(self):
+        self._publish_for_maintenance(_error_entry())
+        before = [path.read_bytes() for path in self.sources]
+        for entry_id, message in (("missing", "not found"),
+                                  ("compile-syntax", "only design_pattern")):
+            with self.subTest(entry_id=entry_id), self.assertRaisesRegex(
+                    ExperienceCatalogError, message):
+                self._narrow(entry_id=entry_id)
+        self.assertEqual([path.read_bytes() for path in self.sources], before)
+
+    def test_narrowing_cannot_promote_a_candidate_catalog_entry(self):
+        self._publish_for_maintenance()
+        document = json.loads(self.design.read_text())
+        document["lessons"][0]["trust_state"] = "candidate"
+        self.design.write_text(json.dumps(document), encoding="utf-8")
+        before = self.design.read_bytes()
+        with self.assertRaisesRegex(ExperienceCatalogError, "not promoted"):
+            narrow_preconditions(
+                "vector-operator-semantics", add_preconditions=["combinational"],
+                expected_parent_hash="sha256:" + "0" * 64,
+                reviewer="reviewer", policy_version="policy", review_ref="review.md",
+                validation_ref="tests.json", reason_codes=["reviewed"],
+                history_root=self.root / "history", result_path=self.root / "result.json",
+                sources=self.sources)
+        self.assertEqual(self.design.read_bytes(), before)
+
+    def test_narrowing_requires_new_normalized_conjuncts(self):
+        self._publish_for_maintenance()
+        before = self.design.read_bytes()
+        for conditions in ([], [""], ["Combinational"], ["sequential or combinational"],
+                           ["-vector_bitwise_logic"], ["vector_bitwise_logic"],
+                           "combinational", [None]):
+            with self.subTest(conditions=conditions), self.assertRaises(ExperienceCatalogError):
+                self._narrow(add_preconditions=conditions)
+        self.assertEqual(self.design.read_bytes(), before)
+
+    def test_narrowing_cannot_change_other_entry_fields(self):
+        self._publish_for_maintenance()
+        before = self.design.read_bytes()
+        # The maintenance API accepts additions, never replacement entry data.
+        for fields in ({"entry": _design_entry()}, {"preconditions": []},
+                       {"promotion": {"reviewer": "replacement"}}):
+            with self.subTest(fields=fields), self.assertRaises(TypeError):
+                self._narrow(**fields)
+        self.assertEqual(self.design.read_bytes(), before)
+
+    def test_narrowing_requires_retained_review_and_validation(self):
+        self._publish_for_maintenance()
+        before = self.design.read_bytes()
+        for fields in ({"reviewer": ""}, {"policy_version": ""}, {"review_ref": ""},
+                       {"validation_ref": ""}, {"reason_codes": []}, {"result_path": None}):
+            with self.subTest(fields=fields), self.assertRaises(ExperienceCatalogError):
+                self._narrow(**fields)
+        self.assertEqual(self.design.read_bytes(), before)
+
+    def test_narrowing_rejects_stale_parent_without_changing_current_pointer(self):
+        stale = inspect_catalogs(self.sources)["catalog_hash"]
+        self._publish_for_maintenance()
+        before = self.design.read_bytes()
+        pointer_before = (self.root / "history/current.json").read_bytes()
+        with self.assertRaisesRegex(ExperienceCatalogError, "catalog changed"):
+            self._narrow(expected_parent_hash=stale)
+        self.assertEqual(self.design.read_bytes(), before)
+        self.assertEqual((self.root / "history/current.json").read_bytes(), pointer_before)
+
+    def test_narrowing_result_failure_restores_existing_catalog_and_pointer(self):
+        self._publish_for_maintenance()
+        before = self.design.read_bytes()
+        pointer_before = (self.root / "history/current.json").read_bytes()
+        invalid_result = self.root / "result-directory"
+        invalid_result.mkdir()
+        with self.assertRaises(OSError):
+            self._narrow(result_path=invalid_result)
+        self.assertEqual(self.design.read_bytes(), before)
+        self.assertEqual((self.root / "history/current.json").read_bytes(), pointer_before)
+
+    def test_narrowing_cannot_overwrite_snapshot_evidence(self):
+        publication = self._publish_for_maintenance()
+        manifest = Path(publication["new_snapshot"]["manifest_ref"])
+        # An older, non-parent snapshot is protected too.
+        self._publish_for_maintenance(_design_entry("other-pattern"))
+        for result_path in (manifest, manifest.parent / "design-lessons.json"):
+            before = self.design.read_bytes()
+            retained = result_path.read_bytes()
+            with self.subTest(path=result_path), self.assertRaisesRegex(
+                    ExperienceCatalogError, "retained snapshots"):
+                self._narrow(result_path=result_path)
+            self.assertEqual(self.design.read_bytes(), before)
+            self.assertEqual(result_path.read_bytes(), retained)
+
+    def test_narrowing_cli_records_maintenance_without_new_promotion(self):
+        self._publish_for_maintenance()
+        parent = inspect_catalogs(self.sources)
+        arguments = [
+            "--design-catalog", str(self.design), "--error-catalog", str(self.error),
+            "narrow-preconditions", "--entry-id", "vector-operator-semantics",
+            "--add-precondition", "combinational", "--expected-parent", parent["catalog_hash"],
+            "--reviewer", "cli-reviewer", "--policy-version", "maintenance-policy",
+            "--review-ref", "review.md", "--validation-ref", "gate-tests.json",
+            "--reason-code", "enforce_declared_scope", "--history-root", str(self.root / "history"),
+            "--result", str(self.root / "cli-result.json"),
+        ]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(main(arguments), 0)
+        record = json.loads(output.getvalue())
+        self.assertEqual(record["maintenance"]["reviewer"], "cli-reviewer")
+        current, _ = catalog_snapshot(self.sources)
+        self.assertEqual(current["lessons"][0]["promotion"]["reviewer"], "original-reviewer")
 
 
 if __name__ == "__main__":

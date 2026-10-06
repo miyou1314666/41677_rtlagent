@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import signal
 import time
@@ -106,7 +105,8 @@ def main(argv=None):
             "stop_reason": "post_publication_error" if publication else "error",
             "exception_type": type(exc).__name__,
             "publication_preserved": publication is not None,
-            "selection_record": str(archive.path / "final/selection-record.json") if publication else None}))
+            "selection_record": (str(archive.path / "final/selection-record.json")
+                                 if publication and archive is not None else None)}))
 
     # 恢复系统信号与清理运行资源
     finally:

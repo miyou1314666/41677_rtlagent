@@ -110,7 +110,7 @@ def discover_problems(dataset_dir: Path, pattern: str | None, max_tasks: int | N
 def adapt_testbench(source: Path, dest: Path) -> dict:
     """Attach a derived pass marker without changing any checker behaviour."""
     text = source.read_text(encoding="utf-8", errors="replace")
-    origin = {"sha256_source": sha256_file(source)}
+    origin: dict[str, str | bool | int] = {"sha256_source": sha256_file(source)}
     if "FODEX_TB_PASS" in text:
         origin.update({"origin": "upstream-marker", "sha256_output": sha256_file(source)})
         shutil.copyfile(source, dest)
@@ -431,7 +431,7 @@ def render_markdown(summary: dict) -> str:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--dataset-dir", type=Path,
                         default=ROOT / "problems/verilog-eval/dataset_spec-to-rtl")
     parser.add_argument("--filter", default=DEFAULT_FILTER)

@@ -6,10 +6,12 @@ explicitly authorised milestone.
 """
 
 import json
+import os
 from pathlib import Path
-import subprocess
+import sys
 import tempfile
 import unittest
+from typing import Any
 
 from scripts.run_bridge_benchmark import (
     BenchmarkError, adapt_testbench, aggregate, decide, discover_problems,
@@ -124,13 +126,14 @@ class ReferenceTests(TemporaryCase):
 
 
 class ProcessTests(TemporaryCase):
+    @unittest.skipUnless(os.name == "posix", "Shell/process-group execution is a POSIX contract")
     def test_timeout_escalates_and_reaps_the_child(self):
         outcome = run_command(["sleep", "30"], log_path=self.root / "log.txt", timeout=1.0)
         self.assertTrue(outcome["timed_out"])
         self.assertIsNotNone(outcome["exit_code"])
 
     def test_normal_exit_is_recorded(self):
-        outcome = run_command(["true"], log_path=self.root / "log.txt", timeout=5)
+        outcome = run_command([sys.executable, "-c", "pass"], log_path=self.root / "log.txt", timeout=5)
         self.assertEqual((outcome["exit_code"], outcome["timed_out"]), (0, False))
 
 
@@ -292,7 +295,7 @@ class EvaluateTests(FakePipeline):
     def test_existing_task_directory_is_never_reused(self):
         run_root = self.root / "run5"
         run_root.mkdir()
-        kwargs = dict(top="t", tb_top="tb", part="p", solve_timeout=5, stage_timeout=5,
+        kwargs: dict[str, Any] = dict(top="t", tb_top="tb", part="p", solve_timeout=5, stage_timeout=5,
                       total_timeout=5, solve=self._solve(),
                       verify=lambda *a, **k: self._report())
         evaluate_problem(self._dataset(), run_root, **kwargs)

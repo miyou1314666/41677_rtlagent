@@ -105,7 +105,7 @@ class Runtime:
         unverified_candidates: list[int] = []
         observed: set[str] = set()
         parent_attempt = None
-        current_guidance = None
+        current_guidance: dict = {}
         repair_observation = None
 
         def remaining(hard=False):
@@ -236,7 +236,7 @@ class Runtime:
                     verifier_identity=self.verifier_identity,
                     workflow_skill=coordinator.sha256 if coordinator else None)
 
-        problem = None
+        problem: dict = {}
         guidance = None
         generation_next = None
         initialization_next = advance("initialized", state,
@@ -268,7 +268,7 @@ class Runtime:
         elif state["status"] == "ready":
             stop = "initialization_routed_to_selection"
 
-        top = problem["design_top"]["name"] if generation_next == "candidate_generation" else None
+        top = problem["design_top"]["name"] if generation_next == "candidate_generation" else ""
         bench = None
         selftest_status = "disabled"
         if top and self.selftest_mode != "off" and remaining() <= 0:

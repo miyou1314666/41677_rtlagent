@@ -9,7 +9,8 @@ import re
 import tempfile
 import time
 
-from agent.tools.types import ToolResult
+from agent.tools.types import Status, ToolResult
+from agent.tools.rtl import code_tokens
 from agent.tools.execution import native
 from agent.tools.vivado.flow import ERROR_LINE, IDENTIFIER, tcl_quote, discover_tools
 
@@ -244,7 +245,8 @@ def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART
     if capability.status != "passed":
         return capability
     code = source.read_text(encoding="utf-8")
-    if re.search(r'`include\b|\$readmem[bh]\b', code):
+    # 注释里提到 include/readmem 不算读取外部文件，只有实际使用这些语句才需要检查。
+    if re.search(r'`include\b|\$readmem[bh]\b', code_tokens(code)):
         return ToolResult("unknown", "External RTL dependencies require an explicit manifest")
     if scratch is None and use_environment:
         scratch = os.environ.get("EDA_TMP")
@@ -263,7 +265,7 @@ def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART
               "scope": "DUT-only compilation, elaboration and synthesis; functional correctness unverified",
               "official_level": None, "simulation": "not_run"}
 
-    def finish(status: str, diagnostic: str, retryable: bool = False,
+    def finish(status: Status, diagnostic: str, retryable: bool = False,
                details: dict | None = None):
         report.update(status=status, success=status == "passed", error=diagnostic)
         if status != "passed":

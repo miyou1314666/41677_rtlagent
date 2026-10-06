@@ -29,8 +29,8 @@ TRACE = '{"tool":"llm","model":"edge-test-model"}\n'
 SOLUTION = "module TopModule; endmodule\n"
 
 
-def request_body(*, task_id="edge-task", nonce=None, mode="agent", prompt=PROMPT,
-                 interface="", deadline_s=15):
+def request_body(*, task_id="edge-task", nonce=None, mode: object = "agent", prompt=PROMPT,
+                 interface="", deadline_s: object = 15):
     if nonce is None:
         nonce = "edge-nonce-%s" % request_body.counter
         request_body.counter += 1
@@ -57,8 +57,8 @@ class ServiceEdgeCaseTests(unittest.TestCase):
             if self.raises is not None:
                 raise self.raises
             out_dir = kwargs["out_dir"]
-            out_dir.joinpath("solution.v").write_text(SOLUTION, encoding="utf-8")
-            out_dir.joinpath("trace.jsonl").write_text(TRACE, encoding="utf-8")
+            out_dir.joinpath("solution.v").write_text(SOLUTION, encoding="utf-8", newline="\n")
+            out_dir.joinpath("trace.jsonl").write_text(TRACE, encoding="utf-8", newline="\n")
             return self.result
 
         self.config = ServiceConfig(
@@ -84,7 +84,8 @@ class ServiceEdgeCaseTests(unittest.TestCase):
     def port(self):
         return self.server.server_port
 
-    def http(self, method, path, *, payload=None, token=TOKEN, content_type="application/json",
+    def http(self, method, path, *, payload=None, token: str | None = TOKEN,
+             content_type: str | None = "application/json",
              raw=None, timeout=8):
         connection = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         self.addCleanup(connection.close)
@@ -97,7 +98,7 @@ class ServiceEdgeCaseTests(unittest.TestCase):
         connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()
         content = response.read()
-        return response.status, (json.loads(content) if content else None)
+        return response.status, json.loads(content)
 
     def raw(self, request_bytes, *, timeout=12):
         """Speak HTTP directly so tests control framing the client library hides."""
@@ -118,7 +119,7 @@ class ServiceEdgeCaseTests(unittest.TestCase):
         data = b"".join(chunks)
         head, _, body = data.partition(b"\r\n\r\n")
         status = int(head.split(b" ", 2)[1])
-        return status, (json.loads(body) if body else None), data
+        return status, json.loads(body), data
 
     def assert_service_alive(self):
         status, body = self.http("GET", "/v1/health")
@@ -448,6 +449,7 @@ class ServiceEdgeCaseTests(unittest.TestCase):
                 for pid in pid_file.read_text().split():
                     self._kill_if_alive(int(pid))
 
+    @unittest.skipUnless(os.name == "posix", "SIGKILL cleanup is a POSIX contract")
     def test_cleanup_kills_live_process_and_tolerates_exit_race(self):
         with patch.object(type(self), "_process_is_running", return_value=True), \
                 patch("tests.integration.test_service_edges.os.kill") as kill:

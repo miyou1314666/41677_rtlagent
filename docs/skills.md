@@ -27,7 +27,7 @@
 共用的信任、证据和快照规则保存在[运行时经验策略](runtime-experience-policy.md)；
 检索、提取和晋升 Skill 在各自阶段应用这些规则。
 
-运行时 Skill 默认开启，使用 `AGENT_SKILLS=off` 关闭、`on` 开启，配置方法见
+运行时 Skill 默认开启，使用 `AGENT_SKILLS=on` 开启、`off` 关闭，配置方法见
 [README](../README.md)。关闭只跳过加载、附加指导和经验阶段，保留所有 Skill 文件，
 并继续执行 Agent 核心检查与修复循环。
 
@@ -74,9 +74,12 @@
 
 工作流保持同一边界：一次解题以后在安全发布后写入带哈希的运行内经验处置；
 证据不足时明确记录 `empty`，不猜测经验。只有单独的整理操作完成校验和晋升后，
-才能通过 `python -B -m scripts.experience_catalog publish-reviewed` 发布；该命令要求
+新经验才能通过 `python -B -m scripts.experience_catalog publish-reviewed` 发布；该命令要求
 父快照哈希、审查者、策略版本、评价与证据引用，保存发布前后不可变快照和
 `PromotionResult`。后续解题才能从新的不可变知识快照检索该经验。
+既有设计经验可以通过同一维护工具的 `narrow-preconditions` 子命令，经过审查后
+追加必需前提；它保留原经验、证据与晋升记录，并单独归档条件修订和软件验证。
+该操作不能新增经验或扩大适用范围，详见[运行时经验策略](runtime-experience-policy.md)。
 
 开发故障记录和回归日志使用源码树外的 `FODEX_INCIDENTS_DIR`。
 `scripts.incident_memory` 读写开发记录；`scripts.closeout` 审计这些记录和显式选中的

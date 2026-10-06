@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from typing import Any
 from unittest.mock import patch
 
 from agent.tools.vivado.flow import discover_tools, read_drc, run_flow, run_stage
@@ -111,7 +112,7 @@ class ContractTests(unittest.TestCase):
 @unittest.skipUnless(os.environ.get("FODEX_TEST_VIVADO_ROOT"), "Set FODEX_TEST_VIVADO_ROOT to run real Vivado")
 class RealVivadoTests(unittest.TestCase):
     def execute(self, *, expected_failure=False, **overrides):
-        settings = dict(rtl=[EXAMPLE / "counter.v"], testbench=[EXAMPLE / "tb_counter.sv"],
+        settings: dict[str, Any] = dict(rtl=[EXAMPLE / "counter.v"], testbench=[EXAMPLE / "tb_counter.sv"],
                         constraints=[EXAMPLE / "counter.xdc"], top="counter", tb_top="tb_counter",
                         part=os.environ.get("FODEX_TEST_VIVADO_PART", "xc7a35tcpg236-1"),
                         vivado_root=os.environ["FODEX_TEST_VIVADO_ROOT"],

@@ -45,6 +45,7 @@ not complete answers to benchmark tasks.
 
 | Required behavior | Implementation decision | Source review |
 | --- | --- | --- |
+| Several combinational steps depend on the previous step's result | Use distinct stage nets or ordered blocking updates in one combinational process | Continuous assigns execute concurrently; check overlapping written bits, intermediate widths and intended resolved-net behavior |
 | Capture a count and advance it at the same edge | Derive both updates from the specified sampled value | Check whether the captured result is the old or advanced count |
 | Reset overrides load, which overrides enable | Express that priority in the updates to each affected register | Trace all three active together and reset while disabled |
 | A pulse follows an accepted terminal update | Relate the pulse to that update event | Check the preceding edge, terminal edge and following edge |
@@ -63,6 +64,39 @@ For parameterized logic, reason over the allowed parameter domain. A width or
 slice valid at the default can fail at the smallest value. Separate address
 width from occupancy width, and use an elaboration-time branch when legal
 parameter values need different declarations. Preserve the declared domain.
+
+## Saturating Add/Subtract
+
+Apply this decision when the current task explicitly requires a saturated
+arithmetic result. Derive the operation's mathematical range from its operands,
+extend them before arithmetic, and give the result and comparison bounds
+compatible widths and signedness. Compare that operation's result with the
+specified lower and upper limits, select a bound when exceeded, then assign back
+at the public width. Checking the previous state or an already truncated result
+loses the overflow/underflow evidence.
+
+For two unsigned N-bit operands, the combined add/subtract range is
+`-(2**N-1)` through `2**(N+1)-2`; a signed temporary covering both needs N+2 bits.
+Do not cast an N-bit unsigned operand directly to signed before extending it.
+Other operand domains require their own range calculation; N+2 is not a universal
+width rule. Keep any explicitly specified earlier wrap and each mode's arithmetic
+semantics. State updates retain the original reset, hold and control priority.
+
+Small independent review cases, with six-bit outputs:
+
+| Current requirement | Mathematical operation | Required result |
+| --- | --- | --- |
+| Saturate unsigned addition to 0 through 63 | 62 + 3 = 65 | 63 |
+| Saturate unsigned subtraction to 0 through 63 | 0 - 1 = -1 | 0 |
+| Saturate signed addition to -32 through 31 | 31 + 1 = 32 | 31 |
+| Saturate signed subtraction to -32 through 31 | -32 - 1 = -33 | -32 |
+| Wrap an unsigned result modulo 64 | 62 + 3 = 65 | 1 |
+
+The conditional rule lives in generation's `Model Instructions`, so the existing
+stage projection sends it in the same model call. This reference is maintenance
+material and is not loaded into model context. The edit adds no retrieved entry:
+catalog promotion still requires the separate evidence review and held-out
+evaluation in the [experience policy](../../../docs/runtime-experience-policy.md).
 
 ## Keep the First Candidate Direct
 

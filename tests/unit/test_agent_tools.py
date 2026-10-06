@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import threading
+from typing import Any
 import unittest
 from unittest.mock import patch
 
@@ -129,12 +130,13 @@ class FoundationTests(unittest.TestCase):
 class CandidateFlowTests(unittest.TestCase):
     """Fake executable results verify orchestration, never actual RTL behavior."""
 
-    def run_flow(self, *, bad_stage=None, diagnostic="", missing_artifact=False):
+    def run_flow(self, *, bad_stage=None, diagnostic="", missing_artifact=False,
+                 code="module TopModule(input a, output y); assign y=a; endmodule"):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         source = root / "source.sv"
-        source.write_text("module TopModule(input a, output y); assign y=a; endmodule")
+        source.write_text(code, encoding="utf-8")
         calls = []
 
         def fake_execute(argv, *, cwd, log, timeout):
@@ -166,6 +168,27 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertEqual(result.evidence["report"]["simulation"], "not_run")
         self.assertIsNone(result.evidence["report"]["official_level"])
         self.assertEqual(result.evidence["report"]["vivado_version"], "2026.1")
+
+    def test_dependency_words_in_notes_do_not_block_verification(self):
+        result, calls = self.run_flow(code=(
+            'module TopModule(input a, output y);\n'
+            '// no `include or $readmemh dependency\n'
+            '/* $readmemb is not used */\n'
+            'localparam NOTE = "$readmemh `include";\n'
+            'assign y = a; endmodule\n'))
+        self.assertEqual(result.status, "passed")
+        self.assertEqual([item[0] for item in calls],
+                         ["preflight", "compile", "elaborate", "synthesize"])
+
+    def test_real_external_dependencies_still_stop_before_tool_execution(self):
+        for statement in ('`include "helper.svh"',
+                          'initial $readmemh("image.hex", data);',
+                          'initial $readmemb("image.bin", data);'):
+            with self.subTest(statement=statement):
+                result, calls = self.run_flow(code=(
+                    'module TopModule();\n' + statement + '\nendmodule\n'))
+                self.assertEqual(result.status, "unknown")
+                self.assertEqual(calls, [])
 
     def test_zero_exit_error_blocks_dependent_stages(self):
         result, calls = self.run_flow(bad_stage="compile", diagnostic="ERROR: [VRFC 10-4982] syntax error")
@@ -331,20 +354,26 @@ class TransportTests(unittest.TestCase):
     def setUp(self):
         outer = self
         self.status = 200
-        self.body = {"choices": [{"message": {"content": "rtl"}, "finish_reason": "stop"}],
+        self.truncated = False
+        self.body: dict[str, Any] = {"choices": [{"message": {"content": "rtl"}, "finish_reason": "stop"}],
                      "usage": {"prompt_tokens": 12, "completion_tokens": 4,
                                "prompt_tokens_details": {
                                    "cached_tokens": 8, "cache_write_tokens": 2}}}
-        self.requests = []
+        self.requests: list[dict[str, Any]] = []
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 outer.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
                 self.send_response(outer.status)
+                if outer.truncated:
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    self.wfile.write(b"20\r\ntest-secret")
+                    return
                 self.end_headers()
                 self.wfile.write(json.dumps(outer.body).encode())
 
-            def log_message(self, *args):
+            def log_message(self, format: str, *args: object) -> None:
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -380,6 +409,36 @@ class TransportTests(unittest.TestCase):
         self.body["usage"]["prompt_tokens_details"]["cached_tokens"] = 13
         with self.assertRaisesRegex(ModelError, "cache tokens exceed input"):
             self.client.complete([], timeout=3, max_tokens=10)
+
+    def test_invalid_usage_container_is_protocol_error(self):
+        # []、false、0、空字符串都算格式错误，不能被误当成 API 没有返回用量。
+        for value in ([], False, 0, "", [1], True, 1, "invalid"):
+            with self.subTest(value=value):
+                self.body["usage"] = value
+                with self.assertRaises(ModelError):
+                    self.client.complete([], timeout=3, max_tokens=10)
+        self.assertEqual(len(self.requests), 8)
+
+    def test_missing_or_null_usage_keeps_counts_unknown(self):
+        for value in (None, {}):
+            with self.subTest(value=value):
+                self.body["usage"] = value
+                reply = self.client.complete([], timeout=3, max_tokens=10)
+                self.assertIsNone(reply.tokens_in)
+                self.assertIsNone(reply.tokens_out)
+        del self.body["usage"]
+        reply = self.client.complete([], timeout=3, max_tokens=10)
+        self.assertIsNone(reply.tokens_in)
+        self.assertIsNone(reply.tokens_out)
+
+    def test_truncated_chunked_response_is_safe_model_error_without_retry(self):
+        # 用本地假服务模拟“回复发到一半就断开”，检查是否正确报出模型调用失败。
+        # 还要确认错误信息不泄露回复内容，并且没有自动重发请求。
+        self.truncated = True
+        with self.assertRaises(ModelError) as context:
+            self.client.complete([], timeout=3, max_tokens=10)
+        self.assertNotIn("test-secret", str(context.exception))
+        self.assertEqual(len(self.requests), 1)
 
     def test_http_failure_has_no_retry_or_body_leak(self):
         self.status, self.body = 401, {"error": "test-secret"}

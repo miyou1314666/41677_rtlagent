@@ -148,11 +148,13 @@ def parse_vcd(path: Path, signals: list[str] | None) -> dict[str, list[tuple[flo
                 raw, code = stripped[0], stripped[1:]
             if code not in selected:
                 continue
+            if scale is None:
+                raise ValueError("VCD has no timescale")
             value = math.nan if re.search(r"[xXzZ]", raw) else float(int(raw, 2))
             time_ns = float(Decimal(timestamp) * scale)
             for name in selected[code]:
                 series[name].append((time_ns, value))
-    if not body or not any(series.values()):
+    if scale is None or not body or not any(series.values()):
         raise ValueError(f"No selected VCD transitions in {path}")
     final_time_ns = float(Decimal(timestamp) * scale)
     for points in series.values():

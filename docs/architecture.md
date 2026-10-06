@@ -51,6 +51,11 @@ Vivado 阶段。`AGENT_SELFTEST=auto` 只在模拟后端可用且候选通过静
 是否有价值；工具本身不得启动修复循环。
 以后可以评估模型原生工具调用，但无须把工具定义移入平台适配层。
 
+源码关键字检查共用 `agent.tools.rtl.code_tokens` 的等长代码视图，屏蔽注释、
+字符串和转义标识符，避免把说明文字当成模块或系统操作。候选完整性和自测结构
+检查复用该视图；消息标记单独读取字符串。归档及验证始终使用原始源码，文本
+视图不承担预处理、完整解析或功能证明。
+
 启用自测时，应从题目推导预期并记录来源。一个候选—修复序列必须冻结测试台。
 如果怀疑测试台有缺陷，应停止该序列，或启动一套单独留痕的验证计划；不得为让
 候选通过而静默修改预期。
@@ -112,6 +117,12 @@ guidance/observation 生成的 `[R*]` 标注会自然进入前缀哈希；引用
 或 observation 实际引用的原题行前标注 `[R*]`，渲染后不再作为 JSON 重复发送；模型
 提示词不得复制 requirement 正文或 `verification_obligations`。
 
+`agent.solver.stages` 复用同一组特征模式完成题目分类和设计经验的当前需求绑定。
+经验所需的每个特征都必须有肯定需求支持；仅有分类标签或否定表述不能触发经验。
+适用条件来自冻结的知识快照。解题外的 `scripts.experience_catalog` 负责审查后的
+目录发布和既有前提收紧，两者共用原子更新、父哈希校验和历史快照保存；运行时
+不导入该维护工具，也不在检索时修改目录。
+
 完整候选 observation 同样属于求解状态和逐尝试归档，错误经验检索继续读取完整记录。
 `agent.context.observation` 只向修复模型投影 attempt、失败阶段、责任方、诊断码、
 因果消息、源位置、期望/实际值和关联 requirement ID；生产者、阶段耗时、证据引用、
@@ -128,7 +139,7 @@ warning/error 混合文本做前缀截断；结构化字段随完整 observation
 生成与修复 Skill 是完整的维护文档和运行时身份，但模型只接收各自主文件中唯一的
 `## Model Instructions` 段。`agent.context.runtime_skills` 对完整 UTF-8 文件计算
 SHA-256，并把该完整文件身份写入 Skill 调用和模型调用归档；同时严格验证模型段与
-后续 `## Maintainer Reference` 段存在、唯一、非空且顺序正确。模型段本身由
+后续 `## Maintainer Reference` 标题存在、唯一且顺序正确，并要求模型段非空。模型段本身由
 `context_manifest` 单独计量和散列。宿主执行的其他 Skill 不产生模型指令投影，
 维护说明和 `references/` 不进入提示词。
 
@@ -163,6 +174,12 @@ RTL 是否满足需求。
 `Runtime.solve()` 读取该表，执行现有阶段函数、模型和工具调用。修复门禁由
 路由模块的 `can_repair()` 统一判断，候选身份、时间预算和归档仍由运行时负责。
 路由模块只依赖标准库；Skill 加载器继续只读 `skill/`，不依赖开发文档。
+
+公开接口的确定性检查归 `agent/tools/rtl.py`：简单显式 ANSI 声明核对名称、方向、
+数字范围端点和 signed 属性；题面列表只比对实际抽取的名称、方向、位宽。
+复杂声明仍返回 unknown，已知差异才进入候选修复。检查器不要求端口声明顺序，
+也不把 `wire/reg/logic` 存储形式当作公开类型差异。静态层和 DUT-only Vivado 的
+外部依赖扫描共用代码词法视图，避免对注释和字符串重复误判。
 求解器导入 `agent.models.base`、`agent.context`、`agent.verification` 和
 `agent.run`；`bootstrap` 注入具体模型客户端，以及原生或 Windows 验证函数。
 验证层调用 `agent.tools.rtl` 和 `agent.tools.vivado`，核心工具再调用
