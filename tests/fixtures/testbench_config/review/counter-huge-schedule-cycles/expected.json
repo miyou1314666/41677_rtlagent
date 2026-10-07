@@ -1,0 +1,43 @@
+{
+  "basis": "schedule[0] 声明 cycles=100000000、pattern from=0..to=100000000 step=1，而 budgets.max_expanded_stimulus_cycles=4096。§2.8 要求展开规模逐项对照预算，并且拒绝必须发生在任何超预算分配之前：端点判定只能用算术，不得构造亿级列表（评审在 160 MiB 上限子进程里复现 MemoryError）。其余三条同样由这份输入直接得出，逐条对过原文：R-VAL-STIM-BUDGET 判消费拍数 100000000>4096；R-VAL-STIM-SEQ-LEN 判该条目实际消费的最后一个值 99999999 无法用 3 位端口 a 表示（§2.1「每个值必须能用目标端口位宽/符号表示」）；R-VAL-CLASS-005 判 combinational 下最后一个向量（第 99999999 拍）从未被任何检查采样。",
+  "defect": "R04",
+  "findings": [
+    {
+      "diagnostic_class": "budget_exceeded",
+      "error_code": "budget_exceeded:stimulus_pattern_extent:s_a",
+      "path": "/stimulus/schedule/0/assign/s_a",
+      "rule_id": "R-VAL-BUDGET-EXPAND"
+    },
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "design_class_mismatch:vector_count",
+      "path": "/stimulus/schedule",
+      "rule_id": "R-VAL-CLASS-005"
+    },
+    {
+      "diagnostic_class": "budget_exceeded",
+      "error_code": "budget_exceeded:max_expanded_stimulus_cycles",
+      "path": "/stimulus/schedule",
+      "rule_id": "R-VAL-STIM-BUDGET"
+    },
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "constant_out_of_range:s_a",
+      "path": "/stimulus/schedule/0/assign/s_a",
+      "rule_id": "R-VAL-STIM-SEQ-LEN"
+    }
+  ],
+  "input_sha256": {
+    "config": "6906a36ce2062fe9035f32b1454a6c1eb27ffec8cd09c37bef158a250a4d3ed9",
+    "prompt": "2199a4dc5116dd8af7a4830dbbb0daf6bb7a6a9c0ba5838f4b65822f7406009a",
+    "source": "/home/yl/fodex-task-artifacts/testbench-library/t03/review/recheck-round1/root/counter-huge-schedule-cycles/config.json"
+  },
+  "reason": "schedule[0] 声明 cycles=100000000、pattern from=0..to=100000000 step=1，而 budgets.max_expanded_stimulus_cycles=4096。§2.8 要求展开规模逐项对照预算，并且拒绝必须发生在任何超预算分配之前：端点判定只能用算术，不得构造亿级列表（评审在 160 MiB 上限子进程里复现 MemoryError）。其余三条同样由这份输入直接得出，逐条对过原文：R-VAL-STIM-BUDGET 判消费拍数 100000000>4096；R-VAL-STIM-SEQ-LEN 判该条目实际消费的最后一个值 99999999 无法用 3 位端口 a 表示（§2.1「每个值必须能用目标端口位宽/符号表示」）；R-VAL-CLASS-005 判 combinational 下最后一个向量（第 99999999 拍）从未被任何检查采样。",
+  "rule_ids": [
+    "R-VAL-BUDGET-EXPAND",
+    "R-VAL-CLASS-005",
+    "R-VAL-STIM-BUDGET",
+    "R-VAL-STIM-SEQ-LEN"
+  ],
+  "status": "unknown"
+}

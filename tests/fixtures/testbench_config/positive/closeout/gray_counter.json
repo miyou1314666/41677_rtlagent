@@ -1,0 +1,271 @@
+{
+ "schema_version": 2,
+ "config_id": "closeout.gray-counter",
+ "design_class": "sequential",
+ "provenance": {
+  "prompt_text_sha256": "d669df8ad835faf60392bf22bcc069b71bcc95293295e55e902d5c3bb39025d3",
+  "synthetic": true,
+  "interface_origin": "prompt_prose",
+  "interface_confidence": "complete",
+  "generated_by": {
+   "model_id": "coding-agent-session (Qwen3.8-Flash NOT invoked)",
+   "actually_invoked": false,
+   "params": {
+    "authoring": "manual_by_coding_agent",
+    "paid_api_calls": 0,
+    "note": "T04 closeout fixture hand-authored from the contract (T02 §4.3) and the hand-derived per-cycle tables in test_testbench_evaluate_closeout.py."
+   }
+  },
+  "evaluation_side_material_accessed": false,
+  "builder": {
+   "name": "fodex-spec-config",
+   "version": "T04-closeout-r1",
+   "library_version": "components-v1"
+  }
+ },
+ "requirements": [
+  {
+   "id": "R1",
+   "text": "模块名 TopModule，接口为 clk、rst_n 输入与 q_binary(4 位)、q_gray(4 位) 输出。",
+   "mandatory": true,
+   "evidence_kind": "structural",
+   "source": {
+    "kind": "design_note",
+    "quotes": [
+     {
+      "text": " - input clk\n - input rst_n\n - input en\n - output q_binary (4 bits)\n - output q_gray (4 bits)",
+      "locator": "closeout_prompt#quotes"
+     }
+    ]
+   },
+   "derived": false
+  },
+  {
+   "id": "R2",
+   "text": "内部二进制每拍加 1，q_gray 为 Gray 编码，复位为二进制 0。",
+   "mandatory": true,
+   "evidence_kind": "runtime_check",
+   "source": {
+    "kind": "design_note",
+    "quotes": [
+     {
+      "text": "en 为 1 时内部按二进制加 1，`q_binary` 输出二进制计数值，",
+      "locator": "closeout_prompt#quotes"
+     },
+     {
+      "text": "`q_gray` 输出其 Gray 编码（b ^ (b>>1)）。",
+      "locator": "closeout_prompt#quotes"
+     }
+    ]
+   },
+   "derived": false
+  }
+ ],
+ "interface": {
+  "design_top": "TopModule",
+  "ports": [
+   {
+    "name": "clk",
+    "direction": "input",
+    "width": 1,
+    "signed": false
+   },
+   {
+    "name": "rst_n",
+    "direction": "input",
+    "width": 1,
+    "signed": false
+   },
+   {
+    "name": "en",
+    "direction": "input",
+    "width": 1,
+    "signed": false
+   },
+   {
+    "name": "q_binary",
+    "direction": "output",
+    "width": 4,
+    "signed": false
+   },
+   {
+    "name": "q_gray",
+    "direction": "output",
+    "width": 4,
+    "signed": false
+   }
+  ]
+ },
+ "clocking": {
+  "clock_port": "clk",
+  "active_edge": "posedge",
+  "period_ns": 10,
+  "reset": {
+   "port": "rst_n",
+   "polarity": "active_low",
+   "mode": "async",
+   "assert_cycles": 2,
+   "release_phase": "inactive_edge",
+   "value": 0
+  },
+  "drive_phase": "inactive_edge",
+  "compare_phase": "after_active_edge_settle"
+ },
+ "constants": [
+  {
+   "id": "c_one",
+   "value": 1,
+   "width": 4,
+   "signed": false
+  }
+ ],
+ "nets": [
+  {
+   "id": "n_bin",
+   "width": 4,
+   "signed": false,
+   "driver": {
+    "kind": "component_output",
+    "instance": "u_g",
+    "output": "q_binary"
+   }
+  },
+  {
+   "id": "n_gray",
+   "width": 4,
+   "signed": false,
+   "driver": {
+    "kind": "component_output",
+    "instance": "u_g",
+    "output": "q_gray"
+   }
+  },
+  {
+   "id": "n_one",
+   "width": 4,
+   "signed": false,
+   "driver": {
+    "kind": "const",
+    "constant": "c_one"
+   }
+  },
+  {
+   "id": "n_en",
+   "width": 1,
+   "signed": false,
+   "driver": {
+    "kind": "stimulus",
+    "source": "s_en"
+   }
+  }
+ ],
+ "components": [
+  {
+   "id": "u_g",
+   "kind": "gray_counter",
+   "params": {
+    "width": 4,
+    "direction": "up",
+    "step": "n_one",
+    "on_limit": "wrap"
+   },
+   "inputs": {
+    "enable": "n_en",
+    "step": "n_one"
+   },
+   "initial": "zero",
+   "reset": {
+    "mode": "async",
+    "polarity": "active_low",
+    "value": "from_clocking"
+   },
+   "priority": [
+    "reset",
+    "count",
+    "hold"
+   ],
+   "outputs": [
+    {
+     "name": "q_binary",
+     "timing": "committed"
+    },
+    {
+     "name": "q_gray",
+     "timing": "committed"
+    }
+   ]
+  }
+ ],
+ "stimulus": {
+  "sources": [
+   {
+    "id": "s_en",
+    "port": "en"
+   }
+  ],
+  "schedule": [
+   {
+    "cycles": 6,
+    "assign": {
+     "s_en": {
+      "kind": "const",
+      "value": 1
+     }
+    }
+   }
+  ],
+  "drain_cycles": 0,
+  "reset_pulses": []
+ },
+ "checks": [
+  {
+   "id": "chk_bin",
+   "requirement_id": "R2",
+   "kind": "output_equals",
+   "target_port": "q_binary",
+   "expect": {
+    "kind": "net",
+    "ref": "n_bin"
+   },
+   "when": {
+    "every_cycle": true,
+    "from_cycle": 0,
+    "to_cycle": 5
+   },
+   "latency_cycles": 0,
+   "in_flight_cycles": 0,
+   "on_fail": "fatal",
+   "message": "binary count"
+  },
+  {
+   "id": "chk_gray",
+   "requirement_id": "R2",
+   "kind": "output_equals",
+   "target_port": "q_gray",
+   "expect": {
+    "kind": "net",
+    "ref": "n_gray"
+   },
+   "when": {
+    "every_cycle": true,
+    "from_cycle": 0,
+    "to_cycle": 5
+   },
+   "latency_cycles": 0,
+   "in_flight_cycles": 0,
+   "on_fail": "fatal",
+   "message": "gray encoding"
+  }
+ ],
+ "budgets": {
+  "max_components": 64,
+  "max_nets": 128,
+  "max_checks": 256,
+  "max_schedule_cycles": 512,
+  "max_expanded_stimulus_cycles": 4096,
+  "max_reset_pulses": 0,
+  "max_source_chars": 100000,
+  "max_expected_literals": 20000,
+  "max_spec_chars": 60000
+ }
+}

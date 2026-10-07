@@ -1,0 +1,14 @@
+# Procedural monitor integration fixture (synthetic specification)
+Implement TopModule with the following unsigned ports:
+ - input clk
+ - input rst_n
+ - input en
+ - input d (3 bits)
+ - input req
+ - output q (3 bits)
+ - output ack
+ - output pulse
+At each rising edge q captures d when en is one, otherwise holds.
+ack captures req on every rising edge. pulse is q[0].
+rst_n asynchronously clears both q and ack to zero.
+All checks below observe after the rising edge settles; requests may be acknowledged on the same edge.

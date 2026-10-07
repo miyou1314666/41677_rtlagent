@@ -1,0 +1,18 @@
+# closeout.memory 1r1w 存储（合成题面）
+
+请实现一个名为 `TopModule` 的模块，接口如下。除特别说明外，所有输入输出端口都是一位。
+
+ - input clk
+ - input rst_n
+ - input wen
+ - input wa (2 bits)
+ - input wd (8 bits)
+ - input ren
+ - input ra (2 bits)
+ - output q (8 bits)
+
+实现一个深度 4、字宽 8 的 1r1w 存储：写口 wen/wa/wd，读口 ren/ra。
+读为同步读（在上升沿采样读地址并寄存输出，采样后可见）；读使能为 0 时 q 保持上一拍读值。
+同一拍对同一地址先写后读发生冲突时按 read_first 语义返回**写前旧值**。
+未写过的单元读出 x。`rst_n` 是低电平有效的异步复位：复位只清输出 q，
+不清存储阵列内容。时钟上升沿有效（读写同步于上升沿）。

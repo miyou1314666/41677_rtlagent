@@ -1,0 +1,10 @@
+{
+  "rv": "RV-12",
+  "baseline": "ex3_counter_Prob076.json",
+  "config": "ex3_counter_Prob076.json",
+  "change": "删除 design_class",
+  "status": "unknown",
+  "rule_id": "R-VAL-001",
+  "error_code": "missing_field:design_class",
+  "diagnostic_class": "config_invalid"
+}

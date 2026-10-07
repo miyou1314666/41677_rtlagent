@@ -1,0 +1,1 @@
+A one-bit rising-edge register has unspecified power-up initial value and asynchronous active-low zero reset. Input i supplies data and enable. After reset release i stays 1 for four cycles; q must be 1 at cycle 3. No output comparison occurs before then.

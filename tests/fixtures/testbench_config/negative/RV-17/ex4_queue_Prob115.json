@@ -1,0 +1,1052 @@
+{
+  "schema_version": 2,
+  "config_id": "set_01.Prob115.v01.ex4-queue",
+  "design_class": "sequential",
+  "provenance": {
+    "prompt_text_sha256": "48e57630d2991583c0b887c18638d7a0f994236be57a25680db8ed950333a429",
+    "problem_id": "Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01",
+    "set_id": "set_01",
+    "dataset_delivery": "/mnt/d/AMD/\u9898\u96c6/VerilogEval_10_Sets_20261003/VerilogEval_10_Sets_20261003",
+    "interface_origin": "prompt_prose",
+    "interface_confidence": "complete",
+    "generated_by": {
+      "model_id": "coding-agent-session (Qwen3.8-Max NOT invoked)",
+      "actually_invoked": false,
+      "params": {
+        "authoring": "manual_by_coding_agent",
+        "paid_api_calls": 0,
+        "note": "T02 draft example; see T02-CONTRACT-DRAFT.md section 0.2."
+      }
+    },
+    "evaluation_side_material_accessed": false,
+    "builder": {
+      "name": "fodex-spec-config",
+      "version": "T02-draft-r2",
+      "library_version": "components-v1"
+    }
+  },
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "\u6a21\u5757\u540d TopModule\uff0c\u63a5\u53e3\u4e3a clk\u3001reset\u3001cmd(2 \u4f4d)\u3001data(8 \u4f4d) \u8f93\u5165\u4e0e q(8 \u4f4d)\u3001count(3 \u4f4d) \u8f93\u51fa\uff0c\u65e0\u5176\u4ed6\u7aef\u53e3\u3002",
+      "mandatory": true,
+      "evidence_kind": "structural",
+      "source": {
+        "kind": "interface_line",
+        "quotes": [
+          {
+            "text": " - input clk\n - input reset\n - input cmd (2 bits)\n - input data (8 bits)\n - output q (8 bits)\n - output count (3 bits)",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L5-L10"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R2",
+      "text": "\u6240\u6709\u72b6\u6001\u53d8\u5316\u53d1\u751f\u5728 clk \u4e0a\u5347\u6cbf\uff0c\u8f93\u51fa\u5bc4\u5b58\u4e14\u5728\u4e0a\u5347\u6cbf\u4e4b\u95f4\u7a33\u5b9a\uff0c\u6545 active_edge=posedge\u3001\u4e24\u4e2a\u5bfc\u51fa\u8f93\u51fa timing \u5747\u4e3a committed\u3001latency_cycles=0\u3002",
+      "mandatory": true,
+      "evidence_kind": "structural",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "All state changes occur on the rising edge of clk.",
+            "locator": "Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          },
+          {
+            "text": "Outputs are registered and remain stable between rising edges.",
+            "locator": "Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R3",
+      "text": "reset \u9ad8\u6709\u6548\u3001\u540c\u6b65\u3001\u4f18\u5148\u4e8e\u6bcf\u4e00\u4e2a\u547d\u4ee4\uff1b\u590d\u4f4d\u65f6 q=0\u3001count=0\uff0c\u4e14\u590d\u4f4d\u6e05\u7a7a\u961f\u5217\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "reset is active-high and synchronous and has priority over every command.",
+            "locator": "Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          },
+          {
+            "text": "On reset the outputs are q=0, count=0, and internal state resets as specified.",
+            "locator": "Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          },
+          {
+            "text": "Reset empties the queue and clears q.",
+            "locator": "Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R4",
+      "text": "W = data\uff08\u65e0\u7b26\u53f7\u4e8c\u8fdb\u5236\uff09\uff0c\u5728\u6bcf\u4e00\u6b21\u63d0\u5230 W \u7684\u64cd\u4f5c\u4e4b\u524d\u5b8c\u6210\u8f6c\u6362\uff1b\u56e0\u6b64\u5165\u961f\u4e0e\u6e05\u7a7a\u91cd\u88c5\u5199\u5165\u961f\u5217\u7684\u5b57\u5fc5\u987b\u5c31\u662f\u540c\u62cd\u7684 data\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Decode the current data input into an eight-bit word W as follows: W = data (unsigned binary). This conversion is applied before every operation that mentions W.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R5",
+      "text": "Command 0 \u4fdd\u6301\u5168\u90e8\u72b6\u6001\u4e0e\u8f93\u51fa\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Command 0 holds all state and outputs.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R6",
+      "text": "\u7ef4\u62a4\u4e00\u4e2a\u5bb9\u91cf\u4e3a\u56db\u4e2a\u516b\u6bd4\u7279\u5b57\u7684 FIFO\uff0ccount \u662f\u5360\u7528\u6570\uff1b\u56e0\u6b64 depth=4\u3001width=8\u3001count_width=3\uff0c\u4e14\u5165\u961f\u987a\u5e8f\u5fc5\u987b\u88ab\u4fdd\u6301\u3001\u5b57\u503c\u5fc5\u987b\u5b8c\u6574\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Maintain a FIFO with capacity four eight-bit words. count is occupancy.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R7",
+      "text": "q \u662f\u6700\u8fd1\u4e00\u6b21\u6210\u529f\u5f39\u51fa\u7684\u5b57\uff0c\u5176\u4f59\u60c5\u51b5\u4fdd\u6301\uff1b\u56e0\u6b64 dout_semantics=last_popped_hold\u3001output_hold=true\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "q is the last successfully popped word and otherwise holds.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R8",
+      "text": "Command 1 \u5148\u6e05\u7a7a\u961f\u5217\u518d\u628a W \u4f5c\u4e3a\u552f\u4e00\u6761\u76ee\u63d2\u5165\uff0c\u5e76\u4e14\u4e0d\u6539\u53d8 q\uff1b\u56e0\u6b64 clear_and_load \u5728 priority \u4e2d\u9ad8\u4e8e enq/deq\uff0c\u4e14 clear_and_load \u4e0d\u5f97\u5199 dout\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Command 1 clears the queue then inserts W as its sole entry; it leaves q unchanged.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R9",
+      "text": "Command 2 \u5728 count<4 \u65f6\u8ffd\u52a0 W\uff1b\u961f\u6ee1\u65f6\u5fc5\u987b\u5ffd\u7565\u65b0\u6765\u7684\u5b57\uff1b\u56e0\u6b64 on_full_enq=drop\uff08\u4e22\u5f03\u65b0\u5b57\uff09\uff0c\u800c\u4e0d\u662f clear_reload \u6216\u66ff\u6362\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Command 2 appends W when count<4. When full, command 2 must ignore the incoming word.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R10",
+      "text": "Command 3 \u628a\u6700\u65e7\u6761\u76ee\u5f39\u51fa\u5230 q \u5e76\u51cf\u5c11 count\uff0c\u961f\u7a7a\u65f6\u4e0d\u505a\u4efb\u4f55\u52a8\u4f5c\uff1b\u56e0\u6b64 on_empty_deq=hold\uff0c\u4e14\u5f39\u51fa\u987a\u5e8f\u5fc5\u987b\u662f FIFO\uff08\u6700\u65e7\u4f18\u5148\uff09\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Command 3 pops the oldest entry into q and reduces count, or does nothing when empty.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R11",
+      "text": "\u6240\u6709\u7aef\u53e3\u90fd\u662f\u65e0\u7b26\u53f7\u4f4d\u5411\u91cf\uff0c\u6545 interface.ports[].signed \u4e0e\u5168\u90e8\u7ec4\u4ef6 signed \u4e00\u5f8b\u4e3a false\u3002",
+      "mandatory": true,
+      "evidence_kind": "structural",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "All ports are unsigned bit vectors unless explicitly stated otherwise.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L17"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R12",
+      "text": "\u590d\u4f4d\u4e4b\u540e q \u4e0e count \u5728\u6bcf\u4e00\u62cd\u90fd\u5fc5\u987b\u6709\u786e\u5b9a\u503c\uff0c\u4e0d\u5f97\u51fa\u73b0 X/Z\uff1b\u8fd9\u662f R3 \u590d\u4f4d\u503c\u4e0e R2 \u5bc4\u5b58\u8f93\u51fa\u7684\u53ef\u89c2\u6d4b\u63a8\u8bba\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "On reset the outputs are q=0, count=0, and internal state resets as specified.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": true
+    }
+  ],
+  "interface": {
+    "design_top": "TopModule",
+    "ports": [
+      {
+        "name": "clk",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "reset",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "cmd",
+        "direction": "input",
+        "width": 2,
+        "signed": false
+      },
+      {
+        "name": "data",
+        "direction": "input",
+        "width": 8,
+        "signed": false
+      },
+      {
+        "name": "q",
+        "direction": "output",
+        "width": 8,
+        "signed": false
+      },
+      {
+        "name": "count",
+        "direction": "output",
+        "width": 3,
+        "signed": false
+      }
+    ]
+  },
+  "clocking": {
+    "clock_port": "clk",
+    "active_edge": "posedge",
+    "period_ns": 10,
+    "reset": {
+      "port": "reset",
+      "polarity": "active_high",
+      "mode": "sync",
+      "assert_cycles": 2,
+      "release_phase": "inactive_edge",
+      "value": 0
+    },
+    "drive_phase": "inactive_edge",
+    "compare_phase": "after_active_edge_settle"
+  },
+  "constants": [
+    {
+      "id": "C_ZERO2",
+      "value": 0,
+      "width": 2,
+      "signed": false
+    },
+    {
+      "id": "C_ONE2",
+      "value": 1,
+      "width": 2,
+      "signed": false
+    },
+    {
+      "id": "C_TWO2",
+      "value": 2,
+      "width": 2,
+      "signed": false
+    },
+    {
+      "id": "C_THREE2",
+      "value": 3,
+      "width": 2,
+      "signed": false
+    }
+  ],
+  "nets": [
+    {
+      "id": "n_cmd",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "cmd"
+      }
+    },
+    {
+      "id": "n_data",
+      "width": 8,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "data"
+      }
+    },
+    {
+      "id": "n_zero2",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "const",
+        "constant": "C_ZERO2"
+      }
+    },
+    {
+      "id": "n_one2",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "const",
+        "constant": "C_ONE2"
+      }
+    },
+    {
+      "id": "n_two2",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "const",
+        "constant": "C_TWO2"
+      }
+    },
+    {
+      "id": "n_three2",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "const",
+        "constant": "C_THREE2"
+      }
+    },
+    {
+      "id": "n_is_hold",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_cmp_hold",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_is_clrload",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_cmp_clrload",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_is_enq",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_cmp_enq",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_is_deq",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_cmp_deq",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_dout",
+      "width": 8,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_queue",
+        "output": "dout"
+      }
+    },
+    {
+      "id": "n_count",
+      "width": 3,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_queue",
+        "output": "count"
+      }
+    }
+  ],
+  "components": [
+    {
+      "id": "u_cmp_hold",
+      "kind": "compare",
+      "inputs": {
+        "a": "n_cmd",
+        "b": "n_zero2"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "eq"
+      }
+    },
+    {
+      "id": "u_cmp_clrload",
+      "kind": "compare",
+      "inputs": {
+        "a": "n_cmd",
+        "b": "n_one2"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "eq"
+      }
+    },
+    {
+      "id": "u_cmp_enq",
+      "kind": "compare",
+      "inputs": {
+        "a": "n_cmd",
+        "b": "n_two2"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "eq"
+      }
+    },
+    {
+      "id": "u_cmp_deq",
+      "kind": "compare",
+      "inputs": {
+        "a": "n_cmd",
+        "b": "n_three2"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "eq"
+      }
+    },
+    {
+      "id": "u_queue",
+      "kind": "queue",
+      "params": {
+        "depth": 4,
+        "width": 8,
+        "count_width": 3,
+        "enq_latency": 0,
+        "deq_latency": 0,
+        "same_cycle_rw": "reject",
+        "on_full_enq": "drop",
+        "on_empty_deq": "hold",
+        "output_hold": true
+      },
+      "inputs": {
+        "enq": "n_is_enq",
+        "deq": "n_is_deq",
+        "data_in": "n_data",
+        "clear_and_load": "n_is_clrload"
+      },
+      "initial": "zero",
+      "reset": {
+        "mode": "sync",
+        "polarity": "active_high",
+        "value": "from_clocking"
+      },
+      "priority": [
+        "reset",
+        "clear_and_load",
+        "enq",
+        "deq",
+        "hold"
+      ],
+      "outputs": [
+        {
+          "name": "dout",
+          "timing": "committed"
+        },
+        {
+          "name": "count",
+          "timing": "committed"
+        }
+      ]
+    }
+  ],
+  "stimulus": {
+    "sources": [
+      {
+        "id": "s_cmd",
+        "port": "cmd"
+      },
+      {
+        "id": "s_data",
+        "port": "data"
+      }
+    ],
+    "schedule": [
+      {
+        "cycles": 1,
+        "note": "c0 cmd=0 \u4fdd\u6301\uff1a\u590d\u4f4d\u540e\u961f\u5217\u4e3a\u7a7a",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 4,
+        "note": "c1-c4 \u8fde\u7eed\u5165\u961f 0x11,0x22,0x33,0x44\uff0cc4 \u7ed3\u675f\u65f6\u961f\u6ee1 count=4",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "sequence",
+            "values": [
+              17,
+              34,
+              51,
+              68
+            ]
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c5 \u961f\u6ee1\u65f6\u518d\u5165\u961f 0x55\uff0c\u5fc5\u987b\u88ab\u5ffd\u7565\uff08on_full_enq=drop\uff09",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 85
+          }
+        }
+      },
+      {
+        "cycles": 2,
+        "note": "c6-c7 \u8fde\u7eed\u5f39\u51fa\uff0c\u5fc5\u987b\u6309 FIFO \u987a\u5e8f\u5f97\u5230 0x11 \u7136\u540e 0x22",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 3
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c8 cmd=1 \u6e05\u7a7a\u540e\u63d2\u5165 0x77 \u4f5c\u4e3a\u552f\u4e00\u6761\u76ee\uff0cq \u5fc5\u987b\u4fdd\u6301 0x22",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 1
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 119
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c9 \u5165\u961f 0x88\uff0c\u961f\u5217\u53d8\u4e3a [0x77,0x88]",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 136
+          }
+        }
+      },
+      {
+        "cycles": 2,
+        "note": "c10-c11 \u5f39\u51fa 0x77 \u7136\u540e 0x88\uff0cc11 \u7ed3\u675f\u65f6\u961f\u7a7a count=0",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 3
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c12 \u961f\u7a7a\u65f6\u5f39\u51fa\uff0c\u5fc5\u987b\u4ec0\u4e48\u90fd\u4e0d\u505a\uff1acount \u4ecd\u4e3a 0\uff0cq \u4ecd\u4fdd\u6301 0x88",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 3
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c13 cmd=0 \u4fdd\u6301",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c14 cmd=1 \u6e05\u7a7a\u540e\u63d2\u5165 0xAA\uff0cq \u5fc5\u987b\u4ecd\u4e3a 0x88",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 1
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 170
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c15 \u5165\u961f 0xBB\uff0c\u961f\u5217\u53d8\u4e3a [0xAA,0xBB]\uff0ccount=2",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 187
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c16 \u4e0e reset_pulses \u540c\u62cd\uff1acmd=2\u3001data=0xCC\uff0c\u540c\u6b65\u590d\u4f4d\u5fc5\u987b\u538b\u8fc7\u5165\u961f",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 204
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c17 \u590d\u4f4d\u540e\u91cd\u65b0\u5165\u961f 0xDD\uff0ccount=1\uff0cq \u4fdd\u6301 0",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 221
+          }
+        }
+      }
+    ],
+    "reset_pulses": [
+      {
+        "at_cycle": 16,
+        "cycles": 1,
+        "note": "\u540c\u6b65\u4e2d\u9014\u590d\u4f4d\uff1a\u5728 c16 \u7684\u6709\u6548\u8fb9\u6cbf\u53c2\u4e0e S3/S4\uff0c\u8be5\u62cd count \u4e0e q \u90fd\u5fc5\u987b\u662f 0\uff0c\u5373\u4f7f\u540c\u62cd cmd=2 \u8981\u6c42\u5165\u961f 0xCC"
+      }
+    ],
+    "drain_cycles": 2
+  },
+  "checks": [
+    {
+      "id": "chk_q_all",
+      "requirement_id": "R7",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "net",
+        "ref": "n_dout"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "q must be the last successfully popped word and hold otherwise"
+    },
+    {
+      "id": "chk_count_all",
+      "requirement_id": "R6",
+      "kind": "output_equals",
+      "target_port": "count",
+      "expect": {
+        "kind": "net",
+        "ref": "n_count"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "count must equal the queue occupancy on every cycle"
+    },
+    {
+      "id": "chk_full_ignore",
+      "requirement_id": "R9",
+      "kind": "output_equals",
+      "target_port": "count",
+      "expect": {
+        "kind": "literal",
+        "value": 4
+      },
+      "when": {
+        "at_cycle": 5
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "enqueue while full must be ignored; count must stay 4, not wrap or grow"
+    },
+    {
+      "id": "chk_full_dropped_word_absent",
+      "requirement_id": "R9",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "literal",
+        "value": 17
+      },
+      "when": {
+        "at_cycle": 6
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "the popped word must be 0x11 (the oldest), proving 0x55 was dropped and never entered the queue"
+    },
+    {
+      "id": "chk_fifo_order_second",
+      "requirement_id": "R10",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "literal",
+        "value": 34
+      },
+      "when": {
+        "at_cycle": 7
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "the second pop must yield 0x22, proving oldest-first order"
+    },
+    {
+      "id": "chk_enqueued_word_is_data",
+      "requirement_id": "R4",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "literal",
+        "value": 119
+      },
+      "when": {
+        "at_cycle": 10
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "popping the word written by command 1 at c8 must give exactly data=0x77"
+    },
+    {
+      "id": "chk_clrload_q_unchanged",
+      "requirement_id": "R8",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "literal",
+        "value": 34
+      },
+      "when": {
+        "at_cycle": 8
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "command 1 must leave q at the previous popped value 0x22"
+    },
+    {
+      "id": "chk_clrload_count",
+      "requirement_id": "R8",
+      "kind": "output_equals",
+      "target_port": "count",
+      "expect": {
+        "kind": "literal",
+        "value": 1
+      },
+      "when": {
+        "at_cycle": 8
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "command 1 must leave exactly one entry, not three"
+    },
+    {
+      "id": "chk_empty_deq_count",
+      "requirement_id": "R10",
+      "kind": "output_equals",
+      "target_port": "count",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 12
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "dequeue while empty must do nothing; count must not underflow to 7"
+    },
+    {
+      "id": "chk_empty_deq_q_holds",
+      "requirement_id": "R10",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "literal",
+        "value": 136
+      },
+      "when": {
+        "at_cycle": 12
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "dequeue while empty must leave q at 0x88"
+    },
+    {
+      "id": "chk_hold_q",
+      "requirement_id": "R5",
+      "kind": "output_stable",
+      "target_port": "q",
+      "while": {
+        "op": "flag",
+        "net": "n_is_hold"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 1,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "command 0 must hold q"
+    },
+    {
+      "id": "chk_hold_count",
+      "requirement_id": "R5",
+      "kind": "output_stable",
+      "target_port": "count",
+      "while": {
+        "op": "flag",
+        "net": "n_is_hold"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 1,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "command 0 must hold count"
+    },
+    {
+      "id": "chk_reset_q",
+      "requirement_id": "R3",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 16
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "synchronous reset must clear q even though cmd=2 is concurrent"
+    },
+    {
+      "id": "chk_reset_count",
+      "requirement_id": "R3",
+      "kind": "output_equals",
+      "target_port": "count",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 16
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "synchronous reset must empty the queue even though cmd=2 is concurrent"
+    },
+    {
+      "id": "chk_queue_protocol",
+      "requirement_id": "R6",
+      "kind": "queue_protocol",
+      "queue_instance": "u_queue",
+      "no_overflow": true,
+      "no_underflow": true,
+      "order_preserved": true,
+      "value_integrity": true,
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "the model queue must never overflow or underflow and must preserve insertion order and word values"
+    },
+    {
+      "id": "chk_outputs_known",
+      "requirement_id": "R12",
+      "kind": "never_unknown",
+      "ports": [
+        "q",
+        "count"
+      ],
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "q and count must be defined on every cycle"
+    },
+    {
+      "id": "chk_final_count",
+      "requirement_id": "R6",
+      "kind": "output_equals",
+      "expect": {
+        "kind": "literal",
+        "value": 1
+      },
+      "on_fail": "fatal",
+      "message": "count at scheduled c17 must be 1 (before drain holds cmd=2)",
+      "target_port": "count",
+      "when": {
+        "at_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0
+    }
+  ],
+  "budgets": {
+    "max_components": 64,
+    "max_nets": 128,
+    "max_checks": 256,
+    "max_schedule_cycles": 512,
+    "max_expanded_stimulus_cycles": 4096,
+    "max_reset_pulses": 8,
+    "max_source_chars": 100000,
+    "max_expected_literals": 20000,
+    "max_spec_chars": 60000
+  }
+}

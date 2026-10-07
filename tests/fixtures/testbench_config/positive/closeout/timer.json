@@ -1,0 +1,333 @@
+{
+ "schema_version": 2,
+ "config_id": "closeout.timer-retriggerable",
+ "design_class": "sequential",
+ "provenance": {
+  "prompt_text_sha256": "8267c27983b183924e299572f13d79303d6fcd4744f8e0524337a6b1d57ee314",
+  "synthetic": true,
+  "interface_origin": "prompt_prose",
+  "interface_confidence": "complete",
+  "generated_by": {
+   "model_id": "coding-agent-session (Qwen3.8-Flash NOT invoked)",
+   "actually_invoked": false,
+   "params": {
+    "authoring": "manual_by_coding_agent",
+    "paid_api_calls": 0,
+    "note": "T04 closeout fixture hand-authored from the contract (T02 §4.3) and the hand-derived per-cycle tables in test_testbench_evaluate_closeout.py."
+   }
+  },
+  "evaluation_side_material_accessed": false,
+  "builder": {
+   "name": "fodex-spec-config",
+   "version": "T04-closeout-r1",
+   "library_version": "components-v1"
+  }
+ },
+ "requirements": [
+  {
+   "id": "R1",
+   "text": "模块名 TopModule，接口为 clk、rst_n、start、pause 输入与 value(8 位)、done、busy 输出。",
+   "mandatory": true,
+   "evidence_kind": "structural",
+   "source": {
+    "kind": "design_note",
+    "quotes": [
+     {
+      "text": " - input clk\n - input rst_n\n - input start\n - input pause\n - output value (8 bits)\n - output done\n - output busy",
+      "locator": "closeout_prompt#quotes"
+     }
+    ]
+   },
+   "derived": false
+  },
+  {
+   "id": "R2",
+   "text": "start 装载 3 并计数，计到 0 时 done 持续 2 拍后自动重装继续；pause 暂停计数但不影响 done 脉宽；运行中 start 重装中止。",
+   "mandatory": true,
+   "evidence_kind": "runtime_check",
+   "source": {
+    "kind": "design_note",
+    "quotes": [
+     {
+      "text": "`start` 为 1 时装载初值 3 并开始计数（运行中再次 start",
+      "locator": "closeout_prompt#quotes"
+     },
+     {
+      "text": "`done` 输出持续 2 拍的脉冲，",
+      "locator": "closeout_prompt#quotes"
+     }
+    ]
+   },
+   "derived": false
+  }
+ ],
+ "interface": {
+  "design_top": "TopModule",
+  "ports": [
+   {
+    "name": "clk",
+    "direction": "input",
+    "width": 1,
+    "signed": false
+   },
+   {
+    "name": "rst_n",
+    "direction": "input",
+    "width": 1,
+    "signed": false
+   },
+   {
+    "name": "start",
+    "direction": "input",
+    "width": 1,
+    "signed": false
+   },
+   {
+    "name": "pause",
+    "direction": "input",
+    "width": 1,
+    "signed": false
+   },
+   {
+    "name": "value",
+    "direction": "output",
+    "width": 8,
+    "signed": false
+   },
+   {
+    "name": "done",
+    "direction": "output",
+    "width": 1,
+    "signed": false
+   },
+   {
+    "name": "busy",
+    "direction": "output",
+    "width": 1,
+    "signed": false
+   }
+  ]
+ },
+ "clocking": {
+  "clock_port": "clk",
+  "active_edge": "posedge",
+  "period_ns": 10,
+  "reset": {
+   "port": "rst_n",
+   "polarity": "active_low",
+   "mode": "async",
+   "assert_cycles": 2,
+   "release_phase": "inactive_edge",
+   "value": 0
+  },
+  "drive_phase": "inactive_edge",
+  "compare_phase": "after_active_edge_settle"
+ },
+ "constants": [],
+ "nets": [
+  {
+   "id": "n_start",
+   "width": 1,
+   "signed": false,
+   "driver": {
+    "kind": "stimulus",
+    "source": "s_start"
+   }
+  },
+  {
+   "id": "n_pause",
+   "width": 1,
+   "signed": false,
+   "driver": {
+    "kind": "stimulus",
+    "source": "s_pause"
+   }
+  },
+  {
+   "id": "n_v",
+   "width": 8,
+   "signed": false,
+   "driver": {
+    "kind": "component_output",
+    "instance": "u_t",
+    "output": "value"
+   }
+  },
+  {
+   "id": "n_d",
+   "width": 1,
+   "signed": false,
+   "driver": {
+    "kind": "component_output",
+    "instance": "u_t",
+    "output": "done"
+   }
+  },
+  {
+   "id": "n_b",
+   "width": 1,
+   "signed": false,
+   "driver": {
+    "kind": "component_output",
+    "instance": "u_t",
+    "output": "busy"
+   }
+  }
+ ],
+ "components": [
+  {
+   "id": "u_t",
+   "kind": "timer",
+   "params": {
+    "width": 8,
+    "mode": "down",
+    "reload_value": 3,
+    "on_done": "reload",
+    "done_pulse_width": 2
+   },
+   "inputs": {
+    "start": "n_start",
+    "pause": "n_pause"
+   },
+   "initial": "zero",
+   "reset": {
+    "mode": "async",
+    "polarity": "active_low",
+    "value": "from_clocking"
+   },
+   "priority": [
+    "reset",
+    "start",
+    "pause",
+    "tick",
+    "hold"
+   ],
+   "outputs": [
+    {
+     "name": "value",
+     "timing": "committed"
+    },
+    {
+     "name": "done",
+     "timing": "committed"
+    },
+    {
+     "name": "busy",
+     "timing": "committed"
+    }
+   ]
+  }
+ ],
+ "stimulus": {
+  "sources": [
+   {
+    "id": "s_start",
+    "port": "start"
+   },
+   {
+    "id": "s_pause",
+    "port": "pause"
+   }
+  ],
+  "schedule": [
+   {
+    "cycles": 1,
+    "assign": {
+     "s_start": {
+      "kind": "const",
+      "value": 1
+     },
+     "s_pause": {
+      "kind": "const",
+      "value": 0
+     }
+    }
+   },
+   {
+    "cycles": 7,
+    "assign": {
+     "s_start": {
+      "kind": "const",
+      "value": 0
+     },
+     "s_pause": {
+      "kind": "const",
+      "value": 0
+     }
+    }
+   }
+  ],
+  "drain_cycles": 0,
+  "reset_pulses": []
+ },
+ "checks": [
+  {
+   "id": "chk_value",
+   "requirement_id": "R2",
+   "kind": "output_equals",
+   "target_port": "value",
+   "expect": {
+    "kind": "net",
+    "ref": "n_v"
+   },
+   "when": {
+    "every_cycle": true,
+    "from_cycle": 0,
+    "to_cycle": 7
+   },
+   "latency_cycles": 0,
+   "in_flight_cycles": 0,
+   "on_fail": "fatal",
+   "message": "down count with reload"
+  },
+  {
+   "id": "chk_done",
+   "requirement_id": "R2",
+   "kind": "output_equals",
+   "target_port": "done",
+   "expect": {
+    "kind": "net",
+    "ref": "n_d"
+   },
+   "when": {
+    "every_cycle": true,
+    "from_cycle": 0,
+    "to_cycle": 7
+   },
+   "latency_cycles": 0,
+   "in_flight_cycles": 0,
+   "on_fail": "fatal",
+   "message": "2-cycle done pulse"
+  },
+  {
+   "id": "chk_busy",
+   "requirement_id": "R2",
+   "kind": "output_equals",
+   "target_port": "busy",
+   "expect": {
+    "kind": "net",
+    "ref": "n_b"
+   },
+   "when": {
+    "every_cycle": true,
+    "from_cycle": 0,
+    "to_cycle": 7
+   },
+   "latency_cycles": 0,
+   "in_flight_cycles": 0,
+   "on_fail": "fatal",
+   "message": "busy while running"
+  }
+ ],
+ "budgets": {
+  "max_components": 64,
+  "max_nets": 128,
+  "max_checks": 256,
+  "max_schedule_cycles": 512,
+  "max_expanded_stimulus_cycles": 4096,
+  "max_reset_pulses": 0,
+  "max_source_chars": 100000,
+  "max_expected_literals": 20000,
+  "max_spec_chars": 60000
+ }
+}

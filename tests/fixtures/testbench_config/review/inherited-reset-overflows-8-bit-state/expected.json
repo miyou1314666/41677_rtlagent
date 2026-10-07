@@ -1,0 +1,23 @@
+{
+  "basis": "R-VAL-RST-VALUE：value=from_clocking 必须先解析成 clocking.reset.value=256，再按该组件状态位宽判可表示 ⇒ 两个 8 位 reg 都拒绝。",
+  "defect": "V04",
+  "findings": [
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "constant_out_of_range:u_r1.reset.value",
+      "path": "/components/0/reset/value",
+      "rule_id": "R-VAL-RST-VALUE"
+    },
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "constant_out_of_range:u_r2.reset.value",
+      "path": "/components/1/reset/value",
+      "rule_id": "R-VAL-RST-VALUE"
+    }
+  ],
+  "reason": "R-VAL-RST-VALUE: from_clocking resolves to 256, which is not representable in 8 bits",
+  "rule_ids": [
+    "R-VAL-RST-VALUE"
+  ],
+  "status": "unknown"
+}

@@ -1,0 +1,16 @@
+I would like you to implement a module named TopModule with the following
+interface. All input and output ports are one bit unless otherwise
+specified.
+
+ - input clk
+ - input reset
+ - input cmd (2 bits)
+ - input data (8 bits)
+ - output q (8 bits)
+
+Implement the synchronous circuit described below. All state changes occur on the rising edge of clk. reset is active-high and synchronous and has priority over every command. On reset the outputs are q=0, and internal state resets as specified. All vectors and arithmetic are unsigned except where explicitly stated. Outputs are registered and remain stable between rising edges. Decode the current data input into an eight-bit word W as follows: W = data (unsigned binary). This conversion is applied before every operation that mentions W. Command 0 holds all state and outputs. The step size on each update is 1+W[3:0]. Command 1 loads q using W. Command 2 increases q by the step; command 3 decreases it. On an update, wrap modulo 256.
+
+All state changes occur on the rising edge of clk. The active-high reset
+is synchronous and has priority over every other operation.
+
+All ports are unsigned bit vectors unless explicitly stated otherwise.

@@ -1,0 +1,1053 @@
+{
+  "schema_version": 2,
+  "config_id": "set_01.Prob115.v01.ex4-queue",
+  "design_class": "sequential",
+  "provenance": {
+    "prompt_text_sha256": "48e57630d2991583c0b887c18638d7a0f994236be57a25680db8ed950333a429",
+    "problem_id": "Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01",
+    "set_id": "set_01",
+    "dataset_delivery": "/mnt/d/AMD/题集/VerilogEval_10_Sets_20261003/VerilogEval_10_Sets_20261003",
+    "interface_origin": "prompt_prose",
+    "interface_confidence": "complete",
+    "generated_by": {
+      "model_id": "coding-agent-session (Qwen3.8-Max NOT invoked)",
+      "actually_invoked": false,
+      "params": {
+        "authoring": "manual_by_coding_agent",
+        "paid_api_calls": 0,
+        "note": "T02 draft example; see T02-CONTRACT-DRAFT.md section 0.2."
+      }
+    },
+    "evaluation_side_material_accessed": false,
+    "builder": {
+      "name": "fodex-spec-config",
+      "version": "T02-draft-r2",
+      "library_version": "components-v1"
+    }
+  },
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "模块名 TopModule，接口为 clk、reset、cmd(2 位)、data(8 位) 输入与 q(8 位)、count(3 位) 输出，无其他端口。",
+      "mandatory": true,
+      "evidence_kind": "structural",
+      "source": {
+        "kind": "interface_line",
+        "quotes": [
+          {
+            "text": " - input clk\n - input reset\n - input cmd (2 bits)\n - input data (8 bits)\n - output q (8 bits)\n - output count (3 bits)",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L5-L10"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R2",
+      "text": "所有状态变化发生在 clk 上升沿，输出寄存且在上升沿之间稳定，故 active_edge=posedge、两个导出输出 timing 均为 committed、latency_cycles=0。",
+      "mandatory": true,
+      "evidence_kind": "structural",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "All state changes occur on the rising edge of clk.",
+            "locator": "Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          },
+          {
+            "text": "Outputs are registered and remain stable between rising edges.",
+            "locator": "Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R3",
+      "text": "reset 高有效、同步、优先于每一个命令；复位时 q=0、count=0，且复位清空队列。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "reset is active-high and synchronous and has priority over every command.",
+            "locator": "Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          },
+          {
+            "text": "On reset the outputs are q=0, count=0, and internal state resets as specified.",
+            "locator": "Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          },
+          {
+            "text": "Reset empties the queue and clears q.",
+            "locator": "Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R4",
+      "text": "W = data（无符号二进制），在每一次提到 W 的操作之前完成转换；因此入队与清空重装写入队列的字必须就是同拍的 data。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Decode the current data input into an eight-bit word W as follows: W = data (unsigned binary). This conversion is applied before every operation that mentions W.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R5",
+      "text": "Command 0 保持全部状态与输出。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Command 0 holds all state and outputs.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R6",
+      "text": "维护一个容量为四个八比特字的 FIFO，count 是占用数；因此 depth=4、width=8、count_width=3，且入队顺序必须被保持、字值必须完整。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Maintain a FIFO with capacity four eight-bit words. count is occupancy.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R7",
+      "text": "q 是最近一次成功弹出的字，其余情况保持；因此 dout_semantics=last_popped_hold、output_hold=true。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "q is the last successfully popped word and otherwise holds.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R8",
+      "text": "Command 1 先清空队列再把 W 作为唯一条目插入，并且不改变 q；因此 clear_and_load 在 priority 中高于 enq/deq，且 clear_and_load 不得写 dout。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Command 1 clears the queue then inserts W as its sole entry; it leaves q unchanged.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R9",
+      "text": "Command 2 在 count<4 时追加 W；队满时必须忽略新来的字；因此 on_full_enq=drop（丢弃新字），而不是 clear_reload 或替换。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Command 2 appends W when count<4. When full, command 2 must ignore the incoming word.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R10",
+      "text": "Command 3 把最旧条目弹出到 q 并减少 count，队空时不做任何动作；因此 on_empty_deq=hold，且弹出顺序必须是 FIFO（最旧优先）。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Command 3 pops the oldest entry into q and reduces count, or does nothing when empty.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R11",
+      "text": "所有端口都是无符号位向量，故 interface.ports[].signed 与全部组件 signed 一律为 false。",
+      "mandatory": true,
+      "evidence_kind": "structural",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "All ports are unsigned bit vectors unless explicitly stated otherwise.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L17"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R12",
+      "text": "复位之后 q 与 count 在每一拍都必须有确定值，不得出现 X/Z；这是 R3 复位值与 R2 寄存输出的可观测推论。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "On reset the outputs are q=0, count=0, and internal state resets as specified.",
+            "locator": "set_01/Prob115_four_word_queue_with_overflow_policy_reject_newest_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": true
+    }
+  ],
+  "interface": {
+    "design_top": "TopModule",
+    "ports": [
+      {
+        "name": "clk",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "reset",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "cmd",
+        "direction": "input",
+        "width": 2,
+        "signed": false
+      },
+      {
+        "name": "data",
+        "direction": "input",
+        "width": 8,
+        "signed": false
+      },
+      {
+        "name": "q",
+        "direction": "output",
+        "width": 8,
+        "signed": false
+      },
+      {
+        "name": "count",
+        "direction": "output",
+        "width": 3,
+        "signed": false
+      }
+    ]
+  },
+  "clocking": {
+    "clock_port": "clk",
+    "active_edge": "posedge",
+    "period_ns": 10,
+    "reset": {
+      "port": "reset",
+      "polarity": "active_high",
+      "mode": "sync",
+      "assert_cycles": 2,
+      "release_phase": "inactive_edge",
+      "value": 0
+    },
+    "drive_phase": "inactive_edge",
+    "compare_phase": "after_active_edge_settle"
+  },
+  "constants": [
+    {
+      "id": "C_ZERO2",
+      "value": 0,
+      "width": 2,
+      "signed": false
+    },
+    {
+      "id": "C_ONE2",
+      "value": 1,
+      "width": 2,
+      "signed": false
+    },
+    {
+      "id": "C_TWO2",
+      "value": 2,
+      "width": 2,
+      "signed": false
+    },
+    {
+      "id": "C_THREE2",
+      "value": 3,
+      "width": 2,
+      "signed": false
+    }
+  ],
+  "nets": [
+    {
+      "id": "n_cmd",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "cmd"
+      }
+    },
+    {
+      "id": "n_data",
+      "width": 8,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "data"
+      }
+    },
+    {
+      "id": "n_zero2",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "const",
+        "constant": "C_ZERO2"
+      }
+    },
+    {
+      "id": "n_one2",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "const",
+        "constant": "C_ONE2"
+      }
+    },
+    {
+      "id": "n_two2",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "const",
+        "constant": "C_TWO2"
+      }
+    },
+    {
+      "id": "n_three2",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "const",
+        "constant": "C_THREE2"
+      }
+    },
+    {
+      "id": "n_is_hold",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_cmp_hold",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_is_clrload",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_cmp_clrload",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_is_enq",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_cmp_enq",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_is_deq",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_cmp_deq",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_dout",
+      "width": 8,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_queue",
+        "output": "dout"
+      }
+    },
+    {
+      "id": "n_count",
+      "width": 3,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_queue",
+        "output": "count"
+      }
+    }
+  ],
+  "components": [
+    {
+      "id": "u_cmp_hold",
+      "kind": "compare",
+      "inputs": {
+        "a": "n_cmd",
+        "b": "n_zero2"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "eq"
+      }
+    },
+    {
+      "id": "u_cmp_clrload",
+      "kind": "compare",
+      "inputs": {
+        "a": "n_cmd",
+        "b": "n_one2"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "eq"
+      }
+    },
+    {
+      "id": "u_cmp_enq",
+      "kind": "compare",
+      "inputs": {
+        "a": "n_cmd",
+        "b": "n_two2"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "eq"
+      }
+    },
+    {
+      "id": "u_cmp_deq",
+      "kind": "compare",
+      "inputs": {
+        "a": "n_cmd",
+        "b": "n_three2"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "eq"
+      }
+    },
+    {
+      "id": "u_queue",
+      "kind": "queue",
+      "params": {
+        "depth": 4,
+        "width": 8,
+        "count_width": 3,
+        "enq_latency": 0,
+        "deq_latency": 0,
+        "same_cycle_rw": "reject",
+        "on_full_enq": "drop",
+        "on_empty_deq": "hold",
+        "dout_semantics": "last_popped_hold",
+        "output_hold": true
+      },
+      "inputs": {
+        "enq": "n_is_enq",
+        "deq": "n_is_deq",
+        "data_in": "n_data",
+        "clear_and_load": "n_is_clrload"
+      },
+      "initial": "zero",
+      "reset": {
+        "mode": "sync",
+        "polarity": "active_high",
+        "value": "from_clocking"
+      },
+      "priority": [
+        "reset",
+        "clear_and_load",
+        "enq",
+        "deq",
+        "hold"
+      ],
+      "outputs": [
+        {
+          "name": "dout",
+          "timing": "committed"
+        },
+        {
+          "name": "count",
+          "timing": "committed"
+        }
+      ]
+    }
+  ],
+  "stimulus": {
+    "sources": [
+      {
+        "id": "s_cmd",
+        "port": "cmd"
+      },
+      {
+        "id": "s_data",
+        "port": "data"
+      }
+    ],
+    "schedule": [
+      {
+        "cycles": 1,
+        "note": "c0 cmd=0 保持：复位后队列为空",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 4,
+        "note": "c1-c4 连续入队 0x11,0x22,0x33,0x44，c4 结束时队满 count=4",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "sequence",
+            "values": [
+              17,
+              34,
+              51,
+              68
+            ]
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c5 队满时再入队 0x55，必须被忽略（on_full_enq=drop）",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 85
+          }
+        }
+      },
+      {
+        "cycles": 2,
+        "note": "c6-c7 连续弹出，必须按 FIFO 顺序得到 0x11 然后 0x22",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 3
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c8 cmd=1 清空后插入 0x77 作为唯一条目，q 必须保持 0x22",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 1
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 119
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c9 入队 0x88，队列变为 [0x77,0x88]",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 136
+          }
+        }
+      },
+      {
+        "cycles": 2,
+        "note": "c10-c11 弹出 0x77 然后 0x88，c11 结束时队空 count=0",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 3
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c12 队空时弹出，必须什么都不做：count 仍为 0，q 仍保持 0x88",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 3
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c13 cmd=0 保持",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c14 cmd=1 清空后插入 0xAA，q 必须仍为 0x88",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 1
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 170
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c15 入队 0xBB，队列变为 [0xAA,0xBB]，count=2",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 187
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c16 与 reset_pulses 同拍：cmd=2、data=0xCC，同步复位必须压过入队",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 204
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c17 复位后重新入队 0xDD，count=1，q 保持 0",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 221
+          }
+        }
+      }
+    ],
+    "reset_pulses": [
+      {
+        "at_cycle": 16,
+        "cycles": 1,
+        "note": "同步中途复位：在 c16 的有效边沿参与 S3/S4，该拍 count 与 q 都必须是 0，即使同拍 cmd=2 要求入队 0xCC"
+      }
+    ],
+    "drain_cycles": 2
+  },
+  "checks": [
+    {
+      "id": "chk_q_all",
+      "requirement_id": "R7",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "net",
+        "ref": "n_dout"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "q must be the last successfully popped word and hold otherwise"
+    },
+    {
+      "id": "chk_count_all",
+      "requirement_id": "R6",
+      "kind": "output_equals",
+      "target_port": "count",
+      "expect": {
+        "kind": "net",
+        "ref": "n_count"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "count must equal the queue occupancy on every cycle"
+    },
+    {
+      "id": "chk_full_ignore",
+      "requirement_id": "R9",
+      "kind": "output_equals",
+      "target_port": "count",
+      "expect": {
+        "kind": "literal",
+        "value": 4
+      },
+      "when": {
+        "at_cycle": 5
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "enqueue while full must be ignored; count must stay 4, not wrap or grow"
+    },
+    {
+      "id": "chk_full_dropped_word_absent",
+      "requirement_id": "R9",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "literal",
+        "value": 17
+      },
+      "when": {
+        "at_cycle": 6
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "the popped word must be 0x11 (the oldest), proving 0x55 was dropped and never entered the queue"
+    },
+    {
+      "id": "chk_fifo_order_second",
+      "requirement_id": "R10",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "literal",
+        "value": 34
+      },
+      "when": {
+        "at_cycle": 7
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "the second pop must yield 0x22, proving oldest-first order"
+    },
+    {
+      "id": "chk_enqueued_word_is_data",
+      "requirement_id": "R4",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "literal",
+        "value": 119
+      },
+      "when": {
+        "at_cycle": 10
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "popping the word written by command 1 at c8 must give exactly data=0x77"
+    },
+    {
+      "id": "chk_clrload_q_unchanged",
+      "requirement_id": "R8",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "literal",
+        "value": 34
+      },
+      "when": {
+        "at_cycle": 8
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "command 1 must leave q at the previous popped value 0x22"
+    },
+    {
+      "id": "chk_clrload_count",
+      "requirement_id": "R8",
+      "kind": "output_equals",
+      "target_port": "count",
+      "expect": {
+        "kind": "literal",
+        "value": 1
+      },
+      "when": {
+        "at_cycle": 8
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "command 1 must leave exactly one entry, not three"
+    },
+    {
+      "id": "chk_empty_deq_count",
+      "requirement_id": "R10",
+      "kind": "output_equals",
+      "target_port": "count",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 12
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "dequeue while empty must do nothing; count must not underflow to 7"
+    },
+    {
+      "id": "chk_empty_deq_q_holds",
+      "requirement_id": "R10",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "literal",
+        "value": 136
+      },
+      "when": {
+        "at_cycle": 12
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "dequeue while empty must leave q at 0x88"
+    },
+    {
+      "id": "chk_hold_q",
+      "requirement_id": "R5",
+      "kind": "output_stable",
+      "target_port": "q",
+      "while": {
+        "op": "flag",
+        "net": "n_is_hold"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 1,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "command 0 must hold q"
+    },
+    {
+      "id": "chk_hold_count",
+      "requirement_id": "R5",
+      "kind": "output_stable",
+      "target_port": "count",
+      "while": {
+        "op": "flag",
+        "net": "n_is_hold"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 1,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "command 0 must hold count"
+    },
+    {
+      "id": "chk_reset_q",
+      "requirement_id": "R3",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 16
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "synchronous reset must clear q even though cmd=2 is concurrent"
+    },
+    {
+      "id": "chk_reset_count",
+      "requirement_id": "R3",
+      "kind": "output_equals",
+      "target_port": "count",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 16
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "synchronous reset must empty the queue even though cmd=2 is concurrent"
+    },
+    {
+      "id": "chk_queue_protocol",
+      "requirement_id": "R6",
+      "kind": "queue_protocol",
+      "queue_instance": "u_queue",
+      "no_overflow": true,
+      "no_underflow": true,
+      "order_preserved": true,
+      "value_integrity": true,
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "the model queue must never overflow or underflow and must preserve insertion order and word values"
+    },
+    {
+      "id": "chk_outputs_known",
+      "requirement_id": "R12",
+      "kind": "never_unknown",
+      "ports": [
+        "q",
+        "count"
+      ],
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "q and count must be defined on every cycle"
+    },
+    {
+      "id": "chk_final_count",
+      "requirement_id": "R6",
+      "kind": "output_equals",
+      "expect": {
+        "kind": "literal",
+        "value": 1
+      },
+      "on_fail": "fatal",
+      "message": "count at scheduled c17 must be 1 (before drain holds cmd=2)",
+      "target_port": "count",
+      "when": {
+        "at_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0
+    }
+  ],
+  "budgets": {
+    "max_components": 64,
+    "max_nets": 128,
+    "max_checks": 256,
+    "max_schedule_cycles": 512,
+    "max_expanded_stimulus_cycles": 4096,
+    "max_reset_pulses": 8,
+    "max_source_chars": 100000,
+    "max_expected_literals": 20000,
+    "max_spec_chars": 60000
+  }
+}

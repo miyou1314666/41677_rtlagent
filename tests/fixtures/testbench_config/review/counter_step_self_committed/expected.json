@@ -1,0 +1,17 @@
+{
+  "basis": "R-VAL-STATE-CYCLE：counter 的 params.step 指回自身 committed q，网引用的参数同样参与次态计算。",
+  "defect": "V01",
+  "findings": [
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "next_state_cycle:u_fsm -> u_fsm",
+      "path": "/components/0",
+      "rule_id": "R-VAL-STATE-CYCLE"
+    }
+  ],
+  "reason": "Counter step is a net-valued arithmetic input. Reading its own committed state to compute Q_t creates a self-dependency even though the reference lives in params.",
+  "rule_ids": [
+    "R-VAL-STATE-CYCLE"
+  ],
+  "status": "unknown"
+}

@@ -1,0 +1,10 @@
+{
+  "rv": "RV-17",
+  "baseline": "ex4_queue_Prob115.json",
+  "config": "ex4_queue_Prob115.json",
+  "change": "删除 u_queue.params.dout_semantics",
+  "status": "unknown",
+  "rule_id": "R-VAL-QUEUE-FULL-PARAMS",
+  "error_code": "missing_field:components[u_queue].params.dout_semantics",
+  "diagnostic_class": "config_invalid"
+}

@@ -1,0 +1,13 @@
+{
+  "basis": "与 totality_over_assignment_limit 同激励、同转移，只多了显式 else:\"hold\"——§3.6 允许的第一支。合法控制必须继续通过，不能因为枚举上限被误拒。",
+  "defect": "R02 control",
+  "findings": [],
+  "input_sha256": {
+    "config": "30d4a455ef71957f9ef75e226d27a62b5012c6ca9894c9c7c18b749da9b0cccc",
+    "prompt": "8dc6f4e51db82aedd2c3ea3ca2e7075b7afc53a68ade8b7b01e97b766f16ff54",
+    "source": "/home/yl/fodex-task-artifacts/testbench-library/t03/review/recheck-round1/temporal/control_large_space_else_hold.json"
+  },
+  "reason": "与 totality_over_assignment_limit 同激励、同转移，只多了显式 else:\"hold\"——§3.6 允许的第一支。合法控制必须继续通过，不能因为枚举上限被误拒。",
+  "rule_ids": [],
+  "status": "passed"
+}
