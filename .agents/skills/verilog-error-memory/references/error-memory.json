@@ -492,6 +492,53 @@
       ],
       "verification": "2026-10-07: the assembly staged tree ran 36 focused tests successfully; the configured-freeze test and import were restored with its provider in the integration commit. Original import failure and per-commit outputs are retained in T08 pr-integration.",
       "limitations": "Development commit dependency ordering; neither an Agent candidate failure nor a simulator defect."
+    },
+    {
+      "id": "ansi-repair-inherited-output-type",
+      "stage": "regression_testing",
+      "keywords": [
+        "ANSI inherited output type",
+        "output q, r",
+        "test_unsupported_constructs_are_unchanged"
+      ],
+      "cause": "A local ANSI output match ended before a comma and overlooked the following port inheriting the same declaration. Inserting reg for diagnosed q also changed undiagnosed r; an interface comparison excluding net/variable storage could not detect that change.",
+      "actions": [
+        "Before changing an ANSI output type, require that the following comma begins an explicit input/output/inout declaration or the header ends. Refuse shared declarations rather than broadening the rewrite.",
+        "Preserve a shared-declaration refusal test alongside legal independently declared multi-output controls; rerun tool and runtime integration tests."
+      ],
+      "verification": "2026-10-07, Python 3.10.12: the inherited-port refusal subtest failed before the fix. The unchanged refusal and explicit multi-output positive control now pass; 22 declaration/tool integration tests pass, including fresh child validation, frozen testbench reuse and failure nonpublication. Evidence: /home/yl/fodex-task-artifacts/testbench-library/t09/repair-tool/focused.log.",
+      "limitations": "Applies to the deliberately limited simple-ANSI declaration tool, not a general SystemVerilog parser or proof of candidate functionality."
+    },
+    {
+      "id": "repair-test-archive-contract-and-whitespace",
+      "stage": "regression_testing",
+      "keywords": [
+        "repair parent_hash test field",
+        "trailing spaces in synthetic model response"
+      ],
+      "cause": "New integration tests assumed a parent_hash field in child.repair, while the existing archive contract stores parent_attempt_id in the child and the new declaration probe stores parent_hash. Another fixture ended with spaces that the existing complete-source extractor legitimately strips.",
+      "actions": [
+        "Assert the documented parent identity field and independently compare the declaration probe hash to the exact source; keep both identity assertions.",
+        "Use a fixture with an explicit final nonspace sentinel when asserting complete parent preservation. Keep source/hash and full-context assertions; do not change extraction or archival to satisfy test assumptions."
+      ],
+      "verification": "2026-10-07, Python 3.10.12: retained first integration run has two KeyErrors and a trailing-space source comparison failure. With assertions aligned to the real archive contract and a nonspace fixture sentinel, all 22 tool/integration tests pass. Evidence: /home/yl/fodex-task-artifacts/testbench-library/t09/repair-tool/focused.log.",
+      "limitations": "Developer test-authoring defects. This does not verify an external model or official RTL correctness."
+    },
+    {
+      "id": "runtime-skill-projection-snapshot-drift",
+      "stage": "regression_testing",
+      "keywords": [
+        "test_mod10_fixed_sample_uses_projected_skill_context",
+        "full_skill_sha256",
+        "model_instructions_chars"
+      ],
+      "cause": "A fixed source/projection measurement fixture retained the prior repair Skill hash and lengths after a reviewed Skill text change. Runtime output correctly reflected the updated Skill, while the committed fixed measurement remained stale.",
+      "actions": [
+        "Retain the failed comparison and old fixture. Independently compute the exact reviewed Skill byte hash, full character count and Model Instructions section length including its normalized final newline.",
+        "Update only the changed Skill hash/lengths and derived context totals by the textual delta. Keep unchanged sections, the observation savings calculation and original context ceiling assertions intact."
+      ],
+      "verification": "2026-10-07: the original 833-test closeout has one stale fixed-measurement failure. Direct old/new text calculation gives full-file +936 characters and projected section +171; tests.unit.test_runtime_skills subsequently passes all 37 tests with unchanged assertions. Evidence: /home/yl/fodex-task-artifacts/testbench-library/t09/repair-tool/projection-fixed.log and projection-snapshot-update.json.",
+      "limitations": "A deterministic measurement fixture update following an authorized Skill change; never use this procedure to replace expected RTL values or adopt unexplained behavioral output."
     }
   ]
 }

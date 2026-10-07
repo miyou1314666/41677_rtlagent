@@ -1,6 +1,6 @@
 ---
 name: rtl-candidate-repair
-description: Produce one corrected RTL candidate from the original task, previous source, compact candidate-owned observation and optional ErrorGuidance. Prefer a strict patch for a localized correction, preserve the interface and required behavior, and return a reconstructable source for fresh checks.
+description: Produce one corrected RTL candidate from the original task, previous source, compact candidate-owned observation and optional ErrorGuidance. Follow the host's complete-source or strict-patch output policy, preserve the interface and required behavior, and return a reconstructable source for fresh checks.
 ---
 
 # RTL Candidate Repair
@@ -56,7 +56,9 @@ boundaries and the next transaction. Preserve supplied device/clock constraints
 and interface latency. The host must rerun static and configured Vivado checks;
 do not claim that tests passed.
 
-For a localized correction, prefer one `diff` fence with exact headers
+If the host requests complete-source output, return only one complete `verilog`
+fence with the revised DUT and all helpers; do not calculate patch line counts.
+Otherwise, for a localized correction, prefer one `diff` fence with exact headers
 `--- previous.sv` and `+++ revised.sv`, followed by standard hunks whose ranges,
 counts and context exactly match the parent. Change only this source and include
 at least one changed line; add no prose, path operation or second fence. The host
@@ -72,11 +74,22 @@ into a model call; this audience and maintenance section are excluded. The
 context manifest separately hashes the exact projected section.
 
 The coordinator admits repair only for a candidate-owned, actionable, retryable
-failure with remaining time and attempt budget. It binds the compact observation
-and optional ErrorGuidance to the archived parent, calls the model once, accepts
-either the strict patch above or a complete-source fallback, and rejects invalid,
-incomplete or repeated output. Only a complete reconstructed child crosses into
-the archive and tools; the response format and bounded source diff are recorded.
+failure with remaining time and attempt budget. It first admits a pure declaration
+tool for bound candidate compilation errors VRFC 10-1280/10-9336. A supported
+proposal consumes one ordinary repair attempt without a model call; the trace
+records host execution and generation records identify the model as not invoked.
+Unsupported declarations continue to the existing model repair path.
+
+For model repair it binds the compact observation and optional ErrorGuidance to
+the archived parent and calls the model once. Parents up to 8000 UTF-8 bytes, or
+retries after invalid response formatting, request complete RTL. Larger parents
+retain strict-patch preference. Both representations remain accepted with the
+same strict reconstruction checks. Model repair time is capped at 45 seconds for
+static/compile errors and 90 seconds for other stages, while retaining 30 seconds
+of the remaining work budget for checks. Initial generation keeps its existing
+budget. The host rejects invalid, incomplete or repeated output. Only a complete
+child crosses into the archive and tools; the method, response format, edit
+evidence and bounded source diff are recorded.
 The child always returns to static checking and the configured Vivado plan;
 parent evidence is never reused as proof for changed source.
 
