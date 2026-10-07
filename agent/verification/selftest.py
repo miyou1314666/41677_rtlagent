@@ -33,7 +33,6 @@ Use `timescale 1ns/1ps. No external files, includes, shell calls, DPI or VPI.
 No DUT implementation or substitute DUT. The testbench will be immutable.
 """
 
-
 class TestbenchError(ValueError):
     """Generation failed a structural check; no behavior was verified."""
 
@@ -46,11 +45,41 @@ class TestbenchArtifact:
     requirements: tuple[dict, ...]
     top: str = TESTBENCH_TOP
     origin: str = "model"
-
     # 完整性校验：比对磁盘文件的 SHA-256 是否发生变动
     def check_integrity(self):
         if hashlib.sha256(self.path.read_bytes()).hexdigest() != self.sha256:
             raise TestbenchError("Frozen testbench changed; verification stopped")
+
+
+# An explicit $isunknown monitor is X/Z aware on its own; it does not need a !==/=== compare.
+XZ_AWARE = re.compile(r"!==|===|\bassert\s*\(|\$isunknown\s*\(")
+
+# Structural safety rules shared by every source this layer freezes, whether a model wrote it
+# or the configuration pipeline emitted it. Guards the file, not the oracle's meaning.
+def check_testbench_source(source: str, *, design_top: str) -> str:
+    if not isinstance(source, str) or not 1 <= len(source) <= 100_000:
+        raise TestbenchError("Missing or oversized testbench source")
+    clean = code_tokens(source)
+    modules = re.findall(r"\bmodule\s+([A-Za-z_]\w*)", clean)
+    if modules != [TESTBENCH_TOP] or len(re.findall(r"\bendmodule\b", clean)) != 1:
+        raise TestbenchError("Exactly one tb_fodex module is required; do not define the DUT")
+    if not re.search(r"\b" + re.escape(design_top) + r"\s+(?:#\s*\(.*?\)\s*)?\w+\s*\(", clean, re.S):
+        raise TestbenchError("The expected DUT must be instantiated")
+    allowed = {"display", "fatal", "finish", "time", "signed", "unsigned", "clog2", "bits",
+               "isunknown", "urandom", "urandom_range", "random"}
+    if set(re.findall(r"\$(\w+)", clean)) - allowed or re.search(r'`include\b|\bDPI\b', clean):
+        raise TestbenchError("Testbench uses unsupported external or system operations")
+    # $fatal、$finish 和 # 必须写在代码里，只在注释或字符串里提到不算。
+    # FODEX_TB_PASS 是要打印出来的文字，因此检查它时要保留字符串内容。
+    if (not all(token in clean for token in ("$fatal", "$finish", "#"))
+            or "FODEX_TB_PASS" not in strip_comments(source)):
+        raise TestbenchError("Missing failure, completion, or finite-time constructs")
+    if not XZ_AWARE.search(clean):
+        raise TestbenchError("An X/Z-aware comparison or assertion is required")
+    watchdog = re.search(r"\binitial\s+begin\s*(?::\s*\w+\s*)?#\s*(\d+(?:\.\d+)?)\s*;\s*\$fatal\s*\(", clean)
+    if not watchdog or float(watchdog[1]) <= 0:
+        raise TestbenchError("A dedicated finite-delay fatal watchdog is required")
+    return clean
 
 
 # 解析模型生成的 JSON 测试台，校验看门狗延时、断言及例化顶层是否合规
@@ -78,28 +107,7 @@ def parse_testbench(content: str, *, design_top: str) -> tuple[str, tuple[dict, 
         if not isinstance(item["checks"], list) or not 1 <= len(item["checks"]) <= 100 or not all(
                 isinstance(label, str) and label.strip() and len(label) <= 200 for label in item["checks"]):
             raise TestbenchError("Requirement checks must be nonempty labels")
-    if not isinstance(source, str) or not 1 <= len(source) <= 100_000:
-        raise TestbenchError("Missing or oversized testbench source")
-    clean = code_tokens(source)
-    modules = re.findall(r"\bmodule\s+([A-Za-z_]\w*)", clean)
-    if modules != [TESTBENCH_TOP] or len(re.findall(r"\bendmodule\b", clean)) != 1:
-        raise TestbenchError("Exactly one tb_fodex module is required; do not define the DUT")
-    if not re.search(r"\b" + re.escape(design_top) + r"\s+(?:#\s*\(.*?\)\s*)?\w+\s*\(", clean, re.S):
-        raise TestbenchError("The expected DUT must be instantiated")
-    allowed = {"display", "fatal", "finish", "time", "signed", "unsigned", "clog2", "bits",
-               "isunknown", "urandom", "urandom_range", "random"}
-    if set(re.findall(r"\$(\w+)", clean)) - allowed or re.search(r'`include\b|\bDPI\b', clean):
-        raise TestbenchError("Testbench uses unsupported external or system operations")
-    # $fatal、$finish 和 # 必须写在代码里，只在注释或字符串里提到不算。
-    # FODEX_TB_PASS 是要打印出来的文字，因此检查它时要保留字符串内容。
-    if (not all(token in clean for token in ("$fatal", "$finish", "#"))
-            or "FODEX_TB_PASS" not in strip_comments(source)):
-        raise TestbenchError("Missing failure, completion, or finite-time constructs")
-    if not re.search(r"!==|===|\bassert\s*\(", clean):
-        raise TestbenchError("An X/Z-aware comparison or assertion is required")
-    watchdog = re.search(r"\binitial\s+begin\s*(?::\s*\w+\s*)?#\s*(\d+(?:\.\d+)?)\s*;\s*\$fatal\s*\(", clean)
-    if not watchdog or float(watchdog[1]) <= 0:
-        raise TestbenchError("A dedicated finite-delay fatal watchdog is required")
+    check_testbench_source(source, design_top=design_top)
     # These checks are structural hints only, not proof of a meaningful oracle.
     return source.rstrip() + "\n", tuple(requirements)
 

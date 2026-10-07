@@ -78,6 +78,17 @@ class ParseTestbenchTests(unittest.TestCase):
         self.assertEqual(source, TB)
         self.assertEqual(len(requirements), 1)
 
+    def test_explicit_unknown_monitor_satisfies_shared_source_guard(self):
+        source = TB.replace("!==", "!=").replace(
+            '    $display("FODEX_TB_PASS");',
+            '    if ($isunknown(y)) $fatal(1, "unknown output");\n'
+            '    $display("FODEX_TB_PASS");')
+        accepted, _ = parse_testbench(response(source=source), design_top="TopModule")
+        self.assertEqual(accepted, source)
+        with self.assertRaisesRegex(TestbenchError, "X/Z-aware"):
+            parse_testbench(response(source=TB.replace("!==", "!=")),
+                            design_top="TopModule")
+
     def test_rejects_malformed_or_unbounded_requirement_records(self):
         cases = {
             "invalid JSON": "{",
