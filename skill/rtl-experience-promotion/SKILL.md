@@ -98,13 +98,35 @@ Record the reviewer, policy version, supporting evidence and reason for each
 decision. Only approved `promoted` entries enter the runtime snapshot; `merged`
 describes the review action on an entry whose published trust state is `promoted`.
 
-Apply the configured evaluation policy on held-out tasks separate from the runs
-that supplied the entries. Compare no memory, error memory, and error plus design
-memory under the same model and solve settings. Track first/final pass rates,
-repair counts, false matches, time and context/tool cost. Record regressions and
-complete the policy's required checks before publication.
+For ordinary run-extracted candidates, apply the configured evaluation policy on
+held-out tasks separate from the runs that supplied the entries. Compare no
+memory, error memory, and error plus design memory under the same model and solve
+settings. Track first/final pass rates, repair counts, false matches, time and
+context/tool cost. Record regressions and complete the policy's required checks
+before publication.
 
-### 6. Publish for Future Runs
+### 6. Synchronize Repository-reviewed Regression Seeds
+
+An explicitly authorized repository maintenance flow may bootstrap bounded error
+lessons from a source-controlled reviewed seed manifest after the complete
+software regression and developer-incident audit pass. Treat review of the
+manifest, failed/repaired fixtures, scope, limitations and evaluation record as
+the approval boundary; the regression is a publication gate, not the reviewer.
+
+This path may claim only the extraction, matching and publication behavior that
+its fixtures and regressions establish. It does not establish live Vivado or
+model-quality improvement. Do not use it to consume run-local candidates,
+incidents created by the current regression, inferred causes, or unreviewed log
+text. A failing test or audit must leave the shared catalog unchanged.
+
+Recompute fixture hashes, validate every reference and require bounded hard-match
+conditions before syncing. Exact existing entries make the operation idempotent;
+an existing ID with different content blocks publication instead of overwriting
+it. Store before/after snapshots and results outside source directories. Broader
+claims and ordinary extracted candidates continue through the held-out review
+path above.
+
+### 7. Publish for Future Runs
 
 Build the next catalog from the validated parent plus approved changes. Validate
 entry identities, kinds, fields and references; preserve the catalog's meaningful

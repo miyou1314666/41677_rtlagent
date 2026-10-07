@@ -1,4 +1,4 @@
-"""Run regression tests and reject incomplete error-memory closeout."""
+"""Run regression, audit incidents, then sync reviewed runtime error seeds."""
 
 import argparse
 from datetime import datetime, timezone
@@ -11,10 +11,16 @@ import tempfile
 import uuid
 
 from scripts.incident_memory import DEFAULT_CATALOG, DEFAULT_INCIDENTS
+from agent.context.experience import DEFAULT_CATALOGS
+from scripts.experience_catalog import (DEFAULT_REVIEWED_ERROR_SEEDS,
+                                        sync_reviewed_error_seeds)
 
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RUNS = Path(os.environ.get("FODEX_RUNS_DIR", Path(tempfile.gettempdir()) / "fodex-dev-runs"))
+DEFAULT_RUNTIME_EXPERIENCE_HISTORY = Path(os.environ.get(
+    "FODEX_RUNTIME_EXPERIENCE_HISTORY_DIR",
+    Path(tempfile.gettempdir()) / "fodex-runtime-experience-history"))
 
 
 def default_tests():
@@ -156,6 +162,17 @@ def main(argv=None):
     parser.add_argument("--incidents-dir", type=Path, default=DEFAULT_INCIDENTS)
     parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
     parser.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS)
+    parser.add_argument("--runtime-error-seeds", type=Path,
+                        default=DEFAULT_REVIEWED_ERROR_SEEDS)
+    parser.add_argument("--runtime-design-catalog", type=Path,
+                        default=DEFAULT_CATALOGS[0])
+    parser.add_argument("--runtime-error-catalog", type=Path,
+                        default=DEFAULT_CATALOGS[1])
+    parser.add_argument("--runtime-experience-history", type=Path,
+                        default=DEFAULT_RUNTIME_EXPERIENCE_HISTORY)
+    parser.add_argument("--runtime-experience-result", type=Path)
+    parser.add_argument("--no-runtime-error-sync", action="store_true",
+                        help="run and audit the suite without publishing reviewed error seeds")
     parser.add_argument("--require-vivado", action="store_true",
                         help="fail before testing unless FODEX_TEST_VIVADO_ROOT is set")
     args = parser.parse_args(argv)
@@ -173,7 +190,23 @@ def main(argv=None):
     else:
         test_code = 0
     problems, counts = audit(args.incidents_dir, args.catalog, args.runs_dir)
+    sync_result = None
+    if (args.action == "run" and not args.no_runtime_error_sync
+            and test_code == 0 and not problems):
+        result_path = (args.runtime_experience_result
+                       or args.runtime_experience_history / "last-full-regression-sync.json")
+        try:
+            sync_result = sync_reviewed_error_seeds(
+                manifest_path=args.runtime_error_seeds,
+                history_root=args.runtime_experience_history,
+                result_path=result_path,
+                sources=(args.runtime_design_catalog, args.runtime_error_catalog))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            problems.append(
+                f"runtime error experience sync failed: {type(exc).__name__}: {exc}")
     print("Closeout audit: " + ", ".join(f"{key}={value}" for key, value in counts.items()))
+    if sync_result is not None:
+        print("Runtime error experience sync: " + sync_result["status"])
     for problem in problems:
         print(f"- {problem}")
     if test_code or problems:

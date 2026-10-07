@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "policy_version": "full-regression-error-seed-v1",
+  "scope": "Repository-reviewed bootstrap of one bounded candidate-owned Vivado syntax lesson",
+  "positive_evidence": [
+    "tests.unit.test_runtime.RuntimeTests.test_verified_focused_repair_extracts_only_run_local_candidate_experience",
+    "tests.unit.test_runtime_skills.StructuredStageTests.test_verification_observation_records_matching_context",
+    "tests.unit.test_runtime_skills.StructuredStageTests.test_error_guidance_ranks_exact_code_before_phrase_and_merges_duplicates"
+  ],
+  "countercondition_evidence": [
+    "tests.unit.test_runtime.RuntimeTests.test_timeout_is_not_misclassified_as_candidate_repair",
+    "tests.unit.test_runtime_skills.StructuredStageTests.test_environment_and_testbench_failures_remain_nonrepairable",
+    "tests.unit.test_runtime_skills.StructuredStageTests.test_extraction_rejects_nonactionable_static_failure"
+  ],
+  "limitations": [
+    "The ordinary software suite uses injected tool results and does not claim a fresh live Vivado invocation.",
+    "The retained developer lesson records the separate real Vivado 2026.1 missing-semicolon observation.",
+    "The promoted entry is restricted to candidate-owned SystemVerilog compile diagnostics with the recorded producer, version and construct."
+  ]
+}

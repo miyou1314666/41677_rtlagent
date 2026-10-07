@@ -6,8 +6,9 @@ from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from scripts.closeout import audit, run_suite
+from scripts.closeout import audit, main, run_suite
 
 
 class CloseoutTests(unittest.TestCase):
@@ -103,6 +104,36 @@ class CloseoutTests(unittest.TestCase):
         case.confirm_expected_failure({"error_memory": {"incident": str(path)},
                                        "result_file": "result.json"})
         self.assertEqual(self.check(), [])
+
+    def test_successful_full_closeout_syncs_reviewed_runtime_error_seeds(self):
+        sync_result = {"status": "published"}
+        with patch("scripts.closeout.default_tests", return_value=("tests.unit.test_example",)), \
+                patch("scripts.closeout.run_suite", return_value=0), \
+                patch("scripts.closeout.audit", return_value=([], {"pending": 0})), \
+                patch("scripts.closeout.sync_reviewed_error_seeds",
+                      return_value=sync_result) as sync, redirect_stdout(StringIO()):
+            code = main(["run", "--incidents-dir", str(self.incidents),
+                         "--catalog", str(self.catalog), "--runs-dir", str(self.runs),
+                         "--runtime-experience-history", str(self.root / "history")])
+        self.assertEqual(code, 0)
+        sync.assert_called_once()
+
+    def test_failed_suite_or_audit_does_not_modify_runtime_error_catalog(self):
+        cases = ((1, []), (0, ["pending developer incident"]))
+        for test_code, problems in cases:
+            with self.subTest(test_code=test_code, problems=problems), \
+                    patch("scripts.closeout.default_tests",
+                          return_value=("tests.unit.test_example",)), \
+                    patch("scripts.closeout.run_suite", return_value=test_code), \
+                    patch("scripts.closeout.audit",
+                          return_value=(problems, {"pending": len(problems)})), \
+                    patch("scripts.closeout.sync_reviewed_error_seeds") as sync, \
+                    redirect_stdout(StringIO()):
+                code = main(["run", "--incidents-dir", str(self.incidents),
+                             "--catalog", str(self.catalog),
+                             "--runs-dir", str(self.runs)])
+            self.assertEqual(code, 1)
+            sync.assert_not_called()
 
 
 if __name__ == "__main__":
