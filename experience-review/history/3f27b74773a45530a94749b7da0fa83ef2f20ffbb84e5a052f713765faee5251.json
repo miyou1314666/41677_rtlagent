@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "catalog_kind": "experience_candidate_catalog",
+  "revision": 1,
+  "catalog_hash": "sha256:3f27b74773a45530a94749b7da0fa83ef2f20ffbb84e5a052f713765faee5251",
+  "candidates": [
+    {
+      "candidate_key": "sha256:292139136b3de0d6bb76528e1a485b6b7d5e7a3dfd5307bd2758af4b37b6d1ed",
+      "candidate_id": "exp_1933e1df3ef82542",
+      "kind": "design_pattern",
+      "trust_state": "candidate",
+      "claim": "Use width-preserving bitwise operators for vector results and scalar logical operators only for aggregate truth results; the configured verification plan accepted this separation.",
+      "applicability": [
+        "vector_bitwise_logic",
+        "scalar_logical_logic"
+      ],
+      "preconditions": [
+        "vector_bitwise_logic",
+        "scalar_logical_logic"
+      ],
+      "invariants_or_actions": [
+        "Preserve the vector width for per-bit results",
+        "Produce exactly one truth value for aggregate logical results",
+        "Do not interchange bitwise and logical operators when output widths differ"
+      ],
+      "counterindications_or_avoid_when": [
+        "the specification requests a reduction operator instead",
+        "four-state X/Z treatment requires a separately reviewed policy"
+      ],
+      "limitations": [
+        "Candidate wording is not promoted knowledge",
+        "Evidence supports only the recorded verification scope",
+        "No retained simulation established functional behavior"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:ab416d62fa34d4f1e709253f4353ec3b142d565bab830bc12b9afca6a45993b1"
+        ],
+        "attempt_ids": [
+          "attempt_001"
+        ],
+        "observation_refs": [
+          "attempts/attempt_001/observations/vivado.json"
+        ],
+        "verification_scope": [
+          "compile",
+          "elaborate",
+          "synthesize"
+        ]
+      },
+      "retrieved_memory_ids": [
+        "vector-operator-semantics"
+      ],
+      "review_status": "pending",
+      "provenance": [
+        {
+          "run_id": "81f8e29f939c43d582701d5023a74acd",
+          "candidate_id": "exp_1933e1df3ef82542",
+          "collection_hash": "sha256:1e8649ff8db0a98ac512295ae9722a7b77b12eaa59c1fcea899d4f0402087d06",
+          "collection_file_hash": "sha256:ed48566082aa4cea42d646d8461f6e5ac5f79b8f9460fd6410c391836943872f",
+          "collection_ref": "experience/candidates.json",
+          "selection_ref": "final/selection-record.json"
+        }
+      ]
+    },
+    {
+      "candidate_key": "sha256:9c553228b7b66113c0abe3a8b742944072b273eff1734a08e61f8c5a08facc91",
+      "candidate_id": "exp_061c58027e04368d",
+      "kind": "design_pattern",
+      "trust_state": "candidate",
+      "claim": "For a stateless mapping with no required cycle latency, drive outputs from current inputs using complete combinational dataflow.",
+      "applicability": [
+        "combinational"
+      ],
+      "preconditions": [
+        "combinational"
+      ],
+      "invariants_or_actions": [
+        "Every output reflects the current inputs",
+        "Do not introduce clock, reset or cycle latency",
+        "Keep every output continuously or completely assigned"
+      ],
+      "counterindications_or_avoid_when": [
+        "state or cycle latency is required",
+        "level-sensitive storage is required"
+      ],
+      "limitations": [
+        "Candidate wording is not promoted knowledge",
+        "Evidence supports only the recorded verification scope",
+        "No retained simulation established functional behavior"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:ab416d62fa34d4f1e709253f4353ec3b142d565bab830bc12b9afca6a45993b1"
+        ],
+        "attempt_ids": [
+          "attempt_001"
+        ],
+        "observation_refs": [
+          "attempts/attempt_001/observations/vivado.json"
+        ],
+        "verification_scope": [
+          "compile",
+          "elaborate",
+          "synthesize"
+        ]
+      },
+      "retrieved_memory_ids": [
+        "vector-operator-semantics"
+      ],
+      "review_status": "pending",
+      "provenance": [
+        {
+          "run_id": "81f8e29f939c43d582701d5023a74acd",
+          "candidate_id": "exp_061c58027e04368d",
+          "collection_hash": "sha256:1e8649ff8db0a98ac512295ae9722a7b77b12eaa59c1fcea899d4f0402087d06",
+          "collection_file_hash": "sha256:ed48566082aa4cea42d646d8461f6e5ac5f79b8f9460fd6410c391836943872f",
+          "collection_ref": "experience/candidates.json",
+          "selection_ref": "final/selection-record.json"
+        }
+      ]
+    }
+  ]
+}

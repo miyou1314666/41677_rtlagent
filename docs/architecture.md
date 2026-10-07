@@ -136,6 +136,18 @@ guidance/observation 生成的 `[R*]` 标注会自然进入前缀哈希；引用
 开发现场审计无问题时调用种子同步。种子清单是源码审查边界，不是运行时输入；生产模块
 不导入维护脚本，活动解题也不在检索或提取时修改共享目录。
 
+`agent.main` 是统一的单题完成边界：运行内不可变 `experience/candidates.json` 保存后，
+它在本题 deadline 解除后调用 `agent.run.experience_review`，默认把有效候选导入工程根目录
+`experience-review/` 下的同一个扁平 `candidates.json`。`run.sh` 与 HTTP worker 都进入该
+模块，所以不会因入口不同而漏收。收集器独立复核结构、集合哈希和运行内证据引用，以候选内容哈希去重，
+在同内容候选上追加来源，使用目录锁、原子替换和不可变历史快照保护跨批次更新。该文件
+只是不可信候选的审查视图，不进入 `agent.context.experience` 的只读知识快照；晋升仍由
+独立授权流程完成。默认目录是纳入 Git 的仓库候选审查边界；配置可将其替换为其他持久
+目录。`scripts.batch_eval` 只把目标目录传给每个子进程，并在批次收尾通过同一核心接口做
+幂等复核；命令脚本依赖生产归档接口，生产求解模块不反向依赖 `scripts/`。
+集中写入的状态写回单题 `solve-result.json`；失败标为 `blocked`，但 post-solve 辅助存储
+不得擦除已经安全发布的比赛答案。
+
 完整候选 observation 同样属于求解状态和逐尝试归档，错误经验检索继续读取完整记录。
 `agent.context.observation` 只向修复模型投影 attempt、失败阶段、责任方、诊断码、
 因果消息、源位置、期望/实际值和关联 requirement ID；生产者、阶段耗时、证据引用、
@@ -268,7 +280,9 @@ cached/cache-write token，但不在求解器推断命中，也不默认注入�
 - 解题期间运行时知识只读。候选失败保留在本次运行中。当前
   `skill/rtl-solving-workflow/` 在安全发布后写入运行内经验提取处置，证据不足时
   记录 `empty`；经验晋升仍是独立整理操作。进行中的解题不得修改其知识快照、
-  共享 Skill 或全局开发故障队列。
+  共享 Skill 或全局开发故障队列。统一单题入口只能在本题求解和归档完成后，把已经归档的
+  candidate 汇总到工程根目录的专用 `experience-review/` 审查区或显式覆盖目录；该汇总
+  不是运行时知识写入，默认目录的候选与审查历史需要提交到 Git。题集编排器只做二次复核。
 - “已选择答案”和“已验证答案”是不同状态。必须保留当前严格的归档选择检查；
   如需发布未经验证的候选，应增加明确的未验证发布路径，而不是放宽检查以接受
   任意非空候选。
@@ -289,6 +303,7 @@ agent/
       single_file.py                     # 完整流程、仅 DUT 和旧版单文件编译
   run/artifacts.py, events.py,
     workspace.py                         # 归档、轨迹与受根目录约束的文件
+  run/experience_review.py              # 所有 Agent 入口共用的 post-solve 候选集中写入
 adapter/windows/                         # 可移除的 Windows 桥接与 worker
 serve/                                   # HTTP 与请求监管
 skill/rtl-solving-workflow/              # 已加载的运行时工作流协调规范
@@ -312,6 +327,7 @@ tests/
 examples/                                # 可运行的 RTL、测试台和约束示例
 scripts/                                 # 已实现的开发命令与检查
 docs/                                    # 架构、指南和历史证据
+experience-review/                       # 纳入 Git 的统一候选审查库
 ```
 
 `Dockerfile`、`run.sh`、`run_baseline.sh` 和官方基线继续保留在仓库根目录。
@@ -333,7 +349,7 @@ docs/                                    # 架构、指南和历史证据
 | 环境后端 | 在 `adapter/` 中实现传输与执行，由 `bootstrap.verification_backend` 选择并注入；调用已有核心检查与判定逻辑。 | 后端契约、取消与证据测试，以及省略适配器时的原生启动 |
 | 解题策略 | 在 `agent/solver/` 中使用注入的模型/验证器接口和运行私有状态进行修改。 | 提示词、重试、截止时间、选择与发布行为 |
 | HTTP 行为 | 修改 `serve/`；继续使用同一公共命令行 worker 和隔离的基线路由。 | 请求解析、鉴权、隔离与 worker 监管 |
-| 开发命令 | 在 `scripts/` 下基于生产公共 API 添加；夹具归入 `tests/fixtures/`。全量 closeout 可在测试与事故审计通过后同步仓库审查的 design/error seeds。 | 命令行为、失败时不写目录、幂等/冲突行为、跨目录回滚和生成输出隔离 |
+| 开发与评估命令 | 在 `scripts/` 下基于归档或生产公共 API 添加；夹具归入 `tests/fixtures/`。单题入口已负责 post-solve 候选集中写入；题集评估只传递配置并在批次结束后调用相同接口幂等复核。全量 closeout 可在测试与事故审计通过后同步仓库审查的 design/error seeds。 | 命令行为、失败时不破坏当前目录、幂等/冲突行为、并发锁、回滚和候选审查记录一致性 |
 
 使用 `python3 -B -m scripts.check_boundaries` 校验导入边界，使用
 `python3 -B -m scripts.check_docs_links` 校验文档链接。按受影响范围使用维护中的

@@ -99,6 +99,30 @@ ProblemDefinition 与所选 RTL 同时确认的有限结构生成，不要求先
 和隐藏评测材料，只保留后续审查所需的证据引用与哈希。模式校验或提取失败属于
 运行证据，不能改变已经选定的方案。
 
+### 集中候选审查目录
+
+运行内 `experience/candidates.json` 继续是每次提取的权威记录。每次 `agent.main` 完成
+求解并解除本题 deadline 后，post-solve 收集器都会把结构、内容哈希和证据引用有效的候选
+导入工程根目录的 `experience-review/candidates.json`；直接 `run.sh`、模块 CLI、HTTP 服务
+和批量子进程都经过这个统一入口。集中目录使用
+一个扁平 `candidates` 数组，不按题目或批次分组；条目的 `kind` 区分
+`design_pattern` 和 `error_lesson`，`review_status` 初始为 `pending`。来源运行 ID 和路径
+只保存在 provenance 中用于审计，不参与审查视图分组。默认目录及其候选、历史和批次
+结果纳入 Git 管理；需要使用其他持久目录时，可通过 `FODEX_EXPERIENCE_REVIEW_ROOT`
+或 `--experience-review-root` 覆盖。版本化 provenance 只保存运行 ID 和运行内相对证据
+路径，本机运行根的实际路径只返回给本次收集结果，不写入集中候选条目。
+
+集中候选 ID 由完整候选内容计算；同内容再次出现时不复制条目，而是追加经过去重的
+provenance。跨批次写入使用同一目录锁、原子替换和带内容哈希的历史快照。任一发现的
+提取集合损坏、哈希不符或引用逃出/缺失时，本次导入在修改集中目录前失败；批量题目
+结果仍保留。该集中目录不属于运行时知识，求解器不读取它，收集成功也不会把 candidate
+改成 verified/promoted。审查者仍须回到 provenance 指向的不可变运行证据，再按下节完成
+范围、冲突、评价和晋升判断。
+
+`scripts.batch_eval` 把同一审查目录通过环境快照传给每个 Agent 子进程，并在整批结束后
+调用同一核心接口再次扫描批次归档。运行 ID、候选内容和运行内相对引用相同的 provenance
+会被去重，因此收尾复核不会复制单题入口已经写入的候选。
+
 ## 经验晋升与快照
 
 经验晋升必须在请求的解题生命周期之外执行，并完成以下工作：

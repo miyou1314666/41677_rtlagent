@@ -13,6 +13,9 @@
 - 错误经验记录发生条件、原因、修改方法和重跑结果；设计经验记录适用结构与需要保持的行为。
 - 结论附上原运行证据，工具、器件、时钟和参数影响结论时一并保留。
 - 经验以 candidate 状态保存在本次运行的 `experience/candidates.json`。
+- 每次单题入口结束后都会把这些权威运行记录校验并汇总到工程根目录
+  `experience-review/candidates.json`（路径可覆盖）；批量入口收尾再做幂等复核。集中视图
+  只增加 review status 和 provenance，不改变信任状态。
 - 经验不足时返回空集合，已经保存的解题结果保持有效。
 
 ## 当前实现与接入待办
@@ -25,6 +28,9 @@
 - `published_empty` 不再加载提取 Skill，而是直接记录 `skipped`；无所选源码时不会执行无效提取。
 - 当前输出 extracted 或 empty；发布后提取异常记录为 failed，预算已耗尽时记录 skipped，保留已发布答案。
 - `content_hash` 对应按排序键、紧凑格式序列化的 candidates 数组，接入时沿用这个计算对象。
+- `agent.run.experience_review` 是 post-solve 消费者：它复核集合哈希、候选字段、attempt
+  与 observation 引用，使用内容哈希跨运行去重，并在仓库候选审查目录保留原子版本；
+  求解状态机不导入它，`agent.main` 只在求解完成并解除 deadline 后调用。
 
 详细规则：[evidence.md](../../skill/rtl-experience-extraction/references/evidence.md)、[handoff.md](../../skill/rtl-experience-extraction/references/handoff.md)。
 

@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import signal
 import time
@@ -12,6 +13,11 @@ from agent import bootstrap, config
 from agent.run.workspace import Workspace
 from agent.run.artifacts import RunArtifacts
 from agent.run.events import Events
+from agent.run.experience_review import (
+    CandidateStoreError,
+    DEFAULT_REVIEW_ROOT,
+    collect_run_candidates,
+)
 
 # 任务超时与外部中断信号处理
 class Cancelled(BaseException):
@@ -39,12 +45,45 @@ def _published_selection(output: Workspace, archive: RunArtifacts | None) -> dic
     return None
 
 
+def _record_candidate_collection(output: Workspace, archive: RunArtifacts | None,
+                                 review_root: Path) -> None:
+    """Collect one completed run without changing its published solution."""
+    if archive is None:
+        return
+    try:
+        collection = collect_run_candidates(archive.path, review_root)
+    except (CandidateStoreError, OSError, TypeError) as exc:
+        collection = {
+            "schema_version": 1,
+            "status": "blocked",
+            "candidate_catalog_ref": str(
+                Path(review_root).expanduser().resolve() / "candidates.json"),
+            "counts": {},
+            "error": type(exc).__name__,
+        }
+    try:
+        result_path = output.path("solve-result.json")
+        result = json.loads(result_path.read_text(encoding="utf-8"))
+        if isinstance(result, dict):
+            result["experience_candidate_collection"] = collection
+            output.write("solve-result.json", json.dumps(result, ensure_ascii=False, indent=2))
+    except (OSError, ValueError, TypeError):
+        pass
+
+
 def main(argv=None):
     # 命令行参数解析与输入输出路径校验
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--experience-review-root", type=Path, default=None,
+                        help=("candidate review directory; defaults to "
+                              "FODEX_EXPERIENCE_REVIEW_ROOT or repository/experience-review"))
     args = parser.parse_args(argv)
+    configured_review_root = args.experience_review_root or os.environ.get(
+        "FODEX_EXPERIENCE_REVIEW_ROOT")
+    review_root = (Path(configured_review_root) if configured_review_root
+                   else DEFAULT_REVIEW_ROOT)
     source, destination = args.input.resolve(), args.output.resolve()
     if destination == source or source.is_relative_to(destination) or destination.is_relative_to(source):
         parser.error("Input and output directories must be separate, non-nested roots")
@@ -126,6 +165,7 @@ def main(argv=None):
             signal.setitimer(signal.ITIMER_REAL, 0)
         for number, handler in previous_handlers.items():
             signal.signal(number, handler)
+        _record_candidate_collection(output, archive, review_root)
         events.close()
     return 0
 

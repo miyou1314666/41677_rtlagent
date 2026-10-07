@@ -517,6 +517,7 @@ endmodule
                 "AGENT_DEADLINE_S": "30",
                 "AGENT_RESERVE_S": "1",
                 "AGENT_ALLOW_UNVERIFIED": "1",
+                "FODEX_EXPERIENCE_REVIEW_ROOT": str(root / "experience-review"),
             }
             token = "http-e2e-service-token"
             config = ServiceConfig(root / "work", MODEL, token, environment,
@@ -587,6 +588,12 @@ endmodule
             manifest = json.loads((archive_dirs[0] / "selftest/manifest.json").read_text())
             self.assertEqual(solve_summary["verification"], "unavailable")
             self.assertEqual(solve_summary["selftest"], "frozen_unverified")
+            self.assertEqual(
+                solve_summary["experience_candidate_collection"]["status"], "updated")
+            review_catalog = json.loads(
+                (root / "experience-review/candidates.json").read_text())
+            self.assertIsInstance(review_catalog["candidates"], list)
+            self.assertTrue(list((root / "experience-review/collection-results").glob("*.json")))
             self.assertEqual(manifest["functional_correctness"], "not_verified")
             self.assertEqual(manifest["coverage"], "model_proposed_unreviewed")
 

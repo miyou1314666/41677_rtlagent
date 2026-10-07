@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import patch
 
 from scripts.batch_eval import (aggregate, classify, collect_task, evaluate_task,
-                               fresh_dir, parse_trace, render_markdown, tail_lines)
+                               fresh_dir, main as batch_main, parse_trace,
+                               render_markdown, tail_lines)
 
 
 class BatchEvaluationTests(unittest.TestCase):
@@ -279,6 +280,65 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertEqual(collect_task(task, work), record)
         with self.assertRaises(FileExistsError):
             evaluate_task(task, work, runner, 2)
+
+    def test_collect_only_updates_default_candidate_catalog(self):
+        task = self.root / "source-task"
+        task.mkdir()
+        output = self.root / "batch"
+        out = output / task.name / "out"
+        out.mkdir(parents=True)
+        (out / "solution.v").write_text("module m; endmodule\n", encoding="utf-8")
+        (output / "summary.json").write_text(json.dumps({
+            "tasks": [{
+                "task_id": task.name,
+                "task_dir": str(task),
+                "runner_exit_code": 0,
+                "timed_out": False,
+                "wall_s": 1,
+                "status": "GENERATED",
+            }],
+        }), encoding="utf-8")
+        review = self.root / "review"
+
+        with patch.dict(os.environ, {"FODEX_EXPERIENCE_REVIEW_ROOT": ""}), \
+                patch("scripts.batch_eval.DEFAULT_REVIEW_ROOT", review):
+            code = batch_main([
+                "--collect-only",
+                "--output-dir", str(output),
+            ])
+
+        self.assertEqual(code, 0)
+        self.assertTrue((review / "candidates.json").is_file())
+        summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["experience_candidate_collection"]["status"], "updated")
+        self.assertIn(
+            "## Experience candidate collection",
+            (output / "report.md").read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(os.name == "posix", "Shell runner environment is a POSIX contract")
+    def test_batch_passes_review_root_to_each_runner(self):
+        tasks = self.root / "tasks"
+        task = tasks / "one"
+        task.mkdir(parents=True)
+        (task / "prompt.txt").write_text("Implement module m.", encoding="utf-8")
+        runner = self.root / "runner.sh"
+        runner.write_text(
+            "#!/bin/sh\n"
+            "printf '%s' \"$FODEX_EXPERIENCE_REVIEW_ROOT\" > \"$2/review-root.txt\"\n"
+            "printf 'module m; endmodule\\n' > \"$2/solution.v\"\n",
+            encoding="utf-8")
+        runner.chmod(0o700)
+        output = self.root / "batch"
+        review = self.root / "review"
+
+        code = batch_main([
+            "--tasks-dir", str(tasks), "--runner", str(runner),
+            "--output-dir", str(output), "--experience-review-root", str(review),
+        ])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            (output / "one/out/review-root.txt").read_text(), str(review.resolve()))
 
 
 if __name__ == '__main__':

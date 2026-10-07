@@ -284,10 +284,18 @@ HTTP / CLI
 
 *参考测试台不予下发，参赛智能体通过何种方式判断生成结果的正确性？自行编写测试台、时序断言、行为级参考模型对拍，还是只靠详细描述与综合通过与否？这个选择的代价是什么？L1 到 L2 的系数差是 0.5，全表最大的一跳，这一节的答案基本决定了成绩。*
 
-- 自测模式为 `off / auto / generate`，当前默认是 `generate`。`generate` 在候选生成前从题目创建测试台；`auto` 只在模拟后端可用且候选通过静态门禁后按需创建。测试台一旦生成即冻结，同一修复链不得为了让候选通过而静默改变预期。
+- 自测模式为 `off / auto / generate / config`，当前默认是 `generate`。`generate` 在候选生成前从题目创建测试台；`auto` 只在模拟后端可用且候选通过静态门禁后按需创建；`config` 在静态门禁后请求结构化配置，由宿主校验、求值并确定性生成测试台。测试台一旦生成即冻结，同一修复链不得为了让候选通过而静默改变预期。
 - 静态门禁检查完整 module、支持的依赖形态、顶层和公开接口。通过后，配置了冻结测试台时执行预检、编译、展开、仿真和综合；没有测试台时只做 DUT 编译/展开/综合，明确标记功能未验证。
 - 仿真必须退出码正常、没有 ERROR/FATAL/CRITICAL WARNING、存在 WDB/VCD，并且测试台最终输出精确的 `FODEX_TB_PASS`。综合还拒绝空设计、黑盒和未经题目明确允许的锁存器。
 - `NSTD-1`、`UCIO-1`、`CFGBVS-1` 在缺少板级约束的示例中保留为延期检查；其他严重 DRC 会阻止成功。流程不执行布局布线、位流生成或上板验证，时序只标记为 `not_verified`。
+
+#### 2026-10-07 主干同步：配置式测试台工具
+
+- **状态：项目公共能力已接入，历史真实 Vivado 证据已归档，真实模型与官方题集收益待验证。** `AGENT_SELFTEST=config` 允许模型返回结构化 assembly request，由主机端展开、校验、参考评估并生成 SystemVerilog 测试台。候选 RTL 不参与参考值计算，不能把 DUT 当作 oracle。
+- 职责分布在 `agent/tools/testbench/assembly.py`、`validate.py`、`evaluate.py`、`build.py` 及 schema，`agent/verification/selftest_config.py` 负责一次生成、冻结身份与验证交接。Runtime 只在静态门禁后请求配置，使用 20 s、1024 token 上限并为验证保留 60 s；同一修复链复用冻结的配置和测试台。配置失败不归因为候选错误，而是降级继续仅 DUT 验证；`off / auto / generate` 语义保持不变。
+- 候选归因只接受冻结配置中的已知 check ID 和 requirement 绑定；无法对齐的发现保留为不可修复的 `unknown`。Vivado 日志在有界保留前先扫描完整内容，避免因截断而漏掉关键错误。
+- `docs/testbench-tool.md` 记录了 Windows Vivado/XSim 2026.1 的历史验收：40 个独立验收用例中 22 个正常用例通过、18 个坏配置被拒绝，并且有正确链和单错误→修复链通过生产 `config` 路径的真实工具验证。这40个是验收用例而非40道题，不代表官方 L2/L3、真实模型收益或竞赛得分。
+- 2026-10-07 在 Linux、Python 3.10.12 上按 `requirements.txt` 的锁定依赖执行合并后全量软件回归：823 项通过、10 项条件跳过；120 个模块的边界/循环检查和 29 份指南的本地链接检查均无错。此轮未调用真实模型或 Vivado；系统预装的 `jsonschema 3.2.0` 不符合锁定的 `4.26.0`，因嵌套 schema 错误路径差异会使 6 个归因用例失败，本结果使用隔离的锁定依赖目录复核。
 
 
 ---
@@ -321,6 +329,13 @@ HTTP / CLI
 当前代码进一步限制了执行方式：候选生成和修复是 `model`，经验晋升是 `external`，其他阶段是 `host`。启动时若路由表把阶段错误标成另一种执行方式，求解器会在加载 Skill 前失败，避免日志声明与真实调用不一致。
 
 经验链采用“检索仅接受 `promoted` → 本次运行只提取 `candidate` → 解题外审核发布新快照”。设计目录在 2026-10-04 经源码哈希复核、独立穷举仿真/综合和发布前检索评价后写入两条 `promoted` 经验；错误目录在 2026-10-07 由全量软件回归与开发事故审计共同门禁，从源码库内预先审查的 manifest 幂等同步一条候选自有 Vivado 语法错误种子。当前 closeout 会统一预检 design/error 两份 typed manifest，并在同一锁内提交或回滚两个目录；默认 design manifest 为空，所以该能力不代表自动产生了新的设计经验。旧 `matched_lessons()` 入口及 8 条旧 `verified` 记录仍未迁移。验证通过的首次候选可从题目特征和哈希一致的源码中提取有限 `design_pattern`，修复成功时还可提取运行内 `error_lesson` candidate；这些 candidate、测试中新出现的失败和开发 incident 都不会被 closeout 自动晋升。共享目录读取器统一校验类型、证据、审查元数据和全局 ID，解题外发布器只接收已经审核的条目，不承担审核本身。
+
+#### 2026-10-07 集中候选审查库
+
+- **状态：当前工作树已实现并通过离线回归，真实题集候选质量待验证。** `agent.main` 在每次求解结束并解除本题 deadline 后调用 `agent.run.experience_review`，把运行内 `experience/candidates.json` 校验后汇总到仓库根目录 `experience-review/candidates.json`。直接 `run.sh`、模块 CLI、HTTP worker 和批量子进程共用该边界；`scripts.batch_eval` 在批次收尾再次幂等复核。目录不按题目分组，以 `kind=design_pattern|error_lesson` 区分类型，并作为候选审查记录纳入 Git；它不是活动求解的知识输入。
+- 收集器复核候选结构、集合内容哈希、选择记录、尝试和 observation 引用；完整内容相同的候选使用内容哈希去重并追加 provenance。版本化 provenance 只保留运行 ID 和运行内相对路径，不提交本机运行根绝对路径。新增条目保持 `trust_state=candidate`、`review_status=pending`，单题或批次完成都不会绕过独立审核与晋升。
+- 跨运行更新使用目录锁、原子替换和不可变历史快照；任一输入集合无效时不修改当前目录，收集结果写入失败时恢复原目录。单题立即收集、批次幂等复核、HTTP worker 和收集失败不擦除已发布答案均有聚焦回归；2026-10-07 完整软件回归为 397 项通过、9 项条件跳过，102 个模块边界检查和 28 份指南链接检查均无错。未运行真实题集、模型或 Vivado，不能据此声称候选有用或提升得分。
+- 2026-10-07 另以自拟“向量按位与 + 标量逻辑与”题目执行一次真实 `agent.main` 控制流，外部模型和 Vivado 使用本地确定性桩。第 1 个候选以 `checks_passed` 完成，运行内提取 2 条 `design_pattern`，随后把统一目录从 revision 0 更新到 revision 1，两个条目均保持 `review_status=pending`；收集记录为 `experience-review/collection-results/2103a708802f0c07.json`。该演练证明入口到集中目录的接线，但未进行真实功能仿真、真实模型或真实 Vivado 验证，不能作为候选质量或官方等级证据。
 
 ### 5.3 有效性验证
 
@@ -441,7 +456,7 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 ./run_baseline.sh <input_dir> <output_dir>   # 基线，同一推理服务
 ```
 
-Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_URL`；真实验证还需选择 `FODEX_VIVADO_BACKEND=native|windows` 及相应 Vivado 路径。`AGENT_SKILLS=on/off` 控制运行时 Skill 与经验，`AGENT_SELFTEST=off/auto/generate` 独立控制模型测试台，二者均需重启运行后生效。`AGENT_CONTEXT_CHARS` 和 `AGENT_CONTEXT_TOKENS` 分别配置精确字符上限与保守输入 token 估计上限，默认均为 60000；`AGENT_GUIDANCE_CHARS` 可调整精简经验视图的总字符预算，默认 4000 且不能超过 `AGENT_CONTEXT_CHARS`。只检查无网络合同可设置 `LLM_BACKEND=mock`，但该模式故意不生成 RTL。
+Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_URL`；真实验证还需选择 `FODEX_VIVADO_BACKEND=native|windows` 及相应 Vivado 路径。`AGENT_SKILLS=on/off` 控制运行时 Skill 与经验，`AGENT_SELFTEST=off/auto/generate/config` 独立控制测试台；其中 `config` 只让模型返回配置，测试台源码由宿主生成。两个开关均需重启运行后生效。`AGENT_CONTEXT_CHARS` 和 `AGENT_CONTEXT_TOKENS` 分别配置精确字符上限与保守输入 token 估计上限，默认均为 60000；`AGENT_GUIDANCE_CHARS` 可调整精简经验视图的总字符预算，默认 4000 且不能超过 `AGENT_CONTEXT_CHARS`。只检查无网络合同可设置 `LLM_BACKEND=mock`，但该模式故意不生成 RTL。
 
 ### 7.4 自测复现
 
@@ -474,7 +489,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 | 题目类型 | 卡在哪一级 | 原因判断 |
 | -------- | ---------- | -------- |
 | 模型无法生成完整 module 或输出被截断 | L0 | 提取器拒绝残缺代码；当前只在额度内重新生成，最终可能发布空结果 |
-| 自生成测试台错误地否定正确 RTL | 可能停在 L1/L2 前 | 测试台在修复链中被冻结，能防止迎合 DUT，但错误测试台仍会造成误判；当前没有自动独立 oracle |
+| 自生成或配置式测试台错误地否定正确 RTL | 可能停在 L1/L2 前 | 测试台在修复链中被冻结，能防止迎合 DUT；`config` 的期望值由不读取候选 RTL 的宿主参考求值生成，但模型提议的配置未经人工审核，配置对题意建模错误仍可导致误判 |
 | 依赖 include、外部存储初始化、IP 或自定义库的设计 | L0/L1 | 当前验证 API 只接受独立 `.v/.sv` 与 `.xdc`，缺少依赖清单机制 |
 | 需要真实板级约束、实现后时序或硬件行为确认 | L3 之后不可判定 | 当前只到行为仿真和综合，不执行实现、位流和上板 |
 
@@ -569,11 +584,15 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `agent/context/prompts.py`：原始需求、阶段 Skill、候选、观测和有界指导的提示词组装。
 - `agent/run/context_metrics.py`：实际提示词分段的字符、UTF-8 字节、哈希及服务端 token 用量清单。
 - `agent/run/artifacts.py`：不可变候选及验证证据、哈希复核和最终选择。
+- `agent/run/experience_review.py`：所有比赛 Agent 入口共用的 post-solve 候选复核、跨运行去重、版本化审查目录和失败回滚。
+- `agent/tools/testbench/`：配置式测试台的 assembly 展开、结构/语义校验、独立参考评估和 SystemVerilog 生成。
+- `agent/verification/selftest_config.py`：有界的单次配置生成、冻结身份与修复链复用交接。
 - `agent/tools/vivado/flow.py`：预检、编译、展开、仿真、综合和 DRC 判定。
 - `serve/service.py`、`serve/job.py`：请求隔离、基线/Agent 分发、deadline 和进程组清理。
 - `adapter/windows/bridge.py`、`worker.py`：WSL→Windows 传输、证据校验、心跳租约和 Job Object。
 - `scripts/experience_catalog.py`：解题外审核结果的并发保护、原子发布、仓库审查 design/error seeds 的联合预检与可回滚同步，以及前后快照归档。
-- `scripts/batch_eval.py`：固定题集任务调度、真实用量/上下文分段统计和诚实缺失值报告。
+- `scripts/experience_candidates.py`：人工重收集和检查统一候选审查库的薄命令入口。
+- `scripts/batch_eval.py`：固定题集任务调度、真实用量/上下文分段统计、诚实缺失值报告、审查目录传递和批次收尾复核。
 - `skill/*/SKILL.md`：协调器、10 个活动阶段以及解题外经验晋升规则。
 
 ### 12.2 完整分级结果

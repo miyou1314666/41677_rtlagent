@@ -79,6 +79,12 @@
 新经验才能通过 `python -B -m scripts.experience_catalog publish-reviewed` 发布；该命令要求
 父快照哈希、审查者、策略版本、评价与证据引用，保存发布前后不可变快照和
 `PromotionResult`。后续解题才能从新的不可变知识快照检索该经验。
+每次 `agent.main` 求解结束后都会调用 `agent.run.experience_review`，把有效运行内 candidate
+幂等汇总到工程根目录 `experience-review/candidates.json`；直接 CLI、`run.sh`、HTTP worker
+与批量子进程使用同一边界，题集收尾只做复核。该路径可由
+`FODEX_EXPERIENCE_REVIEW_ROOT` 或 `--experience-review-root` 覆盖。审查视图按 `kind`
+区分类型而不按任务分组，保留 provenance、目录锁和历史快照，但不会被求解器加载，
+也不改变 candidate 的信任状态。默认目录中的候选和审查历史纳入 Git 管理。
 仓库维护者也可把已完成审查的有界 design/error seeds 分别登记在
 `scripts/runtime_design_experience_seeds.json` 和 `scripts/runtime_error_experience_seeds.json`；
 `scripts.closeout run` 仅在全部软件测试和开发现场审计通过后调用

@@ -59,5 +59,9 @@ run identity, selection/storage references, policy version and content hash.
 - `storage_ref` names the retained record. Use actual JSON `null` for absent
   optional values; the `_or_null` strings above describe the logical shape.
 
-The collection is run-local. Catalog field mapping and trust transitions belong
-to the separate promotion result.
+The collection is run-local and remains the authoritative extraction record. A
+post-solve collector may place validated candidates in the project-local flat
+review catalog (or an explicitly configured persistent directory), with
+store-level keys, pending review status and provenance back to this collection.
+That materialized view does not change this handoff, the candidate trust state
+or the separate promotion result. A later batch recheck is idempotent.
