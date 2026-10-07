@@ -99,21 +99,63 @@ def _write(path, text):
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def _retain_stage_log(path, marker, limit):
+    """Decide from the complete log before retaining bounded head/tail evidence."""
+    first_error, first_check, marker_found = None, None, False
+    warnings = []
+    with path.open("rb") as stream:
+        for number, raw in enumerate(stream, 1):
+            line = raw.decode("utf-8", errors="replace")
+            if first_error is None and ERROR_LINE.search(line):
+                first_error = {"line": number, "text": line.rstrip()}
+            if first_check is None and "FODEX_CHECK id=" in line:
+                first_check = {"line": number, "text": line.rstrip()}
+            marker_found |= marker is not None and line.strip() == marker
+            if "WARNING:" in line and len(warnings) < 200:
+                warnings.append(line.rstrip())
+    size = path.stat().st_size
+    retained = [[0, size]]
+    if size > limit:
+        annotation = b"\n[FODEX LOG TRUNCATED; verdict scanned full log]\n"
+        available = limit - len(annotation)
+        head_size = available * 9 // 10
+        tail_size = available - head_size
+        with path.open("rb") as stream:
+            head = stream.read(head_size)
+            stream.seek(size - tail_size)
+            tail = stream.read(tail_size)
+        path.write_bytes(head + annotation + tail)
+        retained = [[0, head_size], [size-tail_size, size]]
+    return {"first_error": first_error, "first_check": first_check,
+            "marker_found": marker_found, "warnings": warnings,
+            "log_truncated": size > limit, "original_log_bytes": size,
+            "retained_byte_intervals": retained}
+
+
 # 单子阶段调度：执行具体命令并根据退出码、超时与报错正则判定结果
 def run_stage(name, executable, args, workdir, timeout,
-              execute_command: CommandExecutor = native.execute):
+              execute_command: CommandExecutor = native.execute,
+              *, pass_marker=None, max_log_bytes=None):
     command = native.command(executable, args)
     log = workdir / f"{name}.console.log"
     result = execute_command([executable, *args], cwd=workdir, log=log, timeout=timeout)
-    content = log.read_text(encoding="utf-8", errors="replace")
+    if max_log_bytes is not None:
+        metadata = _retain_stage_log(log, pass_marker, max_log_bytes)
+        error_found = metadata["first_error"] is not None
+        warnings = metadata["warnings"]
+    else:
+        content = log.read_text(encoding="utf-8", errors="replace")
+        metadata = {}
+        error_found = bool(ERROR_LINE.search(content))
+        warnings = [line for line in content.splitlines() if "WARNING:" in line]
     return {
         "name": name, "command": command, "cwd": str(workdir), "log": str(log),
         "returncode": result.returncode, "timed_out": result.timed_out,
         "cleanup_error": result.cleanup_error,
         "duration_seconds": round(result.elapsed_s, 3),
         "success": result.returncode == 0 and not result.timed_out and not result.cleanup_error
-                   and not ERROR_LINE.search(content),
-        "warnings": [line for line in content.splitlines() if "WARNING:" in line],
+                   and not error_found,
+        "warnings": warnings, **metadata,
     }
 
 
@@ -122,7 +164,7 @@ def run_flow(*, rtl, testbench, top, tb_top, part, constraints=(),
              vivado_root=None, timeout=180, pass_marker="FODEX_TB_PASS",
              total_timeout=None, required_version=None,
              allow_latches=False, use_environment=True, search_path=None,
-             scratch=None,
+             scratch=None, max_log_bytes=None,
              executor: CommandExecutor = native.execute):
     """Run preflight -> compile -> elaborate -> simulate -> synthesize, once.
 
@@ -151,12 +193,15 @@ def run_flow(*, rtl, testbench, top, tb_top, part, constraints=(),
         allowance = min(timeout, deadline - time.monotonic()) if deadline is not None else timeout
         if allowance <= 0:
             raise RuntimeError("Total verification wall clock timeout")
+        options = ({"pass_marker": marker, "max_log_bytes": max_log_bytes}
+                   if max_log_bytes is not None else {})
         record = run_stage(name, tools[tool], args, workdir, allowance,
-                           execute_command=executor)
+                           execute_command=executor, **options)
         content = Path(record["log"]).read_text(encoding="utf-8", errors="replace")
         missing = [p for p in artifacts if not (workdir / p).is_file()
                    or (workdir / p).stat().st_size == 0]
-        marker_ok = marker is None or marker in [line.strip() for line in content.splitlines()]
+        marker_ok = marker is None or record.get("marker_found",
+                    marker in [line.strip() for line in content.splitlines()])
         record["missing_artifacts"] = missing
         record["marker_found"] = marker_ok
         record["success"] = bool(record["success"] and marker_ok and not missing)
@@ -174,6 +219,8 @@ def run_flow(*, rtl, testbench, top, tb_top, part, constraints=(),
             raise ValueError("An explicit FPGA part name is required")
         if timeout <= 0 or timeout > 3600:
             raise ValueError("Per-stage timeout must be between 1 and 3600 seconds")
+        if max_log_bytes is not None and (type(max_log_bytes) is not int or max_log_bytes < 1000):
+            raise ValueError("Log retention budget must be an integer of at least 1000 bytes")
         if total_timeout is not None and not 0 < total_timeout <= 3600:
             raise ValueError("Total timeout must be positive and at most 3600 seconds")
         if not re.fullmatch(r"[A-Za-z0-9_]+", pass_marker):
