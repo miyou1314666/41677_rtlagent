@@ -539,6 +539,21 @@
       ],
       "verification": "2026-10-07: the original 833-test closeout has one stale fixed-measurement failure. Direct old/new text calculation gives full-file +936 characters and projected section +171; tests.unit.test_runtime_skills subsequently passes all 37 tests with unchanged assertions. Evidence: /home/yl/fodex-task-artifacts/testbench-library/t09/repair-tool/projection-fixed.log and projection-snapshot-update.json.",
       "limitations": "A deterministic measurement fixture update following an authorized Skill change; never use this procedure to replace expected RTL values or adopt unexplained behavioral output."
+    },
+    {
+      "id": "testbench-form-explicit-null-selector",
+      "stage": "regression_testing",
+      "keywords": [
+        "testbench form explicit type:null",
+        "single template selector omission"
+      ],
+      "cause": "The compact form decoder used dict.get(type) == None to infer a unique template, conflating an absent optional selector with an explicitly invalid null selector.",
+      "actions": [
+        "Infer the sole template only when the type key is absent; pass present selectors through the existing string and membership checks.",
+        "Keep paired tests for a valid omitted selector and invalid explicit null/list selectors, then rerun public generation and Runtime frozen-bench repair regressions."
+      ],
+      "verification": "2026-10-07, Python 3.10.12: explicit-null subtest failed before correction; unchanged omission/null controls pass after correction. All 102 focused form, compiler, configuration and Runtime/repair tests pass. Evidence: /home/yl/fodex-task-artifacts/testbench-library/t10/model-form/focused.log.",
+      "limitations": "Applies to selector presence semantics in the task-specific form, not RTL functionality or a live model quality claim."
     }
   ]
 }
