@@ -309,7 +309,7 @@ HTTP / CLI
 | `rtl-candidate-repair` | 依据同一候选的失败证据重建完整子候选 | 修复门禁通过 | `Model Instructions`、精简 observation、严格补丁重建、完整源码回退、父子身份和返回静态门禁已测 |
 | `rtl-candidate-selection` | 按证据选择并原子发布候选或空结果 | 停止生成/验证时 | 已验证严格发布、显式未验证发布和证据篡改拒绝 |
 | `rtl-experience-extraction` | 发布后提取带证据的运行内候选经验 | 已验证候选安全发布且仍有预算 | 已验证首次成功候选的设计模式提取、聚焦修复链错误提取、源码哈希拒绝及失败不影响已发布答案 |
-| `rtl-experience-promotion` | 审核并发布后续运行使用的不可变知识快照 | 活动解题之外、显式授权 | 已提供严格校验、同目录对发布锁、父快照保护、原子写入、失败回滚和前后快照归档；全量 closeout 可同步仓库中预先审查的受限错误种子，普通候选的审核与保留题评价仍由外部流程完成 |
+| `rtl-experience-promotion` | 审核并发布后续运行使用的不可变知识快照 | 活动解题之外、显式授权 | 已提供严格校验、同目录对发布锁、父快照保护、原子写入、失败回滚和前后快照归档；全量 closeout 可把仓库中分别登记、预先审查的 design/error seeds 作为一次可回滚事务同步，普通候选的审核与保留题评价仍由外部流程完成 |
 
 ### 5.2 提炼过程
 
@@ -320,7 +320,7 @@ HTTP / CLI
 
 当前代码进一步限制了执行方式：候选生成和修复是 `model`，经验晋升是 `external`，其他阶段是 `host`。启动时若路由表把阶段错误标成另一种执行方式，求解器会在加载 Skill 前失败，避免日志声明与真实调用不一致。
 
-经验链采用“检索仅接受 `promoted` → 本次运行只提取 `candidate` → 解题外审核发布新快照”。设计目录在 2026-10-04 经源码哈希复核、独立穷举仿真/综合和发布前检索评价后写入两条 `promoted` 经验；错误目录在 2026-10-07 由全量软件回归与开发事故审计共同门禁，从源码库内预先审查的 manifest 幂等同步一条候选自有 Vivado 语法错误种子。旧 `matched_lessons()` 入口及 8 条旧 `verified` 记录仍未迁移。验证通过的首次候选可从题目特征和哈希一致的源码中提取有限 `design_pattern`，修复成功时还可提取运行内 `error_lesson` candidate；这些 candidate、测试中新出现的失败和开发 incident 都不会被 closeout 自动晋升。共享目录读取器统一校验类型、证据、审查元数据和全局 ID，解题外发布器只接收已经审核的条目，不承担审核本身。
+经验链采用“检索仅接受 `promoted` → 本次运行只提取 `candidate` → 解题外审核发布新快照”。设计目录在 2026-10-04 经源码哈希复核、独立穷举仿真/综合和发布前检索评价后写入两条 `promoted` 经验；错误目录在 2026-10-07 由全量软件回归与开发事故审计共同门禁，从源码库内预先审查的 manifest 幂等同步一条候选自有 Vivado 语法错误种子。当前 closeout 会统一预检 design/error 两份 typed manifest，并在同一锁内提交或回滚两个目录；默认 design manifest 为空，所以该能力不代表自动产生了新的设计经验。旧 `matched_lessons()` 入口及 8 条旧 `verified` 记录仍未迁移。验证通过的首次候选可从题目特征和哈希一致的源码中提取有限 `design_pattern`，修复成功时还可提取运行内 `error_lesson` candidate；这些 candidate、测试中新出现的失败和开发 incident 都不会被 closeout 自动晋升。共享目录读取器统一校验类型、证据、审查元数据和全局 ID，解题外发布器只接收已经审核的条目，不承担审核本身。
 
 ### 5.3 有效性验证
 
@@ -336,6 +336,9 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 
 2026-10-07 在 Windows、Python 3.11.9 上从空错误目录执行 `python -X utf8 -B -m scripts.closeout run`：375 项测试结果为 OK，22 项平台或真实 Vivado 条件测试明确跳过，开发事故审计为 0，随后错误种子同步返回 `published`；再次执行同一 closeout 仍为 OK，并返回 `no_change`。另有 30 项聚焦回归覆盖匹配、幂等、同 ID 冲突、测试失败和事故审计失败时不写目录。该结果证明软件门禁与发布机制，不代表每次 closeout 都调用真实 Vivado，也不证明错误经验改善了模型修复率。
 
+2026-10-07 在 Linux、Python 3.10.12 上对扩展后的双清单入口执行
+`python3 -B -m scripts.closeout run`：385 项测试结果为 OK，9 项真实 Vivado 或平台条件测试明确跳过，开发事故审计为 0，design/error 同步返回 `no_change`。聚焦回归同时覆盖双类型发布、任一类型冲突时零写入、提交中途失败时恢复两个目录和历史指针、以及重复运行幂等。该结果只证明已审查清单的事务发布和软件控制流；默认 design manifest 为空，也未调用真实模型或 Vivado。
+
 *说明：技能包不必涉及大模型。确定性的校验脚本与结构化的踩坑清单同样计分，标准在于
 他人能否复用。*
 
@@ -350,6 +353,7 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 - **上下文测量与 P1 压缩回归（2026-10-04）：** WSL2 Linux 6.6.87.2、Python 3.10.12；完整软件回归 287 项通过、9 项环境相关测试跳过，边界、文档链接和 coding-agent Skill 同步检查通过。历史固定夹具为 1126 字符/1128 UTF-8 字节；P1 固定结构样例的相关片段由 1671 字符降至 532 字符（减少 68.2%）。两组数字都只证明结构、测量与归档链，不代表真实模型或题集效果。
 - **本轮软件回归（2026-10-04）：** Windows NT 10.0.26200，Python 3.11.9；159 项中 156 项通过、3 项平台跳过。来源题独立穷举验证和发布后相似题另行调用真实 Vivado 2026.1；模型传输使用固定、可审计响应端点，不代表真实模型效果。
 - **错误种子 closeout 回归（2026-10-07）：** Windows、Python 3.11.9；两次完整运行均为 375 项 OK、22 项条件跳过，事故审计均为 0；首次从空目录发布一条受限语法种子，第二次幂等返回 `no_change`。未调用付费模型，普通回归未启用真实 Vivado。
+- **双类型种子 closeout 回归（2026-10-07）：** Linux、Python 3.10.12；385 项 OK、9 项条件跳过，事故审计为 0，既有目录返回 `no_change`；聚焦测试覆盖 design/error 联合预检、跨目录回滚和幂等。默认 design manifest 为空，未调用真实模型或 Vivado。
 - **项目历史真实工具验证（2026-09-29）：** Windows Python 3.14.3、Vivado 2026.1，演示器件因本机安装情况使用 `xczu3eg-sbva484-1-e`；35 项中 34 项通过、1 项 Linux 专属测试跳过，5 项真实 Vivado 用例均执行。证据与命令见 `docs/migration-plan.md`，不代表官方题集 L2/L3。
 
 - **数据集：** [VerilogEval v2 / 其他题集，题量]
@@ -503,7 +507,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - 自测接口尚未把题目 XDC/时钟约束完整传入候选验证；底层完整 Vivado 流程支持 XDC，但运行时接线仍需补齐。
 - 最终模型、量化、推理服务、离线镜像和官方评分均未完成。真实 API、GPU 和完整题集不在本轮验证范围。
 - Windows 桥接依赖 WSL 互操作、Windows Python 和本地 Vivado；原生 Linux Vivado 仅做过选择逻辑测试，未有实机记录。
-- 经验晋升已有独立存储发布入口；全量 closeout 只能同步源码库中预先审查的受限错误种子，尚无自动因果审核、普通 candidate 晋升、重复经验语义合并或跨目录批量原子发布。运行内候选仍不能自动改变后续知识库。
+- 经验晋升已有独立存储发布入口；全量 closeout 能把源码库中分别登记、预先审查的受限 design/error seeds 作为一次可回滚事务同步，但尚无自动设计质量/因果审核、普通 candidate 晋升或重复经验语义合并。运行内候选仍不能自动改变后续知识库；跨目录事务也不宣称进程强制终止时具备文件系统级原子性。
 
 ---
 
@@ -568,7 +572,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `agent/tools/vivado/flow.py`：预检、编译、展开、仿真、综合和 DRC 判定。
 - `serve/service.py`、`serve/job.py`：请求隔离、基线/Agent 分发、deadline 和进程组清理。
 - `adapter/windows/bridge.py`、`worker.py`：WSL→Windows 传输、证据校验、心跳租约和 Job Object。
-- `scripts/experience_catalog.py`：解题外审核结果的并发保护、原子发布、仓库审查错误种子同步和前后快照归档。
+- `scripts/experience_catalog.py`：解题外审核结果的并发保护、原子发布、仓库审查 design/error seeds 的联合预检与可回滚同步，以及前后快照归档。
 - `scripts/batch_eval.py`：固定题集任务调度、真实用量/上下文分段统计和诚实缺失值报告。
 - `skill/*/SKILL.md`：协调器、10 个活动阶段以及解题外经验晋升规则。
 
@@ -585,7 +589,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - 上下文压缩前结构基线：`tests/fixtures/context_prompt_baseline.json`；P1 固定结构样例相关片段由 1671 字符降至 532 字符（减少 68.2%），本次完整回归为 287 项通过、9 项环境相关测试跳过，边界、文档与 coding-agent Skill 同步检查通过，真实固定题集对照仍待运行。
 - Skill/修复上下文结构夹具：`tests/fixtures/model_skill_projection.json`；P1 Skill 投影的同输入历史测量为生成 9545→4816、修复 9931→6005；问题差量投影后为生成 4086、结构化修复 5411，阶段策略去重后生成降至 3726，加入严格补丁输出合同后当前修复夹具为 5374。当前规则下完整 observation 加重复 feedback 为 5940，精简 observation 为 5374（减少 566）。最新完整软件回归为 324 项通过、9 项环境相关测试跳过，真实模型与题集对照仍待运行。
 - P3 Vivado 诊断选择：`agent/tools/vivado/candidate.py` 与 `tests/unit/test_agent_tools.py`；300 条 warning 洪泛、结构化位置/expected/actual、候选报告和 self-test 失败阶段隔离均有离线测试，本次完整软件回归为 297 项通过、9 项环境相关测试跳过，真实 Vivado 失败样本和题集修复率仍待验证。
-- 错误经验 bootstrap：`scripts/runtime_error_experience_seeds.json`、`scripts/experience_catalog.py`、`scripts/closeout.py` 与 `tests/fixtures/runtime_error_experience/`；首次完整 closeout 从空目录发布、第二次返回 `no_change`，两次均为 375 项 OK、22 项条件跳过和 0 个事故审计问题。同步历史保存在源码树外，真实题集修复收益仍待验证。
+- 经验 seed bootstrap：`scripts/runtime_design_experience_seeds.json`、`scripts/runtime_error_experience_seeds.json`、`scripts/experience_catalog.py`、`scripts/closeout.py` 及两类 `tests/fixtures/runtime_*_experience/`；Windows 历史验证从空错误目录发布后幂等，最新 Linux 完整 closeout 为 385 项 OK、9 项条件跳过、0 个事故审计问题且同步返回 `no_change`。双类型发布、冲突零写入和跨目录回滚另有聚焦测试；当前 design manifest 为空，同步历史保存在源码树外，真实题集收益仍待验证。
 - 运行时 Skill 初稿与阶段验证范围：`docs/skill-draft.md`。
 - 架构融合、真实 Windows 桥接与历史全量回归：`docs/fusion-record.md`。
 - 真实 Vivado 迁移验证、命令和外部证据根：`docs/migration-plan.md`。
