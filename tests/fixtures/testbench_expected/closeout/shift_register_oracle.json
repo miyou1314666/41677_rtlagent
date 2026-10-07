@@ -1,0 +1,42 @@
+{
+ "authored_by": "Independent hand derivation: successive nibble concatenation",
+ "expanded_cycles": 5,
+ "source": "shift_register_prompt.txt: high removed nibble, low new nibble; initial reset00",
+ "cycles": [
+  {
+   "t": 0,
+   "expected": {
+    "q": 1,
+    "so": 0
+   }
+  },
+  {
+   "t": 1,
+   "expected": {
+    "q": 18,
+    "so": 0
+   }
+  },
+  {
+   "t": 2,
+   "expected": {
+    "q": 35,
+    "so": 1
+   }
+  },
+  {
+   "t": 3,
+   "expected": {
+    "q": 52,
+    "so": 2
+   }
+  },
+  {
+   "t": 4,
+   "expected": {
+    "q": 69,
+    "so": 3
+   }
+  }
+ ]
+}

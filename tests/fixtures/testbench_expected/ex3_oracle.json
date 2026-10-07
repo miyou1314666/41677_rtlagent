@@ -1,0 +1,177 @@
+{
+  "authored_by": "T02 traces (written before any evaluator existed); transcribed by this script",
+  "config": "ex3_counter_Prob076.json",
+  "config_sha256": "d170eb695c4863c900d9e1c8478b0e152ea54a5ba328b701d377c8b8499b0c0f",
+  "cycles": [
+    {
+      "expected": {
+        "q": 0
+      },
+      "inputs": {
+        "cmd": 0,
+        "data": 0
+      },
+      "t": 0
+    },
+    {
+      "expected": {
+        "q": 42
+      },
+      "inputs": {
+        "cmd": 1,
+        "data": 42
+      },
+      "t": 1
+    },
+    {
+      "expected": {
+        "q": 43
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 0
+      },
+      "t": 2
+    },
+    {
+      "expected": {
+        "q": 47
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 3
+      },
+      "t": 3
+    },
+    {
+      "expected": {
+        "q": 43
+      },
+      "inputs": {
+        "cmd": 3,
+        "data": 3
+      },
+      "t": 4
+    },
+    {
+      "expected": {
+        "q": 43
+      },
+      "inputs": {
+        "cmd": 0,
+        "data": 255
+      },
+      "t": 5
+    },
+    {
+      "expected": {
+        "q": 248
+      },
+      "inputs": {
+        "cmd": 1,
+        "data": 248
+      },
+      "t": 6
+    },
+    {
+      "expected": {
+        "q": 0
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 7
+      },
+      "t": 7
+    },
+    {
+      "expected": {
+        "q": 255
+      },
+      "inputs": {
+        "cmd": 3,
+        "data": 0
+      },
+      "t": 8
+    },
+    {
+      "expected": {
+        "q": 239
+      },
+      "inputs": {
+        "cmd": 3,
+        "data": 15
+      },
+      "t": 9
+    },
+    {
+      "expected": {
+        "q": 5
+      },
+      "inputs": {
+        "cmd": 1,
+        "data": 5
+      },
+      "t": 10
+    },
+    {
+      "expected": {
+        "q": 6
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 0
+      },
+      "t": 11
+    },
+    {
+      "expected": {
+        "q": 0
+      },
+      "inputs": {
+        "cmd": 1,
+        "data": 153
+      },
+      "t": 12
+    },
+    {
+      "expected": {
+        "q": 2
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 1
+      },
+      "t": 13
+    },
+    {
+      "expected": {
+        "q": 2
+      },
+      "inputs": {
+        "cmd": 0,
+        "data": 119
+      },
+      "t": 14
+    }
+  ],
+  "example": "ex3",
+  "expanded_cycles": 15,
+  "initial": {
+    "q": 0
+  },
+  "note": "Values are transcribed, never computed. A trace cell that does not parse in the declared base aborts the extraction. Implementers must not edit this file to make their evaluator pass.",
+  "source": "/home/yl/fodex-task-artifacts/testbench-library/t02/traces/ex3_trace.md",
+  "source_columns": [
+    "t",
+    "cmd",
+    "data",
+    "W[3:0]",
+    "step=1+W[3:0]",
+    "分支",
+    "计算",
+    "q_t",
+    "hex"
+  ],
+  "source_header_line": 6,
+  "source_sha256": "1038aa73624ba4c5f7d0038f97945aef8a65c374052bdea841956e26a1e8e242"
+}

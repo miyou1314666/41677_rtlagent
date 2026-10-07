@@ -1,0 +1,71 @@
+{
+ "authored_by": "T04 closeout hand derivation (down 3, done width 2, auto reload)",
+ "expanded_cycles": 8,
+ "source": "hand-derived per-cycle tables in tests/unit/test_testbench_evaluate_closeout.py (authored before evaluator ran; see PROPOSALS-C2 for semantics)",
+ "cycles": [
+  {
+   "t": 0,
+   "expected": {
+    "value": 3,
+    "done": 0,
+    "busy": 1
+   }
+  },
+  {
+   "t": 1,
+   "expected": {
+    "value": 2,
+    "done": 0,
+    "busy": 1
+   }
+  },
+  {
+   "t": 2,
+   "expected": {
+    "value": 1,
+    "done": 0,
+    "busy": 1
+   }
+  },
+  {
+   "t": 3,
+   "expected": {
+    "value": 0,
+    "done": 1,
+    "busy": 1
+   }
+  },
+  {
+   "t": 4,
+   "expected": {
+    "value": 3,
+    "done": 1,
+    "busy": 1
+   }
+  },
+  {
+   "t": 5,
+   "expected": {
+    "value": 2,
+    "done": 0,
+    "busy": 1
+   }
+  },
+  {
+   "t": 6,
+   "expected": {
+    "value": 1,
+    "done": 0,
+    "busy": 1
+   }
+  },
+  {
+   "t": 7,
+   "expected": {
+    "value": 0,
+    "done": 1,
+    "busy": 1
+   }
+  }
+ ]
+}

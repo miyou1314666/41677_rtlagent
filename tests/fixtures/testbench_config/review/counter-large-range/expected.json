@@ -1,0 +1,17 @@
+{
+  "basis": "§2.8 预算 + R-VAL-BUDGET-EXPAND：声明范围 0..100000000 本身超出 max_expanded_stimulus_cycles=4096，必须在任何解包之前用算术判掉；schedule 只消费 8 拍不改变「声明规模超限」这一事实。",
+  "defect": "V05",
+  "findings": [
+    {
+      "diagnostic_class": "budget_exceeded",
+      "error_code": "budget_exceeded:stimulus_pattern_extent:s_a",
+      "path": "/stimulus/schedule/0/assign/s_a",
+      "rule_id": "R-VAL-BUDGET-EXPAND"
+    }
+  ],
+  "reason": "expansion must stay bounded by the schedule and the declared budgets; must not enumerate the whole parameter range",
+  "rule_ids": [
+    "R-VAL-BUDGET-EXPAND"
+  ],
+  "status": "unknown"
+}

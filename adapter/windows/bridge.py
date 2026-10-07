@@ -78,7 +78,7 @@ def availability(*, vivado_root=None, windows_python=None, read_environment=True
 
 def invoke(mode, *, rtl=(), testbench=(), constraints=(), top='', tb_top='', part='',
            vivado_root=None, timeout=180, total_timeout=None, pass_marker='FODEX_TB_PASS',
-           required_version=None, allow_latches=False, windows_python=None,
+           required_version=None, allow_latches=False, max_log_bytes=None, windows_python=None,
            read_environment=True):
     """Supervise one request. Retain evidence even after failure or cancellation."""
     budget = total_timeout if total_timeout is not None else timeout
@@ -86,6 +86,8 @@ def invoke(mode, *, rtl=(), testbench=(), constraints=(), top='', tb_top='', par
         raise ValueError('Bridge timeout must be finite, positive and at most 3600 seconds')
     if not isinstance(allow_latches, bool):
         raise ValueError('allow_latches must be an explicit boolean policy')
+    if max_log_bytes is not None and (type(max_log_bytes) is not int or max_log_bytes < 1000):
+        raise ValueError('Log retention budget must be an integer of at least 1000 bytes')
     config = WindowsConfig.from_env(vivado_root, windows_python,
                                     read_environment=read_environment)
     folder = Path(tempfile.mkdtemp(prefix='fodex-windows-'))
@@ -109,6 +111,9 @@ def invoke(mode, *, rtl=(), testbench=(), constraints=(), top='', tb_top='', par
                'stage_timeout': timeout, 'top': top, 'tb_top': tb_top, 'part': part,
                'pass_marker': pass_marker, 'required_version': required_version,
                'allow_latches': allow_latches}
+    # Omitted unless chosen, so an unset limit keeps the previous full-log meaning on the wire.
+    if max_log_bytes is not None:
+        request['max_log_bytes'] = max_log_bytes
     write_json(folder / 'request.json', request)
     heartbeat = folder / 'heartbeat'
     heartbeat.write_text('0')

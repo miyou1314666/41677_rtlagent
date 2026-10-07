@@ -1,0 +1,28 @@
+{
+  "basis": "同一判据，位宽换成 1/2/2：全空间 2*4*4=32，其中 12 组两两不等。R-VAL-CONN-002 禁止隐式截断/扩展，宽度不同不能少算组合。",
+  "defect": "R01",
+  "findings": [
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "fsm_transition_incomplete:S0",
+      "path": "/components/0/params/transitions",
+      "rule_id": "R-VAL-FSM-FULL"
+    },
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "fsm_transition_incomplete:S1",
+      "path": "/components/0/params/transitions",
+      "rule_id": "R-VAL-FSM-FULL"
+    }
+  ],
+  "input_sha256": {
+    "config": "e809171911dfc022de22a01435cc6c890aab6196804f447aa057311b989538f9",
+    "prompt": "afb8dfd1519f2b91199187909b81b1733c72d3fb21f05b44acc6946c5a08e109",
+    "source": "/home/yl/fodex-task-artifacts/testbench-library/t03/review/recheck-round1/temporal/net_equality_different_widths.json"
+  },
+  "reason": "同一判据，位宽换成 1/2/2：全空间 2*4*4=32，其中 12 组两两不等。R-VAL-CONN-002 禁止隐式截断/扩展，宽度不同不能少算组合。",
+  "rule_ids": [
+    "R-VAL-FSM-FULL"
+  ],
+  "status": "unknown"
+}

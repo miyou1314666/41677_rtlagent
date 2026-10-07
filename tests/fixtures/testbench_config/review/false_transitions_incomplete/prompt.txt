@@ -1,0 +1,1 @@
+The one-bit input i controls a two-state machine. The output q gives its explicitly encoded state. The clock is rising-edge, and reset is asynchronous active-low with zero reset value. Every comparison uses the committed state after the rising edge.

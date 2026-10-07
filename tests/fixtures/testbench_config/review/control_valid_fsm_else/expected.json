@@ -1,0 +1,8 @@
+{
+  "basis": "§3.6 第一支：显式 else:\"hold\" 即已声明无匹配时的行为，R-VAL-FSM-FULL 不该报。",
+  "defect": "V02 control",
+  "findings": [],
+  "reason": "Explicit else hold makes every state total under R-VAL-FSM-FULL.",
+  "rule_ids": [],
+  "status": "passed"
+}

@@ -47,7 +47,11 @@ flowchart TD
 宿主程序控制初始工具顺序：先执行成本较低的源码与接口检查，再执行已配置的
 Vivado 阶段。`AGENT_SELFTEST=auto` 只在模拟后端可用且候选通过静态门禁后，才
 调用模型生成测试台；测试台仍只从原题和接口推导，不接收候选源码。显式
-`generate` 模式保留在 RTL 生成前强制生成测试台的语义。运行时判断再次调用模型
+`generate` 模式保留在 RTL 生成前强制生成测试台的语义。新增的 `config` 模式沿用
+`auto` 的时机与归档入口，但模型只返回一份组装请求 JSON（类型、端口映射、行为参数与
+必要的时钟/复位事实），`agent.tools.testbench.assembly` 用预置组装器生成完整配置；测试台由 T03 校验、T04 参考
+求值、T05 生成器确定性地发射并冻结；候选 RTL 不进入配置上下文，配置或工具失败只
+记录一次并不再请求配置，也不回退成模型自由书写测试台。运行时判断再次调用模型
 是否有价值；工具本身不得启动修复循环。
 以后可以评估模型原生工具调用，但无须把工具定义移入平台适配层。
 
@@ -79,6 +83,8 @@ SHA-256 与其逐项匹配。修复尝试在创建时直接携带同一冻结测
 | `agent/verification/` | 冻结自测，并组织候选验证与完整流程 | 模型接口、核心工具和运行状态；不得包含求解决策 |
 | `agent/tools/types.py` | 共享工具观测值（`ToolResult`、`Status`） | 仅标准库；不得依赖具体实现 |
 | `agent/tools/rtl.py`、`vivado/` | RTL 文本检查、工具发现、阶段执行、DRC 与结果判定 | 核心执行边界；不得依赖模型、服务或开发审计 |
+| `agent/tools/testbench/validate.py`、`evaluate.py`、`build.py` | 配置式测试台的结构/语义校验、参考求值和 SV 生成；由 `agent/verification/selftest_config.py` 在 `config` 模式组合调用 | 核心工具与共享工具类型；不得读取 DUT 或依赖验证编排层 |
+| `agent/tools/testbench/assembly.py` | 题面事实组装器：生成配置连接、输入向量与输出检查，复用已有组件；不另建求值器 | 共享端口读取、配置常量与工具类型；不读候选或文件、不调用模型或仿真 |
 | `agent/tools/execution/` | 结果与接口类型、原生子进程清理 | 操作系统与进程原语；不得依赖模型、服务或修复策略 |
 | `agent/run/` | 工作区、只追加事件、证据完整性与结果选择 | 文件系统和值类型；不得启动工具或执行开发审计 |
 | `adapter/windows/` | WSL 传输、可移植证据包、Windows worker 与 Job Object | 核心工具执行接口和传输类型；不得包含求解策略 |
@@ -86,6 +92,10 @@ SHA-256 与其逐项匹配。修复尝试在创建时直接携带同一冻结测
 | `agent/main.py`、`bootstrap.py`、`config.py` | 命令行与启动组合、具体模型和后端选择 | 必需的运行时组件和选中的适配器 |
 | `serve/` | HTTP 校验、就绪状态与 worker 监管 | 公共解题 API 和隔离的基线调用 |
 | `scripts/` | 开发验证、回归、故障审计、绘图、电路图导出、批量评估及解题外经验发布 | 只依赖生产公共 API；生产模块不得导入 `scripts` |
+
+配置式测试台作为一项能力交付，内部沿用 tools → verification → solver 的被调用关系；
+默认自测仍为 generate，config 复用同一验证与归档流程。现有文件、计划接口和未实现部分见
+[测试台工具技术说明](testbench-tool.md)。
 
 `agent.run.context_metrics` 对实际发送给模型的每个提示词片段记录稳定名称、角色、
 字符数、UTF-8 字节数和内容哈希，不在度量清单中复制题面、候选或诊断正文。
@@ -144,7 +154,10 @@ guidance/observation 生成的 `[R*]` 标注会自然进入前缀哈希；引用
 覆盖范围与候选哈希不进入模型上下文。当投影已经携带诊断码或因果消息时，提示词组装器
 不得再添加独立的自由文本 feedback。该边界不改变 observation 的归档契约或修复门禁。
 
-Vivado 原始控制台日志由工具与归档层完整保留；`agent.tools.vivado.candidate` 在工具边界
+Vivado 控制台日志默认完整保留；配置式自测可显式设置字节预算，工具先扫描完整日志
+判定并保留首条错误、检查及原始行号，再截取首尾。两条路径都记录告警总数，并至多
+保留 100 条告警摘要；阶段日志内容在工具层复用，不重复读取，私有传递字段不进入
+结果归档。`agent.tools.vivado.candidate` 在工具边界
 生成有界的结构化诊断。选择顺序先取首个 `ERROR/FATAL` 与错误码，再取该错误前后少量
 非 warning 上下文、源码位置及 expected/actual，最后只补充至多两条与同一信号或错误码
 相关的 warning。自测试流程只用失败阶段日志生成该摘要，其他阶段日志仍保留用于责任归属
@@ -179,6 +192,11 @@ SHA-256，并把该完整文件身份写入 Skill 调用和模型调用归档；
 RTL 是否满足需求。
 
 当前组合链为 `agent.main` → `agent.bootstrap` → `agent.solver.runtime`。
+配置请求与 RTL 请求使用相同端点、模型和鉴权；bootstrap 为配置请求注入独立的客户端
+值，显式设置 `chat_template_kwargs.enable_thinking=false`，不改变 RTL 或 baseline 的
+默认载荷。Runtime 将这次可选调用限制为 20 秒、至多 1024 输出 token，并留出 60 秒
+验证预算；时间不足则记下跳过原因，继续原有候选验证。供应方是否遵守禁思考参数
+须看实测，宿主不能把请求参数当作推理内部状态的证明。
 `agent.config` 在启动时解析 `AGENT_SKILLS=off|on`（默认 `on`），由 `bootstrap`
 注入 `Runtime.skills_enabled`。两种模式共用求解、验证和归档实现。关闭时路由直接
 从题目解析进入生成、从可修复失败进入修复，并在发布后结束；不读取 Skill 或知识

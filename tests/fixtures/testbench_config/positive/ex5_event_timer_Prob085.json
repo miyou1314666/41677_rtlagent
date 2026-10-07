@@ -1,0 +1,1144 @@
+{
+  "schema_version": 2,
+  "config_id": "set_01.Prob085.v01.ex5-event-timer",
+  "design_class": "sequential",
+  "provenance": {
+    "prompt_text_sha256": "8fa64e2f18da25f7b14c9fe2c30068bfda4999062fdae4437c37dfc38a2afc3c",
+    "problem_id": "Prob085_retriggerable_pulse_timer_restart_binary_v01",
+    "set_id": "set_01",
+    "dataset_delivery": "/mnt/d/AMD/题集/VerilogEval_10_Sets_20261003/VerilogEval_10_Sets_20261003",
+    "interface_origin": "prompt_prose",
+    "interface_confidence": "complete",
+    "generated_by": {
+      "model_id": "coding-agent-session (Qwen3.8-Max NOT invoked)",
+      "actually_invoked": false,
+      "params": {
+        "authoring": "manual_by_coding_agent",
+        "paid_api_calls": 0,
+        "note": "T02 draft example; see T02-CONTRACT-DRAFT.md section 0.2. This example deliberately does NOT use the fsm or timer components: Prob085 is fully expressible with counter + mux + logic + compare, and the five T02 examples do not exercise fsm/timer at all (contract section 4.1)."
+      }
+    },
+    "evaluation_side_material_accessed": false,
+    "builder": {
+      "name": "fodex-spec-config",
+      "version": "T02-draft-r2",
+      "library_version": "components-v1"
+    }
+  },
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "模块名 TopModule，接口为 clk、reset、cmd(2 位)、data(8 位) 输入与 remaining(8 位)、pulse(1 位) 输出，无其他端口。",
+      "mandatory": true,
+      "evidence_kind": "structural",
+      "source": {
+        "kind": "interface_line",
+        "quotes": [
+          {
+            "text": " - input clk\n - input reset\n - input cmd (2 bits)\n - input data (8 bits)\n - output remaining (8 bits)\n - output pulse",
+            "locator": "set_01/Prob085_retriggerable_pulse_timer_restart_binary_v01_prompt.txt#L5-L10"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R2",
+      "text": "所有状态变化发生在 clk 上升沿，输出寄存且在上升沿之间稳定，故 active_edge=posedge、计数器 q 输出 timing=committed、latency_cycles=0。",
+      "mandatory": true,
+      "evidence_kind": "structural",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "All state changes occur on the rising edge of clk.",
+            "locator": "Prob085_retriggerable_pulse_timer_restart_binary_v01_prompt.txt#L12"
+          },
+          {
+            "text": "Outputs are registered and remain stable between rising edges.",
+            "locator": "Prob085_retriggerable_pulse_timer_restart_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R3",
+      "text": "reset 高有效、同步、优先于每一个命令；复位时 remaining=0、pulse=0。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "reset is active-high and synchronous and has priority over every command. On reset the outputs are remaining=0, pulse=0, and internal state resets as specified.",
+            "locator": "set_01/Prob085_retriggerable_pulse_timer_restart_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R4",
+      "text": "W = data（无符号二进制），在每一次提到 W 的操作之前完成转换；因此触发时装入计数器的值就是同拍的 data。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Decode the current data input into an eight-bit word W as follows: W = data (unsigned binary). This conversion is applied before every operation that mentions W.",
+            "locator": "set_01/Prob085_retriggerable_pulse_timer_restart_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R5",
+      "text": "Command 0 保持全部状态与输出。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Command 0 holds all state and outputs.",
+            "locator": "set_01/Prob085_retriggerable_pulse_timer_restart_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R6",
+      "text": "Command 1 是触发：用 W 替换 remaining。运行中再次触发即重装并中止当前计时（retriggerable restart）。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Command 1 is a trigger: replace remaining with W.",
+            "locator": "set_01/Prob085_retriggerable_pulse_timer_restart_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R7",
+      "text": "Command 2 是计时滴答：remaining 为正则减一，否则保持在零。故计数器 direction=down、step=1、limit_low=0、on_limit=hold。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Command 2 is a timer tick: subtract one if remaining is positive, otherwise hold it at zero.",
+            "locator": "set_01/Prob085_retriggerable_pulse_timer_restart_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R8",
+      "text": "Command 3 取消脉冲并把 remaining 置 0；因此取消走同一条装载通路，装载值为常量 0，且装载优先级高于计数。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Command 3 cancels the pulse and sets remaining=0.",
+            "locator": "set_01/Prob085_retriggerable_pulse_timer_restart_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R9",
+      "text": "pulse 等于「每一次操作之后 remaining 是否非零」。关键词是 after every operation：pulse 必须读**本拍操作完成后**的 remaining，即 timing=committed 的计数器输出，而不是操作前的旧值。若误用 prior，remaining 归零的那一拍 pulse 会多亮一拍，且配置依然结构合法、仿真依然自洽——这是契约 §3.3 列举的静默错误之一。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "pulse equals whether remaining is nonzero after every operation.",
+            "locator": "set_01/Prob085_retriggerable_pulse_timer_restart_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R10",
+      "text": "时间只在 command 2 上前进；W=0 是允许的。因此 command 0/1/3 的那一拍都不得递减，且触发值为 0 时 remaining 与 pulse 都必须为 0。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "Time advances only on command 2; W=0 is permitted.",
+            "locator": "set_01/Prob085_retriggerable_pulse_timer_restart_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R11",
+      "text": "所有端口都是无符号位向量，故 interface.ports[].signed 与全部组件 signed 一律为 false。",
+      "mandatory": true,
+      "evidence_kind": "structural",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "All ports are unsigned bit vectors unless explicitly stated otherwise.",
+            "locator": "set_01/Prob085_retriggerable_pulse_timer_restart_binary_v01_prompt.txt#L17"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R12",
+      "text": "复位之后 remaining 与 pulse 在每一拍都必须有确定值，不得出现 X/Z；这是 R3 复位值与 R2 寄存输出的可观测推论。",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "prompt_sentence",
+        "quotes": [
+          {
+            "text": "On reset the outputs are remaining=0, pulse=0, and internal state resets as specified.",
+            "locator": "set_01/Prob085_retriggerable_pulse_timer_restart_binary_v01_prompt.txt#L12"
+          }
+        ]
+      },
+      "derived": true
+    }
+  ],
+  "interface": {
+    "design_top": "TopModule",
+    "ports": [
+      {
+        "name": "clk",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "reset",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "cmd",
+        "direction": "input",
+        "width": 2,
+        "signed": false
+      },
+      {
+        "name": "data",
+        "direction": "input",
+        "width": 8,
+        "signed": false
+      },
+      {
+        "name": "remaining",
+        "direction": "output",
+        "width": 8,
+        "signed": false
+      },
+      {
+        "name": "pulse",
+        "direction": "output",
+        "width": 1,
+        "signed": false
+      }
+    ]
+  },
+  "clocking": {
+    "clock_port": "clk",
+    "active_edge": "posedge",
+    "period_ns": 10,
+    "reset": {
+      "port": "reset",
+      "polarity": "active_high",
+      "mode": "sync",
+      "assert_cycles": 2,
+      "release_phase": "inactive_edge",
+      "value": 0
+    },
+    "drive_phase": "inactive_edge",
+    "compare_phase": "after_active_edge_settle"
+  },
+  "constants": [
+    {
+      "id": "C_ZERO2",
+      "value": 0,
+      "width": 2,
+      "signed": false
+    },
+    {
+      "id": "C_ONE2",
+      "value": 1,
+      "width": 2,
+      "signed": false
+    },
+    {
+      "id": "C_TWO2",
+      "value": 2,
+      "width": 2,
+      "signed": false
+    },
+    {
+      "id": "C_THREE2",
+      "value": 3,
+      "width": 2,
+      "signed": false
+    },
+    {
+      "id": "C_ZERO8",
+      "value": 0,
+      "width": 8,
+      "signed": false
+    }
+  ],
+  "nets": [
+    {
+      "id": "n_cmd",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "cmd"
+      }
+    },
+    {
+      "id": "n_data",
+      "width": 8,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "data"
+      }
+    },
+    {
+      "id": "n_zero2",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "const",
+        "constant": "C_ZERO2"
+      }
+    },
+    {
+      "id": "n_one2",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "const",
+        "constant": "C_ONE2"
+      }
+    },
+    {
+      "id": "n_two2",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "const",
+        "constant": "C_TWO2"
+      }
+    },
+    {
+      "id": "n_three2",
+      "width": 2,
+      "signed": false,
+      "driver": {
+        "kind": "const",
+        "constant": "C_THREE2"
+      }
+    },
+    {
+      "id": "n_zero8",
+      "width": 8,
+      "signed": false,
+      "driver": {
+        "kind": "const",
+        "constant": "C_ZERO8"
+      }
+    },
+    {
+      "id": "n_is_hold",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_cmp_hold",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_is_trig",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_cmp_trig",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_is_tick",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_cmp_tick",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_is_cancel",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_cmp_cancel",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_load_sel",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_or_load",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_load_val",
+      "width": 8,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_load_mux",
+        "output": "out"
+      }
+    },
+    {
+      "id": "n_remaining",
+      "width": 8,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_cnt",
+        "output": "q"
+      }
+    },
+    {
+      "id": "n_pulse",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_ne_zero",
+        "output": "out"
+      }
+    }
+  ],
+  "components": [
+    {
+      "id": "u_cmp_hold",
+      "kind": "compare",
+      "inputs": {
+        "a": "n_cmd",
+        "b": "n_zero2"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "eq"
+      }
+    },
+    {
+      "id": "u_cmp_trig",
+      "kind": "compare",
+      "inputs": {
+        "a": "n_cmd",
+        "b": "n_one2"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "eq"
+      }
+    },
+    {
+      "id": "u_cmp_tick",
+      "kind": "compare",
+      "inputs": {
+        "a": "n_cmd",
+        "b": "n_two2"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "eq"
+      }
+    },
+    {
+      "id": "u_cmp_cancel",
+      "kind": "compare",
+      "inputs": {
+        "a": "n_cmd",
+        "b": "n_three2"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "eq"
+      }
+    },
+    {
+      "id": "u_or_load",
+      "kind": "logic",
+      "inputs": {
+        "a": "n_is_trig",
+        "b": "n_is_cancel"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "or"
+      }
+    },
+    {
+      "id": "u_load_mux",
+      "kind": "mux",
+      "inputs": {
+        "sel": "n_is_cancel",
+        "in0": "n_data",
+        "in1": "n_zero8"
+      },
+      "out_width": 8,
+      "signed": false,
+      "params": {
+        "select_width": 1
+      }
+    },
+    {
+      "id": "u_cnt",
+      "kind": "counter",
+      "params": {
+        "width": 8,
+        "direction": "down",
+        "step": 1,
+        "limit_high": 255,
+        "limit_low": 0,
+        "on_limit": "hold"
+      },
+      "inputs": {
+        "enable": "n_is_tick",
+        "load": "n_load_sel",
+        "load_value": "n_load_val"
+      },
+      "initial": "zero",
+      "reset": {
+        "mode": "sync",
+        "polarity": "active_high",
+        "value": "from_clocking"
+      },
+      "priority": [
+        "reset",
+        "load",
+        "count",
+        "hold"
+      ],
+      "outputs": [
+        {
+          "name": "q",
+          "timing": "committed"
+        }
+      ]
+    },
+    {
+      "id": "u_ne_zero",
+      "kind": "compare",
+      "inputs": {
+        "a": "n_remaining",
+        "b": "n_zero8"
+      },
+      "out_width": 1,
+      "signed": false,
+      "params": {
+        "op": "ne"
+      }
+    }
+  ],
+  "stimulus": {
+    "sources": [
+      {
+        "id": "s_cmd",
+        "port": "cmd"
+      },
+      {
+        "id": "s_data",
+        "port": "data"
+      }
+    ],
+    "schedule": [
+      {
+        "cycles": 1,
+        "note": "c0 cmd=0 保持：复位后 remaining=0、pulse=0",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c1 cmd=1 触发，W=5",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 1
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 5
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c2 cmd=2 滴答 5->4",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c3 cmd=0 暂停：remaining 必须停在 4",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 3,
+        "note": "c4-c6 连续滴答 4->3->2->1（c4 证明恢复当拍即生效）",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 2,
+        "note": "c7 滴答 1->0，pulse 必须**同拍**变 0；c8 在 0 处继续滴答必须保持 0",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c9 运行后重新触发，W=10（retriggerable restart）",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 1
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 10
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c10 滴答 10->9",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c11 cmd=3 取消，data=0xFF 必须被忽略：remaining=0、pulse=0",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 3
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 255
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c12 cmd=1 触发且 W=0（题面明确允许）：remaining=0、pulse=0",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 1
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c13 在 0 处滴答，必须保持 0",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c14 cmd=1 触发 W=3：装载拍本身不得同时递减（否则会是 2）",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 1
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 3
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c15 滴答 3->2",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 2
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c16 与 reset_pulses 同拍：cmd=1、data=0x77，同步复位必须压过触发",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 1
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 119
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c17 复位后重新触发 W=2，验证复位后电路仍可正常工作",
+        "assign": {
+          "s_cmd": {
+            "kind": "const",
+            "value": 1
+          },
+          "s_data": {
+            "kind": "const",
+            "value": 2
+          }
+        }
+      }
+    ],
+    "reset_pulses": [
+      {
+        "at_cycle": 16,
+        "cycles": 1,
+        "note": "同步中途复位：在 c16 的有效边沿参与 S3/S4，该拍 remaining 与 pulse 都必须是 0"
+      }
+    ],
+    "drain_cycles": 2
+  },
+  "checks": [
+    {
+      "id": "chk_remaining_all",
+      "requirement_id": "R7",
+      "kind": "output_equals",
+      "target_port": "remaining",
+      "expect": {
+        "kind": "net",
+        "ref": "n_remaining"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "remaining must follow the down-count with load and hold-at-zero"
+    },
+    {
+      "id": "chk_pulse_all",
+      "requirement_id": "R9",
+      "kind": "output_equals",
+      "target_port": "pulse",
+      "expect": {
+        "kind": "net",
+        "ref": "n_pulse"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "pulse must equal (remaining != 0) evaluated AFTER the operation of the same cycle"
+    },
+    {
+      "id": "chk_trigger_loads_data",
+      "requirement_id": "R4",
+      "kind": "output_equals",
+      "target_port": "remaining",
+      "expect": {
+        "kind": "literal",
+        "value": 5
+      },
+      "when": {
+        "at_cycle": 1
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "the trigger must load exactly W=data=0x05"
+    },
+    {
+      "id": "chk_pulse_high_before_zero",
+      "requirement_id": "R9",
+      "kind": "output_equals",
+      "target_port": "pulse",
+      "expect": {
+        "kind": "literal",
+        "value": 1
+      },
+      "when": {
+        "at_cycle": 6
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "at c6 remaining is 1, so pulse must still be 1"
+    },
+    {
+      "id": "chk_pulse_drops_same_cycle",
+      "requirement_id": "R9",
+      "kind": "output_equals",
+      "target_port": "pulse",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 7
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "c7: the tick takes remaining to 0, so pulse must be 0 in that SAME cycle. A prior-timing wiring shows 1 here; chk_pulse_all also fails at c1/c9/c11/c14/c16."
+    },
+    {
+      "id": "chk_tick_at_zero_holds",
+      "requirement_id": "R7",
+      "kind": "output_equals",
+      "target_port": "remaining",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 8
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "a tick at zero must hold at zero, not wrap to 255"
+    },
+    {
+      "id": "chk_retrigger",
+      "requirement_id": "R6",
+      "kind": "output_equals",
+      "target_port": "remaining",
+      "expect": {
+        "kind": "literal",
+        "value": 10
+      },
+      "when": {
+        "at_cycle": 9
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "a trigger while running must restart from W=10"
+    },
+    {
+      "id": "chk_cancel_remaining",
+      "requirement_id": "R8",
+      "kind": "output_equals",
+      "target_port": "remaining",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 11
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "command 3 must force remaining to 0 and ignore data=0xFF"
+    },
+    {
+      "id": "chk_cancel_pulse",
+      "requirement_id": "R8",
+      "kind": "output_equals",
+      "target_port": "pulse",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 11
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "command 3 must cancel the pulse in the same cycle"
+    },
+    {
+      "id": "chk_w_zero_trigger",
+      "requirement_id": "R10",
+      "kind": "output_equals",
+      "target_port": "remaining",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 12
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "W=0 is permitted and must load 0"
+    },
+    {
+      "id": "chk_w_zero_pulse",
+      "requirement_id": "R10",
+      "kind": "output_equals",
+      "target_port": "pulse",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 12
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "loading W=0 must leave pulse low"
+    },
+    {
+      "id": "chk_trigger_does_not_tick",
+      "requirement_id": "R10",
+      "kind": "output_equals",
+      "target_port": "remaining",
+      "expect": {
+        "kind": "literal",
+        "value": 3
+      },
+      "when": {
+        "at_cycle": 14
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "time advances only on command 2, so the trigger cycle must give 3, not 2"
+    },
+    {
+      "id": "chk_hold_remaining",
+      "requirement_id": "R5",
+      "kind": "output_stable",
+      "target_port": "remaining",
+      "while": {
+        "op": "flag",
+        "net": "n_is_hold"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 1,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "command 0 must hold remaining (c3 is the pause witness)"
+    },
+    {
+      "id": "chk_hold_pulse",
+      "requirement_id": "R5",
+      "kind": "output_stable",
+      "target_port": "pulse",
+      "while": {
+        "op": "flag",
+        "net": "n_is_hold"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 1,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "command 0 must hold pulse"
+    },
+    {
+      "id": "chk_reset_remaining",
+      "requirement_id": "R3",
+      "kind": "output_equals",
+      "target_port": "remaining",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 16
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "synchronous reset must beat the concurrent trigger of 0x77"
+    },
+    {
+      "id": "chk_reset_pulse",
+      "requirement_id": "R3",
+      "kind": "output_equals",
+      "target_port": "pulse",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 16
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "synchronous reset must clear pulse as well"
+    },
+    {
+      "id": "chk_outputs_known",
+      "requirement_id": "R12",
+      "kind": "never_unknown",
+      "ports": [
+        "remaining",
+        "pulse"
+      ],
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 17
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "remaining and pulse must be defined on every cycle"
+    },
+    {
+      "id": "chk_final_remaining",
+      "requirement_id": "R6",
+      "kind": "final_value",
+      "target_kind": "port",
+      "target": "remaining",
+      "expect": {
+        "kind": "literal",
+        "value": 2
+      },
+      "on_fail": "fatal",
+      "message": "remaining must end at 0x02 (the c17 trigger value, held through the drain)"
+    }
+  ],
+  "budgets": {
+    "max_components": 64,
+    "max_nets": 128,
+    "max_checks": 256,
+    "max_schedule_cycles": 512,
+    "max_expanded_stimulus_cycles": 4096,
+    "max_reset_pulses": 8,
+    "max_source_chars": 100000,
+    "max_expected_literals": 20000,
+    "max_spec_chars": 60000
+  }
+}

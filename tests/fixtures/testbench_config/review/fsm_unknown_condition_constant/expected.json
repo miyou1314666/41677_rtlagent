@@ -1,0 +1,17 @@
+{
+  "basis": "R-VAL-006 同上：operand.kind=const 指向不存在的 C_missing，条件 AST 里的引用也是引用。",
+  "defect": "V01",
+  "findings": [
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "unknown_ref:components[u_fsm].params.transitions[0].when.operand.constant=C_missing",
+      "path": "/components/0/params/transitions/0/when/operand/constant",
+      "rule_id": "R-VAL-006"
+    }
+  ],
+  "reason": "Every const reference must resolve; transition operand names undeclared C_missing.",
+  "rule_ids": [
+    "R-VAL-006"
+  ],
+  "status": "unknown"
+}

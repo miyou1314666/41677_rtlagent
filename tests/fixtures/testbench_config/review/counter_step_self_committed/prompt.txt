@@ -1,0 +1,1 @@
+A one-bit rising-edge counter has asynchronous active-low zero reset. When i enables counting, its increment is the counter output after this same operation. The output q is committed state. This circular configuration must be rejected rather than solved by guessing.

@@ -1,0 +1,9 @@
+# Two-stage nibble shift register (synthetic specification)
+Implement TopModule with the following unsigned interface:
+ - input clk
+ - input rst_n
+ - input si (4 bits)
+ - output q (8 bits)
+ - output so (4 bits)
+On each rising edge, shift two four-bit stages left and insert si in the low stage.
+so registers the high stage removed by that shift. rst_n asynchronously clears q and so to zero.

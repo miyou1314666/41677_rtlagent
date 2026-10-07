@@ -1,0 +1,17 @@
+{
+  "basis": "§2.6 规则 5 / R-VAL-CONN-004：port_output 网只能被 checks 读；u_fsm 的 when 读 n_feedback（driver.kind=port_output）⇒ 拒绝。",
+  "defect": "V01",
+  "findings": [
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "illegal_connection:n_feedback:port_output_read_by:u_fsm",
+      "path": "/components/0/params/transitions/0/when/net",
+      "rule_id": "R-VAL-CONN-004"
+    }
+  ],
+  "reason": "A component transition consumes port_output; expectations must never depend on DUT output.",
+  "rule_ids": [
+    "R-VAL-CONN-004"
+  ],
+  "status": "unknown"
+}

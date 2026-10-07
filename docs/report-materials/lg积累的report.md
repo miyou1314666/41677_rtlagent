@@ -289,6 +289,14 @@ HTTP / CLI
 - 仿真必须退出码正常、没有 ERROR/FATAL/CRITICAL WARNING、存在 WDB/VCD，并且测试台最终输出精确的 `FODEX_TB_PASS`。综合还拒绝空设计、黑盒和未经题目明确允许的锁存器。
 - `NSTD-1`、`UCIO-1`、`CFGBVS-1` 在缺少板级约束的示例中保留为延期检查；其他严重 DRC 会阻止成功。流程不执行布局布线、位流生成或上板验证，时序只标记为 `not_verified`。
 
+#### 2026-10-07 主干同步：配置式测试台工具
+
+- **状态：项目公共能力已接入，历史真实 Vivado 证据已归档，真实模型与官方题集收益待验证。** `AGENT_SELFTEST=config` 允许模型返回结构化 assembly request，由主机端展开、校验、参考评估并生成 SystemVerilog 测试台。候选 RTL 不参与参考值计算，不能把 DUT 当作 oracle。
+- 职责分布在 `agent/tools/testbench/assembly.py`、`validate.py`、`evaluate.py`、`build.py` 及 schema，`agent/verification/selftest_config.py` 负责一次生成、冻结身份与验证交接。Runtime 只在静态门禁后请求配置，使用 20 s、1024 token 上限并为验证保留 60 s；同一修复链复用冻结的配置和测试台。配置失败不归因为候选错误，而是降级继续仅 DUT 验证；`off / auto / generate` 语义保持不变。
+- 候选归因只接受冻结配置中的已知 check ID 和 requirement 绑定；无法对齐的发现保留为不可修复的 `unknown`。Vivado 日志在有界保留前先扫描完整内容，避免因截断而漏掉关键错误。
+- `docs/testbench-tool.md` 记录了 Windows Vivado/XSim 2026.1 的历史验收：40 个独立验收用例中 22 个正常用例通过、18 个坏配置被拒绝，并且有正确链和单错误→修复链通过生产 `config` 路径的真实工具验证。这40个是验收用例而非40道题，不代表官方 L2/L3、真实模型收益或竞赛得分。
+- 2026-10-07 在 Linux、Python 3.10.12 上按 `requirements.txt` 的锁定依赖执行合并后全量软件回归：823 项通过、10 项条件跳过；120 个模块的边界/循环检查和 29 份指南的本地链接检查均无错。此轮未调用真实模型或 Vivado；系统预装的 `jsonschema 3.2.0` 不符合锁定的 `4.26.0`，因嵌套 schema 错误路径差异会使 6 个归因用例失败，本结果使用隔离的锁定依赖目录复核。
+
 
 ---
 
@@ -577,6 +585,8 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `agent/run/context_metrics.py`：实际提示词分段的字符、UTF-8 字节、哈希及服务端 token 用量清单。
 - `agent/run/artifacts.py`：不可变候选及验证证据、哈希复核和最终选择。
 - `agent/run/experience_review.py`：所有比赛 Agent 入口共用的 post-solve 候选复核、跨运行去重、版本化审查目录和失败回滚。
+- `agent/tools/testbench/`：配置式测试台的 assembly 展开、结构/语义校验、独立参考评估和 SystemVerilog 生成。
+- `agent/verification/selftest_config.py`：有界的单次配置生成、冻结身份与修复链复用交接。
 - `agent/tools/vivado/flow.py`：预检、编译、展开、仿真、综合和 DRC 判定。
 - `serve/service.py`、`serve/job.py`：请求隔离、基线/Agent 分发、deadline 和进程组清理。
 - `adapter/windows/bridge.py`、`worker.py`：WSL→Windows 传输、证据校验、心跳租约和 Job Object。

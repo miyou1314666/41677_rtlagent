@@ -1,0 +1,8 @@
+{
+  "basis": "§3.5 + R-VAL-CONN-006 的时点判据：组件带 async reset 且 assert_cycles=2，检查在 c3 读 ⇒ 状态已定义，合法。",
+  "defect": "V10",
+  "findings": [],
+  "reason": "Contract 3.5 only forbids reads before first write. The register has certainly reset and loaded 1 before the sole check at cycle 3; no read sees the initial x.",
+  "rule_ids": [],
+  "status": "passed"
+}

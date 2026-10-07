@@ -1,0 +1,224 @@
+{
+  "authored_by": "T02 traces (written before any evaluator existed); transcribed by this script",
+  "config": "ex5_event_timer_Prob085.json",
+  "config_sha256": "ecc8d871df51ff379b5743ce49c94ee2fb07ae891af4d834e17bbf3dc211670b",
+  "cycles": [
+    {
+      "expected": {
+        "pulse": 0,
+        "remaining": 0
+      },
+      "inputs": {
+        "cmd": 0,
+        "data": 0
+      },
+      "t": 0
+    },
+    {
+      "expected": {
+        "pulse": 1,
+        "remaining": 5
+      },
+      "inputs": {
+        "cmd": 1,
+        "data": 5
+      },
+      "t": 1
+    },
+    {
+      "expected": {
+        "pulse": 1,
+        "remaining": 4
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 0
+      },
+      "t": 2
+    },
+    {
+      "expected": {
+        "pulse": 1,
+        "remaining": 4
+      },
+      "inputs": {
+        "cmd": 0,
+        "data": 0
+      },
+      "t": 3
+    },
+    {
+      "expected": {
+        "pulse": 1,
+        "remaining": 3
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 0
+      },
+      "t": 4
+    },
+    {
+      "expected": {
+        "pulse": 1,
+        "remaining": 2
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 0
+      },
+      "t": 5
+    },
+    {
+      "expected": {
+        "pulse": 1,
+        "remaining": 1
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 0
+      },
+      "t": 6
+    },
+    {
+      "expected": {
+        "pulse": 0,
+        "remaining": 0
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 0
+      },
+      "t": 7
+    },
+    {
+      "expected": {
+        "pulse": 0,
+        "remaining": 0
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 0
+      },
+      "t": 8
+    },
+    {
+      "expected": {
+        "pulse": 1,
+        "remaining": 10
+      },
+      "inputs": {
+        "cmd": 1,
+        "data": 10
+      },
+      "t": 9
+    },
+    {
+      "expected": {
+        "pulse": 1,
+        "remaining": 9
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 0
+      },
+      "t": 10
+    },
+    {
+      "expected": {
+        "pulse": 0,
+        "remaining": 0
+      },
+      "inputs": {
+        "cmd": 3,
+        "data": 255
+      },
+      "t": 11
+    },
+    {
+      "expected": {
+        "pulse": 0,
+        "remaining": 0
+      },
+      "inputs": {
+        "cmd": 1,
+        "data": 0
+      },
+      "t": 12
+    },
+    {
+      "expected": {
+        "pulse": 0,
+        "remaining": 0
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 0
+      },
+      "t": 13
+    },
+    {
+      "expected": {
+        "pulse": 1,
+        "remaining": 3
+      },
+      "inputs": {
+        "cmd": 1,
+        "data": 3
+      },
+      "t": 14
+    },
+    {
+      "expected": {
+        "pulse": 1,
+        "remaining": 2
+      },
+      "inputs": {
+        "cmd": 2,
+        "data": 0
+      },
+      "t": 15
+    },
+    {
+      "expected": {
+        "pulse": 0,
+        "remaining": 0
+      },
+      "inputs": {
+        "cmd": 1,
+        "data": 119
+      },
+      "t": 16
+    },
+    {
+      "expected": {
+        "pulse": 1,
+        "remaining": 2
+      },
+      "inputs": {
+        "cmd": 1,
+        "data": 2
+      },
+      "t": 17
+    }
+  ],
+  "example": "ex5",
+  "expanded_cycles": 18,
+  "initial": {
+    "pulse": 0,
+    "remaining": 0
+  },
+  "note": "Values are transcribed, never computed. A trace cell that does not parse in the declared base aborts the extraction. Implementers must not edit this file to make their evaluator pass.",
+  "source": "/home/yl/fodex-task-artifacts/testbench-library/t02/traces/ex5_trace.md",
+  "source_columns": [
+    "t",
+    "cmd",
+    "data",
+    "分支",
+    "remaining_t",
+    "算式",
+    "pulse_t = (remaining_t≠0)"
+  ],
+  "source_header_line": 6,
+  "source_sha256": "d87542469991ad5c4edce9860c4ec7d68c633a16e8b606f455a8c58e629cbd95"
+}

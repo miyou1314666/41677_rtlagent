@@ -360,11 +360,14 @@ class TransportTests(unittest.TestCase):
                                "prompt_tokens_details": {
                                    "cached_tokens": 8, "cache_write_tokens": 2}}}
         self.requests: list[dict[str, Any]] = []
+        self.required_user_agent = None
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 outer.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-                self.send_response(outer.status)
+                accepted = (outer.required_user_agent is None or
+                            self.headers.get("User-Agent") == outer.required_user_agent)
+                self.send_response(outer.status if accepted else 403)
                 if outer.truncated:
                     self.send_header("Transfer-Encoding", "chunked")
                     self.end_headers()
@@ -376,6 +379,11 @@ class TransportTests(unittest.TestCase):
             def log_message(self, format: str, *args: object) -> None:
                 pass
 
+        # Loopback assertions must not depend on ambient proxy configuration: urllib matches
+        # no_proxy literally, so a wildcard entry such as "127.*" still routes these requests
+        # through a configured http_proxy and the in-test handler is never reached.
+        self._ambient_no_proxy = (os.environ.get("no_proxy"), os.environ.get("NO_PROXY"))
+        os.environ["no_proxy"] = os.environ["NO_PROXY"] = "127.0.0.1,localhost"
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -385,6 +393,11 @@ class TransportTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
+        for name, value in zip(("no_proxy", "NO_PROXY"), self._ambient_no_proxy):
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
     def test_request_and_usage(self):
         reply = self.client.complete([{"role": "user", "content": "test"}], timeout=3, max_tokens=100)
@@ -394,6 +407,14 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(self.requests[0]["max_tokens"], 100)
         self.assertFalse(self.requests[0]["stream"])
         self.assertNotIn("test-secret", repr(self.client))
+        self.assertNotIn("chat_template_kwargs", self.requests[0])
+
+    def test_configuration_client_can_explicitly_disable_thinking(self):
+        from dataclasses import replace
+        client = replace(self.client, enable_thinking=False)
+        client.complete([], timeout=3, max_tokens=100)
+        self.assertEqual(self.requests[0]["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertIsNone(self.client.enable_thinking, "ordinary generation/baseline must keep its original payload")
 
     def test_responses_style_usage_details_are_accepted_from_compatible_backend(self):
         self.body["usage"] = {
@@ -404,6 +425,12 @@ class TransportTests(unittest.TestCase):
         reply = self.client.complete([], timeout=3, max_tokens=10)
         self.assertEqual((reply.tokens_in, reply.tokens_out), (20, 5))
         self.assertEqual((reply.cached_tokens_in, reply.cache_write_tokens_in), (10, 4))
+
+    def test_identified_client_can_reach_a_provider_rejecting_default_python_agent(self):
+        self.required_user_agent = "FodexAgent/1.0"
+        reply = self.client.complete([], timeout=3, max_tokens=10)
+        self.assertEqual(reply.content, "rtl")
+        self.assertEqual(len(self.requests), 1)
 
     def test_invalid_cache_usage_is_protocol_error(self):
         self.body["usage"]["prompt_tokens_details"]["cached_tokens"] = 13

@@ -1,0 +1,563 @@
+{
+  "schema_version": 2,
+  "config_id": "review.recheck.control_large_space_else_hold",
+  "design_class": "sequential",
+  "provenance": {
+    "prompt_text_sha256": "8dc6f4e51db82aedd2c3ea3ca2e7075b7afc53a68ade8b7b01e97b766f16ff54",
+    "synthetic": true,
+    "interface_origin": "prompt_prose",
+    "interface_confidence": "complete",
+    "generated_by": {
+      "model_id": "manual NOT invoked",
+      "actually_invoked": false
+    },
+    "evaluation_side_material_accessed": false,
+    "builder": {
+      "name": "fodex-spec-config",
+      "version": "T02-draft-r2",
+      "library_version": "components-v1"
+    }
+  },
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "The same thirteen-input machine explicitly holds when no transition matches. It therefore has defined behavior for every input assignment. Clock is rising-edge, reset asynchronous active-low zero, and q is committed encoded state.",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "design_note",
+        "quotes": [
+          {
+            "text": "The same thirteen-input machine explicitly holds when no transition matches. It therefore has defined behavior for every input assignment. Clock is rising-edge, reset asynchronous active-low zero, and q is committed encoded state.",
+            "locator": "temporal-review:synthetic"
+          }
+        ]
+      },
+      "derived": false
+    }
+  ],
+  "interface": {
+    "design_top": "TopModule",
+    "ports": [
+      {
+        "name": "clk",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "rst_n",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "i",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "q",
+        "direction": "output",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "f0",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "f1",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "f2",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "f3",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "f4",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "f5",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "f6",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "f7",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "f8",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "f9",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "f10",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "f11",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "f12",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      }
+    ]
+  },
+  "clocking": {
+    "clock_port": "clk",
+    "active_edge": "posedge",
+    "period_ns": 10,
+    "reset": {
+      "port": "rst_n",
+      "polarity": "active_low",
+      "mode": "async",
+      "assert_cycles": 2,
+      "release_phase": "inactive_edge",
+      "value": 0
+    },
+    "drive_phase": "inactive_edge",
+    "compare_phase": "after_active_edge_settle"
+  },
+  "constants": [],
+  "nets": [
+    {
+      "id": "n_i",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "i"
+      }
+    },
+    {
+      "id": "n_state",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_fsm",
+        "output": "state"
+      }
+    },
+    {
+      "id": "n_f0",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "f0"
+      }
+    },
+    {
+      "id": "n_f1",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "f1"
+      }
+    },
+    {
+      "id": "n_f2",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "f2"
+      }
+    },
+    {
+      "id": "n_f3",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "f3"
+      }
+    },
+    {
+      "id": "n_f4",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "f4"
+      }
+    },
+    {
+      "id": "n_f5",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "f5"
+      }
+    },
+    {
+      "id": "n_f6",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "f6"
+      }
+    },
+    {
+      "id": "n_f7",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "f7"
+      }
+    },
+    {
+      "id": "n_f8",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "f8"
+      }
+    },
+    {
+      "id": "n_f9",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "f9"
+      }
+    },
+    {
+      "id": "n_f10",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "f10"
+      }
+    },
+    {
+      "id": "n_f11",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "f11"
+      }
+    },
+    {
+      "id": "n_f12",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "f12"
+      }
+    }
+  ],
+  "components": [
+    {
+      "id": "u_fsm",
+      "kind": "fsm",
+      "inputs": {
+        "enable": "n_i"
+      },
+      "initial": "zero",
+      "reset": {
+        "mode": "async",
+        "polarity": "active_low",
+        "value": "from_clocking"
+      },
+      "priority": [
+        "reset",
+        "enable",
+        "hold"
+      ],
+      "outputs": [
+        {
+          "name": "state",
+          "timing": "committed"
+        }
+      ],
+      "params": {
+        "states": [
+          "S0",
+          "S1"
+        ],
+        "initial_state": "S0",
+        "encoding": {
+          "S0": 0,
+          "S1": 1
+        },
+        "transitions": [
+          {
+            "from": "*",
+            "to": "S1",
+            "when": {
+              "op": "any_of",
+              "terms": [
+                {
+                  "op": "flag",
+                  "net": "n_f0"
+                },
+                {
+                  "op": "flag",
+                  "net": "n_f1"
+                },
+                {
+                  "op": "flag",
+                  "net": "n_f2"
+                },
+                {
+                  "op": "flag",
+                  "net": "n_f3"
+                },
+                {
+                  "op": "flag",
+                  "net": "n_f4"
+                },
+                {
+                  "op": "flag",
+                  "net": "n_f5"
+                },
+                {
+                  "op": "flag",
+                  "net": "n_f6"
+                },
+                {
+                  "op": "flag",
+                  "net": "n_f7"
+                },
+                {
+                  "op": "flag",
+                  "net": "n_f8"
+                },
+                {
+                  "op": "flag",
+                  "net": "n_f9"
+                },
+                {
+                  "op": "flag",
+                  "net": "n_f10"
+                },
+                {
+                  "op": "flag",
+                  "net": "n_f11"
+                },
+                {
+                  "op": "flag",
+                  "net": "n_f12"
+                }
+              ]
+            },
+            "priority": 1
+          }
+        ],
+        "else": "hold"
+      }
+    }
+  ],
+  "stimulus": {
+    "sources": [
+      {
+        "id": "s_i",
+        "port": "i"
+      },
+      {
+        "id": "s_f0",
+        "port": "f0"
+      },
+      {
+        "id": "s_f1",
+        "port": "f1"
+      },
+      {
+        "id": "s_f2",
+        "port": "f2"
+      },
+      {
+        "id": "s_f3",
+        "port": "f3"
+      },
+      {
+        "id": "s_f4",
+        "port": "f4"
+      },
+      {
+        "id": "s_f5",
+        "port": "f5"
+      },
+      {
+        "id": "s_f6",
+        "port": "f6"
+      },
+      {
+        "id": "s_f7",
+        "port": "f7"
+      },
+      {
+        "id": "s_f8",
+        "port": "f8"
+      },
+      {
+        "id": "s_f9",
+        "port": "f9"
+      },
+      {
+        "id": "s_f10",
+        "port": "f10"
+      },
+      {
+        "id": "s_f11",
+        "port": "f11"
+      },
+      {
+        "id": "s_f12",
+        "port": "f12"
+      }
+    ],
+    "schedule": [
+      {
+        "cycles": 4,
+        "assign": {
+          "s_i": {
+            "kind": "sequence",
+            "values": [
+              0,
+              1,
+              0,
+              1
+            ]
+          },
+          "s_f0": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_f1": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_f2": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_f3": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_f4": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_f5": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_f6": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_f7": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_f8": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_f9": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_f10": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_f11": {
+            "kind": "const",
+            "value": 0
+          },
+          "s_f12": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      }
+    ],
+    "drain_cycles": 0
+  },
+  "checks": [
+    {
+      "id": "chk_q",
+      "requirement_id": "R1",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "net",
+        "ref": "n_state"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 3
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "q must follow encoded state"
+    }
+  ],
+  "budgets": {
+    "max_components": 64,
+    "max_nets": 128,
+    "max_checks": 256,
+    "max_schedule_cycles": 512,
+    "max_expanded_stimulus_cycles": 4096,
+    "max_reset_pulses": 8,
+    "max_source_chars": 100000,
+    "max_expected_literals": 20000,
+    "max_spec_chars": 60000
+  }
+}

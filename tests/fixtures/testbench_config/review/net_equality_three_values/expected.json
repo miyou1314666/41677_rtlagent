@@ -1,0 +1,28 @@
+{
+  "basis": "T02 §3.6 / §2.1 R-VAL-FSM-FULL: 没有 else:hold 时转移条件必须覆盖全部输入组合。components[0](u_fsm) 唯一的 wildcard 转移只在 n_a==n_b 或 n_b==n_c 或 n_a==n_c 时成立；三条网都是 2 位无符号（nets[] 声明），全空间 4*4*4=64，其中 24 组两两不等（首例 n_a=0,n_b=1,n_c=2），S0 与 S1 都没有出路。",
+  "defect": "R01",
+  "findings": [
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "fsm_transition_incomplete:S0",
+      "path": "/components/0/params/transitions",
+      "rule_id": "R-VAL-FSM-FULL"
+    },
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "fsm_transition_incomplete:S1",
+      "path": "/components/0/params/transitions",
+      "rule_id": "R-VAL-FSM-FULL"
+    }
+  ],
+  "input_sha256": {
+    "config": "67af2a0712f05b374e68314500ca98fb11d7744746c47fed6a083ef20af18f3e",
+    "prompt": "6114246680044ca3dd618bb478eac12cc53495df07287c4b3683d3d8cf81d5f9",
+    "source": "/home/yl/fodex-task-artifacts/testbench-library/t03/review/recheck-round1/temporal/net_equality_three_values.json"
+  },
+  "reason": "T02 §3.6 / §2.1 R-VAL-FSM-FULL: 没有 else:hold 时转移条件必须覆盖全部输入组合。components[0](u_fsm) 唯一的 wildcard 转移只在 n_a==n_b 或 n_b==n_c 或 n_a==n_c 时成立；三条网都是 2 位无符号（nets[] 声明），全空间 4*4*4=64，其中 24 组两两不等（首例 n_a=0,n_b=1,n_c=2），S0 与 S1 都没有出路。",
+  "rule_ids": [
+    "R-VAL-FSM-FULL"
+  ],
+  "status": "unknown"
+}

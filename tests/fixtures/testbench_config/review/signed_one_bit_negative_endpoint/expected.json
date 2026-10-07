@@ -1,0 +1,28 @@
+{
+  "basis": "n_s 声明 width=1, signed=true，可取值恰为 {-1,0}。唯一转移是 not flag(n_s)：n_s=-1 时 flag 为真、not 为假，无转移成立。把代表域裁成 {0} 会丢掉负端点，因此 S0/S1 都不完备。",
+  "defect": "R01",
+  "findings": [
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "fsm_transition_incomplete:S0",
+      "path": "/components/0/params/transitions",
+      "rule_id": "R-VAL-FSM-FULL"
+    },
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "fsm_transition_incomplete:S1",
+      "path": "/components/0/params/transitions",
+      "rule_id": "R-VAL-FSM-FULL"
+    }
+  ],
+  "input_sha256": {
+    "config": "ce1b3a73d5d043deba1db4dacb10ee94c76d15d3eea1283268ba9ce74bf373f0",
+    "prompt": "eb19406066ca34f875083ed6d521384d23c954e0b343a25fb8af04a2487adc9b",
+    "source": "/home/yl/fodex-task-artifacts/testbench-library/t03/review/recheck-round1/temporal/signed_one_bit_negative_endpoint.json"
+  },
+  "reason": "n_s 声明 width=1, signed=true，可取值恰为 {-1,0}。唯一转移是 not flag(n_s)：n_s=-1 时 flag 为真、not 为假，无转移成立。把代表域裁成 {0} 会丢掉负端点，因此 S0/S1 都不完备。",
+  "rule_ids": [
+    "R-VAL-FSM-FULL"
+  ],
+  "status": "unknown"
+}
