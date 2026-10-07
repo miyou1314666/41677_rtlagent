@@ -31,6 +31,11 @@ import sys
 import time
 from pathlib import Path
 
+if __package__:
+    from scripts.artifact_io import atomic_write_text
+else:  # Keep the documented ``python scripts/batch_eval.py`` entry point.
+    from artifact_io import atomic_write_text
+
 LEVEL_COEFFICIENT = {"L0": 0.0, "L1": 0.2, "L2": 0.7, "L3": 1.0}
 CAPABILITY_WEIGHT = 30.0
 USAGE_STATUSES_INCOMPLETE = {"CANCELLED", "TIMEOUT", "ERROR", "UNCONFIRMED"}
@@ -64,6 +69,19 @@ def fresh_dir(path: Path) -> Path:
     return path
 
 
+def tail_lines(path: Path, count: int, *, max_bytes: int = 32_768) -> tuple[list[str], bool]:
+    """Read a bounded suffix of a potentially large runner log."""
+    if count <= 0 or max_bytes <= 0:
+        raise ValueError("count and max_bytes must be positive")
+    with path.open("rb") as stream:
+        stream.seek(0, os.SEEK_END)
+        size = stream.tell()
+        start = max(0, size - max_bytes)
+        stream.seek(start)
+        data = stream.read()
+    return data.decode("utf-8", errors="replace").strip().splitlines()[-count:], start > 0
+
+
 def run_runner(runner: Path, task_dir: Path, out_dir: Path, log_path: Path,
                timeout: float) -> tuple[int | None, bool]:
     """Run one solve in its own process group; returns (exit_code, timed_out)."""
@@ -87,11 +105,16 @@ def run_runner(runner: Path, task_dir: Path, out_dir: Path, log_path: Path,
             return process.returncode, True
 
 
+def _text_lines(path: Path):
+    with path.open(encoding="utf-8", errors="replace") as stream:
+        yield from stream
+
+
 def parse_trace(trace_path: Path) -> dict:
     """Extract real LLM usage; unfinished or usage-less calls stay visibly unknown."""
     calls, cancellations, malformed, started = [], 0, 0, 0
     runtime_configuration = None
-    for line in trace_path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in _text_lines(trace_path):
         line = line.strip()
         if not line:
             continue
@@ -267,7 +290,7 @@ def evaluate_task(task_dir: Path, work: Path, runner: Path, timeout: float) -> d
         evidence.update({"runner_exit_code": None, "timed_out": False,
                          "runner_error": type(exc).__name__})
     evidence["wall_s"] = round(time.monotonic() - wall_started, 2)
-    (task_work / "execution.json").write_text(json.dumps(evidence, ensure_ascii=False), encoding="utf-8")
+    atomic_write_text(task_work / "execution.json", json.dumps(evidence, ensure_ascii=False))
     return collect_task(task_dir, work)
 
 
@@ -673,7 +696,9 @@ def render_markdown(summary: dict) -> str:
             lines.append("| - | - | - | - | - | - | - | - | - | - | no usage-bearing llm result |")
         log_path = Path(summary["output_dir"]) / record["task_id"] / "runner.log"
         if log_path.is_file():
-            tail = log_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-5:]
+            tail, truncated = tail_lines(log_path, 5)
+            if truncated:
+                tail.insert(0, "[earlier log content omitted]")
             lines += ["", "runner.log tail:", "```", *(tail or ["(empty)"]), "```"]
         lines += ["", "</details>", ""]
     return "\n".join(lines)
@@ -748,9 +773,9 @@ def main() -> int:
 
     meta.setdefault("runner", str(runner) if runner is not None else "")
     summary = aggregate(records, meta)
-    (output_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2),
-                                             encoding="utf-8")
-    (output_dir / "report.md").write_text(render_markdown(summary), encoding="utf-8")
+    atomic_write_text(output_dir / "summary.json",
+                      json.dumps(summary, ensure_ascii=False, indent=2))
+    atomic_write_text(output_dir / "report.md", render_markdown(summary))
     totals = summary["totals"]
     print(f"[batch] done: generated {totals['generated']}/{totals['tasks']}, "
           f"tokens in/out={totals['tokens_in']}/{totals['tokens_out']} "

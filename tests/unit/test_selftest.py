@@ -233,7 +233,8 @@ class GenerateTestbenchTests(unittest.TestCase):
 
 class RuntimeSelftestTests(unittest.TestCase):
     def run_runtime(self, replies, *, mode="generate", simulation=None,
-                    availability_status: Status = "passed", rounds=2, skills_enabled=False):
+                    availability_status: Status = "passed", availability_probe=None,
+                    rounds=2, skills_enabled=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -287,7 +288,8 @@ class RuntimeSelftestTests(unittest.TestCase):
         availability = ToolResult(availability_status, "injected availability")
         result = Runtime(model, default_verifier, Limits(rounds=rounds),
                          skills_enabled=skills_enabled,
-                         selftest_mode=mode, availability=lambda: availability,
+                         selftest_mode=mode,
+                         availability=availability_probe or (lambda: availability),
                          simulation_verifier=run_simulation if simulation is not None else None).solve(
             prompt=PROMPT, interface=INTERFACE, output=output,
             events=events, archive=archive)
@@ -314,6 +316,30 @@ class RuntimeSelftestTests(unittest.TestCase):
         manifest = json.loads((archive.path / "selftest/manifest.json").read_text())
         self.assertEqual(manifest["coverage"], "model_proposed_unreviewed")
         self.assertEqual(output.read("solution.v"), RTL_A)
+
+    def test_only_auto_mode_probes_capability_before_candidate_generation(self):
+        generate_probes = []
+
+        def generate_probe():
+            generate_probes.append("called")
+            return ToolResult("passed", "injected availability")
+
+        self.run_runtime(
+            [response(), RTL_A], simulation=[ToolResult("passed", "checks completed")],
+            availability_probe=generate_probe, rounds=1)
+        self.assertEqual(generate_probes, [])
+
+        auto_probes = []
+
+        def auto_probe():
+            auto_probes.append("called")
+            return ToolResult("passed", "injected availability")
+
+        self.run_runtime(
+            [RTL_A, response()], mode="auto",
+            simulation=[ToolResult("passed", "checks completed")],
+            availability_probe=auto_probe, rounds=1)
+        self.assertEqual(auto_probes, ["called"])
 
     def test_full_simulation_report_and_frozen_inputs_are_archived(self):
         def simulation_verifier(source, *, testbench, top, timeout, allow_latches=False):

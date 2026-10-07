@@ -50,6 +50,18 @@ class ContractTests(unittest.TestCase):
             self.assertFalse(record["success"])
             self.assertLess(record["duration_seconds"], 10)
 
+    def test_stage_warning_summary_is_bounded_while_log_is_retained(self):
+        with tempfile.TemporaryDirectory() as folder:
+            record = run_stage(
+                "warnings", sys.executable,
+                ["-c", "print('\\n'.join('WARNING: item '+str(i) for i in range(150)))"],
+                Path(folder), 10)
+            self.assertTrue(record["success"])
+            self.assertEqual(record["warning_count"], 150)
+            self.assertEqual(len(record["warnings"]), 100)
+            self.assertTrue(record["warnings_truncated"])
+            self.assertEqual(len(Path(record["log"]).read_text().splitlines()), 150)
+
     def test_drc_summary_preserves_board_findings(self):
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder) / "drc.rpt"

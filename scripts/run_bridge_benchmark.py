@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 
 from agent import bootstrap
+from scripts.artifact_io import atomic_write_text
 from scripts.batch_eval import parse_trace
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -354,8 +355,8 @@ def evaluate_problem(problem: dict, run_root: Path, *, top: str, tb_top: str, pa
 
 
 def _write_result(task_root: Path, record: dict) -> None:
-    (task_root / "benchmark-result.json").write_text(
-        json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_text(task_root / "benchmark-result.json",
+                      json.dumps(record, ensure_ascii=False, indent=2))
 
 
 def aggregate(records: list[dict], meta: dict) -> dict:
@@ -460,7 +461,7 @@ def main(argv=None) -> int:
     if run_root.exists():
         raise SystemExit(f"run id already exists (append-only evidence): {run_root}")
     run_root.mkdir(parents=True)
-    (run_root / "environment.json").write_text(json.dumps({
+    atomic_write_text(run_root / "environment.json", json.dumps({
         "backend": os.environ.get("FODEX_VIVADO_BACKEND"),
         "model": os.environ.get("MODEL_NAME"),
         "llm_base_url": os.environ.get("LLM_BASE_URL"),
@@ -469,7 +470,7 @@ def main(argv=None) -> int:
         "selftest": os.environ.get("AGENT_SELFTEST"),
         "solve_timeout_s": args.solve_timeout, "stage_timeout_s": args.stage_timeout,
         "total_timeout_s": args.total_timeout,
-    }, ensure_ascii=False, indent=2), encoding="utf-8")
+    }, ensure_ascii=False, indent=2))
 
     print(f"[bench] {len(problems)} task(s), run_id={args.run_id}, evidence={run_root}", flush=True)
     records = []
@@ -497,11 +498,11 @@ def main(argv=None) -> int:
             "model": os.environ.get("MODEL_NAME"),
             "backend": os.environ.get("FODEX_VIVADO_BACKEND", "native")}
     summary = aggregate(records, meta)
-    (run_root / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2),
-                                           encoding="utf-8")
+    atomic_write_text(run_root / "summary.json",
+                      json.dumps(summary, ensure_ascii=False, indent=2))
     report_path = (args.report_dir or run_root) / f"端到端真机评测总结-{time.strftime('%Y%m%d')}-{args.run_id}.md"
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(render_markdown(summary), encoding="utf-8")
+    atomic_write_text(report_path, render_markdown(summary))
     print(f"[bench] totals: {json.dumps(summary['totals'], ensure_ascii=False)}", flush=True)
     print(f"[bench] report: {report_path}", flush=True)
     return 0 if summary["totals"]["pass"] == summary["totals"]["tasks"] else 1

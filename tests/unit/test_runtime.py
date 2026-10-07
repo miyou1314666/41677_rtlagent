@@ -562,6 +562,29 @@ class RuntimeTests(unittest.TestCase):
                 [GOOD], [ToolResult("passed", "checked")], through_entry=True)
         self.assertEqual(result["stop_reason"], "cancelled")
         self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertTrue(result["publication_preserved"])
+        self.assertEqual(trace[-1]["event"], "cancelled")
+
+    def test_cancel_during_publication_clears_uncommitted_solution(self):
+        from agent.main import Cancelled
+        write = Workspace.write
+        interrupted = False
+
+        def interrupt_after_solution(workspace, name, content):
+            nonlocal interrupted
+            path = write(workspace, name, content)
+            if name == "solution.v" and content == GOOD and not interrupted:
+                interrupted = True
+                raise Cancelled()
+            return path
+
+        with patch.object(Workspace, "write", interrupt_after_solution):
+            result, output, _, _, trace = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(result["stop_reason"], "cancelled")
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertFalse(result["publication_preserved"])
+        self.assertFalse(any((output.root / "runs").glob("*/final/selection-record.json")))
         self.assertEqual(trace[-1]["event"], "cancelled")
 
     def test_elapsed_entry_budget_blocks_new_model_calls(self):
@@ -594,6 +617,36 @@ class RuntimeTests(unittest.TestCase):
             with patch("agent.main.time.monotonic", side_effect=lambda: clock[0]), \
                     patch("agent.main.config.limits_from_env", return_value=Limits()), \
                     patch("agent.main.bootstrap.build_runtime", side_effect=build), \
+                    patch("agent.main.signal.setitimer", create=True), \
+                    patch("agent.main.signal.SIGALRM", 14, create=True), \
+                    patch("agent.main.signal.ITIMER_REAL", 0, create=True), \
+                    patch("agent.main.signal.signal"):
+                self.assertEqual(main(["--input", str(source), "--output", str(output)]), 0)
+        self.assertEqual(runtime.solve.call_args.kwargs["hard_deadline"], 460.0)
+        runtime.availability.assert_not_called()
+
+    def test_entry_budget_includes_output_initialization(self):
+        from agent.main import main
+        from unittest.mock import Mock
+
+        clock = [100.0]
+        runtime = Mock()
+        write = Workspace.write
+
+        def slow_initial_write(workspace, name, content):
+            if name == "solution.v" and content == "":
+                clock[0] += 8.0
+            return write(workspace, name, content)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, output = root / "input", root / "out"
+            source.mkdir()
+            (source / "prompt.txt").write_text(PROMPT, encoding="utf-8")
+            with patch("agent.main.time.monotonic", side_effect=lambda: clock[0]), \
+                    patch("agent.main.config.limits_from_env", return_value=Limits()), \
+                    patch("agent.main.bootstrap.build_runtime", return_value=runtime), \
+                    patch.object(Workspace, "write", slow_initial_write), \
                     patch("agent.main.signal.setitimer", create=True), \
                     patch("agent.main.signal.SIGALRM", 14, create=True), \
                     patch("agent.main.signal.ITIMER_REAL", 0, create=True), \
@@ -679,6 +732,7 @@ class EntryTests(unittest.TestCase):
                 self.assertEqual(result["stop_reason"], "mock_contract_only")
             self.assertEqual(len(list((root / "out/runs").iterdir())), 2)
             self.assertEqual(len(list((root / "out").glob("trace-previous-*"))), 1)
+            self.assertEqual(len(list((root / "out").glob("solve-result-previous-*"))), 1)
 
     @unittest.skipUnless(os.name == "posix", "Shell/process-group execution is a POSIX contract")
     def test_bad_configuration_clears_stale_solution(self):

@@ -84,6 +84,300 @@ class Runtime:
         self.allow_unverified = bool(allow_unverified)
         self.verifier_identity = verifier_identity
 
+    @staticmethod
+    def _validate_routes() -> None:
+        """Keep route metadata aligned with the component that executes it."""
+        for stage, route in routing.ROUTES.items():
+            expected = (
+                "model" if stage in ("candidate_generation", "candidate_repair") else
+                "external" if stage == "experience_promotion" else "host")
+            if route.execution != expected:
+                raise ValueError(
+                    f"Invalid execution for {stage}: expected {expected}, "
+                    f"got {route.execution}")
+
+    def _initial_state(self, *, prompt: str, interface: str, archive: RunArtifacts,
+                       snapshot: dict, invoked: list[dict[str, str]],
+                       hard_deadline: float, work_deadline: float,
+                       remaining: Callable[[], float]) -> tuple[dict, list[dict], str | None]:
+        sources = [
+            {"kind": "problem", "present": True,
+             "content_hash": "sha256:" + hashlib.sha256(prompt.encode()).hexdigest(),
+             "archive_ref": "task.json#problem"},
+            {"kind": "interface", "present": bool(interface),
+             "content_hash": "sha256:" + hashlib.sha256(interface.encode()).hexdigest(),
+             "archive_ref": "task.json#interface" if interface else None},
+        ]
+        state = {"schema_version": 1, "status": "ready", "phase": "initialized",
+                 "run": {"run_id": archive.path.name, "phase": "initialized",
+                         "external_metadata": {}},
+                 "sources": sources,
+                 "time_budget": {"clock": "monotonic",
+                                 "started_at_audit": datetime.now(timezone.utc).isoformat(),
+                                 "hard_deadline": hard_deadline,
+                                 "publication_reserve": self.limits.reserve_s,
+                                 "work_deadline": work_deadline,
+                                 "remaining_work_budget": max(remaining(), 0)},
+                 "limits": {"max_generation_attempts": self.limits.rounds,
+                            "max_repair_attempts": self.limits.rounds - 1,
+                            "max_total_candidates": self.limits.rounds,
+                            "max_guidance_context_chars": self.limits.guidance_chars,
+                            "max_estimated_context_tokens": self.limits.context_tokens},
+                 "publication_policy": {"allow_unverified": self.allow_unverified},
+                 "capabilities": {"model": {"identity": self.model.name,
+                                             "profile": "temperature-0"},
+                                  "verifier": {"identity": self.verifier_identity,
+                                               "availability": "configured",
+                                               "stages": ["preflight", "compile", "elaborate",
+                                                          "simulate", "synthesize"]}},
+                 "storage": {"run_root_ref": str(archive.path)}, "knowledge": snapshot,
+                 "attempts": [], "observations": [], "retrieved_memory_ids": [],
+                 "skills_enabled": self.skills_enabled,
+                 "invoked_skills": [item["name"] for item in invoked],
+                 "selection": None, "initialization_failures": []}
+        stop = None
+        if snapshot.get("failure"):
+            state["status"] = "blocked"
+            state["initialization_failures"].append(
+                {"kind": "knowledge", "diagnostic": snapshot["failure"]})
+        if not isinstance(prompt, str) or not prompt.strip():
+            state["status"] = "blocked"
+            state["initialization_failures"].append(
+                {"kind": "input", "diagnostic": "Problem input is empty"})
+            stop = "input_blocked"
+        if not isinstance(self.verifier_identity, str) or not self.verifier_identity.strip():
+            state["status"] = "blocked"
+            state["initialization_failures"].append(
+                {"kind": "configuration", "diagnostic": "Verifier identity is missing"})
+            stop = "configuration_blocked"
+        if remaining() <= 0:
+            state["status"] = "blocked"
+            state["initialization_failures"].append(
+                {"kind": "deadline", "diagnostic": "No positive work budget"})
+            stop = "deadline"
+        return state, sources, stop
+
+    def _prepare_selftest(self, top: str, generate: Callable[[str], object],
+                          remaining: Callable[[], float], events: Events
+                          ) -> tuple[object | None, str, str | None]:
+        if not top or self.selftest_mode == "off":
+            return None, "disabled", None
+        if remaining() <= 0:
+            return None, "disabled", "deadline"
+        if self.selftest_mode == "generate":
+            try:
+                return generate(top), "frozen_unverified", None
+            except (TestbenchError, ModelError) as exc:
+                events.emit("selftest", "failed", reason=str(exc))
+                return None, "generation_failed", "selftest_generation_failed"
+        available = self.availability()
+        events.result("selftest_capability", available)
+        if remaining() <= 0:
+            return None, "disabled", "deadline"
+        if available.status == "passed" and self.simulation_verifier is not None:
+            return None, "not_run", None
+        return None, "tool_unavailable", None
+
+    def _publish_selection(
+            self, *, selected_number: int | None, selected_verified: bool,
+            unverified_candidates: list[int], observations: dict[int, dict],
+            static_observations: dict[int, dict], archive: RunArtifacts,
+            output: Workspace, stop: str, snapshot: dict,
+            invoked: list[dict[str, str]], retrieved_memory_ids: list[str],
+            verification: str) -> tuple[int | None, str, str, bool, dict]:
+        if selected_number is None and self.allow_unverified:
+            for attempt in unverified_candidates:
+                outcome = observations.get(attempt, {}).get("outcome")
+                if static_observations[attempt]["status"] == "passed" and outcome != "failed":
+                    selected_number = attempt
+                    break
+        selected = ""
+        verification_status = "none"
+        unverified_publication = False
+        if selected_number is not None:
+            archive.validate_stage_evidence(
+                selected_number, require_verification=selected_number in observations)
+            selected = archive.attempt_path(selected_number).read_text(encoding="utf-8")
+            if selected_verified:
+                archive.select_final(
+                    selected_number,
+                    acceptance_note=("Selected after the configured Vivado plan passed; "
+                                     "scope remains recorded"))
+                verification_status = "passed_recorded_scope"
+            else:
+                archive.select_unverified(
+                    selected_number, allow_unverified=True,
+                    acceptance_note=("Explicit policy permits publication after static gates; "
+                                     "Vivado scope is unverified"))
+                verification_status = "unverified"
+                unverified_publication = True
+                verification = observations.get(selected_number, {}).get("outcome", "not_run")
+        output.write("solution.v", selected)
+        rejected = []
+        for item in archive.summary["attempts"]:
+            if item["number"] == selected_number:
+                continue
+            reasons = []
+            static_status = static_observations.get(item["number"], {}).get("status")
+            vivado_status = observations.get(item["number"], {}).get("outcome")
+            if static_status and static_status != "passed":
+                reasons.append("static_" + static_status)
+            if vivado_status and vivado_status != "passed":
+                reasons.append("verification_" + vivado_status)
+            rejected.append({"attempt_id": item["attempt_id"],
+                             "reason_codes": reasons or ["not_selected"]})
+        selection = {
+            "schema_version": 1,
+            "status": "published" if selected_number is not None else "published_empty",
+            "selected_attempt_id": (f"attempt_{selected_number:03d}"
+                                    if selected_number is not None else None),
+            "selected_candidate_hash": (
+                "sha256:" + archive.summary["attempts"][selected_number - 1]["candidate_hash"]
+                if selected_number is not None else None),
+            "selection": {
+                "eligible": selected_number is not None,
+                "verification_status": verification_status,
+                "required_plan_complete": selected_verified,
+                "unverified_publication": unverified_publication,
+                "ranking_basis": (["configured plan passed"] if selected_verified else
+                                  ["explicit unverified publication policy"]
+                                  if selected_number else []),
+                "requirement_coverage": [],
+                "verification_scope": (
+                    observations.get(selected_number, {}).get("scope", {}).get("established", [])
+                    if selected_number else []),
+                "unverified_scope": (
+                    observations.get(selected_number, {}).get("scope", {}).get(
+                        "not_established", []) if selected_number else []),
+            },
+            "rejected_attempts": rejected, "solve_stop_reason": stop,
+            "knowledge_snapshot_id": snapshot.get("snapshot_id"),
+            "invoked_skill_ids": [item["name"] for item in invoked],
+            "retrieved_memory_ids": retrieved_memory_ids,
+            "publication": {
+                "output_ref": "solution.v",
+                "output_hash": "sha256:" + hashlib.sha256(selected.encode()).hexdigest(),
+                "archive_record_ref": "final/selection.json" if selected_number else None,
+            },
+            "failure": None,
+        }
+        archive.record_selection(selection)
+        return selected_number, selected, verification, unverified_publication, selection
+
+    def _build_experience_record(
+            self, *, should_extract: bool, after_selection: str, problem: dict,
+            archive: RunArtifacts, observations: dict[int, dict],
+            static_observations: dict[int, dict], selected_number: int | None,
+            selected_verified: bool, selected: str, retrieved_memory_ids: list[str],
+            state: dict, use_stage: Callable[[str], object],
+            persist_state: Callable[[dict], None], events: Events) -> dict:
+        experience = []
+        extraction_status = "skipped"
+        extraction_failure = None
+        if should_extract:
+            try:
+                use_stage("experience_extraction")
+                persist_state(state)
+                experience = extract_experience(
+                    problem=problem or {}, attempts=archive.summary["attempts"],
+                    observations=observations, selected_number=selected_number,
+                    selected_verified=selected_verified, selected_source=selected,
+                    retrieved_memory_ids=retrieved_memory_ids,
+                    static_observations=static_observations)
+                extraction_status = "extracted" if experience else "empty"
+            except Exception as exc:
+                extraction_status = "failed"
+                extraction_failure = {
+                    "kind": "extraction_error", "exception_type": type(exc).__name__}
+                events.emit("experience_extraction", "failed", **extraction_failure)
+        candidate_payload = json.dumps(
+            experience, sort_keys=True, separators=(",", ":")).encode()
+        extraction = {
+            "schema_version": 1, "status": extraction_status,
+            "run_id": archive.path.name,
+            "selection_ref": "final/selection-record.json",
+            "policy_version": "runtime-skill-v1", "candidates": experience,
+            "storage_ref": "experience/candidates.json",
+            "content_hash": "sha256:" + hashlib.sha256(candidate_payload).hexdigest(),
+            "failure": extraction_failure,
+            "disposition": (
+                "Skills disabled" if not self.skills_enabled else
+                "Extraction failed; published solution retained" if extraction_failure else
+                "Extraction skipped by route" if after_selection == "complete" else
+                "No remaining extraction budget" if extraction_status == "skipped" else
+                "Sanitized candidate retained for out-of-band review" if experience else
+                "No sanitized reusable claim met the strict evidence-chain threshold"),
+        }
+        archive.write_record("experience/candidates.json", extraction)
+        return extraction
+
+    def _retrieve_error_guidance(
+            self, observation: dict, *, attempt: int, problem: dict, catalog: dict,
+            snapshot: dict, state: dict, archive: RunArtifacts,
+            persist_state: Callable[[dict], None]) -> dict:
+        guidance = error_guidance(
+            observation, problem, catalog, snapshot,
+            max_context_chars=self.limits.guidance_chars)
+        guidance["observation_ref"] = observation["archive_ref"]
+        state["retrieved_memory_ids"].extend(
+            memory_id for item in guidance["guidance"]
+            for memory_id in item.get("memory_ids", []))
+        archive.write_record(
+            f"attempts/attempt_{attempt:03d}/retrieval/error-guidance.json", guidance)
+        persist_state(state)
+        return guidance
+
+    def _verification_plan(self, *, attempt_record: dict, digest: str, top: str,
+                           bench: object | None, allow_latches: bool,
+                           remaining_s: float) -> dict:
+        plan = {
+            "schema_version": 1, "attempt_id": attempt_record["attempt_id"],
+            "candidate_hash": "sha256:" + digest, "verifier": self.verifier_identity,
+            "top": top,
+            "stages": (["preflight", "compile", "elaborate", "simulate", "synthesize"]
+                       if bench and self.simulation_verifier else
+                       ["preflight", "compile", "elaborate", "synthesize"]),
+            "testbench": ({"origin": bench.origin, "sha256": bench.sha256}
+                          if bench and self.simulation_verifier else None),
+            "allow_latches": allow_latches,
+            "total_timeout": max(remaining_s, 0),
+        }
+        plan_digest = hashlib.sha256(json.dumps(
+            plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        plan["plan_id"] = "sha256:" + plan_digest[:16]
+        return plan
+
+    @staticmethod
+    def _retain_verification_result(result: ToolResult, *, verification_plan: dict,
+                                    attempt: int, attempt_record: dict,
+                                    archive: RunArtifacts
+                                    ) -> tuple[ToolResult, dict | None, str | None]:
+        if result.status == "passed" and not result.evidence.get("report"):
+            result = ToolResult(
+                "unknown", "Verifier returned passed without retained structured evidence")
+        report = result.evidence.get("report")
+        verification_ref = None
+        if report:
+            verification_ref = archive.add_vivado_result(attempt, report)
+            archived_verification = attempt_record["verification"]
+            complete_stage_evidence = (
+                [stage.get("name") for stage in report.get("stages", [])]
+                == verification_plan["stages"] and all(
+                    isinstance(stage, dict) and stage.get("success") is True
+                    for stage in report.get("stages", [])))
+            if result.status == "passed" and not (
+                    archived_verification["success"]
+                    and archived_verification["source_match"]
+                    and complete_stage_evidence):
+                result = ToolResult(
+                    "unknown", "Verifier pass conflicts with retained source or stage evidence",
+                    evidence=result.evidence)
+            elif result.status != "passed" and archived_verification["success"]:
+                result = ToolResult(
+                    "unknown", "Verifier outcome conflicts with a successful retained report",
+                    evidence=result.evidence)
+        return result, report, verification_ref
+
     def solve(self, *, prompt: str, interface: str, output: Workspace,
               events: Events, archive: RunArtifacts,
               hard_deadline: float | None = None) -> dict:
@@ -91,15 +385,7 @@ class Runtime:
         hard_deadline = (started + self.limits.deadline_s if hard_deadline is None
                          else min(hard_deadline, started + self.limits.deadline_s))
         work_deadline = hard_deadline - self.limits.reserve_s
-        # Execution belongs to this solver; route metadata must describe it accurately.
-        for stage, route in routing.ROUTES.items():
-            expected_execution = (
-                "model" if stage in ("candidate_generation", "candidate_repair") else
-                "external" if stage == "experience_promotion" else "host")
-            if route.execution != expected_execution:
-                raise ValueError(
-                    f"Invalid execution for {stage}: expected {expected_execution}, "
-                    f"got {route.execution}")
+        self._validate_routes()
         candidate = ""
         feedback = ""
         response_feedback = ""
@@ -210,60 +496,12 @@ class Runtime:
             snapshot = {"snapshot_id": "unavailable", "catalog_hash": None, "empty": True,
                         "failure": type(exc).__name__}
             stop = "knowledge_unavailable"
-        sources = [
-            {"kind": "problem", "present": True,
-             "content_hash": "sha256:" + hashlib.sha256(prompt.encode()).hexdigest(),
-             "archive_ref": "task.json#problem"},
-            {"kind": "interface", "present": bool(interface),
-             "content_hash": "sha256:" + hashlib.sha256(interface.encode()).hexdigest(),
-             "archive_ref": "task.json#interface" if interface else None},
-        ]
-        state = {"schema_version": 1, "status": "ready", "phase": "initialized",
-                 "run": {"run_id": archive.path.name, "phase": "initialized",
-                         "external_metadata": {}},
-                 "sources": sources,
-                 "time_budget": {"clock": "monotonic",
-                                 "started_at_audit": datetime.now(timezone.utc).isoformat(),
-                                 "hard_deadline": hard_deadline,
-                                 "publication_reserve": self.limits.reserve_s,
-                                 "work_deadline": work_deadline,
-                                 "remaining_work_budget": max(remaining(), 0)},
-                 "limits": {"max_generation_attempts": self.limits.rounds,
-                            "max_repair_attempts": self.limits.rounds - 1,
-                            "max_total_candidates": self.limits.rounds,
-                            "max_guidance_context_chars": self.limits.guidance_chars,
-                            "max_estimated_context_tokens": self.limits.context_tokens},
-                 "publication_policy": {"allow_unverified": self.allow_unverified},
-                 "capabilities": {"model": {"identity": self.model.name,
-                                             "profile": "temperature-0"},
-                                  "verifier": {"identity": self.verifier_identity,
-                                               "availability": "configured",
-                                               "stages": ["preflight", "compile", "elaborate",
-                                                          "simulate", "synthesize"]}},
-                 "storage": {"run_root_ref": str(archive.path)}, "knowledge": snapshot,
-                 "attempts": [], "observations": [], "retrieved_memory_ids": [],
-                 "skills_enabled": self.skills_enabled,
-                 "invoked_skills": [item["name"] for item in invoked],
-                 "selection": None, "initialization_failures": []}
-        if snapshot.get("failure"):
-            state["status"] = "blocked"
-            state["initialization_failures"].append({"kind": "knowledge",
-                                                     "diagnostic": snapshot["failure"]})
-        if not isinstance(prompt, str) or not prompt.strip():
-            state["status"] = "blocked"
-            state["initialization_failures"].append({"kind": "input",
-                                                     "diagnostic": "Problem input is empty"})
-            stop = "input_blocked"
-        if not isinstance(self.verifier_identity, str) or not self.verifier_identity.strip():
-            state["status"] = "blocked"
-            state["initialization_failures"].append({"kind": "configuration",
-                                                     "diagnostic": "Verifier identity is missing"})
-            stop = "configuration_blocked"
-        if remaining() <= 0:
-            state["status"] = "blocked"
-            state["initialization_failures"].append({"kind": "deadline",
-                                                     "diagnostic": "No positive work budget"})
-            stop = "deadline"
+        state, sources, initial_stop = self._initial_state(
+            prompt=prompt, interface=interface, archive=archive, snapshot=snapshot,
+            invoked=invoked, hard_deadline=hard_deadline, work_deadline=work_deadline,
+            remaining=remaining)
+        if initial_stop is not None:
+            stop = initial_stop
         persist_state(state)
         events.emit("agent", "started", model=self.model.name,
                     limits=asdict(self.limits), skills_enabled=self.skills_enabled,
@@ -305,27 +543,10 @@ class Runtime:
             stop = "initialization_routed_to_selection"
 
         top = problem["design_top"]["name"] if generation_next == "candidate_generation" else ""
-        bench = None
-        selftest_status = "disabled"
-        if top and self.selftest_mode != "off" and remaining() <= 0:
-            stop = "deadline"
-        elif top and self.selftest_mode != "off":
-            available = self.availability()
-            events.result("selftest_capability", available)
-            if remaining() <= 0:
-                stop = "deadline"
-            elif self.selftest_mode == "generate":
-                try:
-                    bench = generate_selftest(top)
-                    selftest_status = "frozen_unverified"
-                except (TestbenchError, ModelError) as exc:
-                    selftest_status = "generation_failed"
-                    stop = "selftest_generation_failed"
-                    events.emit("selftest", "failed", reason=str(exc))
-            elif available.status == "passed" and self.simulation_verifier is not None:
-                selftest_status = "not_run"
-            else:
-                selftest_status = "tool_unavailable"
+        bench, selftest_status, selftest_stop = self._prepare_selftest(
+            top, generate_selftest, remaining, events)
+        if selftest_stop is not None:
+            stop = selftest_stop
 
         runnable = bool(top and state["status"] == "ready"
                         and selftest_status != "generation_failed")
@@ -544,17 +765,10 @@ class Runtime:
                     continue
                 if static_next == "error_memory_retrieval":
                     use_stage(static_next)
-                    current_guidance = error_guidance(
-                        observation, problem, catalog, snapshot,
-                        max_context_chars=self.limits.guidance_chars)
-                    current_guidance["observation_ref"] = observation["archive_ref"]
-                    state["retrieved_memory_ids"].extend(
-                        memory_id for item in current_guidance["guidance"]
-                        for memory_id in item.get("memory_ids", []))
-                    archive.write_record(
-                        f"attempts/attempt_{attempt:03d}/retrieval/error-guidance.json",
-                        current_guidance)
-                    persist_state(state)
+                    current_guidance = self._retrieve_error_guidance(
+                        observation, attempt=attempt, problem=problem, catalog=catalog,
+                        snapshot=snapshot, state=state, archive=archive,
+                        persist_state=persist_state)
                     parent_attempt = attempt
                     repair_observation = observation
                     continue
@@ -593,20 +807,9 @@ class Runtime:
             use_stage(static_next)
             persist_state(state)
             allow_latches = "level_sensitive_storage" in problem["retrieval_features"]
-            verification_plan = {
-                "schema_version": 1, "attempt_id": attempt_record["attempt_id"],
-                "candidate_hash": "sha256:" + digest, "verifier": self.verifier_identity,
-                "top": top, "stages": (["preflight", "compile", "elaborate", "simulate",
-                                           "synthesize"] if bench and self.simulation_verifier else
-                                          ["preflight", "compile", "elaborate", "synthesize"]),
-                "testbench": ({"origin": bench.origin, "sha256": bench.sha256}
-                              if bench and self.simulation_verifier else None),
-                "allow_latches": allow_latches,
-                "total_timeout": max(remaining(), 0),
-            }
-            plan_digest = hashlib.sha256(json.dumps(
-                verification_plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-            verification_plan["plan_id"] = "sha256:" + plan_digest[:16]
+            verification_plan = self._verification_plan(
+                attempt_record=attempt_record, digest=digest, top=top, bench=bench,
+                allow_latches=allow_latches, remaining_s=remaining())
             archive.write_record(
                 f"attempts/attempt_{attempt:03d}/verification-plan.json", verification_plan)
             if remaining() <= 0:
@@ -620,29 +823,9 @@ class Runtime:
                 bench.check_integrity()
             else:
                 result = self.verifier(archived_source, top=top, timeout=remaining())
-            if result.status == "passed" and not result.evidence.get("report"):
-                result = ToolResult("unknown", "Verifier returned passed without retained structured evidence")
-            report = result.evidence.get("report")
-            verification_ref = None
-            if report:
-                verification_ref = archive.add_vivado_result(attempt, report)
-                archived_verification = attempt_record["verification"]
-                complete_stage_evidence = (
-                    [stage.get("name") for stage in report.get("stages", [])]
-                    == verification_plan["stages"] and all(
-                    isinstance(stage, dict) and stage.get("success") is True
-                    for stage in report.get("stages", [])))
-                if result.status == "passed" and not (
-                        archived_verification["success"]
-                        and archived_verification["source_match"]
-                        and complete_stage_evidence):
-                    result = ToolResult(
-                        "unknown", "Verifier pass conflicts with retained source or stage evidence",
-                        evidence=result.evidence)
-                elif result.status != "passed" and archived_verification["success"]:
-                    result = ToolResult(
-                        "unknown", "Verifier outcome conflicts with a successful retained report",
-                        evidence=result.evidence)
+            result, report, verification_ref = self._retain_verification_result(
+                result, verification_plan=verification_plan, attempt=attempt,
+                attempt_record=attempt_record, archive=archive)
             vivado_observation = verification_observation(attempt_record["attempt_id"],
                                                           digest, result,
                                                           plan_id=verification_plan["plan_id"],
@@ -683,17 +866,10 @@ class Runtime:
                 continue
             if verification_next == "error_memory_retrieval":
                 use_stage(verification_next)
-                current_guidance = error_guidance(
-                    vivado_observation, problem, catalog, snapshot,
-                    max_context_chars=self.limits.guidance_chars)
-                current_guidance["observation_ref"] = vivado_observation["archive_ref"]
-                state["retrieved_memory_ids"].extend(
-                    memory_id for item in current_guidance["guidance"]
-                    for memory_id in item.get("memory_ids", []))
-                archive.write_record(
-                    f"attempts/attempt_{attempt:03d}/retrieval/error-guidance.json",
-                    current_guidance)
-                persist_state(state)
+                current_guidance = self._retrieve_error_guidance(
+                    vivado_observation, attempt=attempt, problem=problem, catalog=catalog,
+                    snapshot=snapshot, state=state, archive=archive,
+                    persist_state=persist_state)
                 feedback = result.summary
                 parent_attempt = attempt
                 repair_observation = vivado_observation
@@ -702,114 +878,30 @@ class Runtime:
 
         use_stage("candidate_selection")
         persist_state(state)
-        if selected_number is None and self.allow_unverified:
-            for attempt in unverified_candidates:
-                outcome = observations.get(attempt, {}).get("outcome")
-                if static_observations[attempt]["status"] == "passed" and outcome != "failed":
-                    selected_number = attempt
-                    break
-        selected = ""
-        verification_status = "none"
-        unverified_publication = False
-        if selected_number is not None:
-            archive.validate_stage_evidence(selected_number,
-                                            require_verification=selected_number in observations)
-            selected_path = archive.attempt_path(selected_number)
-            selected = selected_path.read_text(encoding="utf-8")
-            if selected_verified:
-                archive.select_final(selected_number,
-                                     acceptance_note="Selected after the configured Vivado plan passed; scope remains recorded")
-                verification_status = "passed_recorded_scope"
-            else:
-                archive.select_unverified(
-                    selected_number, allow_unverified=True,
-                    acceptance_note="Explicit policy permits publication after static gates; Vivado scope is unverified")
-                verification_status = "unverified"
-                unverified_publication = True
-                verification = observations.get(selected_number, {}).get("outcome", "not_run")
-        output.write("solution.v", selected)
-        rejected = []
-        for item in archive.summary["attempts"]:
-            if item["number"] == selected_number:
-                continue
-            reasons = []
-            static_status = static_observations.get(item["number"], {}).get("status")
-            vivado_status = observations.get(item["number"], {}).get("outcome")
-            if static_status and static_status != "passed":
-                reasons.append("static_" + static_status)
-            if vivado_status and vivado_status != "passed":
-                reasons.append("verification_" + vivado_status)
-            rejected.append({"attempt_id": item["attempt_id"],
-                             "reason_codes": reasons or ["not_selected"]})
-        selection = {"schema_version": 1,
-                     "status": "published" if selected_number is not None else "published_empty",
-                     "selected_attempt_id": (f"attempt_{selected_number:03d}"
-                                             if selected_number is not None else None),
-                     "selected_candidate_hash": ("sha256:" + archive.summary["attempts"][selected_number - 1]["candidate_hash"]
-                                                 if selected_number is not None else None),
-                     "selection": {"eligible": selected_number is not None,
-                                   "verification_status": verification_status,
-                                   "required_plan_complete": selected_verified,
-                                   "unverified_publication": unverified_publication,
-                                   "ranking_basis": ["configured plan passed"] if selected_verified else
-                                                    ["explicit unverified publication policy"] if selected_number else [],
-                                   "requirement_coverage": [],
-                                   "verification_scope": observations.get(selected_number, {}).get("scope", {}).get("established", [])
-                                                         if selected_number else [],
-                                   "unverified_scope": observations.get(selected_number, {}).get("scope", {}).get("not_established", [])
-                                                      if selected_number else []},
-                     "rejected_attempts": rejected, "solve_stop_reason": stop,
-                     "knowledge_snapshot_id": snapshot.get("snapshot_id"),
-                     "invoked_skill_ids": [item["name"] for item in invoked],
-                     "retrieved_memory_ids": state["retrieved_memory_ids"],
-                     "publication": {"output_ref": "solution.v",
-                                     "output_hash": "sha256:" + hashlib.sha256(selected.encode()).hexdigest(),
-                                     "archive_record_ref": "final/selection.json" if selected_number else None},
-                     "failure": None}
-        archive.record_selection(selection)
+        (selected_number, selected, verification, unverified_publication,
+         selection) = self._publish_selection(
+             selected_number=selected_number, selected_verified=selected_verified,
+             unverified_candidates=unverified_candidates, observations=observations,
+             static_observations=static_observations, archive=archive, output=output,
+             stop=stop, snapshot=snapshot, invoked=invoked,
+             retrieved_memory_ids=state["retrieved_memory_ids"],
+             verification=verification)
         state["selection"] = "final/selection-record.json"
         state["phase"] = "selected"
         persist_state(state)
 
-        experience = []
-        extraction_status = "skipped"
-        extraction_failure = None
         after_selection = advance("candidate_selection", selection)
         if after_selection not in ("experience_extraction", "complete"):
             raise ValueError(f"Unsupported transition from candidate_selection to {after_selection}")
-        if after_selection == "experience_extraction" and remaining(hard=True) > 0:
-            try:
-                use_stage(after_selection)
-                persist_state(state)
-                experience = extract_experience(
-                    problem=problem or {}, attempts=archive.summary["attempts"],
-                    observations=observations, selected_number=selected_number,
-                    selected_verified=selected_verified, selected_source=selected,
-                    retrieved_memory_ids=state["retrieved_memory_ids"],
-                    static_observations=static_observations)
-                extraction_status = "extracted" if experience else "empty"
-            except Exception as exc:
-                extraction_status = "failed"
-                extraction_failure = {"kind": "extraction_error", "exception_type": type(exc).__name__}
-                events.emit("experience_extraction", "failed", **extraction_failure)
-        candidate_payload = json.dumps(
-            experience, sort_keys=True, separators=(",", ":")).encode()
-        extraction = {"schema_version": 1,
-                      "status": extraction_status,
-                      "run_id": archive.path.name,
-                      "selection_ref": "final/selection-record.json",
-                      "policy_version": "runtime-skill-v1", "candidates": experience,
-                      "storage_ref": "experience/candidates.json",
-                      "content_hash": "sha256:" + hashlib.sha256(candidate_payload).hexdigest(),
-                      "failure": extraction_failure,
-                      "disposition": ("Skills disabled" if not self.skills_enabled else
-                                      "Extraction failed; published solution retained" if extraction_failure else
-                                      "Extraction skipped by route" if after_selection == "complete" else
-                                      "No remaining extraction budget" if extraction_status == "skipped" else
-                                      "Sanitized candidate retained for out-of-band review"
-                                      if experience else
-                                      "No sanitized reusable claim met the strict evidence-chain threshold")}
-        archive.write_record("experience/candidates.json", extraction)
+        extraction = self._build_experience_record(
+            should_extract=(after_selection == "experience_extraction"
+                            and remaining(hard=True) > 0),
+            after_selection=after_selection, problem=problem, archive=archive,
+            observations=observations, static_observations=static_observations,
+            selected_number=selected_number, selected_verified=selected_verified,
+            selected=selected, retrieved_memory_ids=state["retrieved_memory_ids"],
+            state=state, use_stage=use_stage, persist_state=persist_state,
+            events=events)
         terminal_stage = (after_selection if after_selection == "complete"
                           else advance("experience_extraction", extraction))
         if terminal_stage != "complete":
