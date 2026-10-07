@@ -11,6 +11,7 @@ from agent.tools.testbench.assembly import expand_testbench_request, request_sch
 from agent.tools.testbench.validate import validate_config
 from agent.tools.testbench.evaluate import evaluate
 from agent.tools.testbench.build import build_testbench
+from agent.verification.selftest_config import generate_configured_testbench
 from agent.verification.selftest import TESTBENCH_TOP
 
 
@@ -156,6 +157,30 @@ class Assemblies(unittest.TestCase):
         r,p=request('binary',{'op':'add'},[('input','a',3),('input','b',3),('output','y',3),('output','other',1)])
         r['ports'].pop('other')
         self.assertEqual(expand_testbench_request(r,prompt_text=p,design_top='TopModule').status,'unknown')
+
+    def test_real_public_generation_freezes_same_backend_once(self):
+        r,p=request('qualified_priority',{'polarity':14,'order':[5,1,3,0,2,4],'inhibited':[3,2,0]},
+                    [('input','req',6),('input','inhibit',1),('output','index',3),('output','valid',1),('output','multiple',1)])
+        class Model:
+            calls=0
+            def complete(self,messages,**kwargs):
+                self.calls+=1
+                self.messages=messages
+                return Completion(json.dumps(r),'scripted-assembly','stop',1500,100)
+        model=Model()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);events=Events(root/'events.jsonl')
+            try:
+                artifact=generate_configured_testbench(model,prompt=p,interface='',design_top='TopModule',archive=root,events=events,timeout=5,max_tokens=1024,context_chars=60000)
+            finally:events.close()
+            self.assertEqual(model.calls,1)
+            self.assertEqual(artifact.method,'configured');self.assertEqual(artifact.origin,'model')
+            self.assertTrue((root/'selftest/request.json').exists())
+            self.assertTrue((root/'selftest/config.json').exists())
+            self.assertNotIn('component_output',str(model.messages))
+            self.assertNotIn('R-VAL-',str(model.messages))
+            for phase in ('validation','evaluation','build'):
+                self.assertEqual(json.loads((root/f'selftest/{phase}.json').read_text())['status'],'passed')
 
     def test_schema_has_no_model_owned_net_graph_or_stimulus(self):
         self.assertNotIn('components',json.dumps(request_schema()))

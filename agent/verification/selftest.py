@@ -33,6 +33,32 @@ Use `timescale 1ns/1ps. No external files, includes, shell calls, DPI or VPI.
 No DUT implementation or substitute DUT. The testbench will be immutable.
 """
 
+# 配置式自测生成提示词：模型只产出配置 JSON，结构由唯一 schema 约束，此处仅补充语义指导
+CONFIG_SYSTEM = """Author one testbench configuration JSON object for the design described below.
+You do not write SystemVerilog, Python, or the DUT; the tools emit the testbench from your
+configuration and compute the expected values independently of any implementation.
+Field names, types and enumerations come only from the schema you are given. Do not invent
+keys, values or structures, and do not restate the schema.
+Express every specified behaviour: reset, enables and disabled controls, boundaries,
+priority, handshake, ranges and stated timing. Omit nothing that the specification requires
+and add nothing it does not state. Each requirement quote must be a byte-exact contiguous
+substring of the specification text you are given.
+Report the interface truthfully. Set interface_origin and interface_confidence to what the
+specification actually supports; if the port list is partial or uncertain, mark it partial or
+ambiguous instead of guessing.
+Omitting a block the design class needs is rejected before anything runs: a sequential design
+must supply clocking (clock port, active edge, period, reset port with polarity, sync/async mode,
+assert cycles, release phase and value, drive and compare phases); a combinational design must not
+declare clocking.
+Drive inputs with the schedule's pattern kinds (const, sequence, counter, toggle, hold, random,
+net) over cycle ranges, reusing a small named constants set. Never create one constant per cycle
+or per value; prefer a few long schedule entries over many tiny ones, because only one complete
+JSON object that fits the output budget can be checked.
+The host overwrites provenance.prompt_text_sha256, provenance.generated_by and
+provenance.builder with its own facts, so do not spend the response on them.
+Return exactly one JSON object and no prose, comments or markdown fences."""
+
+
 class TestbenchError(ValueError):
     """Generation failed a structural check; no behavior was verified."""
 
@@ -45,10 +71,25 @@ class TestbenchArtifact:
     requirements: tuple[dict, ...]
     top: str = TESTBENCH_TOP
     origin: str = "model"
+    # "generated" = the model wrote the SystemVerilog; "configured" = the tool emitted it
+    # from a validated configuration. origin stays the true authorship of the configuration.
+    method: str = "generated"
+    config_path: Path | None = None
+    # Semantic hash of the canonical configuration JSON, kept distinct from the hash of the
+    # bytes written to disk so re-indented or re-newlined files cannot masquerade as a change.
+    config_sha256: str | None = None
+    config_file_sha256: str | None = None
+    # Console-log budget supplied by the configuration pipeline. None keeps the pre-existing
+    # generate-mode log behaviour untouched.
+    max_log_bytes: int | None = None
+
     # 完整性校验：比对磁盘文件的 SHA-256 是否发生变动
     def check_integrity(self):
         if hashlib.sha256(self.path.read_bytes()).hexdigest() != self.sha256:
             raise TestbenchError("Frozen testbench changed; verification stopped")
+        if self.config_path is not None and self.config_file_sha256 is not None:
+            if hashlib.sha256(self.config_path.read_bytes()).hexdigest() != self.config_file_sha256:
+                raise TestbenchError("Frozen configuration changed; verification stopped")
 
 
 # An explicit $isunknown monitor is X/Z aware on its own; it does not need a !==/=== compare.

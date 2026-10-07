@@ -32,6 +32,7 @@ class ChatClient:
     base_url: str
     name: str
     api_key: str = field(default="", repr=False)
+    enable_thinking: bool | None = None
 
     def __post_init__(self):
         parsed = urllib.parse.urlsplit(self.base_url)
@@ -40,6 +41,8 @@ class ChatClient:
             raise ValueError("LLM_BASE_URL must be an HTTP(S) URL without credentials or query")
         if not self.name.strip():
             raise ValueError("MODEL_NAME or LLM_MODEL is required")
+        if self.enable_thinking is not None and not isinstance(self.enable_thinking, bool):
+            raise ValueError("enable_thinking must be a boolean or None")
 
     # 从系统环境变量中读取服务地址、模型名称与 API Key
     @classmethod
@@ -52,6 +55,8 @@ class ChatClient:
     def complete(self, messages, *, timeout, max_tokens):
         payload = {"model": self.name, "messages": messages, "temperature": 0.0,
                    "top_p": 1.0, "max_tokens": max_tokens, "stream": False}
+        if self.enable_thinking is not None:
+            payload["chat_template_kwargs"] = {"enable_thinking": self.enable_thinking}
         headers = {"Content-Type": "application/json", "User-Agent": "FodexAgent/1.0"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"

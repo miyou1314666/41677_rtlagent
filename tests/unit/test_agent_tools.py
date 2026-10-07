@@ -407,6 +407,14 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(self.requests[0]["max_tokens"], 100)
         self.assertFalse(self.requests[0]["stream"])
         self.assertNotIn("test-secret", repr(self.client))
+        self.assertNotIn("chat_template_kwargs", self.requests[0])
+
+    def test_configuration_client_can_explicitly_disable_thinking(self):
+        from dataclasses import replace
+        client = replace(self.client, enable_thinking=False)
+        client.complete([], timeout=3, max_tokens=100)
+        self.assertEqual(self.requests[0]["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertIsNone(self.client.enable_thinking, "ordinary generation/baseline must keep its original payload")
 
     def test_responses_style_usage_details_are_accepted_from_compatible_backend(self):
         self.body["usage"] = {

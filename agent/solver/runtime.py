@@ -28,6 +28,13 @@ from agent.verification.rtl import review_text
 from agent.verification.selftest import TestbenchError, generate_testbench
 
 
+# One configuration call may never outlive the work budget it borrows; the cap is local to the
+# config mode so the shared deadline, reserve and rounds stay untouched for every other mode.
+CONFIG_MODEL_TIMEOUT_CAP_S = 20.0
+CONFIG_MODEL_MAX_TOKENS = 1024
+CONFIG_VERIFICATION_RESERVE_S = 60.0
+
+
 @dataclass(frozen=True)
 class Limits:
     rounds: int = 3
@@ -59,13 +66,14 @@ class Runtime:
                  availability=None, skill_catalog: RuntimeSkillCatalog | None = None,
                  knowledge_catalog: Path | tuple[Path, ...] = DEFAULT_CATALOGS,
                  allow_unverified: bool = False,
-                 verifier_identity: str = "injected-verifier"):
+                 verifier_identity: str = "injected-verifier", configuration_model: Model | None = None):
         self.model, self.verifier, self.limits = model, verifier, limits
+        self.configuration_model = configuration_model if configuration_model is not None else model
         if not isinstance(skills_enabled, bool):
             raise ValueError("skills_enabled must be a boolean")
         self.skills_enabled = skills_enabled
-        if selftest_mode not in ("off", "auto", "generate"):
-            raise ValueError("Self-test mode must be off, auto, or generate")
+        if selftest_mode not in ("off", "auto", "generate", "config"):
+            raise ValueError("Self-test mode must be off, auto, generate, or config")
         self.selftest_mode = selftest_mode
         self.simulation_verifier = simulation_verifier
         self.availability = availability or (lambda: ToolResult("unavailable", "No verification backend configured"))
@@ -118,6 +126,34 @@ class Runtime:
                 timeout=max(remaining(), 0.001), max_tokens=self.limits.max_tokens,
                 context_chars=self.limits.context_chars,
                 context_tokens=self.limits.context_tokens)
+
+        # Imported only for the config mode so that a missing third-party schema validator can
+        # never break off/auto/generate or the official baseline.
+        def configure_selftest(design_top):
+            from agent.verification.selftest_config import generate_configured_testbench
+            budget = remaining() - CONFIG_VERIFICATION_RESERVE_S
+            if budget <= 0:
+                raise TestbenchError("Configured self-test skipped: verification time reserve")
+            return generate_configured_testbench(
+                self.configuration_model, prompt=prompt, interface=interface,
+                design_top=design_top, archive=archive.path, events=events,
+                timeout=min(budget, CONFIG_MODEL_TIMEOUT_CAP_S),
+                max_tokens=min(self.limits.max_tokens, CONFIG_MODEL_MAX_TOKENS),
+                context_chars=self.limits.context_chars,
+                context_tokens=self.limits.context_tokens)
+
+        def write_configuration_identity(attempt_number):
+            from agent.verification.selftest_config import CONFIG_TOOL_VERSIONS
+            archive.write_record(
+                f"attempts/attempt_{attempt_number:03d}/selftest-config.json",
+                {"method": bench.method, "origin": bench.origin,
+                 "testbench_top": bench.top, "testbench_sha256": bench.sha256,
+                 "config_sha256": bench.config_sha256,
+                 "config_file_sha256": bench.config_file_sha256,
+                 "config_archive_ref": "selftest/config.json",
+                 "manifest_archive_ref": "selftest/manifest.json",
+                 "tool_versions": CONFIG_TOOL_VERSIONS,
+                 "requirement_groups": len(bench.requirements)})
 
         state = None
 
@@ -464,6 +500,10 @@ class Runtime:
             attempt_record = archive.summary["attempts"][attempt - 1]
             if attempt_record["candidate_hash"] != digest:
                 raise ValueError("Archived candidate hash differs from generated RTL")
+            if bench is not None and bench.method == "configured":
+                # A repair attempt reuses the same frozen configuration, so it must carry the
+                # same identity record; only the first attempt freezes it.
+                write_configuration_identity(attempt)
             archived_source = archive.attempt_path(attempt)
             events.emit("archive", "result", round=round_number, attempt=attempt,
                         sha256=digest)
@@ -524,17 +564,31 @@ class Runtime:
                 stop = "deadline"
                 break
 
-            if self.selftest_mode == "auto" and bench is None and selftest_status == "not_run":
+            if (self.selftest_mode in ("auto", "config") and bench is None
+                    and selftest_status == "not_run"):
                 try:
-                    bench = generate_selftest(top)
+                    bench = (configure_selftest(top) if self.selftest_mode == "config"
+                             else generate_selftest(top))
                     archive.add_testbench_inputs(
                         attempt, [bench.path], testbench_origin=bench.origin)
+                    if bench.method == "configured":
+                        write_configuration_identity(attempt)
                     selftest_status = "frozen_unverified"
                 except (TestbenchError, ModelError) as exc:
-                    selftest_status = "generation_failed"
-                    stop = "selftest_generation_failed"
-                    events.emit("selftest", "failed", reason=str(exc))
-                    break
+                    if self.selftest_mode == "config":
+                        # A configuration defect stops the configuration only. It is recorded
+                        # once, never re-asked, never fed to the candidate repair path, and the
+                        # existing no-selftest DUT verification continues unchanged.
+                        selftest_status = "config_failed"
+                        events.emit("selftest", "failed", reason=str(exc), method="configured",
+                                    stage=getattr(exc, "stage", "model"),
+                                    findings_ref=getattr(exc, "evidence_ref", None),
+                                    findings=len(getattr(exc, "findings", ()) or ()))
+                    else:
+                        selftest_status = "generation_failed"
+                        stop = "selftest_generation_failed"
+                        events.emit("selftest", "failed", reason=str(exc))
+                        break
 
             use_stage(static_next)
             persist_state(state)
