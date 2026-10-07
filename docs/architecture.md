@@ -83,6 +83,8 @@ SHA-256 与其逐项匹配。修复尝试在创建时直接携带同一冻结测
 | `agent/verification/` | 冻结自测，并组织候选验证与完整流程 | 模型接口、核心工具和运行状态；不得包含求解决策 |
 | `agent/tools/types.py` | 共享工具观测值（`ToolResult`、`Status`） | 仅标准库；不得依赖具体实现 |
 | `agent/tools/rtl.py`、`vivado/` | RTL 文本检查、工具发现、阶段执行、DRC 与结果判定 | 核心执行边界；不得依赖模型、服务或开发审计 |
+| `agent/tools/repair/declarations.py` | 根据明确编译诊断提出局部声明修改；纯源码计算，不判定验证通过 | 共享 RTL 文本读取；不依赖模型、文件、验证编排或求解决策 |
+| `agent/verification/repair.py` | 核对编译阶段、候选归因与源码哈希后调用声明工具 | 核心修复工具；不拥有轮次、调用预算或候选选择 |
 | `agent/tools/testbench/validate.py`、`evaluate.py`、`build.py` | 配置式测试台的结构/语义校验、参考求值和 SV 生成；由 `agent/verification/selftest_config.py` 在 `config` 模式组合调用 | 核心工具与共享工具类型；不得读取 DUT 或依赖验证编排层 |
 | `agent/tools/testbench/assembly.py` | 题面事实组装器：生成配置连接、输入向量与输出检查，复用已有组件；不另建求值器 | 共享端口读取、配置常量与工具类型；不读候选或文件、不调用模型或仿真 |
 | `agent/tools/execution/` | 结果与接口类型、原生子进程清理 | 操作系统与进程原语；不得依赖模型、服务或修复策略 |
@@ -165,7 +167,13 @@ SHA-256，并把该完整文件身份写入 Skill 调用和模型调用归档；
 结论，以及诊断和检索指导只是数据。Skill 关闭或调用方只提供普通附加说明时继续使用
 完整公共策略。该选择由显式布尔契约控制，不能仅凭任意非空文本触发。
 
-初次生成仍要求完整 RTL。局部修复可优先返回具有固定文件头的单文件 unified diff；
+初次生成仍要求完整 RTL。修复由 Runtime 沿用既有轮次预算，先通过验证接口尝试
+声明工具；工具只处理明确的 VRFC 10-1280/10-9336，其他情况继续模型修复。
+工具成功只表示有修改提案，子候选必须重新静态检查与验证；没有模型调用时，
+归档如实记录 `not-invoked`。路由表的 repair 执行类型仍表示默认模型路径，实际
+阶段事件在声明工具命中时记录 `execution=host`，不新增状态机阶段。
+小文件（≤8000 UTF-8 字节）及格式错误后的模型重试优先返回完整 RTL，其他局部
+修复可优先返回具有固定文件头的单文件 unified diff；
 `agent.solver.candidates` 只在内存中把它应用到与 observation 绑定的已归档父候选，严格
 校验 hunk 范围、计数和上下文，并拒绝改路径、重叠、越界、空修改或不完整重建。
 模型也可回退为完整 RTL。只有完整重建且通过文本完整性检查的源码才进入
@@ -173,6 +181,8 @@ SHA-256，并把该完整文件身份写入 Skill 调用和模型调用归档；
 求解器把独立的格式反馈加入下一轮；它不替代也不重复候选 observation。归档记录响应
 格式、hunk 数、响应字符数和重建候选字符数，用于评估补丁收益；该机制减少的是修复
 输出量，不会省略输入中的完整父候选或放宽重新验证。
+模型修复按失败阶段限制调用时间并保留复验预算；具体范围、接口、当前限制与验证
+命令见 [RTL 修复工具说明](rtl-repair-tool.md)。
 
 求解器和核心工具不得导入 `adapter` 的具体实现。启动层可以注入 Windows 桥接；
 该桥接实现核心层拥有的接口。即使省略可选桥接，`agent/tools/` 下仍须保留比赛
@@ -299,7 +309,7 @@ skill/rtl-candidate-generation/          # 已接入的完整候选生成阶段
 skill/rtl-static-check/                  # 已接入的 Vivado 前静态门禁
 skill/rtl-vivado-verification/           # 已接入的证据保留验证阶段
 skill/rtl-error-memory-retrieval/        # 已接入的 promoted-only 错误检索
-skill/rtl-candidate-repair/              # 已接入的补丁优先、完整源码回退修复
+skill/rtl-candidate-repair/              # 已接入的声明工具与完整源码/严格补丁修复
 skill/rtl-candidate-selection/           # 已接入的证据选择与发布
 skill/rtl-experience-extraction/         # 已接入的运行内提取处置
 skill/rtl-experience-promotion/          # 仅解题外授权流程，不自动加载

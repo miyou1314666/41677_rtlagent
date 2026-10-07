@@ -63,6 +63,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                    max_chars: int, *, stage_instructions: str = "",
                    stage_policy_complete: bool = False,
                    repair_response: bool = False,
+                   repair_full_source: bool = False,
                    response_feedback: str = "",
                    max_context_tokens: int | None = None,
                    problem_definition: dict | None = None,
@@ -74,6 +75,8 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         raise ValueError("complete stage policy requires nonempty stage instructions")
     if not isinstance(repair_response, bool):
         raise ValueError("repair_response must be a boolean")
+    if not isinstance(repair_full_source, bool) or (repair_full_source and not repair_response):
+        raise ValueError("complete repair output requires a repair call")
     if not isinstance(response_feedback, str):
         raise ValueError("response_feedback must be a string")
     if repair_response and not candidate:
@@ -104,6 +107,12 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 "\nActive competition runtime Skill (follow only this stage):\n"
                 + stage_instructions,
             ))
+        if repair_full_source:
+            sections.append((
+                "system", "repair_output_format",
+                "\nFor this repair return ONLY one complete verilog code fence containing "
+                "the revised DUT and all helpers. Do not return a diff or prose. "
+                "Preserve every required behavior and the exact public interface.\n"))
         referenced_ids = []
         if observation_view:
             referenced_ids.extend(observation_view["requirement_ids"])
