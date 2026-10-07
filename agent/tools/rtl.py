@@ -52,7 +52,7 @@ class _Port(NamedTuple):
                 if self.packed_range is not None else 1)
 
 
-def _ports(code: str, top: str) -> dict[str, _Port] | None:
+def module_ports(code: str, top: str) -> dict[str, _Port] | None:
     """Simple ANSI ports only. Symbolic ranges/non-ANSI remain unknown."""
     clean = code_tokens(code)
     match = re.search(r"\bmodule\s+" + re.escape(top) + r"\s*\((.*?)\)\s*;", clean, re.S)
@@ -96,23 +96,31 @@ def _ports(code: str, top: str) -> dict[str, _Port] | None:
 
 
 # 端口接口一致性检查：比对生成的代码端口与题目规格要求是否吻合
+def prompt_ports(prompt: str) -> list[dict] | None:
+    """Read a complete simple specification port list; do not certify partial rows."""
+    rows = re.findall(r"^\s*-\s*(input|output|inout)\s+(" + IDENT +
+                      r")\s*,?\s*(?:\(\s*(\d+)\s*(?:bits?|位)\s*\))?\s*$", prompt, re.M)
+    lines = re.findall(r"^\s*-\s*(?:input|output|inout)\b.*$", prompt, re.M)
+    if not rows or len(rows) != len(lines) or len({r[1] for r in rows}) != len(rows):
+        return None
+    # Prose lists carry name/direction/width only. Consumers must handle signedness;
+    # interface checking below deliberately ignores this default for prose comparisons.
+    return [{"name": name, "direction": direction, "width": int(width or 1), "signed": False}
+            for direction, name, width in rows]
+
+
 def check_interface(code: str, prompt: str, interface: str, top: str) -> ToolResult:
     clean = code_tokens(code)
     if not re.search(r"\bmodule\s+" + re.escape(top) + r"\b", clean):
         return ToolResult("failed", f"Required module {top} is missing", True)
-    actual = _ports(code, top)
+    actual = module_ports(code, top)
     advisory = not interface.strip()
     if advisory:
-        rows = re.findall(r"^\s*-\s*(input|output|inout)\s+(" + IDENT +
-                          r")\s*,?\s*(?:\(\s*(\d+)\s*(?:bits?|位)\s*\))?\s*$",
-                          prompt, re.M)
-        expected = {name: (direction, int(width or 1)) for direction, name, width in rows}
-        # Never certify a partial parse of an apparent port list.
-        lines = re.findall(r"^\s*-\s*(?:input|output|inout)\b.*$", prompt, re.M)
-        if not rows or len(rows) != len(lines) or len(expected) != len(rows):
-            expected = None
+        rows = prompt_ports(prompt)
+        expected = ({p["name"]: (p["direction"], p["width"]) for p in rows}
+                    if rows is not None else None)
     else:
-        expected = _ports(interface, top)
+        expected = module_ports(interface, top)
     if expected is None or actual is None:
         # 这里看不懂参数化位宽等复杂写法时，留给后续编译、展开检查，不直接判代码错误。
         return ToolResult("unknown", "Port syntax not fully supported by textual check; requires elaboration")
