@@ -376,6 +376,11 @@ class TransportTests(unittest.TestCase):
             def log_message(self, format: str, *args: object) -> None:
                 pass
 
+        # Loopback assertions must not depend on ambient proxy configuration: urllib matches
+        # no_proxy literally, so a wildcard entry such as "127.*" still routes these requests
+        # through a configured http_proxy and the in-test handler is never reached.
+        self._ambient_no_proxy = (os.environ.get("no_proxy"), os.environ.get("NO_PROXY"))
+        os.environ["no_proxy"] = os.environ["NO_PROXY"] = "127.0.0.1,localhost"
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -385,6 +390,11 @@ class TransportTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
+        for name, value in zip(("no_proxy", "NO_PROXY"), self._ambient_no_proxy):
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
     def test_request_and_usage(self):
         reply = self.client.complete([{"role": "user", "content": "test"}], timeout=3, max_tokens=100)
