@@ -1,0 +1,22 @@
+{
+  "basis": "T02-CONTRACT-DRAFT.md §3.6 白纸黑字：fsm 的 transitions[].priority 为整数，同一 from 状态下不得重复。components[0](u_fsm) 有两条 from=S0、priority=1 的转移，违规位置在第二条 transitions[1].priority。错误码前缀沿用 §2.1 的 duplicate_id：§3.6 这条只给了 config_invalid 类而没有独立码名（该命名缺口另报 T02）。",
+  "defect": "R06",
+  "findings": [
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "duplicate_id:S0.priority=1",
+      "path": "/components/0/params/transitions/1/priority",
+      "rule_id": "R-VAL-FSM-FULL"
+    }
+  ],
+  "input_sha256": {
+    "config": "b7752846816e226465066f03558f92be6d266847d62b7783ed885a03c3f2c49f",
+    "prompt": "1f21158ba25f1924495fd4d44604b99c8c8642a4915b7821f3b737f4aad28cd8",
+    "source": "/home/yl/fodex-task-artifacts/testbench-library/t03/review/temporal/duplicate_transition_priorities.json"
+  },
+  "reason": "T02-CONTRACT-DRAFT.md §3.6 白纸黑字：fsm 的 transitions[].priority 为整数，同一 from 状态下不得重复。components[0](u_fsm) 有两条 from=S0、priority=1 的转移，违规位置在第二条 transitions[1].priority。错误码前缀沿用 §2.1 的 duplicate_id：§3.6 这条只给了 config_invalid 类而没有独立码名（该命名缺口另报 T02）。",
+  "rule_ids": [
+    "R-VAL-FSM-FULL"
+  ],
+  "status": "unknown"
+}

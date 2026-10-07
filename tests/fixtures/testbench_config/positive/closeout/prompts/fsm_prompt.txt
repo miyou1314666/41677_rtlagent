@@ -1,0 +1,17 @@
+# closeout.fsm 三状态命令序列机（合成题面）
+
+请实现一个名为 `TopModule` 的模块，接口如下。除特别说明外，所有输入输出端口都是一位。
+
+ - input clk
+ - input rst_n
+ - input cmd (2 bits)
+ - input flag
+ - output state (2 bits)
+ - output enter_s2
+
+实现一个三状态 FSM（s0/s1/s2，编码 0/1/2），时钟上升沿有效。
+`rst_n` 是低电平有效的异步复位，复位到 s0。
+转移规则：s0 且 cmd==1 → s1；s1 且 flag=1 → s2；s2 且 cmd==2 → s0；
+其余情况保持当前状态（else hold）。
+`state` 输出当前状态编码（寄存输出）。`enter_s2` 在本拍发生「进入 s2 的转移」时
+为 1（转移输出，目标状态定位），其余拍为 0。

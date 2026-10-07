@@ -1,0 +1,198 @@
+{
+  "schema_version": 2,
+  "config_id": "review.temporal.initialized_before_delayed_check",
+  "design_class": "sequential",
+  "provenance": {
+    "prompt_text_sha256": "6277570f918462b946f3e1ce163eb46a3d2fc2dae444027fa0441cb3cf7c3be8",
+    "synthetic": true,
+    "interface_origin": "prompt_prose",
+    "interface_confidence": "complete",
+    "generated_by": {
+      "model_id": "manual NOT invoked",
+      "actually_invoked": false
+    },
+    "evaluation_side_material_accessed": false,
+    "builder": {
+      "name": "fodex-spec-config",
+      "version": "T02-draft-r2",
+      "library_version": "components-v1"
+    }
+  },
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "A one-bit rising-edge register has unspecified power-up initial value and asynchronous active-low zero reset. Input i supplies data and enable. After reset release i stays 1 for four cycles; q must be 1 at cycle 3. No output comparison occurs before then.",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "design_note",
+        "quotes": [
+          {
+            "text": "A one-bit rising-edge register has unspecified power-up initial value and asynchronous active-low zero reset. Input i supplies data and enable. After reset release i stays 1 for four cycles; q must be 1 at cycle 3. No output comparison occurs before then.",
+            "locator": "temporal-review:synthetic"
+          }
+        ]
+      },
+      "derived": false
+    }
+  ],
+  "interface": {
+    "design_top": "TopModule",
+    "ports": [
+      {
+        "name": "clk",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "rst_n",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "i",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "q",
+        "direction": "output",
+        "width": 1,
+        "signed": false
+      }
+    ]
+  },
+  "clocking": {
+    "clock_port": "clk",
+    "active_edge": "posedge",
+    "period_ns": 10,
+    "reset": {
+      "port": "rst_n",
+      "polarity": "active_low",
+      "mode": "async",
+      "assert_cycles": 2,
+      "release_phase": "inactive_edge",
+      "value": 0
+    },
+    "drive_phase": "inactive_edge",
+    "compare_phase": "after_active_edge_settle"
+  },
+  "constants": [],
+  "nets": [
+    {
+      "id": "n_i",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "i"
+      }
+    },
+    {
+      "id": "n_state",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_fsm",
+        "output": "q"
+      }
+    }
+  ],
+  "components": [
+    {
+      "id": "u_fsm",
+      "kind": "reg",
+      "params": {
+        "width": 1
+      },
+      "inputs": {
+        "d": "n_i",
+        "enable": "n_i"
+      },
+      "initial": "x",
+      "reset": {
+        "mode": "async",
+        "polarity": "active_low",
+        "value": "from_clocking"
+      },
+      "priority": [
+        "reset",
+        "enable",
+        "hold"
+      ],
+      "outputs": [
+        {
+          "name": "q",
+          "timing": "committed"
+        }
+      ]
+    }
+  ],
+  "stimulus": {
+    "sources": [
+      {
+        "id": "s_i",
+        "port": "i"
+      }
+    ],
+    "schedule": [
+      {
+        "cycles": 4,
+        "assign": {
+          "s_i": {
+            "kind": "const",
+            "value": 1
+          }
+        }
+      }
+    ],
+    "drain_cycles": 0
+  },
+  "checks": [
+    {
+      "id": "chk_q",
+      "requirement_id": "R1",
+      "kind": "output_equals",
+      "target_port": "q",
+      "expect": {
+        "kind": "net",
+        "ref": "n_state"
+      },
+      "when": {
+        "at_cycle": 3
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "q must follow encoded state"
+    },
+    {
+      "id": "chk_q_final",
+      "requirement_id": "R1",
+      "kind": "final_value",
+      "expect": {
+        "kind": "net",
+        "ref": "n_state"
+      },
+      "on_fail": "fatal",
+      "message": "q must follow encoded state",
+      "target_kind": "port",
+      "target": "q"
+    }
+  ],
+  "budgets": {
+    "max_components": 64,
+    "max_nets": 128,
+    "max_checks": 256,
+    "max_schedule_cycles": 512,
+    "max_expanded_stimulus_cycles": 4096,
+    "max_reset_pulses": 8,
+    "max_source_chars": 100000,
+    "max_expected_literals": 20000,
+    "max_spec_chars": 60000
+  }
+}

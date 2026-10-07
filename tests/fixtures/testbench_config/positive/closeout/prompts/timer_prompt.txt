@@ -1,0 +1,18 @@
+# closeout.timer 可重触发 8 位递减计时器（合成题面）
+
+请实现一个名为 `TopModule` 的模块，接口如下。除特别说明外，所有输入输出端口都是一位。
+
+ - input clk
+ - input rst_n
+ - input start
+ - input pause
+ - output value (8 bits)
+ - output done
+ - output busy
+
+实现一个 8 位递减计时器：`start` 为 1 时装载初值 3 并开始计数（运行中再次 start
+重装并中止当前计时），每拍减 1，计到 0 时 `done` 输出持续 2 拍的脉冲，
+随后自动重装初值 3 继续计时（on_done reload）。`pause` 为 1 的拍计数暂停，
+但 done 脉宽倒计时不受暂停影响。`busy` 从启动到停止为 1。
+`rst_n` 是低电平有效的异步复位，复位值为 value=0、done=0、busy=0。
+时钟上升沿有效。

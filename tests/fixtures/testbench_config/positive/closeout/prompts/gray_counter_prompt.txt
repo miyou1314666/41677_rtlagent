@@ -1,0 +1,15 @@
+# closeout.gray 4 位 Gray 码计数器（合成题面）
+
+请实现一个名为 `TopModule` 的模块，接口如下。除特别说明外，所有输入输出端口都是一位。
+
+ - input clk
+ - input rst_n
+ - input en
+ - output q_binary (4 bits)
+ - output q_gray (4 bits)
+
+实现一个 4 位计数器：en 为 1 时内部按二进制加 1，`q_binary` 输出二进制计数值，
+`q_gray` 输出其 Gray 编码（b ^ (b>>1)）。时钟上升沿有效。
+`rst_n` 是低电平有效的异步复位，复位值为二进制 0（q_gray 亦为 0）。
+at_max/at_min 等辅助判定一律按二进制值进行。
+en 为 0 时二进制计数保持，Gray 编码由保持的计数值计算。

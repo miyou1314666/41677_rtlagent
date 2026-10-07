@@ -1,0 +1,646 @@
+{
+  "schema_version": 2,
+  "config_id": "synthetic.ex2.two-stage-register",
+  "design_class": "sequential",
+  "provenance": {
+    "prompt_text_sha256": "7bfc83474f8f8a75e6704d9533eb42fe38e33122c7fe1bb6a140f2e8030ade64",
+    "synthetic": true,
+    "problem_id": "synthetic_two_stage_register_ex2",
+    "interface_origin": "prompt_prose",
+    "interface_confidence": "complete",
+    "generated_by": {
+      "model_id": "coding-agent-session (Qwen3.8-Max NOT invoked)",
+      "actually_invoked": false,
+      "params": {
+        "authoring": "manual_by_coding_agent",
+        "paid_api_calls": 0,
+        "note": "Synthetic example hand-authored for T02. prompt_text_sha256 is the sha256 of the design-note text in traces/ex2_design_note.md; recompute it if that text is edited. synthetic=true means set_id and dataset_delivery must be absent and every source.quotes[].kind must be design_note. Not part of the VerilogEval dataset and must not be counted as dataset coverage."
+      }
+    },
+    "evaluation_side_material_accessed": false,
+    "builder": {
+      "name": "fodex-spec-config",
+      "version": "T02-draft-r2",
+      "library_version": "components-v1"
+    }
+  },
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "\u6a21\u5757\u540d TopModule\uff0c\u63a5\u53e3\u4e3a clk\u3001rst_n\u3001en\u3001d(8 \u4f4d) \u8f93\u5165\uff0cq1(8 \u4f4d)\u3001q2(8 \u4f4d) \u8f93\u51fa\uff0c\u65e0\u5176\u4ed6\u7aef\u53e3\u3002",
+      "mandatory": true,
+      "evidence_kind": "structural",
+      "source": {
+        "kind": "design_note",
+        "quotes": [
+          {
+            "text": " - input clk\n - input rst_n\n - input en\n - input d (8 bits)\n - output q1 (8 bits)\n - output q2 (8 bits)",
+            "locator": "ex2_design_note.md#L15-L20"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R2",
+      "text": "\u6240\u6709\u72b6\u6001\u53d8\u5316\u53d1\u751f\u5728 clk \u4e0a\u5347\u6cbf\uff0c\u8f93\u51fa\u662f\u5bc4\u5b58\u7684\u4e14\u5728\u4e0a\u5347\u6cbf\u4e4b\u95f4\u4fdd\u6301\u7a33\u5b9a\uff0c\u6545\u4e24\u4e2a\u7ec4\u4ef6\u8f93\u51fa\u7684 timing \u90fd\u5fc5\u987b\u662f committed\uff0clatency_cycles \u4e3a 0\u3002",
+      "mandatory": true,
+      "evidence_kind": "structural",
+      "source": {
+        "kind": "design_note",
+        "quotes": [
+          {
+            "text": "\u6240\u6709\u72b6\u6001\u53d8\u5316\u90fd\u53d1\u751f\u5728 clk \u7684\u4e0a\u5347\u6cbf\u3002",
+            "locator": "ex2_design_note.md#L22"
+          },
+          {
+            "text": "\u8f93\u51fa\u662f\u5bc4\u5b58\u7684\uff0c\u5728\u4e0a\u5347\u6cbf\u4e4b\u95f4\u4fdd\u6301\u7a33\u5b9a\u3002",
+            "locator": "ex2_design_note.md#L26"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R3",
+      "text": "\u7b2c\u4e00\u7ea7\uff1aen \u4e3a 1 \u65f6 q1 \u5728\u4e0a\u5347\u6cbf\u8f7d\u5165\u5f53\u524d\u7684 d\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "design_note",
+        "quotes": [
+          {
+            "text": "\u7b2c\u4e00\u7ea7\uff1a\u5f53 `en` \u4e3a 1 \u65f6\uff0cq1 \u5728\u4e0a\u5347\u6cbf\u8f7d\u5165\u5f53\u524d\u7684 `d`\uff1b\u5f53 `en` \u4e3a 0 \u65f6 q1 \u4fdd\u6301\u3002",
+            "locator": "ex2_design_note.md#L30"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R4",
+      "text": "\u7b2c\u4e8c\u7ea7\uff1aen \u4e3a 1 \u65f6 q2 \u5728\u540c\u4e00\u4e2a\u4e0a\u5347\u6cbf\u8f7d\u5165 q1 \u5728\u8be5\u6cbf\u4e4b\u524d\u7684\u503c\uff0c\u4e24\u7ea7\u5e76\u884c\u66f4\u65b0\uff0cq2 \u76f8\u5bf9 q1 \u6070\u597d\u5ef6\u8fdf\u4e00\u62cd\uff0c\u4e0d\u5f97\u584c\u7f29\u4e3a q2 == q1\u3002\u8fd9\u8981\u6c42 u_r2 \u7684 d \u8f93\u5165\u63a5 u_r1 \u7684 timing=prior \u8f93\u51fa\uff0c\u800c\u4e0d\u662f committed \u8f93\u51fa\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "design_note",
+        "quotes": [
+          {
+            "text": "\u7b2c\u4e8c\u7ea7\uff1a\u5f53 `en` \u4e3a 1 \u65f6\uff0cq2 \u5728**\u540c\u4e00\u4e2a**\u4e0a\u5347\u6cbf\u8f7d\u5165 q1 \u5728\u8be5\u6cbf**\u4e4b\u524d**\u7684\u503c\uff1b\n  \u5f53 `en` \u4e3a 0 \u65f6 q2 \u4fdd\u6301\u3002",
+            "locator": "ex2_design_note.md#L31-L32"
+          },
+          {
+            "text": "\u4e5f\u5c31\u662f\u8bf4\uff0c\u4e24\u7ea7\u5728\u540c\u4e00\u4e2a\u65f6\u949f\u6cbf\u5e76\u884c\u66f4\u65b0\uff0cq2 \u76f8\u5bf9 q1 \u6070\u597d\u5ef6\u8fdf\u4e00\u62cd\uff0c\n\u65e2\u4e0d\u4ea7\u751f\u989d\u5916\u5ef6\u8fdf\uff0c\u4e5f\u4e0d\u584c\u7f29\u6210 `q2 == q1`\u3002",
+            "locator": "ex2_design_note.md#L34-L35"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R5",
+      "text": "en \u4e3a 0 \u7684\u90a3\u4e00\u62cd\uff0c\u5373\u4f7f d \u540c\u65f6\u6539\u53d8\uff0cq1 \u4e0e q2 \u90fd\u4e0d\u5f97\u53d8\u5316\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "design_note",
+        "quotes": [
+          {
+            "text": "`en` \u4e3a 0 \u7684\u90a3\u4e00\u62cd\uff0c\u5373\u4f7f `d` \u540c\u65f6\u6539\u53d8\uff0cq1 \u4e0e q2 \u90fd\u4e0d\u5f97\u53d8\u5316\u3002",
+            "locator": "ex2_design_note.md#L36"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R6",
+      "text": "rst_n \u662f\u4f4e\u7535\u5e73\u6709\u6548\u7684\u5f02\u6b65\u590d\u4f4d\uff0c\u4f18\u5148\u4e8e en \u4e0e d\uff1b\u590d\u4f4d\u65f6 q1=0\u3001q2=0\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "design_note",
+        "quotes": [
+          {
+            "text": "`rst_n` \u662f**\u4f4e\u7535\u5e73\u6709\u6548\u7684\u5f02\u6b65\u590d\u4f4d**\uff0c\u5e76\u4e14\u4f18\u5148\u4e8e `en` \u4e0e `d`\uff1b\n\u590d\u4f4d\u65f6\u8f93\u51fa\u4e3a q1=0\u3001q2=0\uff0c\u5185\u90e8\u72b6\u6001\u4e5f\u6309\u6b64\u590d\u4f4d\u3002",
+            "locator": "ex2_design_note.md#L23-L24"
+          }
+        ]
+      },
+      "derived": false
+    },
+    {
+      "id": "R7",
+      "text": "\u590d\u4f4d\u91ca\u653e\u4e4b\u540e q1 \u4e0e q2 \u90fd\u5fc5\u987b\u6709\u786e\u5b9a\u503c\uff0c\u4e0d\u5f97\u51fa\u73b0 X/Z\uff1b\u8fd9\u662f R6\u300c\u590d\u4f4d\u65f6\u8f93\u51fa\u4e3a 0\u300d\u7684\u53ef\u89c2\u6d4b\u63a8\u8bba\u3002",
+      "mandatory": true,
+      "evidence_kind": "runtime_check",
+      "source": {
+        "kind": "design_note",
+        "quotes": [
+          {
+            "text": "\u6240\u6709\u7aef\u53e3\u90fd\u662f\u65e0\u7b26\u53f7\u4f4d\u5411\u91cf\uff0c\u9664\u975e\u53e6\u6709\u660e\u786e\u8bf4\u660e\u3002",
+            "locator": "ex2_design_note.md#L38"
+          }
+        ]
+      },
+      "derived": true
+    }
+  ],
+  "interface": {
+    "design_top": "TopModule",
+    "ports": [
+      {
+        "name": "clk",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "rst_n",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "en",
+        "direction": "input",
+        "width": 1,
+        "signed": false
+      },
+      {
+        "name": "d",
+        "direction": "input",
+        "width": 8,
+        "signed": false
+      },
+      {
+        "name": "q1",
+        "direction": "output",
+        "width": 8,
+        "signed": false
+      },
+      {
+        "name": "q2",
+        "direction": "output",
+        "width": 8,
+        "signed": false
+      }
+    ]
+  },
+  "clocking": {
+    "clock_port": "clk",
+    "active_edge": "posedge",
+    "period_ns": 10,
+    "reset": {
+      "port": "rst_n",
+      "polarity": "active_low",
+      "mode": "async",
+      "assert_cycles": 2,
+      "release_phase": "inactive_edge",
+      "value": 0
+    },
+    "drive_phase": "inactive_edge",
+    "compare_phase": "after_active_edge_settle"
+  },
+  "constants": [],
+  "nets": [
+    {
+      "id": "n_d",
+      "width": 8,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "d"
+      }
+    },
+    {
+      "id": "n_en",
+      "width": 1,
+      "signed": false,
+      "driver": {
+        "kind": "port_input",
+        "port": "en"
+      }
+    },
+    {
+      "id": "n_q1",
+      "width": 8,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_r1",
+        "output": "q"
+      }
+    },
+    {
+      "id": "n_q1_prev",
+      "width": 8,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_r1",
+        "output": "q_prev"
+      }
+    },
+    {
+      "id": "n_q2",
+      "width": 8,
+      "signed": false,
+      "driver": {
+        "kind": "component_output",
+        "instance": "u_r2",
+        "output": "q"
+      }
+    }
+  ],
+  "components": [
+    {
+      "id": "u_r1",
+      "kind": "reg",
+      "params": {
+        "width": 8
+      },
+      "inputs": {
+        "d": "n_q2",
+        "enable": "n_en"
+      },
+      "initial": "zero",
+      "reset": {
+        "mode": "async",
+        "polarity": "active_low",
+        "value": "from_clocking"
+      },
+      "priority": [
+        "reset",
+        "enable",
+        "hold"
+      ],
+      "outputs": [
+        {
+          "name": "q",
+          "timing": "committed"
+        },
+        {
+          "name": "q_prev",
+          "timing": "prior"
+        }
+      ]
+    },
+    {
+      "id": "u_r2",
+      "kind": "reg",
+      "params": {
+        "width": 8
+      },
+      "inputs": {
+        "d": "n_q1",
+        "enable": "n_en"
+      },
+      "initial": "zero",
+      "reset": {
+        "mode": "async",
+        "polarity": "active_low",
+        "value": "from_clocking"
+      },
+      "priority": [
+        "reset",
+        "enable",
+        "hold"
+      ],
+      "outputs": [
+        {
+          "name": "q",
+          "timing": "committed"
+        }
+      ]
+    }
+  ],
+  "stimulus": {
+    "sources": [
+      {
+        "id": "s_d",
+        "port": "d"
+      },
+      {
+        "id": "s_en",
+        "port": "en"
+      }
+    ],
+    "schedule": [
+      {
+        "cycles": 4,
+        "note": "c0-c3 \u8fde\u7eed\u88c5\u8f7d\uff0c\u5f62\u6210\u4e24\u7ea7\u6d41\u6c34\u586b\u5145",
+        "assign": {
+          "s_d": {
+            "kind": "sequence",
+            "values": [
+              161,
+              162,
+              163,
+              164
+            ]
+          },
+          "s_en": {
+            "kind": "const",
+            "value": 1
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c4 hold\uff1ad \u4e0d\u53d8\uff0cen=0",
+        "assign": {
+          "s_d": {
+            "kind": "const",
+            "value": 164
+          },
+          "s_en": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c5 hold\uff1ad \u6539\u53d8\u4f46 en=0\uff0c\u5fc5\u987b\u88ab\u5b8c\u5168\u5ffd\u7565\uff08\u6bd4 c4 \u66f4\u5f3a\u7684\u4fdd\u6301\u7528\u4f8b\uff09",
+        "assign": {
+          "s_d": {
+            "kind": "const",
+            "value": 169
+          },
+          "s_en": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      },
+      {
+        "cycles": 4,
+        "note": "c6-c9 \u6062\u590d\u88c5\u8f7d",
+        "assign": {
+          "s_d": {
+            "kind": "sequence",
+            "values": [
+              165,
+              166,
+              167,
+              168
+            ]
+          },
+          "s_en": {
+            "kind": "const",
+            "value": 1
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c10 \u6b63\u5e38\u88c5\u8f7d",
+        "assign": {
+          "s_d": {
+            "kind": "const",
+            "value": 238
+          },
+          "s_en": {
+            "kind": "const",
+            "value": 1
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c11 \u4e0e reset_pulses \u540c\u62cd\uff1aen=1 \u4e14 d=0xDD\uff0c\u5f02\u6b65\u590d\u4f4d\u5fc5\u987b\u538b\u8fc7\u4e8c\u8005",
+        "assign": {
+          "s_d": {
+            "kind": "const",
+            "value": 221
+          },
+          "s_en": {
+            "kind": "const",
+            "value": 1
+          }
+        }
+      },
+      {
+        "cycles": 2,
+        "note": "c12-c13 \u590d\u4f4d\u91ca\u653e\u540e\u91cd\u65b0\u586b\u5145\uff1bc12 \u7684 q2 \u5fc5\u987b\u662f 0\uff08q1 \u590d\u4f4d\u540e\u7684\u65e7\u503c\uff09",
+        "assign": {
+          "s_d": {
+            "kind": "sequence",
+            "values": [
+              177,
+              178
+            ]
+          },
+          "s_en": {
+            "kind": "const",
+            "value": 1
+          }
+        }
+      },
+      {
+        "cycles": 1,
+        "note": "c14 hold\uff1ad \u6539\u53d8\u4f46 en=0",
+        "assign": {
+          "s_d": {
+            "kind": "const",
+            "value": 179
+          },
+          "s_en": {
+            "kind": "const",
+            "value": 0
+          }
+        }
+      }
+    ],
+    "reset_pulses": [
+      {
+        "at_cycle": 11,
+        "cycles": 1,
+        "note": "\u5f02\u6b65\u4e2d\u9014\u590d\u4f4d\uff1a\u5728 c11 \u7684\u975e\u6709\u6548\u8fb9\u6cbf\u62c9\u4f4e rst_n\uff0c\u4fdd\u6301\u6574\u62cd\uff0c\u5728 c12 \u7684\u975e\u6709\u6548\u8fb9\u6cbf\u91ca\u653e\uff08T01 \u6559\u8bad 1\uff1a\u91ca\u653e\u5fc5\u987b\u5728 inactive_edge\uff09"
+      }
+    ],
+    "drain_cycles": 2
+  },
+  "checks": [
+    {
+      "id": "chk_q1_all",
+      "requirement_id": "R3",
+      "kind": "output_equals",
+      "target_port": "q1",
+      "expect": {
+        "kind": "net",
+        "ref": "n_q1"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 14
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "q1 must load d on every enabled rising edge"
+    },
+    {
+      "id": "chk_q2_all",
+      "requirement_id": "R4",
+      "kind": "output_equals",
+      "target_port": "q2",
+      "expect": {
+        "kind": "net",
+        "ref": "n_q2"
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 14
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "q2 must be q1 delayed by exactly one cycle"
+    },
+    {
+      "id": "chk_q2_not_collapsed",
+      "requirement_id": "R4",
+      "kind": "output_equals",
+      "target_port": "q2",
+      "expect": {
+        "kind": "literal",
+        "value": 161
+      },
+      "when": {
+        "at_cycle": 1
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "c1: q2 must still be 0xA1 while q1 is already 0xA2; a collapsed chain would give 0xA2"
+    },
+    {
+      "id": "chk_hold_q1",
+      "requirement_id": "R5",
+      "kind": "output_stable",
+      "target_port": "q1",
+      "while": {
+        "op": "compare",
+        "net": "n_en",
+        "compare_op": "eq",
+        "operand": {
+          "kind": "literal",
+          "value": 0
+        }
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 1,
+        "to_cycle": 14
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "q1 must not move while en is low, even if d changes"
+    },
+    {
+      "id": "chk_hold_q2",
+      "requirement_id": "R5",
+      "kind": "output_stable",
+      "target_port": "q2",
+      "while": {
+        "op": "compare",
+        "net": "n_en",
+        "compare_op": "eq",
+        "operand": {
+          "kind": "literal",
+          "value": 0
+        }
+      },
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 1,
+        "to_cycle": 14
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "q2 must not move while en is low"
+    },
+    {
+      "id": "chk_async_reset_q1",
+      "requirement_id": "R6",
+      "kind": "output_equals",
+      "target_port": "q1",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 11
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "async reset at c11 must beat en=1 and d=0xDD"
+    },
+    {
+      "id": "chk_async_reset_q2",
+      "requirement_id": "R6",
+      "kind": "output_equals",
+      "target_port": "q2",
+      "expect": {
+        "kind": "literal",
+        "value": 0
+      },
+      "when": {
+        "at_cycle": 11
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "async reset at c11 must clear q2 as well"
+    },
+    {
+      "id": "chk_q1_known",
+      "requirement_id": "R7",
+      "kind": "never_unknown",
+      "ports": [
+        "q1",
+        "q2"
+      ],
+      "when": {
+        "every_cycle": true,
+        "from_cycle": 0,
+        "to_cycle": 14
+      },
+      "latency_cycles": 0,
+      "in_flight_cycles": 0,
+      "on_fail": "fatal",
+      "message": "outputs must be defined after reset release"
+    },
+    {
+      "id": "chk_final_q2",
+      "requirement_id": "R4",
+      "kind": "final_value",
+      "target_kind": "port",
+      "target": "q2",
+      "expect": {
+        "kind": "literal",
+        "value": 177
+      },
+      "on_fail": "fatal",
+      "message": "q2 must end at 0xB1 (c13 value held through c14)"
+    }
+  ],
+  "budgets": {
+    "max_components": 64,
+    "max_nets": 128,
+    "max_checks": 256,
+    "max_schedule_cycles": 512,
+    "max_expanded_stimulus_cycles": 4096,
+    "max_reset_pulses": 8,
+    "max_source_chars": 100000,
+    "max_expected_literals": 20000,
+    "max_spec_chars": 60000
+  }
+}

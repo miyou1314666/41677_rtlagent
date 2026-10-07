@@ -1,0 +1,10 @@
+{
+  "rv": "RV-19",
+  "baseline": "ex3_counter_Prob076.json",
+  "config": "ex3_counter_Prob076.json",
+  "change": "把 requirements[R6] 的 quotes[0].text 换成语法通顺但题面不存在的句子",
+  "status": "unknown",
+  "rule_id": "R-VAL-REQ-QUOTE",
+  "error_code": "quote_not_verbatim:R6:0",
+  "diagnostic_class": "config_invalid"
+}

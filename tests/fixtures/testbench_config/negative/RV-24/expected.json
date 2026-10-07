@@ -1,0 +1,10 @@
+{
+  "rv": "RV-24",
+  "baseline": "ex6_generic_entry_no_dataset.json",
+  "config": "ex6_generic_entry_no_dataset.json",
+  "change": "给 provenance 加 synthetic: true，quotes[].kind 仍是 prompt_*",
+  "status": "unknown",
+  "rule_id": "R-VAL-PROV-SYNTHETIC",
+  "error_code": "provenance_synthetic_inconsistent",
+  "diagnostic_class": "config_invalid"
+}

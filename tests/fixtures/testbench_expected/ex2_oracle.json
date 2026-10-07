@@ -1,0 +1,191 @@
+{
+  "authored_by": "T02 traces (written before any evaluator existed); transcribed by this script",
+  "config": "ex2_two_stage_register_synthetic.json",
+  "config_sha256": "12091a131c11d1cb23266278e52490085062d427364eb30f79d9cc48ffe67606",
+  "cycles": [
+    {
+      "expected": {
+        "q1": 161,
+        "q2": 0
+      },
+      "inputs": {
+        "d": 161,
+        "en": 1
+      },
+      "t": 0
+    },
+    {
+      "expected": {
+        "q1": 162,
+        "q2": 161
+      },
+      "inputs": {
+        "d": 162,
+        "en": 1
+      },
+      "t": 1
+    },
+    {
+      "expected": {
+        "q1": 163,
+        "q2": 162
+      },
+      "inputs": {
+        "d": 163,
+        "en": 1
+      },
+      "t": 2
+    },
+    {
+      "expected": {
+        "q1": 164,
+        "q2": 163
+      },
+      "inputs": {
+        "d": 164,
+        "en": 1
+      },
+      "t": 3
+    },
+    {
+      "expected": {
+        "q1": 164,
+        "q2": 163
+      },
+      "inputs": {
+        "d": 164,
+        "en": 0
+      },
+      "t": 4
+    },
+    {
+      "expected": {
+        "q1": 164,
+        "q2": 163
+      },
+      "inputs": {
+        "d": 169,
+        "en": 0
+      },
+      "t": 5
+    },
+    {
+      "expected": {
+        "q1": 165,
+        "q2": 164
+      },
+      "inputs": {
+        "d": 165,
+        "en": 1
+      },
+      "t": 6
+    },
+    {
+      "expected": {
+        "q1": 166,
+        "q2": 165
+      },
+      "inputs": {
+        "d": 166,
+        "en": 1
+      },
+      "t": 7
+    },
+    {
+      "expected": {
+        "q1": 167,
+        "q2": 166
+      },
+      "inputs": {
+        "d": 167,
+        "en": 1
+      },
+      "t": 8
+    },
+    {
+      "expected": {
+        "q1": 168,
+        "q2": 167
+      },
+      "inputs": {
+        "d": 168,
+        "en": 1
+      },
+      "t": 9
+    },
+    {
+      "expected": {
+        "q1": 238,
+        "q2": 168
+      },
+      "inputs": {
+        "d": 238,
+        "en": 1
+      },
+      "t": 10
+    },
+    {
+      "expected": {
+        "q1": 0,
+        "q2": 0
+      },
+      "inputs": {
+        "d": 221,
+        "en": 1
+      },
+      "t": 11
+    },
+    {
+      "expected": {
+        "q1": 177,
+        "q2": 0
+      },
+      "inputs": {
+        "d": 177,
+        "en": 1
+      },
+      "t": 12
+    },
+    {
+      "expected": {
+        "q1": 178,
+        "q2": 177
+      },
+      "inputs": {
+        "d": 178,
+        "en": 1
+      },
+      "t": 13
+    },
+    {
+      "expected": {
+        "q1": 178,
+        "q2": 177
+      },
+      "inputs": {
+        "d": 179,
+        "en": 0
+      },
+      "t": 14
+    }
+  ],
+  "example": "ex2",
+  "expanded_cycles": 15,
+  "initial": {
+    "q1": 0,
+    "q2": 0
+  },
+  "note": "Values are transcribed, never computed. A trace cell that does not parse in the declared base aborts the extraction. Implementers must not edit this file to make their evaluator pass.",
+  "source": "/home/yl/fodex-task-artifacts/testbench-library/t02/traces/ex2_trace.md",
+  "source_columns": [
+    "t",
+    "en",
+    "d",
+    "规则分支",
+    "q1_t",
+    "q2_t",
+    "说明"
+  ],
+  "source_header_line": 6,
+  "source_sha256": "b54015f6e7680416fe53e78104b36145d6c1b79948ae5bf0d12045c6736e788e"
+}

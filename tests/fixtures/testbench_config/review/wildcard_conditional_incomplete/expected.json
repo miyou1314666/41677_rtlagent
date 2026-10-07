@@ -1,0 +1,23 @@
+{
+  "basis": "§3.6：from:\"*\" 只扩大来源状态，条件仍要求 n_i 为真；n_i=0 时 S0/S1 都无出路 ⇒ R-VAL-FSM-FULL。定位在 components[0].params.transitions。",
+  "defect": "V02",
+  "findings": [
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "fsm_transition_incomplete:S0",
+      "path": "/components/0/params/transitions",
+      "rule_id": "R-VAL-FSM-FULL"
+    },
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "fsm_transition_incomplete:S1",
+      "path": "/components/0/params/transitions",
+      "rule_id": "R-VAL-FSM-FULL"
+    }
+  ],
+  "reason": "Each state has no matching transition when i=0; wildcard from does not remove its when condition.",
+  "rule_ids": [
+    "R-VAL-FSM-FULL"
+  ],
+  "status": "unknown"
+}

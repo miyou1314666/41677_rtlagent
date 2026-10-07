@@ -691,7 +691,10 @@ class EntryTests(unittest.TestCase):
                 root = Path(folder)
                 (root / "task").mkdir()
                 (root / "task/prompt.txt").write_text(PROMPT)
+                # Same loopback rule as above: an inherited wildcard no_proxy does not stop
+                # urllib from sending the child process' request through an ambient proxy.
                 env = {**os.environ, "LLM_BACKEND": "openai", "MODEL_NAME": "test",
+                       "no_proxy": "127.0.0.1,localhost", "NO_PROXY": "127.0.0.1,localhost",
                        "LLM_BASE_URL": f"http://127.0.0.1:{server.server_port}/v1"}
                 process = subprocess.Popen(["bash", str(ROOT / "run.sh"), "task", "out"], cwd=root, env=env)
                 try:

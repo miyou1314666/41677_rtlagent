@@ -1,0 +1,10 @@
+{
+  "rv": "RV-09",
+  "baseline": "ex2_two_stage_register_synthetic.json",
+  "config": "ex2_two_stage_register_synthetic.json",
+  "change": "构造 committed 互相依赖：u_r1.inputs.d = n_q2 且 u_r2.inputs.d = n_q1",
+  "status": "unknown",
+  "rule_id": "R-VAL-STATE-CYCLE",
+  "error_code": "next_state_cycle:u_r1 -> u_r2 -> u_r1",
+  "diagnostic_class": "config_invalid"
+}

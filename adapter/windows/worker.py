@@ -40,9 +40,11 @@ def watch_request(folder, timeout):
 def serve_request(folder):
     request = json.loads((folder / 'request.json').read_text(encoding='utf-8'))
     timeout = request['timeout']
+    limit = request.get('max_log_bytes')
     if (request.get('schema_version') != 1 or type(timeout) not in (int, float)
             or not math.isfinite(timeout) or not 0 < timeout <= 3600
-            or not isinstance(request.get('allow_latches', False), bool)):
+            or not isinstance(request.get('allow_latches', False), bool)
+            or (limit is not None and (type(limit) is not int or limit < 1000))):
         raise ValueError('Invalid bridge request')
     mode = request['mode']
     if mode not in ('probe', 'candidate', 'full'):
@@ -89,7 +91,8 @@ def serve_request(folder):
                       vivado_root=request['vivado_root'], timeout=min(timeout, request['stage_timeout']),
                       total_timeout=timeout, pass_marker=request['pass_marker'],
                       required_version=request['required_version'],
-                      allow_latches=request.get('allow_latches', False))
+                      allow_latches=request.get('allow_latches', False),
+                      max_log_bytes=request.get('max_log_bytes'))
     return export_report(report, folder / 'bundle')
 
 

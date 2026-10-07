@@ -268,6 +268,230 @@
       ],
       "verification": "Verified on 2026-10-05: TransportTests reproduced four assertion failures and one IncompleteRead error before repair. After repair, python -B -m unittest tests.unit.test_agent_tools.TransportTests tests.unit.test_runtime tests.integration.test_runtime_safety passed 46 tests and skipped 6. The complete 371-test software suite passed on Windows (349 passed, 22 skipped) and WSL (362 passed, 9 skipped). Original failure and validation logs are retained in the linked developer incident.",
       "limitations": "Verification used a local HTTP server, not a live model provider. Retry and timeout policies are unchanged. The unrelated WSL startup incident remains unresolved."
+    },
+    {
+      "id": "reference-model-schedule-phase",
+      "stage": "regression testing",
+      "keywords": [
+        "mixed closed-loop stimulus",
+        "initial reset before schedule zero",
+        "drain state progression"
+      ],
+      "cause": "Reference scheduling used global net overrides and treated initial reset/drain outside the state timeline, so literal expectations could disagree with specified clocked behavior.",
+      "actions": [
+        "Resolve each stimulus pattern only at its consumed schedule entry; preserve prior driven values across entries.",
+        "Execute initial reset before schedule zero; hold final inputs while advancing state through drain.",
+        "Keep schedule trace separate from drain and move final comparisons to the specified phase; independently derive counterexamples before repair."
+      ],
+      "verification": "Python 3.10.12 T04ReviewTests passes mixed [9,1,2,2,4] drives, initial-X reset and drain state [2,3]; Windows XSim 2026.1 accepts ex1-ex6 and rejects sequence_drain_fault at compare cycle 5.",
+      "limitations": "These checks establish the configured semantics, not that model-authored configurations faithfully implement arbitrary problem prose."
+    },
+    {
+      "id": "reference-model-unknown-control",
+      "stage": "regression testing",
+      "keywords": [
+        "FSM unknown priority",
+        "unknown direction selector",
+        "stability gate contains X"
+      ],
+      "cause": "Unknown control was interpreted as false or skipped, selecting lower-priority transitions or omitting DUT monitors while other checks still passed.",
+      "actions": [
+        "Evaluate control and condition expressions with three-valued semantics.",
+        "Propagate an unknown higher-priority action instead of choosing a lower action; retain independent hold/legal controls.",
+        "Expose unknown condition windows and reject unverifiable monitor construction as unknown, never a DUT failure."
+      ],
+      "verification": "Independent T04 tests reject optimistic FSM transition, register enable and counter direction results. TestbenchBuildTests.test_unknown_stability_gate_is_not_silently_skipped fails before repair and passes after repair; known-gate positive/negative monitors pass Windows XSim acceptance.",
+      "limitations": "Conservative reference X propagation can differ from procedural Verilog if(X) behavior; it must not be advertised as a full four-state HDL simulator."
+    },
+    {
+      "id": "reference-model-state-boundaries",
+      "stage": "regression testing",
+      "keywords": [
+        "memory IndexError",
+        "timer completion overshoot",
+        "queue delayed enqueue data"
+      ],
+      "cause": "State component transitions mishandled address bounds, pending input capture, timer endpoints and finite pulses, yielding exceptions or wrong reference values.",
+      "actions": [
+        "Compute declared ranges arithmetically; store only written memory cells and check bounds before collision lookup.",
+        "Capture delayed queue data with its control and flush pending transactions on reset.",
+        "Define timer reload, overshoot, terminal busy and pulse expiration explicitly, and derive endpoint traces without consulting the implementation."
+      ],
+      "verification": "Independent tests reproduce depth-2 collision without IndexError, depth-100000000 without allocation, delayed queue [0,1,0]/dout=11, and timer up reload [0,1,2,3,0,1,2,3]. Correct memory/timer fixtures pass Windows XSim 2026.1.",
+      "limitations": "Real memory proof covers sampled read_first/disabled-read/storage-retention behavior; between-edge combinational reading remains outside that RTL fixture."
+    },
+    {
+      "id": "synthetic-test-interface-drift",
+      "stage": "elaborate",
+      "keywords": [
+        "VRFC 10-3180",
+        "cannot find port en"
+      ],
+      "cause": "A synthetic configuration declared an enable input that its prose omitted; independently authored DUTs followed the prose, so generated named-port connections failed elaboration.",
+      "actions": [
+        "Compare prose, configuration and DUT interface before modifying a named-port connection.",
+        "Correct the incomplete synthetic specification and matching DUT while preserving stimulus and independent numeric expectations.",
+        "Regenerate provenance quotes/hashes and fixture constructors, then rerun compile, elaboration and simulation."
+      ],
+      "verification": "Windows XSim 2026.1 initially reports VRFC 10-3180 for bcd_counter/gray_counter. Adding the intended en declaration and specified hold behavior gives two fresh accepted compile/elaborate/simulate results, with unchanged corrected post-reset numeric oracles.",
+      "limitations": "Only synthetic author-owned fixture prose may be corrected this way; never edit an official task interface to accommodate generated RTL."
+    },
+    {
+      "id": "synthetic-memory-read-latency",
+      "stage": "regression testing",
+      "keywords": [
+        "registered memory reference",
+        "same samples different read latency"
+      ],
+      "cause": "A synthetic reference fixture declared combinational prior memory read while its independent DUT captured the array on the clock edge. Matching finite samples concealed the timing mismatch.",
+      "actions": [
+        "Check the declared read latency and output timing against the independently authored specification and DUT sampling mechanism.",
+        "For this author-owned synchronous fixture use read_latency=1 and committed output, update prose/provenance, and preserve independently calculated numeric expectations.",
+        "Do not claim between-edge combinational-read coverage from a clocked DUT; rerun schema, reference trace and real XSim."
+      ],
+      "verification": "The independent latency assertion fails against the original latency-zero fixture and passes for the corrected configuration. All six existing memory oracle values stay 0/AB/AB/5A/5A/5A; XSim 2026.1 compile/elaborate/simulate is rerun using the corrected configuration.",
+      "limitations": "A synthetic test may be corrected by its author; an official problem specification cannot be rewritten to match convenient RTL. This does not establish all memory modes."
+    },
+    {
+      "id": "configured-selftest-causal-evidence",
+      "stage": "regression testing",
+      "keywords": [
+        "FODEX_CHECK unknown_check_id",
+        "first_check truncated log",
+        "staged input role attribution",
+        "config_file_sha256 mismatch"
+      ],
+      "cause": "Configured verification admitted findings without checking the frozen check-to-requirement identity, discarded diagnostics recovered from truncated logs, used noncausal filename mentions for input ownership, and confused canonical configuration and file-byte hashes. These defects either caused unjustified RTL repair or suppressed valid repair.",
+      "actions": [
+        "Bind every finding to the immutable configuration check and requirement identity; an invalid finding cannot be overridden by a valid one.",
+        "Consume first_error/first_check from full-log scanning, preserve original references and forward expected/actual/requirement_ids through the existing observation path. Apply environment attribution to recovered license diagnostics too.",
+        "Derive staged input ownership from causal error lines; parsing/progress INFO filenames are not proof. Keep unknown failures nonactionable.",
+        "Write and independently verify canonical config and file-byte hashes separately for every attempt; never repair historical evidence in place."
+      ],
+      "verification": "Independent probes validate the corrected F1-F3 paths, and the new archived 20261006-085551 repair chain independently has correct file hashes on both attempts. Four further negative tests fail before the boundary corrections and pass after: INFO contamination in both directions, recovered license status/owner, and mixed valid/refused findings. Full maintained regression: 718 collected, 708 passed, 10 explicitly skipped, 0 failures; 46 attribution tests pass. Evidence: /home/yl/fodex-task-artifacts/testbench-library/t07/t06-boundary-fix/closeout-run.log",
+      "limitations": "This is developer software-verification experience. It proves diagnostic/identity behavior, not model configuration correctness, official scores, or resolution of historical HTTP/SIGTERM/Common17-1257 incidents."
+    },
+    {
+      "id": "identified-model-http-client",
+      "stage": "model transport",
+      "keywords": [
+        "HTTP 403",
+        "error code: 1010",
+        "Python urllib User-Agent"
+      ],
+      "cause": "An API edge rejected the implicit Python urllib User-Agent. On the same Groq endpoint with identical authenticated payload the implicit agent returned 403, while FodexAgent/1.0 completed successfully.",
+      "actions": [
+        "Set a stable application User-Agent at the existing shared model transport; preserve endpoint, payload, credentials, deadline and no-retry policy.",
+        "Verify a local provider control rejecting the default agent, then independently repeat the real authenticated request without logging credentials."
+      ],
+      "verification": "The new local transport test fails before and passes after the header change; six transport tests pass. Full software regression collects719, passes709, skips10, fails0. Groq real configuration call completes in10.568s and is honestly refused by config validation for a missing clocking section. Evidence: /home/yl/fodex-task-artifacts/testbench-library/t07/groq-transport-fix/closeout-run.log and groq-user-agent-controls.json.",
+      "limitations": "This resolves identified HTTP-client reachability only; it does not fix provider token rate limits, prove configuration semantics, or establish Agent repair gain."
+    },
+    {
+      "id": "configured-selftest-prompt-host-metadata",
+      "stage": "model configuration context",
+      "keywords": [
+        "Request too large",
+        "input tokens per minute",
+        "host-owned provenance"
+      ],
+      "cause": "The model reply schema included metadata already overwritten by the host. At the observed Groq input ceiling a 7030-token request exceeded the7000-token account limit even though the design context was within local budgets.",
+      "actions": [
+        "Project only host-owned prompt_text_sha256/generated_by/builder out of the model reply schema, leaving every other field and constraint intact.",
+        "Complete those fields from actual prompt/model/tool identity and validate the resulting config with the original complete schema and all85 semantic rules.",
+        "Separate input size rejection, rate limiting, truncated/invalid model output and actual candidate failure; do not relax validation to make an API trial pass."
+      ],
+      "verification": "Two independent software controls first fail against the original prompt: the model-only metadata reply shape, and retention of all remaining schema constraints. All38 configuration tests pass after projection. Full regression721 collected,711 passed,10 skipped,0 failures; boundary109/0. Actual same-task prompt usage falls6979 to6740 input tokens. Evidence /home/yl/fodex-task-artifacts/testbench-library/t07/prompt-ownership-fix/closeout-run.log.",
+      "limitations": "This reduces redundant metadata only. It does not prove complete configuration generation, correct semantics, sufficient coverage or positive Agent gain; malformed/truncated responses remain rejected."
+    },
+    {
+      "id": "loopback-http-tests-honor-ambient-proxy",
+      "stage": "test_suite",
+      "keywords": [
+        "Model HTTP 502",
+        "Bad Gateway",
+        "no_proxy",
+        "127.*",
+        "urllib proxy bypass",
+        "Model request did not start"
+      ],
+      "cause": "The developer shell exported http_proxy/https_proxy pointing at a local proxy and a no_proxy list whose loopback entry was the wildcard 127.*. Python urllib matches no_proxy entries literally, so the wildcard does not bypass: loopback requests from the in-test HTTP server assertions were sent to the proxy instead of the handler. The proxy answered 502 Bad Gateway, and the subprocess variant never reached its server, so the request-start event timed out. This is routing configuration, not model, transport-code or resource contention.",
+      "actions": [
+        "Before blaming retries or timeouts, assert whether the loopback handler received the request; compare with urllib.request.proxy_bypass('<host>') under the ambient no_proxy.",
+        "Pin no_proxy/NO_PROXY to the literal '127.0.0.1,localhost' for the duration of a test that serves on a loopback port, and restore the ambient values in tearDown.",
+        "For subprocess-based cases, pass the same literal no_proxy in the child environment rather than relying on inherited wildcards.",
+        "Keep production transport proxy behaviour unchanged; do not add a retry layer or disable proxies globally in the product."
+      ],
+      "verification": "Verified on 2026-10-06 in worktrees/compact-model-interface: with the ambient wildcard no_proxy the isolated transport case returned Model HTTP 502 and the handler counter stayed 0, while proxy_bypass('127.0.0.1') was False; with literal no_proxy the same request returned 200, proxy_bypass was True, and the handler recorded the request. After the test-side fix, tests/unit/test_agent_tools.TransportTests passed 3 consecutive runs and the SIGTERM loopback case passed; unit 603, integration 82 and contract 89 all reported OK with 0 failures.",
+      "limitations": "Applies to in-test loopback HTTP servers inherited from a shell that exports a proxy. It does not describe real provider endpoints, where proxy use may be required, and it does not explain the Vivado Common17-1257 startup incident, which remains unresolved."
+    },
+    {
+      "id": "assembly-frontend-semantic-preservation",
+      "stage": "configuration_expansion",
+      "keywords": [
+        "prior committed collapsed",
+        "alphabetical priority",
+        "source parameter mismatch",
+        "inhibited membership",
+        "nonzero matching streak"
+      ],
+      "cause": "A compact frontend treated provenance, state phases and operation precedence as disposable scaffolding. Byte reduction left the model programming a reference graph and silently changed semantics. A follow-up source check also confused an unordered inhibited-lane set with an ordered priority list.",
+      "actions": [
+        "Keep the full validate/evaluate/build gates and manual configuration entry. For the model, expose declared assemblies and specification parameters instead of a second programmable graph.",
+        "Generate distinct prior and committed outputs and recipe-defined control precedence. Check recognized specification facts; compare membership sets as sets and priority lists as ordered lists.",
+        "Test input sequences that distinguish similar rules, including a matching sample during a nonzero qualification streak. Test stage boundaries with an independent numeric oracle and compiled independent RTL.",
+        "Retain unsupported cases as unknown; never treat structure/quote matching as proof of complete specification coverage."
+      ],
+      "verification": "Codex independent follow-up, 2026-10-06: AMD fixed 11-task set, unchanged responses rebuilt with final compiler: 9 reference RTLs accepted by Icarus 11.0; 19 independently authored RTL faults rejected, including one-cycle threshold and matching-clear/decrement errors. The two unsupported responses remain unknown. Focused tests cover all seven assemblies and four filter modes with independent numeric oracles; existing six full configuration oracles remain unchanged. Current Windows XSim monitor regression: 20/20 accepted controls, compile/elaborate/simulate only. Fresh AMD checks on priority and integrator also froze and passed independent RTL.",
+      "limitations": "Seven assemblies, unsigned supported interfaces, finite input vectors. This is not a universal prose parser or an official score/Agent-benefit result. Pure counters without data/enable stimuli and arbitrary FSM/queue protocols remain outside the model assembly entry; the original complete configuration backend remains available."
+    },
+    {
+      "id": "finite-testbench-shared-equality-source",
+      "stage": "testbench_generation",
+      "keywords": [
+        "generated SV exceeds declared source budget",
+        "unsupported external or system operations",
+        "sformatf",
+        "equality diagnostic repetition"
+      ],
+      "cause": "Unrolled per-cycle equality diagnostics duplicated enough source text to exceed the existing 100000-character budget on finite long qualification tests. An initial string-format function also used sformatf, which the shared frozen-source operation guard does not support.",
+      "actions": [
+        "Share each equality check/port comparison and diagnostic in a procedural void function called with frozen expected literals and source/compare cycle numbers.",
+        "Preserve case inequality, executed check counters, fatal/count policies, diagnostic field values and PASS gating. Keep the existing source/log budgets and source-operation allowlist.",
+        "Verify the same independent expectations and fault cases in the supported backend, including delayed equality, X/Z, count/marker suppression and threshold boundaries."
+      ],
+      "verification": "2026-10-06: independent Icarus 11.0 accepts 9 real reference designs and rejects 19 authored RTL faults with final assemblies. Windows XSim 2026.1 monitor controls 20/20 and assembly controls 8/8 pass their expected acceptance/rejection with compile/elaborate/simulate stages retained. Focused assembly/build regressions pass; qualification test SV is about 92000 characters with the original 100000 limit.",
+      "limitations": "Only output_equals emissions share this function. Other monitor implementations stay unchanged. The verification concerns finite testbench generation and simulation, not DUT synthesis, official grades or complete arbitrary-specification coverage."
+    },
+    {
+      "id": "testbench-package-source-introspection",
+      "stage": "regression_testing",
+      "keywords": [
+        "test_the_tool_returns_no_filesystem_or_model_dependency",
+        "testbench_evaluate.py"
+      ],
+      "cause": "After the testbench evaluator moved into its package, a boundary test still opened the former hard-coded source path and raised FileNotFoundError. The production imports were already updated.",
+      "actions": [
+        "Inspect the actually imported evaluator module through its __file__ attribute instead of repeating a repository layout in the test.",
+        "Keep the no-filesystem/no-model/no-simulator assertions unchanged; rerun the evaluator and dependent tests from the staged tree."
+      ],
+      "verification": "2026-10-07: staged-tree evaluator suite ran 97 tests successfully after the source-location fix; original failure and fresh output are retained in T08 pr-integration.",
+      "limitations": "A developer test location defect; does not establish RTL functionality or official scores."
+    },
+    {
+      "id": "staged-test-provider-dependency",
+      "stage": "regression_testing",
+      "keywords": [
+        "agent.verification.selftest_config",
+        "test_real_public_generation_freezes_same_backend_once"
+      ],
+      "cause": "The assembly commit snapshot included a configured-freeze integration test and its module-level import before that provider was staged. The complete working tree had the provider; only the proposed intermediate commit was incomplete.",
+      "actions": [
+        "Split the cross-module integration test hunk and its import into the provider integration commit, preserving the final test unchanged.",
+        "Validate the actual staged tree for each commit, then compare final collected test IDs to ensure no test disappeared."
+      ],
+      "verification": "2026-10-07: the assembly staged tree ran 36 focused tests successfully; the configured-freeze test and import were restored with its provider in the integration commit. Original import failure and per-commit outputs are retained in T08 pr-integration.",
+      "limitations": "Development commit dependency ordering; neither an Agent candidate failure nor a simulator defect."
     }
   ]
 }

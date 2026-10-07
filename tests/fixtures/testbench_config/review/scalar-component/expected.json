@@ -1,0 +1,17 @@
+{
+  "basis": "结构违规归结构层：components[0] 不是对象，库的 type 判定即给出 config_invalid:components[0]；不得编造 stateful_component 结论，也不得抛异常。",
+  "defect": "V03",
+  "findings": [
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "config_invalid:components[0]",
+      "path": "/components/0",
+      "rule_id": "R-VAL-SCHEMA-UNMAPPED"
+    }
+  ],
+  "reason": "structure translation must not raise: AttributeError: 'int' object has no attribute 'get'",
+  "rule_ids": [
+    "R-VAL-SCHEMA-UNMAPPED"
+  ],
+  "status": "unknown"
+}

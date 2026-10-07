@@ -1,0 +1,49 @@
+{
+ "authored_by": "T04 closeout hand derivation (binary +1, gray=b^(b>>1))",
+ "expanded_cycles": 6,
+ "source": "hand-derived per-cycle tables in tests/unit/test_testbench_evaluate_closeout.py (authored before evaluator ran; see PROPOSALS-C2 for semantics)",
+ "cycles": [
+  {
+   "t": 0,
+   "expected": {
+    "q_binary": 1,
+    "q_gray": 1
+   }
+  },
+  {
+   "t": 1,
+   "expected": {
+    "q_binary": 2,
+    "q_gray": 3
+   }
+  },
+  {
+   "t": 2,
+   "expected": {
+    "q_binary": 3,
+    "q_gray": 2
+   }
+  },
+  {
+   "t": 3,
+   "expected": {
+    "q_binary": 4,
+    "q_gray": 6
+   }
+  },
+  {
+   "t": 4,
+   "expected": {
+    "q_binary": 5,
+    "q_gray": 7
+   }
+  },
+  {
+   "t": 5,
+   "expected": {
+    "q_binary": 6,
+    "q_gray": 5
+   }
+  }
+ ]
+}

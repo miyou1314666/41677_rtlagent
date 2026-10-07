@@ -1,0 +1,10 @@
+{
+  "rv": "RV-03",
+  "baseline": "ex3_counter_Prob076.json",
+  "config": "ex3_counter_Prob076.json",
+  "change": "同时删除 checks[chk_reset_priority] 与 requirements[R3]（已知盲区）",
+  "status": "passed",
+  "rule_id": null,
+  "error_code": null,
+  "diagnostic_class": null
+}

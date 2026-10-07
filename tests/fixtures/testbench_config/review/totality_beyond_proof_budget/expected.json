@@ -1,0 +1,28 @@
+{
+  "basis": "T02-CONTRACT-DRAFT.md §3.6 / §2.1 R-VAL-FSM-FULL。components[0](u_fsm) 无 else:hold，唯一 wildcard 转移要求 n_a==n_b 或 n_b==n_c 或 n_a==n_c；三条网都由 12 位端口输入驱动（interface.ports a/b/c width=12），全空间 2**36 的相等关系必须在上限内判或明确判不动。",
+  "defect": "R02",
+  "findings": [
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "fsm_transition_unproven:S0",
+      "path": "/components/0/params/transitions",
+      "rule_id": "R-VAL-FSM-FULL"
+    },
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "fsm_transition_unproven:S1",
+      "path": "/components/0/params/transitions",
+      "rule_id": "R-VAL-FSM-FULL"
+    }
+  ],
+  "input_sha256": {
+    "config": "921dd251659f6d5bd184d848d78e8cb4af5fa1d64ba1689dce07aaffe61ed21a",
+    "prompt": "6114246680044ca3dd618bb478eac12cc53495df07287c4b3683d3d8cf81d5f9",
+    "source": "/home/yl/fodex-task-artifacts/testbench-library/t03/review/recheck-round1/temporal/net_equality_three_values.json"
+  },
+  "reason": "由 recheck-round1 的 net_equality_three_values 派生：把三条比较网从 2 位改成 12 位。网-网相等比较让代表值捷径不再可靠，精确空间是 4096*4096，超出实现的证明上限。§3.6 禁止「无匹配转移时行为未定义」，判不动时必须给出诊断，不能把未检查当通过。",
+  "rule_ids": [
+    "R-VAL-FSM-FULL"
+  ],
+  "status": "unknown"
+}

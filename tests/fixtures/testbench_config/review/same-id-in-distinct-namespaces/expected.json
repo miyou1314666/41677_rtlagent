@@ -1,0 +1,8 @@
+{
+  "basis": "R-VAL-004 原文限定「在各自数组内唯一」：net 与 component 共用 n_y 不违规 ⇒ 必须通过。",
+  "defect": "V08",
+  "findings": [],
+  "reason": "R-VAL-004 specifies uniqueness within each array, not globally across all arrays",
+  "rule_ids": [],
+  "status": "passed"
+}

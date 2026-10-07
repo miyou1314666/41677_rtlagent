@@ -1,0 +1,17 @@
+{
+  "basis": "契约 path 用 JSON Pointer（RFC 6901）：键 a/b~c 必须转义成 /a~1b~0c，否则定位不可解析。",
+  "defect": "V11",
+  "findings": [
+    {
+      "diagnostic_class": "config_invalid",
+      "error_code": "unknown_field:a/b~c",
+      "path": "/a~1b~0c",
+      "rule_id": "R-VAL-002"
+    }
+  ],
+  "reason": "structure translation must not raise: reports a located code",
+  "rule_ids": [
+    "R-VAL-002"
+  ],
+  "status": "unknown"
+}

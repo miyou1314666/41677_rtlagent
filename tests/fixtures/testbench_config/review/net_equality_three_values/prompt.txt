@@ -1,0 +1,1 @@
+A two-state rising-edge machine has asynchronous active-low zero reset. Inputs a, b, and c are unsigned two-bit vectors. From either state it goes to S1 when any two of a, b, and c are equal. It has no default transition. Output q is the committed explicitly encoded state. Missing input cases must be rejected.

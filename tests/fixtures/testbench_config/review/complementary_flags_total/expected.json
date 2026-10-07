@@ -1,0 +1,8 @@
+{
+  "basis": "§3.6 的「覆盖全部输入组合」：对每个状态 i 与 not i 构成一位网的一个完整划分 ⇒ 合法，必须通过。",
+  "defect": "V02",
+  "findings": [],
+  "reason": "For each state exactly one of i and not i holds for every one-bit input.",
+  "rule_ids": [],
+  "status": "passed"
+}
