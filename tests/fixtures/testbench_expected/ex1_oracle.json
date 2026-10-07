@@ -1,0 +1,92 @@
+{
+  "authored_by": "T02 traces (written before any evaluator existed); transcribed by this script",
+  "config": "ex1_combinational_lut_Prob001.json",
+  "config_sha256": "025453d733da71d2a0fc6cb4803169a76ebad1a6ccc5f49bfab03073bf26b85d",
+  "cycles": [
+    {
+      "expected": {
+        "y": 2
+      },
+      "inputs": {
+        "a": 0
+      },
+      "t": 0
+    },
+    {
+      "expected": {
+        "y": 7
+      },
+      "inputs": {
+        "a": 1
+      },
+      "t": 1
+    },
+    {
+      "expected": {
+        "y": 12
+      },
+      "inputs": {
+        "a": 2
+      },
+      "t": 2
+    },
+    {
+      "expected": {
+        "y": 0
+      },
+      "inputs": {
+        "a": 3
+      },
+      "t": 3
+    },
+    {
+      "expected": {
+        "y": 11
+      },
+      "inputs": {
+        "a": 4
+      },
+      "t": 4
+    },
+    {
+      "expected": {
+        "y": 6
+      },
+      "inputs": {
+        "a": 5
+      },
+      "t": 5
+    },
+    {
+      "expected": {
+        "y": 8
+      },
+      "inputs": {
+        "a": 6
+      },
+      "t": 6
+    },
+    {
+      "expected": {
+        "y": 5
+      },
+      "inputs": {
+        "a": 7
+      },
+      "t": 7
+    }
+  ],
+  "example": "ex1",
+  "expanded_cycles": 8,
+  "initial": {},
+  "note": "Values are transcribed, never computed. A trace cell that does not parse in the declared base aborts the extraction. Implementers must not edit this file to make their evaluator pass.",
+  "source": "/home/yl/fodex-task-artifacts/testbench-library/t02/traces/ex1_trace.md",
+  "source_columns": [
+    "t",
+    "a（激励）",
+    "y 预期（十进制）",
+    "y 预期（四位二进制）"
+  ],
+  "source_header_line": 8,
+  "source_sha256": "fc601dba68d021569dcfe07fea0ec9eafc9baf4cb2192829ac226c01a7394dac"
+}
