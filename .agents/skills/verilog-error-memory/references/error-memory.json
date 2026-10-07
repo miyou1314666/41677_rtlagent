@@ -554,6 +554,36 @@
       ],
       "verification": "2026-10-07, Python 3.10.12: explicit-null subtest failed before correction; unchanged omission/null controls pass after correction. All 102 focused form, compiler, configuration and Runtime/repair tests pass. Evidence: /home/yl/fodex-task-artifacts/testbench-library/t10/model-form/focused.log.",
       "limitations": "Applies to selector presence semantics in the task-specific form, not RTL functionality or a live model quality claim."
+    },
+    {
+      "id": "testbench-form-operand-order-not-port-spelling",
+      "stage": "regression_testing",
+      "keywords": [
+        "binary form b-a",
+        "named a b subtraction operands"
+      ],
+      "cause": "Binding binary operand roles solely from signal names removed the existing ability to represent b-a when inputs were named a and b.",
+      "actions": [
+        "Keep both binary operand roles as fill fields and describe the operator as a op b; never use names or declaration order as arithmetic direction proof.",
+        "Run paired a-b and b-a cases with every small input combination against independent arithmetic and retain seven-template request/config equivalence."
+      ],
+      "verification": "2026-10-07: both direction controls first failed because a/b were fixed. After leaving arithmetic roles unresolved, all 103 focused tests pass, including both full-domain subtraction directions. Evidence: /home/yl/fodex-task-artifacts/testbench-library/t10/model-form/focused-final-reviewed.log.",
+      "limitations": "Verifies operand mapping and finite arithmetic, not arbitrary specification understanding or live model effectiveness."
+    },
+    {
+      "id": "test-case-insertion-preserve-prior-method-scope",
+      "stage": "regression_testing",
+      "keywords": [
+        "test_named_binary_ports_do_not_decide_subtraction_direction",
+        "register selection assertion inside subtraction test"
+      ],
+      "cause": "A new test method was inserted before the prior ambiguity test final positive assertion; the retained assertion then consumed a different method local form.",
+      "actions": [
+        "Restore the unchanged positive assertion to its original test before the new method definition.",
+        "Inspect the surrounding complete methods, preserve negative and positive controls, and rerun the full focused suite."
+      ],
+      "verification": "2026-10-07: retained focused-direction-fixed.log has one misplaced register positive assertion failure. The unchanged assertion restored to the ambiguity test and the independent subtraction test pass in all 103 focused cases. Evidence: /home/yl/fodex-task-artifacts/testbench-library/t10/model-form/focused-final-reviewed.log.",
+      "limitations": "A developer test insertion defect, not a production Runtime failure or justification to weaken assertions."
     }
   ]
 }
