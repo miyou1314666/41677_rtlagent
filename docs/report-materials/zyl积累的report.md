@@ -53,6 +53,13 @@
 
 ### 2.1 设计依据
 
+#### 2026-10-07：当前参赛调用链与可选测试台边界（已实现，项目事实）
+
+- `agent.main → bootstrap → Runtime` 组合模型、验证器、截止时间和归档；核心工具属于 `agent/tools`，验证编排属于 `agent/verification`，Windows 适配器只做环境执行与证据传输。源码与职责见 `docs/architecture.md`。
+- `serve/service.py` 校验请求并由 `serve/job.py` 隔离 worker；agent/baseline 共用服务入口但调用不同 worker。`baseline.py` 与 `run_baseline.sh` 保持官方文件隔离；本次测试台工具不接入基线。
+- 原生与 Windows 后端使用同一核心判定、共享 `ToolResult`；运行产物由 `agent/run` 保存，候选和冻结测试台的哈希绑定到尝试与最终选择。证据见运行时、服务、Windows 契约测试；最终容器交付与硬件效果仍不能由这些软件检查推断。
+
+
 ---
 
 ## 3. 模型与推理栈
@@ -90,6 +97,12 @@
 
 ### 3.4 推理栈
 
+#### 2026-10-07：模型交互及配置预算（已实现）
+
+- `agent/models/chat.py` 使用兼容 Chat Completions 的一次请求，保留供应方实际完成原因与 token/cache 用量；未知用量保持未知。入口参数与本地传输测试见 `tests/unit/test_agent_tools.py`。
+- 配置客户端由 bootstrap 注入，沿用同一端点/模型/鉴权，请求 `chat_template_kwargs.enable_thinking=false`；普通 RTL 客户端不附加该字段。配置调用上限 20 秒、1024 输出 token，预留 60 秒验证时间。请求关闭思考不证明供应方内部确实停止推理；真实硬件、显存与最终模型选择未测得。
+
+
 | 项           | 内容                 |
 | ------------ | -------------------- |
 | 推理后端     | [vLLM  / llama.cpp] |
@@ -106,6 +119,12 @@
 
 ### 4.1 控制流
 
+#### 2026-10-07：有界路由与候选修复（已实现）
+
+- 初始化/题面拆解/设计检索 → 生成 → 静态门禁 → Vivado → 候选选择；只有候选所有且可行动、允许重试、轮次与剩余时间足够的失败才走错误检索/修复。静态拒绝可直接进入修复，省去不必要工具启动。
+- 修复优先处理补丁，支持完整源码回退；重复候选、未知/环境失败、超时与轮次限制均留下停止原因。发布后才提取运行内经验候选；共享经验不会在活动解题中更新。真实流程见 `agent/solver/runtime.py`、`routing.py`、`candidates.py`、`stages.py`，证据见运行时与 Skill 测试。
+
+
 *一次解题的完整流程。哪一步调模型、哪一步调工具、循环的退出条件是什么。*
 
 ### 4.2 重试与回退策略
@@ -115,10 +134,24 @@
 
 ### 4.3 上下文管理
 
+#### 2026-10-07：上下文与诊断证据（已实现）
+
+- 每次模型调用从归档状态重建有界题面、候选、诊断与适用经验，不引入持续会话；`agent/context` 投影内容，`agent/run/context_metrics.py` 记录片段哈希、字节数、保守 token 估计及实际用量。可选内容按预算装箱，必要内容超限明确停止。
+- 配置路径执行后先扫描完整日志判定，再按预算保留首尾；`first_error/first_check` 带原始行号随桥接往返。验证层恢复被截去的诊断，并把 expected/actual/requirement_ids 送入既有 repair observation。证据见 `tests/contract/test_vivado_log_retention.py` 与 `test_configured_selftest_attribution.py`。
+
+
 *工具输出（综合日志动辄上万行）如何压缩后回灌给模型。截断策略、摘要方式、多轮之间
 保留什么丢弃什么。*
 
 ### 4.4 自我验证
+
+#### 2026-10-07：组装接口复用配置式工具（已实现；收益待测）
+
+- `AGENT_SELFTEST=config` 中模型只选现有组装类型并填写端口角色、行为参数和时钟/复位事实；宿主提供组件连接、激励与检查，经过完整 schema/85 条规则、独立参考求值、确定性 SV 生成和共享源码门禁后冻结一次。同一候选—修复序列复用配置/SV；参考模型不读取候选 RTL。
+- 七类入口为 truth_table、binary、segmented_carry、qualified_priority、register、counter、qualified_filter。底层完整配置能力仍可手动调用，并支持 11 类组合件、9 类状态件、11 类检查；不能把代码存在当作任意参数都已验证。
+- 工具不支持或配置无效返回 unknown，记录后继续既有 DUT 验证。只有已冻结 checks/requirements 声明且字段齐全、配对一致的仿真失配才归候选；冻结变更、测试台错误和环境错误保留不同归因。默认 generate 与 off/auto 保持原模式。
+- 入口与限制见 `docs/testbench-tool.md`、`agent/verification/selftest_config.py`；软件证据见配置校验、求值、生成、组装及配置式自测测试。
+
 
 *参考测试台不予下发，参赛智能体通过何种方式判断生成结果的正确性？自行编写测试台、时序断言、行为级参考模型对拍，还是只靠详细描述与综合通过与否？这个选择的代价是什么？L1 到 L2 的系数差是 0.5，全表最大的一跳，这一节的答案基本决定了成绩。*
 
@@ -128,6 +161,28 @@
 ## 5. 技能包
 
 ### 5.1 技能清单
+
+#### 2026-10-07：运行时 Skill 全量库存（已接线；题集效果未单独证明）
+
+下列为项目当前运行时能力，不据此声明由本人独立开发。固定白名单为 12 项；只有生成和修复的 `Model Instructions` 进入模型提示，其他解题阶段由宿主执行并归档 Skill 哈希。共同证据为 `agent/context/runtime_skills.py`、`agent/solver/routing.py`、`tests/unit/test_runtime_skills.py` 及对应 `skill/` 文档；编码流程不作为比赛 Skill 输入。
+
+| 技能名称 | 解决的问题、适用阶段与交接 | 当前证据与边界 |
+| --- | --- | --- |
+| rtl-solving-workflow | 总流程、阶段顺序、停止与发布规则 | 宿主路由；测试不证明分数提升 |
+| rtl-run-initialization | 输入、能力、截止时间与只读知识快照 | 冻结 SolveState，异常能力明确记录 |
+| rtl-problem-decomposition | 题意和来源追踪 | ProblemDefinition，保留假设 |
+| rtl-design-memory-retrieval | 适用设计经验检索 | promoted-only，按相关性选择有界指导 |
+| rtl-candidate-generation | 初始完整 RTL | 模型生成、源码身份与归档 |
+| rtl-static-check | 语法结构、独立源码与接口门禁 | 失败短路 Vivado，回传可行动诊断 |
+| rtl-vivado-verification | 冻结计划与工具证据 | passed/failed/unknown/unavailable 分开 |
+| rtl-error-memory-retrieval | 候选错误经验检索 | 只读受审快照，不读取开发经验库 |
+| rtl-candidate-repair | 保持题意的补丁优先修复 | 子尝试与原证据绑定 |
+| rtl-candidate-selection | 有证据发布或空发布 | 选择与验证范围不混淆 |
+| rtl-experience-extraction | 发布后运行内经验候选 | 净化不可信候选，不自动晋升 |
+| rtl-experience-promotion | 解题外审查与快照发布 | 外部授权整理，不在 solve 路由执行 |
+
+最新 main 已加入受审错误 seed 的解题外同步：`scripts/experience_catalog.py` 校验评审证据与父快照，`scripts/closeout.py` 仅在回归/审计满足条件后调用；运行时仍只读取新快照。该事实来自队友已合入 PR #28，不计作本次工具贡献或推断新的比赛增益。
+
 
 | 技能名称 | 解决什么问题 | 适用条件 | 已验证有效的场景 |
 | -------- | ------------ | -------- | ---------------- |
@@ -198,6 +253,14 @@
 
 ### 6.5 结果分析
 
+#### 2026-10-07：T08 历史有限验收（实测于 2026-10-06）
+
+- 固定 11 道题的 AMD 27B 响应在最终宿主重放中 9 份冻结、2 份明确不支持；两题另做真实模型重验，不增加分母。可执行响应 217–374 字节、102–151 输出 token；静态提示由 27370 降到 6536 字节（约减少 76.1%）。这是接口有限验收，不是全题集配置成功率。
+- Icarus 11.0：9 份独立参考 RTL 通过，19 个错误对照被拒绝。参考 RTL 仅供开发验收、在配置冻结后使用，没有进入模型/参考求值上下文。
+- Windows XSim 2026.1：检查专项 20 例、新组装正反对照 8 例均符合预期，执行范围为编译/展开/仿真，不含综合。T06 历史 scripted Completion 链证明一次配置、两候选复用冻结配置及失配修复，不代表真实模型收益。
+- 官方功能等级、全题集分数、config/off 同候选误杀率与修复净收益尚未测得，相关报告表格保留未知。
+
+
 **增益的来源：** *方案相对裸跑多出来的分，具体是哪一环带来的？是自我验证把 L2 提到了
 更高一级，还是技能包消除了某一类固定错误？*
 
@@ -238,6 +301,13 @@
 
 ### 7.5 已知的环境依赖
 
+#### 2026-10-07：配置路径与验收复现（已实现）
+
+- Python ≥3.10；显式 config 模式需要 `python -m pip install -r requirements.txt`，固定 jsonschema 4.26.0 及闭包。自带 schema 按模块路径加载，其他自测模式不因配置依赖缺失而提前导入它。
+- 普通回归使用 `python -B -m unittest discover -s tests/unit`、integration、contract，以及 `scripts/check_boundaries.py`、`scripts/check_docs_links.py`；不会暗中调用模型或真实工具。Windows XSim 验收需要显式 Windows Python、Vivado root、Windows 本地 scratch 三项配置，准确命令见工具技术说明。
+- 模型权重、最终推理栈和完整镜像尚无本轮交付证据，不由示例脚本或空占位文件推断完成。
+
+
 *断网沙箱中运行所需的一切都必须打进镜像。列出容易遗漏的项：权重路径、缓存目录、
 临时目录（注意工程文件不要落在网络存储上）、需要显式关闭的算子库等。*
 
@@ -268,6 +338,13 @@
 
 ### 8.3 方案的边界
 
+#### 2026-10-07：失败路径与覆盖限制（已验证/待测分开）
+
+- 早期完整 JSON/组件图要求模型编排大量常量、网和时序，出现 clocking 缺块、输出未闭合与 token 耗尽；T08 改由宿主展开七类组装。首次宿主误拒合法 inhibited 列表排列已修正，并用同一原始响应重放与新模型请求复验，未换掉失败样本。
+- 有限激励仍可能漏错；资格滤波尚不覆盖 255 阈值的完整下降序列与全部边沿间行为，无 enable 纯计数器不在组装入口。unsupported 不能判候选失败，正确配置也不能证明题意覆盖完整。
+- 历史 T05 Common 17-1257 与 T06 并发敏感问题保留各自未闭合记录，不因本轮软件回归通过而推定根因或关闭。
+
+
 *在什么条件下这套方案会失效？换一个题目分布、换一个模型、换一个显存预算，哪一部分
 最先崩掉？*
 
@@ -295,6 +372,11 @@
 
 ### 10.2 后续改进方向
 
+#### 2026-10-07：下一轮验收缺口（待验证）
+
+在固定候选、同批难题与相同墙钟预算下比较 config/off 的误杀、检错和修复收益，逐项审查模型选择的组装是否完整符合题意；补充有限激励的实际漏检案例后再决定组件扩展，不以内部门禁或参考通过替代收益评估。
+
+
 *如果再给一个月，先做哪一件？依据是什么？*
 
 [填写]
@@ -319,6 +401,13 @@
 *逐题的级别表，或指向方案包中结果文件的路径。*
 
 ### 12.3 关键的运行记录
+
+#### 2026-10-07：工具证据索引（历史归档，源码树外）
+
+- `~/fodex-task-artifacts/testbench-library/t08/implementation/T08-ASSEMBLY-REPORT.md`：接口变更、固定分母、独立 RTL/错误对照与限界。
+- 同目录 `amd-batch/`、`final-replay/`、`xsim-monitor-results.json`、`xsim-assemblies/`：真实请求、原始响应哈希、冻结重放与逐阶段仿真日志。
+- `~/fodex-task-artifacts/testbench-library/t08/pr-integration/`：基于 `main@ca4f560` 的本次融合、测试库存与回归输出。运行日志与题库原件不进入本次 PR。
+
 
 *最能说明问题的几段 `trace.jsonl` 摘录：一次成功的修复循环、一次失败的震荡。
 这些记录同时是工程质量项与作弊复核的依据。*
