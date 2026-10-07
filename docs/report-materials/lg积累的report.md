@@ -273,6 +273,13 @@ HTTP / CLI
 - 2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行 `python3 -X utf8 -B -m unittest discover -s tests -p 'test_*.py'`，324 项通过、9 项环境相关测试跳过。未调用真实模型或 Vivado。
 - 证据位置：`agent/solver/candidates.py`、`agent/solver/runtime.py`、`agent/context/prompts.py`、`skill/rtl-candidate-repair/SKILL.md`、`scripts/batch_eval.py`、`tests/unit/test_agent_tools.py`、`tests/unit/test_context.py`、`tests/unit/test_runtime.py`、`tests/unit/test_skill_switch.py` 和 `tests/unit/test_batch_eval.py`。
 
+#### 2026-10-07 主干同步：确定性门禁与经验适用性
+
+- **状态：已接入并有离线软件证据，真实题集收益待验证。** `agent.tools.rtl.code_tokens()` 为关键字检查提供保持偏移的代码视图，屏蔽注释、字符串和转义标识符；完整原文仍归档并交给 Vivado，该视图不冒充 HDL 预处理器、语法树或功能证明。
+- 简单显式 ANSI 端口门禁现在除名称、方向和位宽外，还比对数字范围端点与 `signed` 属性；`wire/reg/logic` 存储形式不被当成公开类型差异，超出文本检查能力的复杂声明继续返回 `unknown`。相关聚焦检查在提交 `542d927`、`6e60a70` 中分别记录 42 项和 52 项通过，当时未调用真实模型或 Vivado。
+- 设计经验检索要求每个必要特征都有当前题目的肯定需求支持；否定表述、单独分类标签或空需求绑定不能触发经验。已发布的设计条目可在解题外通过 `scripts.experience_catalog narrow-preconditions` 只追加审核后的硬前提，继续使用父快照校验、原子更新、失败回滚和历史快照，不重写旧证据或冒充一次新晋升。
+- 候选生成/修复的 `Model Instructions` 同步补强数值范围、符号、位映射、旧值/本次计算结果和声明保留规则；仍保留原题接口、复位/延迟语义、单文件候选和严格补丁合同，未新增求解阶段或模型调用。这些是同步后的项目公共能力，本条不声称由当前记录人独立完成。
+
 ### 4.4 自我验证
 
 *参考测试台不予下发，参赛智能体通过何种方式判断生成结果的正确性？自行编写测试台、时序断言、行为级参考模型对拍，还是只靠详细描述与综合通过与否？这个选择的代价是什么？L1 到 L2 的系数差是 0.5，全表最大的一跳，这一节的答案基本决定了成绩。*
@@ -298,11 +305,11 @@ HTTP / CLI
 | `rtl-candidate-generation` | 约束模型生成完整、可综合、接口不变的 RTL | 进入首次生成 | `Model Instructions` 实际进入模型提示词，完整 Skill 哈希与候选归档已测 |
 | `rtl-static-check` | 在 Vivado 前拒绝残缺源码、依赖和接口问题 | 每个新候选 | 通过/失败/不可用以及修复门禁已有离线测试 |
 | `rtl-vivado-verification` | 保留验证计划、范围、失败归属和工具证据 | 静态门禁通过 | 模拟路径已测；历史真实 Vivado 2026.1 流程另有记录 |
-| `rtl-error-memory-retrieval` | 用稳定诊断匹配已晋升错误经验 | 候选自有可修复失败 | 匹配、排除、空结果和精简视图字符预算路径已测；旧格式入口与 8 条未晋升记录已移除，当前目录为空 |
+| `rtl-error-memory-retrieval` | 用稳定诊断匹配已晋升错误经验 | 候选自有可修复失败 | 匹配、排除、空结果和精简视图字符预算路径已测；旧格式入口与 8 条未晋升记录已移除，当前目录含 1 条受限 Vivado 语法错误种子 |
 | `rtl-candidate-repair` | 依据同一候选的失败证据重建完整子候选 | 修复门禁通过 | `Model Instructions`、精简 observation、严格补丁重建、完整源码回退、父子身份和返回静态门禁已测 |
 | `rtl-candidate-selection` | 按证据选择并原子发布候选或空结果 | 停止生成/验证时 | 已验证严格发布、显式未验证发布和证据篡改拒绝 |
 | `rtl-experience-extraction` | 发布后提取带证据的运行内候选经验 | 已验证候选安全发布且仍有预算 | 已验证首次成功候选的设计模式提取、聚焦修复链错误提取、源码哈希拒绝及失败不影响已发布答案 |
-| `rtl-experience-promotion` | 审核并发布后续运行使用的不可变知识快照 | 活动解题之外、显式授权 | 已提供严格校验、同目录对发布锁、父快照保护、原子写入、失败回滚和前后快照归档；审核与保留题评价仍由外部流程完成 |
+| `rtl-experience-promotion` | 审核并发布后续运行使用的不可变知识快照 | 活动解题之外、显式授权 | 已提供严格校验、同目录对发布锁、父快照保护、原子写入、失败回滚和前后快照归档；全量 closeout 可同步仓库中预先审查的受限错误种子，普通候选的审核与保留题评价仍由外部流程完成 |
 
 ### 5.2 提炼过程
 
@@ -313,7 +320,7 @@ HTTP / CLI
 
 当前代码进一步限制了执行方式：候选生成和修复是 `model`，经验晋升是 `external`，其他阶段是 `host`。启动时若路由表把阶段错误标成另一种执行方式，求解器会在加载 Skill 前失败，避免日志声明与真实调用不一致。
 
-经验链采用“检索仅接受 `promoted` → 本次运行只提取 `candidate` → 解题外审核发布新快照”。错误经验目录当前为空；设计目录在 2026-10-04 经源码哈希复核、独立穷举仿真/综合和发布前检索评价后写入两条 `promoted` 经验。旧 `matched_lessons()` 入口及 8 条旧 `verified` 记录已经移除。验证通过的首次候选可从题目特征和哈希一致的源码中提取有限 `design_pattern`，修复成功时还可提取 `error_lesson`；无验证证据、源码不一致或空发布都不会生成设计候选。新的共享目录读取器统一校验类型、证据、审查元数据和全局 ID，解题外发布器只接收已经审核的条目，不承担审核本身。
+经验链采用“检索仅接受 `promoted` → 本次运行只提取 `candidate` → 解题外审核发布新快照”。设计目录在 2026-10-04 经源码哈希复核、独立穷举仿真/综合和发布前检索评价后写入两条 `promoted` 经验；错误目录在 2026-10-07 由全量软件回归与开发事故审计共同门禁，从源码库内预先审查的 manifest 幂等同步一条候选自有 Vivado 语法错误种子。旧 `matched_lessons()` 入口及 8 条旧 `verified` 记录仍未迁移。验证通过的首次候选可从题目特征和哈希一致的源码中提取有限 `design_pattern`，修复成功时还可提取运行内 `error_lesson` candidate；这些 candidate、测试中新出现的失败和开发 incident 都不会被 closeout 自动晋升。共享目录读取器统一校验类型、证据、审查元数据和全局 ID，解题外发布器只接收已经审核的条目，不承担审核本身。
 
 ### 5.3 有效性验证
 
@@ -326,6 +333,8 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 ```
 
 结果：159 项，156 项通过，3 项 Linux/WSL 专用测试按条件跳过，退出码 0，耗时约 7.3 秒。除正常生成、失败后修复、阶段 Skill、严格经验目录、经验提取/发布和证据归档外，还覆盖 Skill 开/关与 `off / auto / generate` 自测模式的组合、关闭 Skill 后禁止知识读取/检索/提取、两种模式共用工具修复和发布门禁、启动后环境变量不改变当前运行，以及设计/错误指导的精简模型视图、最高排名前缀字符预算和完整归档保留。该结果主要使用模拟模型/工具验证程序控制流，另有本地 Vivado 2026.1 完成来源题独立穷举验证和发布后相似题验证；仍未执行真实题集的 `AGENT_SKILLS=on/off` 成绩对照，不能据此声称 Skill 带来正确率增益。
+
+2026-10-07 在 Windows、Python 3.11.9 上从空错误目录执行 `python -X utf8 -B -m scripts.closeout run`：375 项测试结果为 OK，22 项平台或真实 Vivado 条件测试明确跳过，开发事故审计为 0，随后错误种子同步返回 `published`；再次执行同一 closeout 仍为 OK，并返回 `no_change`。另有 30 项聚焦回归覆盖匹配、幂等、同 ID 冲突、测试失败和事故审计失败时不写目录。该结果证明软件门禁与发布机制，不代表每次 closeout 都调用真实 Vivado，也不证明错误经验改善了模型修复率。
 
 *说明：技能包不必涉及大模型。确定性的校验脚本与结构化的踩坑清单同样计分，标准在于
 他人能否复用。*
@@ -340,6 +349,7 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 
 - **上下文测量与 P1 压缩回归（2026-10-04）：** WSL2 Linux 6.6.87.2、Python 3.10.12；完整软件回归 287 项通过、9 项环境相关测试跳过，边界、文档链接和 coding-agent Skill 同步检查通过。历史固定夹具为 1126 字符/1128 UTF-8 字节；P1 固定结构样例的相关片段由 1671 字符降至 532 字符（减少 68.2%）。两组数字都只证明结构、测量与归档链，不代表真实模型或题集效果。
 - **本轮软件回归（2026-10-04）：** Windows NT 10.0.26200，Python 3.11.9；159 项中 156 项通过、3 项平台跳过。来源题独立穷举验证和发布后相似题另行调用真实 Vivado 2026.1；模型传输使用固定、可审计响应端点，不代表真实模型效果。
+- **错误种子 closeout 回归（2026-10-07）：** Windows、Python 3.11.9；两次完整运行均为 375 项 OK、22 项条件跳过，事故审计均为 0；首次从空目录发布一条受限语法种子，第二次幂等返回 `no_change`。未调用付费模型，普通回归未启用真实 Vivado。
 - **项目历史真实工具验证（2026-09-29）：** Windows Python 3.14.3、Vivado 2026.1，演示器件因本机安装情况使用 `xczu3eg-sbva484-1-e`；35 项中 34 项通过、1 项 Linux 专属测试跳过，5 项真实 Vivado 用例均执行。证据与命令见 `docs/migration-plan.md`，不代表官方题集 L2/L3。
 
 - **数据集：** [VerilogEval v2 / 其他题集，题量]
@@ -481,12 +491,19 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 *在什么条件下这套方案会失效？换一个题目分布、换一个模型、换一个显存预算，哪一部分
 最先崩掉？*
 
+#### 2026-10-07 主干同步：服务与模型边界的已修复故障
+
+- HTTP 在鉴权、路径、内容类型或请求大小门禁提前拒绝时，未读请求体曾可导致 Windows 客户端收到连接重置而不是预期 JSON 错误。主干现在先发送响应并半关闭写端，再以 64 KiB/0.1 秒双上限清理未读数据；正常解题请求不走该延时路径。
+- 轨迹脱敏原先只替换原始字面量，可漏掉 JSON 转义后的 Windows 路径以及含引号、反斜杠或中文的凭据。当前会同时遮蔽原文、JSON 转义和 ASCII 转义形式，并检查返回轨迹仍是可解析 JSON。
+- OpenAI 兼容客户端原先会让分块 HTTP 响应截断的 `IncompleteRead` 越过统一 `ModelError` 边界，且 `usage or {}` 会把错误的假值容器当成用量缺失。现在截断响应归入不泄露正文的传输错误、仍不隐式重试；只有缺失或 `null` 的用量保持未知，其他非对象值按协议错误拒绝。Windows worker 也显式按 UTF-8 读取其协议文件。
+- 这批故障修复的保留记录为：Windows 软件回归 371 项中 349 通过、22 跳过；WSL 为 362 通过、9 跳过。WSL 仍有 1 条历史启动取消事件保持 `pending`，因此当时事件审计并未通过；两组检查使用假模型/本地 HTTP 和假工具，未调用真实模型或 Vivado。实现与证据分别可追溯到 `4d4d922`、`69e6eaf`、`d3207a2`、`1e35770`、`bdd4539` 及对应测试。
+
 - 当前题目拆解主要依靠确定性文本提取，复杂波形/表格语义的完整解析能力仍有限。
-- 设计正式经验库当前有两条经审核晋升的条目，错误正式经验库仍为空；发布后相似题已证明两条设计经验可被实际路由命中，但来源题与相似题均为自拟题，尚无真实题集上的经验增益结论。
+- 设计正式经验库当前有两条经审核晋升的条目，错误正式经验库有一条仅匹配 Vivado 2026.1、SystemVerilog compile 和 `VRFC 10-4982` 声明/语句语法类的仓库审查种子。软件回归证明两类目录能被加载、匹配和门禁发布，但来源样本与相似题均非正式题集，尚无真实题集上的经验增益结论。
 - 自测接口尚未把题目 XDC/时钟约束完整传入候选验证；底层完整 Vivado 流程支持 XDC，但运行时接线仍需补齐。
 - 最终模型、量化、推理服务、离线镜像和官方评分均未完成。真实 API、GPU 和完整题集不在本轮验证范围。
 - Windows 桥接依赖 WSL 互操作、Windows Python 和本地 Vivado；原生 Linux Vivado 仅做过选择逻辑测试，未有实机记录。
-- 经验晋升已有独立存储发布入口，但尚无自动审核、重复经验合并或跨目录批量原子发布；运行内候选仍不能自动改变后续知识库。
+- 经验晋升已有独立存储发布入口；全量 closeout 只能同步源码库中预先审查的受限错误种子，尚无自动因果审核、普通 candidate 晋升、重复经验语义合并或跨目录批量原子发布。运行内候选仍不能自动改变后续知识库。
 
 ---
 
@@ -509,7 +526,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 
 - 已完成：单题 CLI、HTTP 服务、可替换模型边界、阶段化求解、可独立关闭的运行时 Skill/经验路径、候选修复、Vivado 验证、证据归档、严格/显式未验证发布、运行内经验提取以及原生/Windows 后端组合。
 - 已验证到的范围：离线控制流与合同回归；项目历史记录中的 Windows Vivado 2026.1 完整流程和 WSL→Windows 桥接。
-- 未完成：最终模型与离线镜像、完整题集 Agent/基线对照、官方等级/增益、经验审核与保留题评价自动化、真实精选经验内容、自测约束传递和硬件级验证。
+- 未完成：最终模型与离线镜像、完整题集 Agent/基线对照、官方等级/增益、普通经验候选的审核与保留题评价自动化、更广泛且有题集收益证据的精选经验、自测约束传递和硬件级验证。
 
 ### 10.2 后续改进方向
 
@@ -551,7 +568,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `agent/tools/vivado/flow.py`：预检、编译、展开、仿真、综合和 DRC 判定。
 - `serve/service.py`、`serve/job.py`：请求隔离、基线/Agent 分发、deadline 和进程组清理。
 - `adapter/windows/bridge.py`、`worker.py`：WSL→Windows 传输、证据校验、心跳租约和 Job Object。
-- `scripts/experience_catalog.py`：解题外审核结果的并发保护、原子发布和前后快照归档。
+- `scripts/experience_catalog.py`：解题外审核结果的并发保护、原子发布、仓库审查错误种子同步和前后快照归档。
 - `scripts/batch_eval.py`：固定题集任务调度、真实用量/上下文分段统计和诚实缺失值报告。
 - `skill/*/SKILL.md`：协调器、10 个活动阶段以及解题外经验晋升规则。
 
@@ -568,6 +585,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - 上下文压缩前结构基线：`tests/fixtures/context_prompt_baseline.json`；P1 固定结构样例相关片段由 1671 字符降至 532 字符（减少 68.2%），本次完整回归为 287 项通过、9 项环境相关测试跳过，边界、文档与 coding-agent Skill 同步检查通过，真实固定题集对照仍待运行。
 - Skill/修复上下文结构夹具：`tests/fixtures/model_skill_projection.json`；P1 Skill 投影的同输入历史测量为生成 9545→4816、修复 9931→6005；问题差量投影后为生成 4086、结构化修复 5411，阶段策略去重后生成降至 3726，加入严格补丁输出合同后当前修复夹具为 5374。当前规则下完整 observation 加重复 feedback 为 5940，精简 observation 为 5374（减少 566）。最新完整软件回归为 324 项通过、9 项环境相关测试跳过，真实模型与题集对照仍待运行。
 - P3 Vivado 诊断选择：`agent/tools/vivado/candidate.py` 与 `tests/unit/test_agent_tools.py`；300 条 warning 洪泛、结构化位置/expected/actual、候选报告和 self-test 失败阶段隔离均有离线测试，本次完整软件回归为 297 项通过、9 项环境相关测试跳过，真实 Vivado 失败样本和题集修复率仍待验证。
+- 错误经验 bootstrap：`scripts/runtime_error_experience_seeds.json`、`scripts/experience_catalog.py`、`scripts/closeout.py` 与 `tests/fixtures/runtime_error_experience/`；首次完整 closeout 从空目录发布、第二次返回 `no_change`，两次均为 375 项 OK、22 项条件跳过和 0 个事故审计问题。同步历史保存在源码树外，真实题集修复收益仍待验证。
 - 运行时 Skill 初稿与阶段验证范围：`docs/skill-draft.md`。
 - 架构融合、真实 Windows 桥接与历史全量回归：`docs/fusion-record.md`。
 - 真实 Vivado 迁移验证、命令和外部证据根：`docs/migration-plan.md`。
