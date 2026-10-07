@@ -479,28 +479,20 @@ BUILDERS = {"truth_table": _truth_table, "binary": _binary, "segmented_carry": _
             "counter": _counter, "qualified_filter": _qualified_filter}
 
 
-def _check_stated_parameters(request, prompt):
-    """Check literal, independently observable facts, without evaluating a circuit.
-
-    This is not a general natural-language proof. Unrecognized prose retains the
-    unreviewed coverage label; recognized literals must never silently disagree.
-    """
-    kind, params = request["type"], request["params"]
+def stated_parameters(kind, prompt):
+    """Read the same explicit facts used by expansion, without evaluating a circuit."""
+    facts = {}
     masks = {"segmented_carry": ("mode", "break_mask"), "qualified_priority": ("polarity",)}
     for field in masks.get(kind, ()):
         match = re.search(r"\b" + field + r"\s*=\s*\d+'b([01]+)", prompt)
-        if match and int(match[1], 2) != params[field]:
-            _refuse("source_parameter_mismatch", ["params", field], "Parameter contradicts the specification literal")
+        if match:
+            facts[field] = int(match[1], 2)
     if kind == "qualified_priority":
         for field, pattern in (("order", r"priority order:\s*(\[[0-9,\s]+\])"),
                                ("inhibited", r"ignore lanes\s*(\[[0-9,\s]+\])")):
             match = re.search(pattern, prompt)
             if match:
-                expected = json.loads(match[1])
-                agrees = (set(expected) == set(params[field]) if field == "inhibited"
-                          else expected == params[field])
-                if not agrees:
-                    _refuse("source_parameter_mismatch", ["params", field], "Lane list contradicts the specification")
+                facts[field] = json.loads(match[1])
     if kind == "qualified_filter":
         # These modifiers alter the normal qualification rule. A model occasionally
         # selected symmetric while overlooking the explicit decrement sentence.
@@ -509,8 +501,23 @@ def _check_stated_parameters(request, prompt):
                      ("rising_qualified", "only rising changes require qualification"),
                      ("symmetric", "Both directions require qualification"))
         stated = [mode for mode, passage in modifiers if passage.lower() in prompt.lower()]
-        if stated and (len(stated) != 1 or stated[0] != params["mode"]):
-            _refuse("source_parameter_mismatch", ["params", "mode"], "Filter mode contradicts the specification")
+        if stated:
+            facts['mode'] = stated[0] if len(stated) == 1 else None
+    return facts
+
+
+def _check_stated_parameters(request, prompt):
+    """Recognized facts must agree; unrecognized prose keeps unreviewed coverage."""
+    for field, expected in stated_parameters(request['type'], prompt).items():
+        actual = request['params'][field]
+        agrees = (set(expected) == set(actual) if field == 'inhibited'
+                  else expected == actual)
+        if not agrees:
+            detail = ("Lane list contradicts the specification" if field in ('order', 'inhibited')
+                      else "Filter mode contradicts the specification" if request['type'] == 'qualified_filter'
+                      else "Parameter contradicts the specification literal")
+            _refuse("source_parameter_mismatch", ["params", field],
+                    detail)
 
 
 def expand_testbench_request(request, *, prompt_text, host_interface=None, design_top, budgets=None):
