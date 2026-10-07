@@ -284,7 +284,7 @@ HTTP / CLI
 
 *参考测试台不予下发，参赛智能体通过何种方式判断生成结果的正确性？自行编写测试台、时序断言、行为级参考模型对拍，还是只靠详细描述与综合通过与否？这个选择的代价是什么？L1 到 L2 的系数差是 0.5，全表最大的一跳，这一节的答案基本决定了成绩。*
 
-- 自测模式为 `off / auto / generate`，当前默认是 `generate`。`generate` 在候选生成前从题目创建测试台；`auto` 只在模拟后端可用且候选通过静态门禁后按需创建。测试台一旦生成即冻结，同一修复链不得为了让候选通过而静默改变预期。
+- 自测模式为 `off / auto / generate / config`，当前默认是 `generate`。`generate` 在候选生成前从题目创建测试台；`auto` 只在模拟后端可用且候选通过静态门禁后按需创建；`config` 在静态门禁后请求结构化配置，由宿主校验、求值并确定性生成测试台。测试台一旦生成即冻结，同一修复链不得为了让候选通过而静默改变预期。
 - 静态门禁检查完整 module、支持的依赖形态、顶层和公开接口。通过后，配置了冻结测试台时执行预检、编译、展开、仿真和综合；没有测试台时只做 DUT 编译/展开/综合，明确标记功能未验证。
 - 仿真必须退出码正常、没有 ERROR/FATAL/CRITICAL WARNING、存在 WDB/VCD，并且测试台最终输出精确的 `FODEX_TB_PASS`。综合还拒绝空设计、黑盒和未经题目明确允许的锁存器。
 - `NSTD-1`、`UCIO-1`、`CFGBVS-1` 在缺少板级约束的示例中保留为延期检查；其他严重 DRC 会阻止成功。流程不执行布局布线、位流生成或上板验证，时序只标记为 `not_verified`。
@@ -456,7 +456,7 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 ./run_baseline.sh <input_dir> <output_dir>   # 基线，同一推理服务
 ```
 
-Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_URL`；真实验证还需选择 `FODEX_VIVADO_BACKEND=native|windows` 及相应 Vivado 路径。`AGENT_SKILLS=on/off` 控制运行时 Skill 与经验，`AGENT_SELFTEST=off/auto/generate` 独立控制模型测试台，二者均需重启运行后生效。`AGENT_CONTEXT_CHARS` 和 `AGENT_CONTEXT_TOKENS` 分别配置精确字符上限与保守输入 token 估计上限，默认均为 60000；`AGENT_GUIDANCE_CHARS` 可调整精简经验视图的总字符预算，默认 4000 且不能超过 `AGENT_CONTEXT_CHARS`。只检查无网络合同可设置 `LLM_BACKEND=mock`，但该模式故意不生成 RTL。
+Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_URL`；真实验证还需选择 `FODEX_VIVADO_BACKEND=native|windows` 及相应 Vivado 路径。`AGENT_SKILLS=on/off` 控制运行时 Skill 与经验，`AGENT_SELFTEST=off/auto/generate/config` 独立控制测试台；其中 `config` 只让模型返回配置，测试台源码由宿主生成。两个开关均需重启运行后生效。`AGENT_CONTEXT_CHARS` 和 `AGENT_CONTEXT_TOKENS` 分别配置精确字符上限与保守输入 token 估计上限，默认均为 60000；`AGENT_GUIDANCE_CHARS` 可调整精简经验视图的总字符预算，默认 4000 且不能超过 `AGENT_CONTEXT_CHARS`。只检查无网络合同可设置 `LLM_BACKEND=mock`，但该模式故意不生成 RTL。
 
 ### 7.4 自测复现
 
@@ -489,7 +489,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 | 题目类型 | 卡在哪一级 | 原因判断 |
 | -------- | ---------- | -------- |
 | 模型无法生成完整 module 或输出被截断 | L0 | 提取器拒绝残缺代码；当前只在额度内重新生成，最终可能发布空结果 |
-| 自生成测试台错误地否定正确 RTL | 可能停在 L1/L2 前 | 测试台在修复链中被冻结，能防止迎合 DUT，但错误测试台仍会造成误判；当前没有自动独立 oracle |
+| 自生成或配置式测试台错误地否定正确 RTL | 可能停在 L1/L2 前 | 测试台在修复链中被冻结，能防止迎合 DUT；`config` 的期望值由不读取候选 RTL 的宿主参考求值生成，但模型提议的配置未经人工审核，配置对题意建模错误仍可导致误判 |
 | 依赖 include、外部存储初始化、IP 或自定义库的设计 | L0/L1 | 当前验证 API 只接受独立 `.v/.sv` 与 `.xdc`，缺少依赖清单机制 |
 | 需要真实板级约束、实现后时序或硬件行为确认 | L3 之后不可判定 | 当前只到行为仿真和综合，不执行实现、位流和上板 |
 
