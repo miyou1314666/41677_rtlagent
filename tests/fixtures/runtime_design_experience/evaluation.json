@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "status": "ready_for_reviewed_seeds",
+  "scope": [
+    "Run-local design candidates remain untrusted until a repository-reviewed seed is added",
+    "A successful full regression and incident audit gate publication of reviewed design seeds",
+    "Design and error seeds are committed under one lock with rollback on detected failures"
+  ],
+  "limitations": [
+    "This empty bootstrap manifest does not promote a design claim by itself",
+    "Each future design seed still requires claim-specific evidence and held-out evaluation",
+    "The closeout gate does not read or promote arbitrary run-local candidates"
+  ],
+  "entries": []
+}

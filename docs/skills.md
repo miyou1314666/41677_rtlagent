@@ -61,8 +61,9 @@
 其验证字段保留带日期的证据和原始本地路径；这些路径不代表当前输出目录要求。
 [错误经验目录](../skill/rtl-error-memory-retrieval/experiences/lessons.json)和
 [设计经验目录](../skill/rtl-design-memory-retrieval/experiences/lessons.json)按类型独立维护；
-错误目录由全量 closeout 同步一条经过仓库审查、范围受限的语法错误种子，设计目录已有
-两条经过独立行为复核和解题外发布的 `promoted` 条目；原有八条旧 `verified` 错误记录
+错误目录由全量 closeout 同步一条经过仓库审查、范围受限的语法错误种子；同一 closeout
+现在也会同步单独清单中已审查的 design seeds，当前默认 design 清单为空，设计目录已有
+两条经过独立行为复核和解题外发布的 `promoted` 条目。原有八条旧 `verified` 错误记录
 仍未批量迁移，也未冒充新策略要求的 `promoted` 条目。加载器从不读取开发经验库或
 编码 Skill。任务失败证据保留在各自运行中；共享知识只接受显式审查发布或通过全量
 回归门禁的仓库审查种子。
@@ -78,10 +79,11 @@
 新经验才能通过 `python -B -m scripts.experience_catalog publish-reviewed` 发布；该命令要求
 父快照哈希、审查者、策略版本、评价与证据引用，保存发布前后不可变快照和
 `PromotionResult`。后续解题才能从新的不可变知识快照检索该经验。
-仓库维护者也可把已完成审查的有界错误种子登记在
-`scripts/runtime_error_experience_seeds.json`；`scripts.closeout run` 仅在全部软件测试和
-开发现场审计通过后调用 `sync-reviewed-seeds` 幂等同步。该路径不读取运行内候选，测试
-期间新出现的失败也不会成为共享经验。
+仓库维护者也可把已完成审查的有界 design/error seeds 分别登记在
+`scripts/runtime_design_experience_seeds.json` 和 `scripts/runtime_error_experience_seeds.json`；
+`scripts.closeout run` 仅在全部软件测试和开发现场审计通过后调用
+`sync-reviewed-experience-seeds`，将两类目录作为一次事务幂等同步。该路径不读取运行内
+候选，测试期间新出现的失败也不会成为共享经验。
 既有设计经验可以通过同一维护工具的 `narrow-preconditions` 子命令，经过审查后
 追加必需前提；它保留原经验、证据与晋升记录，并单独归档条件修订和软件验证。
 该操作不能新增经验或扩大适用范围，详见[运行时经验策略](runtime-experience-policy.md)。

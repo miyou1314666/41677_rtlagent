@@ -350,6 +350,13 @@ class JobTests(unittest.TestCase):
             self.assertEqual(environments[0]["MODEL_NAME"], environments[1]["MODEL_NAME"])
             self.assertEqual(environments[0]["LLM_API_KEY"], environments[1]["LLM_API_KEY"])
             self.assertEqual(environments[0]["AGENT_DEADLINE_S"], "20")
+            self.assertIn("EDA_TMP", environments[0])
+            self.assertNotIn("EDA_TMP", environments[1])
+            self.assertEqual(len(list(root.glob("eda-*"))), 1)
+            self.assertEqual(json.loads((root / "job-result.json").read_text()), {
+                "returncode": 0, "timed_out": False, "elapsed_s": 0.01,
+                "cleanup_error": None,
+            })
 
     def test_baseline_script_hash_matches_official_contract(self):
         repository = Path(__file__).resolve().parents[2]

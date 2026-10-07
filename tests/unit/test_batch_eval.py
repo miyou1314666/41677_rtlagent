@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.batch_eval import (aggregate, classify, collect_task, evaluate_task,
-                               fresh_dir, parse_trace, render_markdown)
+                               fresh_dir, parse_trace, render_markdown, tail_lines)
 
 
 class BatchEvaluationTests(unittest.TestCase):
@@ -22,6 +22,13 @@ class BatchEvaluationTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             fresh_dir(self.root)
         self.assertEqual(marker.read_text(), 'keep')
+
+    def test_log_tail_read_is_bounded_and_reports_truncation(self):
+        log = self.root / "runner.log"
+        log.write_text("discard\n" * 100 + "one\ntwo\nthree\n", encoding="utf-8")
+        tail, truncated = tail_lines(log, 2, max_bytes=24)
+        self.assertEqual(tail, ["two", "three"])
+        self.assertTrue(truncated)
 
     def test_agent_and_official_baseline_usage_and_cancel_are_distinct(self):
         trace = self.root / 'trace.jsonl'

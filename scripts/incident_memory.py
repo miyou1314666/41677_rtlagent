@@ -8,6 +8,8 @@ import re
 import tempfile
 import uuid
 
+from scripts.artifact_io import atomic_write_text
+
 
 DEFAULT_CATALOG = (Path(__file__).resolve().parents[1]
                    / ".agents/skills/verilog-error-memory/references/error-memory.json")
@@ -67,7 +69,7 @@ def consult_error_memory(result, catalog_path=DEFAULT_CATALOG, incidents_dir=DEF
     }
     if result.get("test_context"):
         incident["test_context"] = result["test_context"]
-    path.write_text(json.dumps(incident, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    atomic_write_text(path, json.dumps(incident, indent=2, ensure_ascii=False) + "\n")
     result["error_memory"] = {"catalog": str(catalog_path), "incident": str(path),
                               "keywords": keywords, "lessons": lessons,
                               "previous_incidents": previous[:5]}
@@ -78,5 +80,5 @@ def remember_failure(result):
         consult_error_memory(result)
     except (OSError, ValueError, KeyError) as exc:
         result["error_memory_error"] = str(exc)
-    Path(result["result_file"]).write_text(
-        json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    atomic_write_text(Path(result["result_file"]),
+                      json.dumps(result, indent=2, ensure_ascii=False) + "\n")

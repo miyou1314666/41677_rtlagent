@@ -1,4 +1,4 @@
-"""Run regression, audit incidents, then sync reviewed runtime error seeds."""
+"""Run regression, audit incidents, then sync reviewed runtime experience seeds."""
 
 import argparse
 from datetime import datetime, timezone
@@ -12,8 +12,10 @@ import uuid
 
 from scripts.incident_memory import DEFAULT_CATALOG, DEFAULT_INCIDENTS
 from agent.context.experience import DEFAULT_CATALOGS
-from scripts.experience_catalog import (DEFAULT_REVIEWED_ERROR_SEEDS,
-                                        sync_reviewed_error_seeds)
+from scripts.artifact_io import atomic_write_text
+from scripts.experience_catalog import (DEFAULT_REVIEWED_DESIGN_SEEDS,
+                                        DEFAULT_REVIEWED_ERROR_SEEDS,
+                                        sync_reviewed_experience_seeds)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -148,8 +150,7 @@ def run_suite(tests, incidents_dir=DEFAULT_INCIDENTS):
             "evidence": str(log), "diagnostic_tail": output_tail,
         }
         path = folder / f"incident-{stamp}-{suffix}.json"
-        path.write_text(json.dumps(incident, indent=2, ensure_ascii=False) + "\n",
-                        encoding="utf-8")
+        atomic_write_text(path, json.dumps(incident, indent=2, ensure_ascii=False) + "\n")
         print(f"Test failure recorded: {path}")
     print(f"Test log: {log}")
     return returncode
@@ -164,6 +165,8 @@ def main(argv=None):
     parser.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS)
     parser.add_argument("--runtime-error-seeds", type=Path,
                         default=DEFAULT_REVIEWED_ERROR_SEEDS)
+    parser.add_argument("--runtime-design-seeds", type=Path,
+                        default=DEFAULT_REVIEWED_DESIGN_SEEDS)
     parser.add_argument("--runtime-design-catalog", type=Path,
                         default=DEFAULT_CATALOGS[0])
     parser.add_argument("--runtime-error-catalog", type=Path,
@@ -171,8 +174,9 @@ def main(argv=None):
     parser.add_argument("--runtime-experience-history", type=Path,
                         default=DEFAULT_RUNTIME_EXPERIENCE_HISTORY)
     parser.add_argument("--runtime-experience-result", type=Path)
-    parser.add_argument("--no-runtime-error-sync", action="store_true",
-                        help="run and audit the suite without publishing reviewed error seeds")
+    parser.add_argument("--no-runtime-experience-sync", "--no-runtime-error-sync",
+                        dest="no_runtime_experience_sync", action="store_true",
+                        help="run and audit the suite without publishing reviewed experience seeds")
     parser.add_argument("--require-vivado", action="store_true",
                         help="fail before testing unless FODEX_TEST_VIVADO_ROOT is set")
     args = parser.parse_args(argv)
@@ -191,22 +195,23 @@ def main(argv=None):
         test_code = 0
     problems, counts = audit(args.incidents_dir, args.catalog, args.runs_dir)
     sync_result = None
-    if (args.action == "run" and not args.no_runtime_error_sync
+    if (args.action == "run" and not args.no_runtime_experience_sync
             and test_code == 0 and not problems):
         result_path = (args.runtime_experience_result
                        or args.runtime_experience_history / "last-full-regression-sync.json")
         try:
-            sync_result = sync_reviewed_error_seeds(
-                manifest_path=args.runtime_error_seeds,
+            sync_result = sync_reviewed_experience_seeds(
+                design_manifest_path=args.runtime_design_seeds,
+                error_manifest_path=args.runtime_error_seeds,
                 history_root=args.runtime_experience_history,
                 result_path=result_path,
                 sources=(args.runtime_design_catalog, args.runtime_error_catalog))
         except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
             problems.append(
-                f"runtime error experience sync failed: {type(exc).__name__}: {exc}")
+                f"runtime experience sync failed: {type(exc).__name__}: {exc}")
     print("Closeout audit: " + ", ".join(f"{key}={value}" for key, value in counts.items()))
     if sync_result is not None:
-        print("Runtime error experience sync: " + sync_result["status"])
+        print("Runtime experience sync: " + sync_result["status"])
     for problem in problems:
         print(f"- {problem}")
     if test_code or problems:

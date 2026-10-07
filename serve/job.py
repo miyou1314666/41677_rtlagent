@@ -11,6 +11,8 @@ import tempfile
 import threading
 import time
 
+from agent.run.workspace import Workspace
+
 
 @dataclass(frozen=True)
 class JobResult:
@@ -124,11 +126,13 @@ class JobRunner:
         env = {**environment, "AGENT_DEADLINE_S": str(deadline_s),
                "AGENT_RESERVE_S": str(min(5.0, deadline_s / 4)),
                "FODEX_MANAGED_PROCESS_GROUP": "1"}
-        # Keep all heavy tool work local and request-owned.
-        scratch = Path(tempfile.mkdtemp(prefix="eda-", dir=out_dir.parent))
-        env["EDA_TMP"] = str(scratch)
+        # Only the agent can launch EDA tools. Baseline requests must not leak
+        # an otherwise unused scratch directory per service call.
+        if mode == "agent":
+            scratch = Path(tempfile.mkdtemp(prefix="eda-", dir=out_dir.parent))
+            env["EDA_TMP"] = str(scratch)
         result = run_job(command, cwd=self.repository, log=out_dir.parent / "worker.log",
                          environment=env, timeout=max(0.1, deadline_s - 1.5), grace_s=0.5,
                          cancelled=self.cancelled)
-        (out_dir.parent / "job-result.json").write_text(json.dumps(asdict(result)), encoding="utf-8")
+        Workspace(out_dir.parent).write("job-result.json", json.dumps(asdict(result)))
         return result
