@@ -360,11 +360,14 @@ class TransportTests(unittest.TestCase):
                                "prompt_tokens_details": {
                                    "cached_tokens": 8, "cache_write_tokens": 2}}}
         self.requests: list[dict[str, Any]] = []
+        self.required_user_agent = None
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 outer.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-                self.send_response(outer.status)
+                accepted = (outer.required_user_agent is None or
+                            self.headers.get("User-Agent") == outer.required_user_agent)
+                self.send_response(outer.status if accepted else 403)
                 if outer.truncated:
                     self.send_header("Transfer-Encoding", "chunked")
                     self.end_headers()
@@ -414,6 +417,12 @@ class TransportTests(unittest.TestCase):
         reply = self.client.complete([], timeout=3, max_tokens=10)
         self.assertEqual((reply.tokens_in, reply.tokens_out), (20, 5))
         self.assertEqual((reply.cached_tokens_in, reply.cache_write_tokens_in), (10, 4))
+
+    def test_identified_client_can_reach_a_provider_rejecting_default_python_agent(self):
+        self.required_user_agent = "FodexAgent/1.0"
+        reply = self.client.complete([], timeout=3, max_tokens=10)
+        self.assertEqual(reply.content, "rtl")
+        self.assertEqual(len(self.requests), 1)
 
     def test_invalid_cache_usage_is_protocol_error(self):
         self.body["usage"]["prompt_tokens_details"]["cached_tokens"] = 13

@@ -52,7 +52,7 @@ class ChatClient:
     def complete(self, messages, *, timeout, max_tokens):
         payload = {"model": self.name, "messages": messages, "temperature": 0.0,
                    "top_p": 1.0, "max_tokens": max_tokens, "stream": False}
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json", "User-Agent": "FodexAgent/1.0"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         request = urllib.request.Request(self.base_url.rstrip("/") + "/chat/completions",
