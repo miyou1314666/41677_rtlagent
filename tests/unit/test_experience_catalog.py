@@ -14,7 +14,8 @@ from agent.solver.stages import error_guidance
 from scripts.experience_catalog import (DEFAULT_REVIEWED_ERROR_SEEDS, inspect_catalogs,
                                         main, narrow_preconditions,
                                         publish_reviewed_entry,
-                                        sync_reviewed_error_seeds)
+                                        sync_reviewed_error_seeds,
+                                        sync_reviewed_experience_seeds)
 
 
 def _empty(path: Path) -> None:
@@ -73,6 +74,30 @@ class ExperienceCatalogTests(unittest.TestCase):
         _empty(self.design)
         _empty(self.error)
         self.sources = (self.design, self.error)
+
+    def _seed_manifest(self, name: str, entry: dict | None) -> Path:
+        evaluation = self.root / f"{name}-evaluation.json"
+        evidence = self.root / f"{name}-evidence.json"
+        source = self.root / f"{name}.sv"
+        evaluation.write_text('{"status":"reviewed"}\n', encoding="utf-8")
+        evidence.write_text('{"scope":"fixture"}\n', encoding="utf-8")
+        source.write_text(f"module {name}; endmodule\n", encoding="utf-8")
+        entries = [] if entry is None else [{
+            "candidate_id": f"reviewed-{name}",
+            "reason_codes": ["repository_reviewed", "full_regression_required"],
+            "source_files": [source.name],
+            "entry": entry,
+        }]
+        manifest = self.root / f"{name}-seeds.json"
+        manifest.write_text(json.dumps({
+            "schema_version": 1,
+            "reviewer": "repository-reviewer",
+            "policy_version": "full-regression-seed-v1",
+            "evaluation_ref": evaluation.name,
+            "evidence_refs": [evidence.name],
+            "entries": entries,
+        }), encoding="utf-8")
+        return manifest
 
     def _publish_for_maintenance(self, entry=None):
         entry = _design_entry() if entry is None else entry
@@ -188,6 +213,87 @@ class ExperienceCatalogTests(unittest.TestCase):
                 history_root=self.root / "history", sources=self.sources)
 
         self.assertEqual(self.error.read_bytes(), before)
+
+    def test_full_regression_experience_seed_sync_publishes_design_and_error_once(self):
+        design_manifest = self._seed_manifest("design-seed", _design_entry())
+        error_manifest = self._seed_manifest("error-seed", _error_entry())
+        result_path = self.root / "experience-seed-result.json"
+
+        first = sync_reviewed_experience_seeds(
+            design_manifest_path=design_manifest,
+            error_manifest_path=error_manifest,
+            history_root=self.root / "history", result_path=result_path,
+            sources=self.sources, repository_root=self.root)
+
+        self.assertEqual(first["status"], "published")
+        catalog, snapshot = catalog_snapshot(self.sources)
+        self.assertEqual(snapshot["counts"], {"design_pattern": 1, "error_lesson": 1})
+        self.assertEqual([entry["kind"] for entry in catalog["lessons"]],
+                         ["design_pattern", "error_lesson"])
+        self.assertEqual({item["kind"] for item in first["decisions"]},
+                         {"design_pattern", "error_lesson"})
+        self.assertTrue(all(item["decision"] == "promoted"
+                            for item in first["decisions"]))
+        retained = [path.read_bytes() for path in self.sources]
+
+        second = sync_reviewed_experience_seeds(
+            design_manifest_path=design_manifest,
+            error_manifest_path=error_manifest,
+            history_root=self.root / "history", result_path=result_path,
+            sources=self.sources, repository_root=self.root)
+
+        self.assertEqual(second["status"], "no_change")
+        self.assertTrue(all(item["decision"] == "existing"
+                            for item in second["decisions"]))
+        self.assertEqual([path.read_bytes() for path in self.sources], retained)
+
+    def test_cross_catalog_seed_sync_rolls_back_both_catalogs(self):
+        design_manifest = self._seed_manifest("design-rollback", _design_entry())
+        error_manifest = self._seed_manifest("error-rollback", _error_entry())
+        before = [path.read_bytes() for path in self.sources]
+        invalid_result = self.root / "result-directory"
+        invalid_result.mkdir()
+
+        with self.assertRaises(OSError):
+            sync_reviewed_experience_seeds(
+                design_manifest_path=design_manifest,
+                error_manifest_path=error_manifest,
+                history_root=self.root / "history", result_path=invalid_result,
+                sources=self.sources, repository_root=self.root)
+
+        self.assertEqual([path.read_bytes() for path in self.sources], before)
+        self.assertFalse((self.root / "history" / "current.json").exists())
+
+    def test_combined_seed_sync_cli_publishes_design_seed(self):
+        design_manifest = self._seed_manifest("design-cli", _design_entry())
+        error_manifest = self._seed_manifest("error-cli-empty", None)
+        for manifest in (design_manifest, error_manifest):
+            document = json.loads(manifest.read_text(encoding="utf-8"))
+            document["evaluation_ref"] = (
+                "tests/fixtures/runtime_design_experience/evaluation.json")
+            document["evidence_refs"] = ["tests/unit/test_experience_catalog.py"]
+            for seed in document["entries"]:
+                seed["source_files"] = [
+                    "tests/fixtures/runtime_error_experience/repaired_candidate.sv"]
+            manifest.write_text(json.dumps(document), encoding="utf-8")
+        arguments = [
+            "--design-catalog", str(self.design), "--error-catalog", str(self.error),
+            "sync-reviewed-experience-seeds",
+            "--design-manifest", str(design_manifest),
+            "--error-manifest", str(error_manifest),
+            "--history-root", str(self.root / "history"),
+            "--result", str(self.root / "combined-result.json"),
+        ]
+        output = io.StringIO()
+
+        with redirect_stdout(output):
+            self.assertEqual(main(arguments), 0)
+
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["status"], "published")
+        catalog, snapshot = catalog_snapshot(self.sources)
+        self.assertEqual(snapshot["counts"], {"design_pattern": 1, "error_lesson": 0})
+        self.assertEqual(catalog["lessons"][0]["kind"], "design_pattern")
 
     def test_reviewed_design_entry_routes_only_to_the_design_catalog(self):
         parent = inspect_catalogs(self.sources)

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "reviewer": "repository-reviewed-full-regression",
+  "policy_version": "full-regression-design-seed-v1",
+  "evaluation_ref": "tests/fixtures/runtime_design_experience/evaluation.json",
+  "evidence_refs": [
+    "tests/unit/test_experience_catalog.py#test_full_regression_experience_seed_sync_publishes_design_and_error_once",
+    "tests/unit/test_runtime_skills.py#test_verified_first_candidate_extracts_design_patterns_without_a_repair"
+  ],
+  "entries": []
+}

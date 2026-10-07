@@ -105,20 +105,22 @@ class CloseoutTests(unittest.TestCase):
                                        "result_file": "result.json"})
         self.assertEqual(self.check(), [])
 
-    def test_successful_full_closeout_syncs_reviewed_runtime_error_seeds(self):
+    def test_successful_full_closeout_syncs_reviewed_runtime_experience_seeds(self):
         sync_result = {"status": "published"}
         with patch("scripts.closeout.default_tests", return_value=("tests.unit.test_example",)), \
                 patch("scripts.closeout.run_suite", return_value=0), \
                 patch("scripts.closeout.audit", return_value=([], {"pending": 0})), \
-                patch("scripts.closeout.sync_reviewed_error_seeds",
+                patch("scripts.closeout.sync_reviewed_experience_seeds",
                       return_value=sync_result) as sync, redirect_stdout(StringIO()):
             code = main(["run", "--incidents-dir", str(self.incidents),
                          "--catalog", str(self.catalog), "--runs-dir", str(self.runs),
                          "--runtime-experience-history", str(self.root / "history")])
         self.assertEqual(code, 0)
         sync.assert_called_once()
+        self.assertIn("design_manifest_path", sync.call_args.kwargs)
+        self.assertIn("error_manifest_path", sync.call_args.kwargs)
 
-    def test_failed_suite_or_audit_does_not_modify_runtime_error_catalog(self):
+    def test_failed_suite_or_audit_does_not_modify_runtime_experience_catalogs(self):
         cases = ((1, []), (0, ["pending developer incident"]))
         for test_code, problems in cases:
             with self.subTest(test_code=test_code, problems=problems), \
@@ -127,7 +129,7 @@ class CloseoutTests(unittest.TestCase):
                     patch("scripts.closeout.run_suite", return_value=test_code), \
                     patch("scripts.closeout.audit",
                           return_value=(problems, {"pending": len(problems)})), \
-                    patch("scripts.closeout.sync_reviewed_error_seeds") as sync, \
+                    patch("scripts.closeout.sync_reviewed_experience_seeds") as sync, \
                     redirect_stdout(StringIO()):
                 code = main(["run", "--incidents-dir", str(self.incidents),
                              "--catalog", str(self.catalog),

@@ -19,13 +19,14 @@
 ## 当前实现与接入待办
 
 代码入口：[experience.py](../../agent/context/experience.py)、
-[experience_catalog.py](../../scripts/experience_catalog.py)。以下状态依据 2026-10-05 的代码核对。
+[experience_catalog.py](../../scripts/experience_catalog.py)。以下状态依据 2026-10-07 的代码核对。
 
 - `agent.context.experience` 是活动求解唯一的共享经验读取器，严格校验 typed promoted
   条目、证据、审查元数据、目录类型和全局唯一 ID，再冻结组合哈希。
 - `python -B -m scripts.experience_catalog inspect` 可只读检查当前快照；
   `publish-reviewed` 在解题外发布一条已经完成审查和评价的条目；
-  `sync-reviewed-seeds` 幂等同步源码库中已经审查的有界错误种子。
+  `sync-reviewed-experience-seeds` 幂等同步源码库中分别登记、已经审查的有界
+  design/error seeds；旧 `sync-reviewed-seeds` 继续提供只同步错误种子的兼容入口。
 - 发布要求预期父哈希、审查者、策略版本、评价引用、证据引用、候选 ID 和原因码；
   对同一目录对串行化发布，先保存父快照，再原子替换对应类型目录，重新读取校验并
   保存新快照与 `PromotionResult`。目录、历史指针或结果写入失败会恢复原目录和指针。
@@ -33,10 +34,10 @@
   设计条目发布路径已有独立回归覆盖。
 - 设计检索按严格特征/前提过滤和匹配强度排序，经验条件应使用 ProblemDefinition 已知
   的稳定特征词；复杂自然语言前提仍不能假定运行时会自动推理。
-- `publish-reviewed` 只负责单条经验；错误种子同步只接受仓库审查清单，并由
+- `publish-reviewed` 只负责单条经验；种子同步只接受两个 typed 仓库审查清单，并由
   `scripts.closeout run` 在全量软件回归及开发现场审计通过后调用。该回归是发布门禁，
-  不会自动判断因果或晋升运行内 candidate；相同条目幂等跳过，ID 冲突阻止写入。
-  批量跨类型原子发布尚未实现。
+  不会自动判断设计质量、错误因果或晋升运行内 candidate；相同条目幂等跳过，ID 冲突
+  阻止写入。两类清单先统一预检，design/error 目录作为一次可回滚事务发布。
 - `narrow-preconditions` 只向既有 `promoted` 设计经验追加必需前提，用于排除已确认的
   不适用场景；保留原证据与晋升记录，单独记录审查和检索门禁验证，复用发布器的
   父哈希校验、不可变快照和失败回滚。它不能新增经验、修改动作或扩大适用范围。
