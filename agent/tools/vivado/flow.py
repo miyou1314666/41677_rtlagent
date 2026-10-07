@@ -2,6 +2,7 @@
 
 import csv
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 # 板级特定 DRC 规则白名单：未约束引脚与电压，在无物理引脚演示时仅记录不阻断
 BOARD_CHECKS = {"NSTD-1", "UCIO-1", "CFGBVS-1"}
+MAX_RETAINED_WARNINGS = 100
 
 
 # 解析 DRC 报告表格，结构化提取规则与违规计数
@@ -33,11 +35,10 @@ def read_drc(path):
     count = re.search(r"Checks found:\s*(\d+)", content)
     if "Report DRC" not in content or count is None:
         raise ValueError("Unrecognized DRC report format; inspect the report before claiming success")
-    with path.open(encoding="utf-8", errors="replace") as stream:
-        for row in csv.reader(stream, delimiter="|"):
-            if len(row) == 6 and row[4].strip().isdigit():
-                findings.append({"rule": row[1].strip(), "severity": row[2].strip(),
-                                 "description": row[3].strip(), "count": int(row[4])})
+    for row in csv.reader(io.StringIO(content), delimiter="|"):
+        if len(row) == 6 and row[4].strip().isdigit():
+            findings.append({"rule": row[1].strip(), "severity": row[2].strip(),
+                             "description": row[3].strip(), "count": int(row[4])})
     if int(count.group(1)) > 0 and not findings:
         raise ValueError("DRC violations were reported but could not be parsed")
     return findings
@@ -101,20 +102,27 @@ def _write(path, text):
 
 # 单子阶段调度：执行具体命令并根据退出码、超时与报错正则判定结果
 def run_stage(name, executable, args, workdir, timeout,
-              execute_command: CommandExecutor = native.execute):
+              execute_command: CommandExecutor = native.execute, *,
+              retain_content: bool = False):
     command = native.command(executable, args)
     log = workdir / f"{name}.console.log"
     result = execute_command([executable, *args], cwd=workdir, log=log, timeout=timeout)
     content = log.read_text(encoding="utf-8", errors="replace")
-    return {
+    warning_lines = [line for line in content.splitlines() if "WARNING:" in line]
+    record = {
         "name": name, "command": command, "cwd": str(workdir), "log": str(log),
         "returncode": result.returncode, "timed_out": result.timed_out,
         "cleanup_error": result.cleanup_error,
         "duration_seconds": round(result.elapsed_s, 3),
         "success": result.returncode == 0 and not result.timed_out and not result.cleanup_error
                    and not ERROR_LINE.search(content),
-        "warnings": [line for line in content.splitlines() if "WARNING:" in line],
+        "warnings": warning_lines[:MAX_RETAINED_WARNINGS],
+        "warning_count": len(warning_lines),
+        "warnings_truncated": len(warning_lines) > MAX_RETAINED_WARNINGS,
     }
+    if retain_content:
+        record["_console_content"] = content
+    return record
 
 
 # 完整设计验证流水线：预检 -> 源码编译 -> 仿真细化 -> 行为仿真 -> 逻辑综合
@@ -152,8 +160,12 @@ def run_flow(*, rtl, testbench, top, tb_top, part, constraints=(),
         if allowance <= 0:
             raise RuntimeError("Total verification wall clock timeout")
         record = run_stage(name, tools[tool], args, workdir, allowance,
-                           execute_command=executor)
-        content = Path(record["log"]).read_text(encoding="utf-8", errors="replace")
+                           execute_command=executor, retain_content=True)
+        # Patched/custom stage runners may not implement the private handoff;
+        # retain the existing compatibility fallback for those integrations.
+        content = record.pop("_console_content", None)
+        if content is None:
+            content = Path(record["log"]).read_text(encoding="utf-8", errors="replace")
         missing = [p for p in artifacts if not (workdir / p).is_file()
                    or (workdir / p).stat().st_size == 0]
         marker_ok = marker is None or marker in [line.strip() for line in content.splitlines()]
