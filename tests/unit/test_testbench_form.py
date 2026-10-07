@@ -65,6 +65,8 @@ class FormTests(unittest.TestCase):
                 form = self.form(prompt)
                 self.assertIn(kind,form['templates'])
                 reply = {'type':kind, **params}
+                if kind == 'binary':
+                    reply.update(a='a', b='b')
                 if 'enable' in old['ports'] and 'enable' in form['templates'][kind]['fill']:
                     reply['enable'] = old['ports']['enable']
                 new = self.completed(reply,form)
@@ -91,6 +93,26 @@ class FormTests(unittest.TestCase):
         self.assertEqual(set(form['templates']), {'register','counter'})
         self.assertEqual(complete_testbench_form({'stages':1},form).status,'unknown')
         self.assertEqual(self.completed({'type':'register','stages':1},form)['type'],'register')
+
+    def test_named_binary_ports_do_not_decide_subtraction_direction(self):
+        interface = 'module TopModule(input [2:0] a, input [2:0] b, output [3:0] y);'
+        for expression, bindings in (('b - a', {'a':'b','b':'a'}),
+                                     ('a - b', {'a':'a','b':'b'})):
+            with self.subTest(expression=expression):
+                prompt = 'Compute y = ' + expression + '.\n' + interface
+                form = self.form(prompt)
+                self.assertTrue({'a','b'} <= set(form['templates']['binary']['fill']))
+                completed = self.completed({'op':'sub', **bindings}, form)
+                expanded = expand_testbench_request(completed, prompt_text=prompt,
+                                                   design_top='TopModule')
+                self.assertEqual(expanded.status, 'passed')
+                config = expanded.evidence['configuration']
+                result = evaluate(config)
+                target = next(check['expect']['ref'] for check in config['checks'])
+                for row in result.evidence['trace']:
+                    left = row['inputs'][bindings['a']]
+                    right = row['inputs'][bindings['b']]
+                    self.assertEqual(row['nets'][target], (left-right) & 15)
 
     def test_literal_priority_facts_need_no_repeated_numeric_response(self):
         old,prompt=request('qualified_priority', {'polarity':14,'order':[5,1,3,0,2,4],'inhibited':[3,2,0]}, [('input','req',6),('input','inhibit',1),('output','index',3),('output','valid',1),('output','multiple',1)])

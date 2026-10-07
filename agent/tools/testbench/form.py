@@ -21,7 +21,7 @@ _CLOCK_CHOICES = {'edge': ['posedge', 'negedge'], 'reset_polarity': ['active_hig
                   'reset_mode': ['sync', 'async'], 'reset_value': 'integer'}
 _ABOUT = {
     'truth_table': 'one input word -> explicit complete output table',
-    'binary': 'one unsigned add/sub/and/or/xor',
+    'binary': 'one unsigned a op b: add/sub/and/or/xor',
     'segmented_carry': 'b XOR mode, add a/cin; break_mask clears outgoing carries',
     'qualified_priority': 'req XOR polarity; inhibited lanes disabled; order first-to-last; index=0 if none; multiple=at least two',
     'register': 'clocked pipeline, optional enable, hold when disabled',
@@ -103,6 +103,9 @@ def prepare_testbench_form(*, prompt_text, host_interface='', design_top):
         fixed = {key: value for key, value in clock_facts.items()} if kind in _SEQUENTIAL else {}
         used = {fixed[key] for key in ('clock', 'reset') if key in fixed}
         for role, direction in roles.items():
+            # Signal names alone do not establish a-b versus b-a.
+            if kind == 'binary' and role in ('a', 'b'):
+                continue
             matches = [p['name'] for p in ports if p['direction'] == direction and p['name'] == role
                        and p['name'] not in used]
             if matches:
