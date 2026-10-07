@@ -10,6 +10,10 @@
 
 经验候选 + 原始证据 + 当前经验目录 → PromotionResult → 后续运行的经验快照。
 
+候选可以从单个运行记录读取，也可以从工程根目录 `experience-review/`（或显式覆盖路径）
+的扁平候选审查目录选择；后者只是带 provenance 的索引，审查仍须解析原始运行证据，
+不能把 `review_status=pending` 当作验证。
+
 - 审查原因、适用条件和验证范围，合并重复经验，保留来源。
 - 错误经验将 invariants_or_actions 对应到 actions；设计经验对应到 invariants。
 - counterindications_or_avoid_when 分别对应 counterindications 和 avoid_when。
@@ -19,10 +23,16 @@
 ## 当前实现与接入待办
 
 代码入口：[experience.py](../../agent/context/experience.py)、
-[experience_catalog.py](../../scripts/experience_catalog.py)。以下状态依据 2026-10-07 的代码核对。
+[experience_catalog.py](../../scripts/experience_catalog.py)、
+[experience_review.py](../../agent/run/experience_review.py)、
+[experience_candidates.py](../../scripts/experience_candidates.py)。以下状态依据 2026-10-07 的代码核对。
 
 - `agent.context.experience` 是活动求解唯一的共享经验读取器，严格校验 typed promoted
   条目、证据、审查元数据、目录类型和全局唯一 ID，再冻结组合哈希。
+- `agent.main` 在每次求解结束后使用 `agent.run.experience_review` 校验运行内集合，把所有
+  类型候选扁平写入默认的工程根目录 `experience-review/` 或显式覆盖目录；同内容候选合并
+  provenance，重复收集幂等，并保留锁、原子更新、历史快照和收集结果。批量命令只做收尾
+  复核，`scripts.experience_candidates` 保留人工重收集/检查入口。该目录不进入活动求解快照。
 - `python -B -m scripts.experience_catalog inspect` 可只读检查当前快照；
   `publish-reviewed` 在解题外发布一条已经完成审查和评价的条目；
   `sync-reviewed-experience-seeds` 幂等同步源码库中分别登记、已经审查的有界

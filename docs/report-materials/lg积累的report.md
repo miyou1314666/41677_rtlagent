@@ -322,6 +322,13 @@ HTTP / CLI
 
 经验链采用“检索仅接受 `promoted` → 本次运行只提取 `candidate` → 解题外审核发布新快照”。设计目录在 2026-10-04 经源码哈希复核、独立穷举仿真/综合和发布前检索评价后写入两条 `promoted` 经验；错误目录在 2026-10-07 由全量软件回归与开发事故审计共同门禁，从源码库内预先审查的 manifest 幂等同步一条候选自有 Vivado 语法错误种子。当前 closeout 会统一预检 design/error 两份 typed manifest，并在同一锁内提交或回滚两个目录；默认 design manifest 为空，所以该能力不代表自动产生了新的设计经验。旧 `matched_lessons()` 入口及 8 条旧 `verified` 记录仍未迁移。验证通过的首次候选可从题目特征和哈希一致的源码中提取有限 `design_pattern`，修复成功时还可提取运行内 `error_lesson` candidate；这些 candidate、测试中新出现的失败和开发 incident 都不会被 closeout 自动晋升。共享目录读取器统一校验类型、证据、审查元数据和全局 ID，解题外发布器只接收已经审核的条目，不承担审核本身。
 
+#### 2026-10-07 集中候选审查库
+
+- **状态：当前工作树已实现并通过离线回归，真实题集候选质量待验证。** `agent.main` 在每次求解结束并解除本题 deadline 后调用 `agent.run.experience_review`，把运行内 `experience/candidates.json` 校验后汇总到仓库根目录 `experience-review/candidates.json`。直接 `run.sh`、模块 CLI、HTTP worker 和批量子进程共用该边界；`scripts.batch_eval` 在批次收尾再次幂等复核。目录不按题目分组，以 `kind=design_pattern|error_lesson` 区分类型，并作为候选审查记录纳入 Git；它不是活动求解的知识输入。
+- 收集器复核候选结构、集合内容哈希、选择记录、尝试和 observation 引用；完整内容相同的候选使用内容哈希去重并追加 provenance。版本化 provenance 只保留运行 ID 和运行内相对路径，不提交本机运行根绝对路径。新增条目保持 `trust_state=candidate`、`review_status=pending`，单题或批次完成都不会绕过独立审核与晋升。
+- 跨运行更新使用目录锁、原子替换和不可变历史快照；任一输入集合无效时不修改当前目录，收集结果写入失败时恢复原目录。单题立即收集、批次幂等复核、HTTP worker 和收集失败不擦除已发布答案均有聚焦回归；2026-10-07 完整软件回归为 397 项通过、9 项条件跳过，102 个模块边界检查和 28 份指南链接检查均无错。未运行真实题集、模型或 Vivado，不能据此声称候选有用或提升得分。
+- 2026-10-07 另以自拟“向量按位与 + 标量逻辑与”题目执行一次真实 `agent.main` 控制流，外部模型和 Vivado 使用本地确定性桩。第 1 个候选以 `checks_passed` 完成，运行内提取 2 条 `design_pattern`，随后把统一目录从 revision 0 更新到 revision 1，两个条目均保持 `review_status=pending`；收集记录为 `experience-review/collection-results/2103a708802f0c07.json`。该演练证明入口到集中目录的接线，但未进行真实功能仿真、真实模型或真实 Vivado 验证，不能作为候选质量或官方等级证据。
+
 ### 5.3 有效性验证
 
 *怎么确认这条技能真的有用，而不是碰巧。开关对照、样本量、结果差异。*
@@ -569,11 +576,13 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `agent/context/prompts.py`：原始需求、阶段 Skill、候选、观测和有界指导的提示词组装。
 - `agent/run/context_metrics.py`：实际提示词分段的字符、UTF-8 字节、哈希及服务端 token 用量清单。
 - `agent/run/artifacts.py`：不可变候选及验证证据、哈希复核和最终选择。
+- `agent/run/experience_review.py`：所有比赛 Agent 入口共用的 post-solve 候选复核、跨运行去重、版本化审查目录和失败回滚。
 - `agent/tools/vivado/flow.py`：预检、编译、展开、仿真、综合和 DRC 判定。
 - `serve/service.py`、`serve/job.py`：请求隔离、基线/Agent 分发、deadline 和进程组清理。
 - `adapter/windows/bridge.py`、`worker.py`：WSL→Windows 传输、证据校验、心跳租约和 Job Object。
 - `scripts/experience_catalog.py`：解题外审核结果的并发保护、原子发布、仓库审查 design/error seeds 的联合预检与可回滚同步，以及前后快照归档。
-- `scripts/batch_eval.py`：固定题集任务调度、真实用量/上下文分段统计和诚实缺失值报告。
+- `scripts/experience_candidates.py`：人工重收集和检查统一候选审查库的薄命令入口。
+- `scripts/batch_eval.py`：固定题集任务调度、真实用量/上下文分段统计、诚实缺失值报告、审查目录传递和批次收尾复核。
 - `skill/*/SKILL.md`：协调器、10 个活动阶段以及解题外经验晋升规则。
 
 ### 12.2 完整分级结果

@@ -133,3 +133,11 @@ under the run's experience area and records its hash and disposition.
 The solve ends after this disposition. Shared knowledge becomes available only
 through [experience promotion](../rtl-experience-promotion/SKILL.md), performed
 separately for later runs.
+
+After each solve completes, a post-solve collector may validate the completed
+collection hash and evidence references, then add the candidates to one
+project-local flat review catalog (or an explicitly configured persistent
+directory). Batch orchestration may idempotently recheck all completed runs.
+That catalog is a convenience view: the run-local record remains authoritative,
+the candidate trust state does not change, and the active solver never writes or
+retrieves the review catalog.

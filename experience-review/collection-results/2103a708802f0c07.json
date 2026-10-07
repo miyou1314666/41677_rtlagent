@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "status": "updated",
+  "source_key": "2103a708802f0c07",
+  "source_kind": "run",
+  "source_name": "81f8e29f939c43d582701d5023a74acd",
+  "candidate_catalog_ref": "candidates.json",
+  "collection_result_ref": "collection-results/2103a708802f0c07.json",
+  "parent_catalog_hash": "sha256:6f5df9e349f0753b1299470cd426d688641a58fd8d4d6a2e0d5a97d67c1812c7",
+  "catalog_hash": "sha256:3f27b74773a45530a94749b7da0fa83ef2f20ffbb84e5a052f713765faee5251",
+  "revision": 1,
+  "counts": {
+    "collections": 1,
+    "collection_statuses": {
+      "empty": 0,
+      "extracted": 1,
+      "failed": 0,
+      "skipped": 0
+    },
+    "candidates_discovered": 2,
+    "candidates_added": 2,
+    "provenance_links_added": 2,
+    "catalog_candidates": 2,
+    "design_pattern": 2,
+    "error_lesson": 0
+  },
+  "sources": [
+    {
+      "collection_ref": "experience/candidates.json",
+      "collection_file_hash": "sha256:ed48566082aa4cea42d646d8461f6e5ac5f79b8f9460fd6410c391836943872f",
+      "run_id": "81f8e29f939c43d582701d5023a74acd",
+      "status": "extracted",
+      "candidate_count": 2,
+      "content_hash": "sha256:1e8649ff8db0a98ac512295ae9722a7b77b12eaa59c1fcea899d4f0402087d06"
+    }
+  ]
+}

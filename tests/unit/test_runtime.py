@@ -98,7 +98,10 @@ class RuntimeTests(unittest.TestCase):
                 (source / "interface.txt").write_text(interface, encoding="utf-8")
                 with patch("agent.main.bootstrap.build_runtime", return_value=runtime), \
                         patch("agent.main.config.limits_from_env", return_value=limits or Limits()):
-                    self.assertEqual(main(["--input", str(source), "--output", str(root)]), 0)
+                    self.assertEqual(main([
+                        "--input", str(source), "--output", str(root),
+                        "--experience-review-root", str(root / "experience-review"),
+                    ]), 0)
             result = json.loads(output.read("solve-result.json"))
         else:
             result = runtime.solve(
@@ -540,6 +543,28 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(record["failure"]["exception_type"], "RuntimeError")
         self.assertEqual(record["candidates"], [])
 
+    def test_entry_collects_extracted_candidate_into_review_catalog(self):
+        result, output, _, _, _ = self.run_solve(
+            [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+
+        catalog = json.loads(
+            (output.root / "experience-review/candidates.json").read_text())
+        self.assertEqual(len(catalog["candidates"]), 1)
+        self.assertEqual(catalog["candidates"][0]["kind"], "design_pattern")
+        self.assertEqual(
+            result["experience_candidate_collection"]["status"], "updated")
+
+    def test_review_collection_failure_keeps_published_solution(self):
+        with patch("agent.main.collect_run_candidates", side_effect=OSError("review blocked")):
+            result, output, _, _, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertEqual(
+            result["experience_candidate_collection"]["status"], "blocked")
+        self.assertEqual(
+            result["experience_candidate_collection"]["error"], "OSError")
+
     def test_extraction_archive_failure_keeps_published_solution(self):
         write_record = RunArtifacts.write_record
 
@@ -692,7 +717,8 @@ class EntryTests(unittest.TestCase):
                 (root / "task").mkdir()
                 (root / "task/prompt.txt").write_text(PROMPT)
                 env = {**os.environ, "LLM_BACKEND": "openai", "MODEL_NAME": "test",
-                       "LLM_BASE_URL": f"http://127.0.0.1:{server.server_port}/v1"}
+                       "LLM_BASE_URL": f"http://127.0.0.1:{server.server_port}/v1",
+                       "FODEX_EXPERIENCE_REVIEW_ROOT": str(root / "experience-review")}
                 process = subprocess.Popen(["bash", str(ROOT / "run.sh"), "task", "out"], cwd=root, env=env)
                 try:
                     self.assertTrue(requested.wait(8), "Model request did not start")
@@ -719,7 +745,8 @@ class EntryTests(unittest.TestCase):
             root = Path(folder)
             (root / "task").mkdir()
             (root / "task/prompt.txt").write_text(PROMPT)
-            env = {**os.environ, "LLM_BACKEND": "mock", "AGENT_SELFTEST": "off"}
+            env = {**os.environ, "LLM_BACKEND": "mock", "AGENT_SELFTEST": "off",
+                   "FODEX_EXPERIENCE_REVIEW_ROOT": str(root / "experience-review")}
             for _ in range(2):
                 run = subprocess.run(["bash", str(ROOT / "run.sh"), "task", "out"],
                                      cwd=root, env=env, capture_output=True, timeout=10)
@@ -740,7 +767,9 @@ class EntryTests(unittest.TestCase):
             (root / "task/prompt.txt").write_text(PROMPT)
             (root / "out/solution.v").write_text(GOOD)
             run = subprocess.run(["bash", str(ROOT / "run.sh"), "task", "out"], cwd=root,
-                                 env={**os.environ, "AGENT_MAX_ROUNDS": "not-a-number"}, timeout=10)
+                                 env={**os.environ, "AGENT_MAX_ROUNDS": "not-a-number",
+                                      "FODEX_EXPERIENCE_REVIEW_ROOT": str(
+                                          root / "experience-review")}, timeout=10)
             self.assertEqual(run.returncode, 0)
             self.assertEqual((root / "out/solution.v").read_text(), "")
 

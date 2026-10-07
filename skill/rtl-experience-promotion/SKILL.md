@@ -20,6 +20,14 @@ verification evidence, the current catalog identity, the curation/evaluation
 policy, and the reviewer identity and authority. The publication process also
 needs a staging destination, atomic publication boundary and rollback target.
 
+Candidates may be selected from the project-local flat review catalog (or an
+explicitly configured persistent directory) updated after each solve and
+optionally rechecked after a batch. Treat that file as an index only: require
+`trust_state = candidate`, use
+`kind` to select the design or error review path, and resolve every provenance
+link back to the immutable run collection and evidence before deciding. A
+`review_status` of `pending` is not verification or promotion evidence.
+
 Return one `PromotionResult` with a decision for each candidate and the final
 publication outcome. Use the existing [handoff fields](references/handoff.md).
 Review text explains decisions; the publication process computes hashes and

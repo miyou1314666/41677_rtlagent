@@ -209,6 +209,21 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 和开发现场审计全部通过后，两类种子才会作为一次事务幂等同步到各自共享目录。该入口
 不会读取或晋升任一解题运行的 `experience/candidates.json`。
 
+每次比赛智能体求解结束后，`agent.main` 都会把本次运行内候选自动汇总到工程根目录的
+[`experience-review/`](experience-review/README.md)；因此直接 `run.sh`、模块 CLI、HTTP
+服务和批量求解使用相同落点。收集器会校验本次运行内候选的结构、内容哈希和证据引用，
+再以扁平列表幂等写入
+`experience-review/candidates.json`。条目使用 `kind=design_pattern|error_lesson` 区分类型，
+初始 `review_status` 为 `pending`，不按题目分组。该目录还保留内容哈希历史和每批
+收集结果，并作为候选审查记录纳入 Git；它不属于运行时知识，不能被求解器检索，也不会
+因为批量测试完成而自动晋升。需要另选持久目录时，可设置
+`FODEX_EXPERIENCE_REVIEW_ROOT=/path/to/review-root` 或传入
+`agent.main --experience-review-root /path/to/review-root`；`scripts.batch_eval` 的同名参数会
+传给每个子进程。批量收尾会再次扫描整批归档做幂等复核。可用
+`python3 -B -m scripts.experience_candidates inspect` 重新校验并查看默认候选库数量。
+集中写入失败会在 `solve-result.json` 的 `experience_candidate_collection` 中标为 `blocked`，
+但不会删除或改写已经安全发布的 `solution.v`。
+
 默认只发布具有匹配 Vivado 证据的候选。只有宿主明确设置
 `AGENT_ALLOW_UNVERIFIED=1` 时，静态门禁通过但验证不可用/未知的候选才可按
 `unverified` 发布。目标器件和所需版本可分别用 `FODEX_TARGET_PART` 与

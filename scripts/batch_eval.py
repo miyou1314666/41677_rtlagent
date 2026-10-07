@@ -4,7 +4,10 @@
 Standard library only. This script never imports or modifies agent/, adapter/,
 skill/ or baseline.py: it launches the given runner (run.sh / run_baseline.sh)
 in isolated per-task output directories, collects artifacts and renders
-Markdown / JSON reports.
+Markdown / JSON reports. Each agent child writes its completed run-local
+candidates to the versioned review directory; after the batch finishes this
+script re-imports the batch as an idempotent completeness check. Callers may
+explicitly select a different persistent review root.
 
 Honesty rules (enforced by tests/unit/test_batch_eval.py):
 - an existing task directory is never deleted or reused silently;
@@ -31,10 +34,24 @@ import sys
 import time
 from pathlib import Path
 
+if not __package__:
+    repository = str(Path(__file__).resolve().parents[1])
+    environment = dict(os.environ)
+    inherited = environment.get("PYTHONPATH")
+    environment["PYTHONPATH"] = (
+        repository + (os.pathsep + inherited if inherited else ""))
+    os.execve(sys.executable, [
+        sys.executable, "-B", "-m", "scripts.batch_eval", *sys.argv[1:]
+    ], environment)
+
 if __package__:
     from scripts.artifact_io import atomic_write_text
+    from agent.run.experience_review import (CandidateStoreError, DEFAULT_REVIEW_ROOT,
+                                             collect_batch_candidates)
 else:  # Keep the documented ``python scripts/batch_eval.py`` entry point.
     from artifact_io import atomic_write_text
+    from agent.run.experience_review import (CandidateStoreError, DEFAULT_REVIEW_ROOT,
+                                             collect_batch_candidates)
 
 LEVEL_COEFFICIENT = {"L0": 0.0, "L1": 0.2, "L2": 0.7, "L3": 1.0}
 CAPABILITY_WEIGHT = 30.0
@@ -83,12 +100,14 @@ def tail_lines(path: Path, count: int, *, max_bytes: int = 32_768) -> tuple[list
 
 
 def run_runner(runner: Path, task_dir: Path, out_dir: Path, log_path: Path,
-               timeout: float) -> tuple[int | None, bool]:
+               timeout: float, environment: dict[str, str] | None = None
+               ) -> tuple[int | None, bool]:
     """Run one solve in its own process group; returns (exit_code, timed_out)."""
     with log_path.open("wb") as log:
         process = subprocess.Popen(
             [str(runner), str(task_dir), str(out_dir)],
             stdout=log, stderr=subprocess.STDOUT,
+            env=environment,
             start_new_session=True)
         try:
             process.communicate(timeout=timeout)
@@ -271,7 +290,8 @@ def collect_task(task_path: Path, work: Path) -> dict:
     return record
 
 
-def evaluate_task(task_dir: Path, work: Path, runner: Path, timeout: float) -> dict:
+def evaluate_task(task_dir: Path, work: Path, runner: Path, timeout: float,
+                  environment: dict[str, str] | None = None) -> dict:
     """Run one task; a launch failure is recorded, never aborts the batch."""
     task_work = work / task_dir.name
     if (task_work / "execution.json").is_file() or (task_work / "out").exists():
@@ -284,7 +304,8 @@ def evaluate_task(task_dir: Path, work: Path, runner: Path, timeout: float) -> d
     evidence: dict = {"task_id": task_dir.name, "task_dir": str(task_dir),
                       "runner": str(runner), "started_at": started_at}
     try:
-        exit_code, timed_out = run_runner(runner, task_dir, out_dir, task_work / "runner.log", timeout)
+        exit_code, timed_out = run_runner(
+            runner, task_dir, out_dir, task_work / "runner.log", timeout, environment)
         evidence.update({"runner_exit_code": exit_code, "timed_out": timed_out})
     except Exception as exc:
         evidence.update({"runner_exit_code": None, "timed_out": False,
@@ -701,10 +722,26 @@ def render_markdown(summary: dict) -> str:
                 tail.insert(0, "[earlier log content omitted]")
             lines += ["", "runner.log tail:", "```", *(tail or ["(empty)"]), "```"]
         lines += ["", "</details>", ""]
+    collection = summary.get("experience_candidate_collection")
+    if collection is not None:
+        counts = collection.get("counts", {}) if isinstance(collection, dict) else {}
+        lines += [
+            "## Experience candidate collection",
+            "",
+            f"- Status: `{fmt(collection.get('status'))}`",
+            f"- Catalog: `{fmt(collection.get('candidate_catalog_ref'))}`",
+            f"- Discovered / added candidates: "
+            f"{fmt(counts.get('candidates_discovered'))} / {fmt(counts.get('candidates_added'))}",
+            f"- Catalog design / error candidates: "
+            f"{fmt(counts.get('design_pattern'))} / {fmt(counts.get('error_lesson'))}",
+            "",
+            "Candidate collection does not review or promote any entry.",
+            "",
+        ]
     return "\n".join(lines)
 
 
-def main() -> int:
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--tasks-dir", type=Path, default=None)
     parser.add_argument("--runner", type=Path, default=Path("./run.sh"))
@@ -714,7 +751,15 @@ def main() -> int:
     parser.add_argument("--timeout-per-task", type=float, default=420.0)
     parser.add_argument("--collect-only", action="store_true",
                         help="re-aggregate an existing output dir without launching solves")
-    args = parser.parse_args()
+    configured_review_root = os.environ.get("FODEX_EXPERIENCE_REVIEW_ROOT")
+    parser.add_argument(
+        "--experience-review-root", type=Path,
+        default=(Path(configured_review_root)
+                 if configured_review_root else DEFAULT_REVIEW_ROOT),
+        help=("persistent candidate-review directory; defaults to "
+              "FODEX_EXPERIENCE_REVIEW_ROOT when set, otherwise "
+              "<repository>/experience-review"))
+    args = parser.parse_args(argv)
 
     if args.output_dir:
         output_dir = args.output_dir
@@ -729,6 +774,8 @@ def main() -> int:
         "model": os.environ.get("MODEL_NAME"),
         "llm_base_url": os.environ.get("LLM_BASE_URL"),
         "selftest": os.environ.get("AGENT_SELFTEST"),
+        "experience_review_root": (str(args.experience_review_root)
+                                   if args.experience_review_root else None),
     }
 
     if args.collect_only:
@@ -753,6 +800,9 @@ def main() -> int:
               f"timeout={args.timeout_per_task}s, model={os.environ.get('MODEL_NAME', '?')})", flush=True)
 
     records = []
+    runner_environment = dict(os.environ)
+    runner_environment["FODEX_EXPERIENCE_REVIEW_ROOT"] = str(
+        Path(args.experience_review_root).expanduser().resolve())
     for index, task_dir in enumerate(tasks, 1):
         if args.collect_only:
             print(f"[{index}/{len(tasks)}] collect {task_dir.name} ... ", end="", flush=True)
@@ -761,7 +811,9 @@ def main() -> int:
             print(f"[{index}/{len(tasks)}] {task_dir.name} ... ", end="", flush=True)
             try:
                 assert runner is not None  # 执行分支已在前面解析运行入口。
-                record = evaluate_task(task_dir, output_dir, runner, args.timeout_per_task)
+                record = evaluate_task(
+                    task_dir, output_dir, runner, args.timeout_per_task,
+                    runner_environment)
             except FileExistsError:
                 record = {"task_id": task_dir.name, "task_dir": str(task_dir), "status": "ERROR",
                           "runner_error": "output_exists", "wall_s": None}
@@ -773,6 +825,31 @@ def main() -> int:
 
     meta.setdefault("runner", str(runner) if runner is not None else "")
     summary = aggregate(records, meta)
+    collection_failed = False
+    if args.experience_review_root is not None:
+        try:
+            collection = collect_batch_candidates(output_dir, args.experience_review_root)
+            print(
+                f"[batch] candidates: {collection['status']} "
+                f"({collection['counts']['candidates_added']} added, "
+                f"catalog={collection['candidate_catalog_ref']})",
+                flush=True)
+        except (CandidateStoreError, OSError, TypeError) as exc:
+            collection_failed = True
+            collection = {
+                "schema_version": 1,
+                "status": "blocked",
+                "candidate_catalog_ref": str(
+                    Path(args.experience_review_root).expanduser().resolve()
+                    / "candidates.json"),
+                "counts": {},
+                "error": type(exc).__name__,
+                "message": str(exc),
+            }
+            print(
+                f"[batch] candidate collection blocked: {type(exc).__name__}: {exc}",
+                file=sys.stderr, flush=True)
+        summary["experience_candidate_collection"] = collection
     atomic_write_text(output_dir / "summary.json",
                       json.dumps(summary, ensure_ascii=False, indent=2))
     atomic_write_text(output_dir / "report.md", render_markdown(summary))
@@ -782,7 +859,8 @@ def main() -> int:
           f"(known-only {totals['known_tokens_in']}/{totals['known_tokens_out']}), "
           f"wall total={totals['wall_s_total']}s", flush=True)
     print(f"[batch] report: {output_dir / 'report.md'}", flush=True)
-    return 0 if totals["error"] == 0 and totals["timeout"] == 0 and totals["unconfirmed"] == 0 else 1
+    return 0 if (not collection_failed and totals["error"] == 0
+                 and totals["timeout"] == 0 and totals["unconfirmed"] == 0) else 1
 
 
 if __name__ == "__main__":
