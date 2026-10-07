@@ -3,14 +3,18 @@
 import json
 from contextlib import redirect_stdout
 from copy import deepcopy
+import hashlib
 import io
 from pathlib import Path
 import tempfile
 import unittest
 
 from agent.context.experience import ExperienceCatalogError, catalog_snapshot
-from scripts.experience_catalog import (inspect_catalogs, main, narrow_preconditions,
-                                        publish_reviewed_entry)
+from agent.solver.stages import error_guidance
+from scripts.experience_catalog import (DEFAULT_REVIEWED_ERROR_SEEDS, inspect_catalogs,
+                                        main, narrow_preconditions,
+                                        publish_reviewed_entry,
+                                        sync_reviewed_error_seeds)
 
 
 def _empty(path: Path) -> None:
@@ -126,6 +130,64 @@ class ExperienceCatalogTests(unittest.TestCase):
         self.assertTrue(result_file.is_file())
         self.assertTrue(Path(result["new_snapshot"]["manifest_ref"]).is_file())
         self.assertTrue(Path(result["new_snapshot"]["rollback_manifest_ref"]).is_file())
+
+    def test_full_regression_seed_sync_publishes_once_and_is_idempotent(self):
+        result_path = self.root / "seed-result.json"
+        first = sync_reviewed_error_seeds(
+            manifest_path=DEFAULT_REVIEWED_ERROR_SEEDS,
+            history_root=self.root / "history", result_path=result_path,
+            sources=self.sources)
+        self.assertEqual(first["status"], "published")
+        catalog, snapshot = catalog_snapshot(self.sources)
+        self.assertEqual(snapshot["counts"], {"design_pattern": 0, "error_lesson": 1})
+        entry = catalog["lessons"][0]
+        self.assertEqual(entry["id"], "vivado-candidate-declaration-syntax")
+        self.assertEqual(entry["trust_state"], "promoted")
+        fixture_root = Path(__file__).resolve().parents[1] / "fixtures/runtime_error_experience"
+        self.assertEqual(entry["evidence"]["source_hashes"], [
+            "sha256:" + hashlib.sha256((fixture_root / name).read_bytes()).hexdigest()
+            for name in ("failed_candidate.sv", "repaired_candidate.sv")
+        ])
+        guidance = error_guidance({
+            "attempt_id": "attempt_001",
+            "cause": {"owner": "candidate", "actionable": True},
+            "producer": {"tool": "vivado", "version": "2026.1",
+                         "language": "systemverilog"},
+            "rtl_constructs": ["declaration_or_syntax"],
+            "stages": [{"name": "compile", "outcome": "failed",
+                        "diagnostic_codes": ["[VRFC 10-4982]"]}],
+            "diagnostic": {"summary": "ERROR: [VRFC 10-4982] syntax error"},
+        }, {}, catalog, snapshot)
+        self.assertEqual(guidance["status"], "matched")
+        self.assertEqual(guidance["guidance"][0]["memory_ids"],
+                         ["vivado-candidate-declaration-syntax"])
+        retained = self.error.read_bytes()
+
+        second = sync_reviewed_error_seeds(
+            manifest_path=DEFAULT_REVIEWED_ERROR_SEEDS,
+            history_root=self.root / "history", result_path=result_path,
+            sources=self.sources)
+
+        self.assertEqual(second["status"], "no_change")
+        self.assertEqual(second["decisions"][0]["decision"], "existing")
+        self.assertEqual(self.error.read_bytes(), retained)
+        self.assertEqual(json.loads(result_path.read_text()), second)
+
+    def test_full_regression_seed_sync_rejects_conflicting_existing_entry(self):
+        sync_reviewed_error_seeds(
+            manifest_path=DEFAULT_REVIEWED_ERROR_SEEDS,
+            history_root=self.root / "history", sources=self.sources)
+        document = json.loads(self.error.read_text())
+        document["lessons"][0]["actions"].append("Conflicting local action")
+        self.error.write_text(json.dumps(document), encoding="utf-8")
+        before = self.error.read_bytes()
+
+        with self.assertRaisesRegex(ExperienceCatalogError, "conflicts"):
+            sync_reviewed_error_seeds(
+                manifest_path=DEFAULT_REVIEWED_ERROR_SEEDS,
+                history_root=self.root / "history", sources=self.sources)
+
+        self.assertEqual(self.error.read_bytes(), before)
 
     def test_reviewed_design_entry_routes_only_to_the_design_catalog(self):
         parent = inspect_catalogs(self.sources)

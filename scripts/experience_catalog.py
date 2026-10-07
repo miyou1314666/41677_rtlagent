@@ -1,10 +1,12 @@
-"""Inspect, publish, and narrow reviewed competition-runtime experience entries.
+"""Inspect, publish, sync, and narrow reviewed runtime experience entries.
 
 Publication is intentionally outside active solves. The command validates the
 entry, checks the caller's parent catalog hash, archives immutable before/after
 snapshots, atomically replaces one typed catalog, and records PromotionResult.
-It does not review evidence or decide that a candidate deserves promotion.
-Scope maintenance preserves the original promotion and records its own review.
+It does not review evidence or decide that a run-local candidate deserves
+promotion. A separate idempotent sync accepts only repository-reviewed error
+seeds and is intended for the post-regression closeout gate. Scope maintenance
+preserves the original promotion and records its own review.
 """
 
 from __future__ import annotations
@@ -27,6 +29,10 @@ from agent.context.experience import (
     encode_catalog_document,
     validate_catalog_entry,
 )
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_REVIEWED_ERROR_SEEDS = ROOT / "scripts/runtime_error_experience_seeds.json"
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
@@ -190,6 +196,176 @@ def _commit_catalog_update(*, sources, parent, history_root, target,
         raise
 
 
+def _required_manifest_text(value, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ExperienceCatalogError(f"{field} must be a nonempty string")
+    return value
+
+
+def _required_manifest_list(value, field: str) -> list[str]:
+    if (not isinstance(value, list) or not value
+            or any(not isinstance(item, str) or not item.strip() for item in value)):
+        raise ExperienceCatalogError(f"{field} must contain nonempty strings")
+    return value
+
+
+def _repository_file(repository_root: Path, relative: str, field: str) -> Path:
+    path = (repository_root / relative).resolve()
+    if not path.is_relative_to(repository_root) or not path.is_file():
+        raise ExperienceCatalogError(f"{field} does not identify a repository file: {relative}")
+    return path
+
+
+def _load_reviewed_error_seeds(manifest_path: Path,
+                               repository_root: Path) -> tuple[dict, list[tuple[dict, dict]]]:
+    """Validate a repository-reviewed manifest and materialize promoted entries."""
+    repository_root = Path(repository_root).resolve()
+    manifest_path = Path(manifest_path).resolve()
+    if not manifest_path.is_file():
+        raise ExperienceCatalogError(f"reviewed error seed manifest is missing: {manifest_path}")
+    manifest = json.loads(manifest_path.read_bytes())
+    if (not isinstance(manifest, dict)
+            or isinstance(manifest.get("schema_version"), bool)
+            or manifest.get("schema_version") != 1):
+        raise ExperienceCatalogError("reviewed error seed manifest schema_version must be 1")
+    reviewer = _required_manifest_text(manifest.get("reviewer"), "manifest.reviewer")
+    policy_version = _required_manifest_text(
+        manifest.get("policy_version"), "manifest.policy_version")
+    evaluation_ref = _required_manifest_text(
+        manifest.get("evaluation_ref"), "manifest.evaluation_ref")
+    shared_evidence = _required_manifest_list(
+        manifest.get("evidence_refs"), "manifest.evidence_refs")
+    for index, reference in enumerate([evaluation_ref, *shared_evidence]):
+        relative = reference.split("#", 1)[0].split("::", 1)[0]
+        _repository_file(repository_root, relative, f"manifest reference {index}")
+
+    seeds = manifest.get("entries")
+    if not isinstance(seeds, list) or not seeds or any(
+            not isinstance(seed, dict) for seed in seeds):
+        raise ExperienceCatalogError("manifest.entries must contain reviewed seed objects")
+    materialized = []
+    entry_ids = []
+    candidate_ids = []
+    for index, seed in enumerate(seeds):
+        candidate_id = _required_manifest_text(
+            seed.get("candidate_id"), f"manifest.entries[{index}].candidate_id")
+        reason_codes = _required_manifest_list(
+            seed.get("reason_codes"), f"manifest.entries[{index}].reason_codes")
+        source_files = _required_manifest_list(
+            seed.get("source_files"), f"manifest.entries[{index}].source_files")
+        entry = deepcopy(seed.get("entry"))
+        if not isinstance(entry, dict):
+            raise ExperienceCatalogError(f"manifest.entries[{index}].entry must be an object")
+        if entry.get("kind") != "error_lesson":
+            raise ExperienceCatalogError("full-regression seeds may publish only error_lesson")
+        if "trust_state" in entry or "promotion" in entry:
+            raise ExperienceCatalogError(
+                "seed entries must not predeclare trust_state or promotion metadata")
+        evidence = entry.get("evidence")
+        if not isinstance(evidence, dict):
+            raise ExperienceCatalogError(f"{entry.get('id', 'seed')}.evidence must be an object")
+        retained_refs = evidence.get("evidence_refs", [])
+        if not isinstance(retained_refs, list) or any(
+                not isinstance(value, str) or not value.strip() for value in retained_refs):
+            raise ExperienceCatalogError(
+                f"{entry.get('id', 'seed')}.evidence.evidence_refs must be a text list")
+        resolved_sources = [
+            _repository_file(repository_root, relative,
+                             f"manifest.entries[{index}].source_files")
+            for relative in source_files
+        ]
+        evidence["source_hashes"] = [
+            "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in resolved_sources
+        ]
+        evidence["evidence_refs"] = list(dict.fromkeys([
+            *retained_refs, *shared_evidence, *source_files,
+        ]))
+        entry["trust_state"] = "promoted"
+        entry["promotion"] = {
+            "reviewer": reviewer,
+            "policy_version": policy_version,
+            "evaluation_ref": evaluation_ref,
+        }
+        validate_catalog_entry(entry, expected_kind="error_lesson")
+        entry_ids.append(entry["id"])
+        candidate_ids.append(candidate_id)
+        materialized.append((entry, {
+            "candidate_id": candidate_id,
+            "kind": "error_lesson",
+            "catalog_entry_ids": [entry["id"]],
+            "reason_codes": reason_codes,
+            "evidence_refs": entry["evidence"]["evidence_refs"],
+            "reviewer": reviewer,
+            "policy_version": policy_version,
+        }))
+    if len(entry_ids) != len(set(entry_ids)):
+        raise ExperienceCatalogError("reviewed error seed IDs must be unique")
+    if len(candidate_ids) != len(set(candidate_ids)):
+        raise ExperienceCatalogError("reviewed error seed candidate IDs must be unique")
+    return {"evaluation_ref": evaluation_ref}, materialized
+
+
+def sync_reviewed_error_seeds(*, history_root: Path,
+                              manifest_path: Path = DEFAULT_REVIEWED_ERROR_SEEDS,
+                              sources: tuple[Path, Path] = DEFAULT_CATALOGS,
+                              result_path: Path | None = None,
+                              repository_root: Path = ROOT) -> dict:
+    """Idempotently publish repository-reviewed error seeds after full regression."""
+    metadata, materialized = _load_reviewed_error_seeds(
+        manifest_path, repository_root)
+    sources, history_root, result_path = _publication_paths(
+        sources, history_root, result_path)
+    with _publication_lock(sources):
+        current_catalog, parent = catalog_snapshot(sources)
+        existing = {entry["id"]: entry for entry in current_catalog["lessons"]}
+        missing = []
+        decisions = []
+        for entry, decision in materialized:
+            retained = existing.get(entry["id"])
+            if retained is not None and retained != entry:
+                raise ExperienceCatalogError(
+                    f"reviewed error seed conflicts with existing entry: {entry['id']}")
+            decisions.append({**decision,
+                              "decision": "existing" if retained is not None else "promoted"})
+            if retained is None:
+                missing.append(entry)
+
+        if not missing:
+            result = {
+                "schema_version": 1,
+                "status": "no_change",
+                "parent_snapshot": {
+                    "snapshot_id": parent["snapshot_id"],
+                    "catalog_hash": parent["catalog_hash"],
+                },
+                "new_snapshot": {
+                    "snapshot_id": parent["snapshot_id"],
+                    "catalog_hash": parent["catalog_hash"],
+                },
+                "decisions": decisions,
+                "evaluation_ref": metadata["evaluation_ref"],
+                "failure": None,
+            }
+            if result_path is not None:
+                _atomic_write(result_path, (json.dumps(
+                    result, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+            return result
+
+        target = sources[1]
+        original = target.read_bytes()
+        document = json.loads(original)
+        document["lessons"].extend(missing)
+        updated = encode_catalog_document(document, expected_kind="error_lesson")
+        return _commit_catalog_update(
+            sources=sources, parent=parent, history_root=history_root, target=target,
+            original=original, updated=updated, result_path=result_path,
+            result_fields={
+                "decisions": decisions,
+                "evaluation_ref": metadata["evaluation_ref"],
+            })
+
+
 def publish_reviewed_entry(entry: dict, *, expected_parent_hash: str,
                            reviewer: str, policy_version: str,
                            evaluation_ref: str, evidence_refs: list[str],
@@ -339,6 +515,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--error-catalog", type=Path, default=DEFAULT_CATALOGS[1])
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("inspect", help="validate catalogs and print the frozen snapshot")
+    sync = commands.add_parser(
+        "sync-reviewed-seeds",
+        help="idempotently publish repository-reviewed error seeds after full regression")
+    sync.add_argument("--manifest", type=Path, default=DEFAULT_REVIEWED_ERROR_SEEDS)
+    sync.add_argument("--history-root", type=Path, required=True)
+    sync.add_argument("--result", type=Path, required=True)
     publish = commands.add_parser(
         "publish-reviewed", help="publish one externally reviewed promoted entry")
     publish.add_argument("--entry", type=Path, required=True)
@@ -367,6 +549,10 @@ def main(argv=None) -> int:
     try:
         if args.command == "inspect":
             result = inspect_catalogs(sources)
+        elif args.command == "sync-reviewed-seeds":
+            result = sync_reviewed_error_seeds(
+                manifest_path=args.manifest, history_root=args.history_root,
+                result_path=args.result, sources=sources)
         elif args.command == "narrow-preconditions":
             result = narrow_preconditions(
                 args.entry_id, add_preconditions=args.add_precondition,

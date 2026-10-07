@@ -203,7 +203,10 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 结构化交接；`agent.context.experience` 会严格拒绝旧格式、未晋升或证据不完整的共享条目。
 已完成独立审查的条目可在活动求解之外通过
 `python -B -m scripts.experience_catalog publish-reviewed` 原子发布；该命令不会替代人工审查，
-也不会自动晋升本次运行产生的候选经验。
+也不会自动晋升本次运行产生的候选经验。仓库维护者另可把已经审查、限定范围且带有
+失败/修复夹具的错误种子登记在 `scripts/runtime_error_experience_seeds.json`；只有
+`scripts.closeout run` 的全量软件回归和开发现场审计全部通过后，这些种子才会幂等同步
+到错误经验目录。该入口不会读取或晋升任一解题运行的 `experience/candidates.json`。
 
 默认只发布具有匹配 Vivado 证据的候选。只有宿主明确设置
 `AGENT_ALLOW_UNVERIFIED=1` 时，静态门禁通过但验证不可用/未知的候选才可按
@@ -277,7 +280,11 @@ python -B -m scripts.closeout run
 Runner 从 `tests/` 发现 `test_*.py`，保存完整日志并审计指定的开发现场与
 归档。运行前把 `TMPDIR`、`EDA_TMP`、`FODEX_INCIDENTS_DIR` 和 `FODEX_RUNS_DIR`
 设为工作树外的专用目录；子测试进程继承这些变量。测试命令失败会生成待处理
-开发现场；只审计现有记录时使用 `python -B -m scripts.closeout check`。
+开发现场；只审计现有记录时使用 `python -B -m scripts.closeout check`。当测试退出码为
+零且审计无待处理问题时，runner 会校验仓库内已审查错误种子的夹具哈希、结构和引用，
+再原子同步错误目录；测试失败、审计失败或同 ID 内容冲突都会阻止写入。同步历史默认
+保存在系统临时目录下的 `fodex-runtime-experience-history`，可用
+`FODEX_RUNTIME_EXPERIENCE_HISTORY_DIR` 调整。诊断时可传 `--no-runtime-error-sync` 明确禁用。
 
 Windows 原生运行会明确跳过 POSIX shell、进程组和信号测试；在 Linux/WSL
 中运行同一命令才能覆盖这些行为。其余软件测试使用假模型、假工具或本地
@@ -294,7 +301,9 @@ python -B -m scripts.closeout run --require-vivado
 ```
 
 日志和开发现场保存在 `FODEX_INCIDENTS_DIR`；已核实的开发经验保存在
-[经验库](.agents/skills/verilog-error-memory/references/error-memory.json)。收尾检查只验证记录与证据的关联。
+[经验库](.agents/skills/verilog-error-memory/references/error-memory.json)。收尾检查先验证记录与
+证据的关联，只有全部门禁通过后才同步上述仓库审查种子；一次测试中出现的新失败不会因此
+直接进入比赛运行时经验库。
 
 ## 本批已实现的归属
 
