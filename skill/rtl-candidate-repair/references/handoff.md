@@ -1,9 +1,9 @@
 # RepairAttempt Handoff
 
-This reference describes the host's repair result. The model preferably returns
-one strict unified diff for a localized correction, with a complete RTL response
-as fallback; the host reconstructs a complete source and supplies identity,
-provenance, hashes and the resulting source diff.
+This reference describes the host's repair result. A supported declaration tool
+may propose a child without a model call. Otherwise the model follows the host's
+complete-source or strict-patch preference; the host reconstructs a complete
+source and supplies identity, provenance, hashes and the resulting source diff.
 
 ## Host Procedure
 
@@ -11,23 +11,30 @@ provenance, hashes and the resulting source diff.
    Admit a repair only for candidate-owned, actionable feedback with
    `retryable = true`, remaining attempt allowance and work time. Keep
    publication reserve available.
-2. Assemble the original task, compact ProblemDefinition view, full parent source,
+2. For bound compilation diagnostics VRFC 10-1280/10-9336, try the pure declaration
+   tool. Supported proposals skip the model steps below, retain edit evidence,
+   and use the same attempt budget, archival and fresh checks. Unsupported
+   declarations fall through to model repair; they do not reject the candidate.
+3. Assemble the original task, compact ProblemDefinition view, full parent source,
    compact model-facing observation and eligible ErrorGuidance. Keep the complete
    observation in the run archive. If the projection already carries a diagnostic,
    do not add a second free-text feedback copy. Preserve the original task and
    source when fitting optional guidance to the context limit.
-3. Call the configured model once. Retain request, finish reason, actual usage
+4. Call the configured model once within the stage cap and remaining budget minus
+   the verification reserve. Request complete RTL for small parents or retries
+   after invalid formatting. Retain request, finish reason, actual usage
    and failure evidence. Incomplete output produces no child candidate.
-4. Accept either one fenced single-file unified diff with canonical
+5. Accept either one fenced single-file unified diff with canonical
    `previous.sv`/`revised.sv` headers, or one complete fenced RTL source. Apply a
    diff only in memory to the exact archived parent; reject path changes,
    overlapping/out-of-range hunks, count errors, context mismatches, no-op
    changes and incomplete reconstructed RTL. Never send a patch to tools.
-5. Hash the reconstructed complete source. Compare it with every earlier source
+6. Hash the reconstructed complete source. Compare it with every earlier source
    hash and return `repeated` for an exact repeat.
-6. Retain the response format and a bounded diff against the parent, then create a fresh attempt directory.
+7. Retain the repair method, response format and a bounded diff against the parent,
+   then create a fresh attempt directory.
    The original source and frozen verification inputs remain available.
-7. Re-read the archived child and verify its hash. Route a `repaired` result to
+8. Re-read the archived child and verify its hash. Route a `repaired` result to
    static checks and then the configured verification plan.
 
 The child has its own observations. A passing stage on the parent does not
@@ -45,7 +52,8 @@ separate decisions.
   "parent_attempt_id": "attempt_001",
   "origin": "repair",
   "repair_index": 1,
-  "response_format": "unified_diff | full_rtl",
+  "method": "model | declaration_tool",
+  "response_format": "unified_diff | full_rtl | tool_repair",
   "patch_hunks": 1,
   "candidate_hash": "sha256:..._or_null",
   "sources": [

@@ -19,8 +19,9 @@ from agent.tools.testbench.validate import (SCHEMA_PATH, SUPPORTED_LIBRARY_VERSI
                                          VERSION as VALIDATE_VERSION)
 from agent.tools.testbench.evaluate import evaluate, config_sha256, VERSION as EVALUATE_VERSION
 from agent.tools.testbench.build import build_testbench, VERSION as BUILD_VERSION
-from agent.tools.testbench.assembly import (ASSEMBLY_SYSTEM, request_schema,
-                                          expand_testbench_request)
+from agent.tools.testbench.assembly import expand_testbench_request
+from agent.tools.testbench.form import (SYSTEM as FORM_SYSTEM, complete_testbench_form,
+                                       prepare_testbench_form)
 from agent.verification.base import ToolResult
 from agent.verification.selftest import (CONFIG_SYSTEM, TESTBENCH_TOP, TestbenchArtifact,
                                          TestbenchError, check_testbench_source)
@@ -258,12 +259,19 @@ def generate_configuration(model: Model, *, prompt: str, interface: str, design_
     """Ask the model for a configuration only; no candidate RTL is ever supplied or requested."""
     if request_format not in ("full", "assembly"):
         raise ValueError("request_format must be full or assembly")
-    schema_text = (_canonical(request_schema()) if request_format == "assembly"
-                   else _config_schema_text())
-    policy = ASSEMBLY_SYSTEM if request_format == "assembly" else CONFIG_SYSTEM
+    workspace = Workspace(archive)
+    form = None
+    if request_format == "assembly":
+        form = prepare_testbench_form(prompt_text=prompt, host_interface=interface,
+                                      design_top=design_top)
+        workspace.write("selftest/form.json", _canonical(form))
+        instructions = "Testbench fill-in form:\n" + _canonical(form) + "\n"
+    else:
+        instructions = "Configuration schema:\n" + _config_schema_text() + "\n"
+    policy = FORM_SYSTEM if form is not None else CONFIG_SYSTEM
     sections = [
         ("system", "selftest_config_system_policy", policy),
-        ("user", "configuration_schema", f"Configuration schema:\n{schema_text}\n"),
+        ("user", "testbench_form" if form is not None else "configuration_schema", instructions),
         ("user", "required_dut_top", f"Required DUT top: {design_top}\n"),
         ("user", "original_specification", f"Original specification:\n{prompt}\n"),
         ("user", "explicit_interface", f"Explicit interface:\n{interface}"),
@@ -292,7 +300,6 @@ def generate_configuration(model: Model, *, prompt: str, interface: str, design_
                 cached_tokens_in=reply.cached_tokens_in,
                 cache_write_tokens_in=reply.cache_write_tokens_in,
                 model=reply.model, context_manifest=measured_context)
-    workspace = Workspace(archive)
     workspace.write("selftest/config-generation.json", json.dumps(
         {"messages": messages, "response": reply.content,
          "finish_reason": reply.finish_reason,
@@ -303,6 +310,12 @@ def generate_configuration(model: Model, *, prompt: str, interface: str, design_
     payload = _json_object(reply.content)
     if request_format == "assembly" and "schema_version" not in payload:
         workspace.write("selftest/request.json", json.dumps(payload, indent=2, ensure_ascii=False))
+        if not ('ports' in payload and 'params' in payload):
+            completed = complete_testbench_form(payload, form)
+            reference = _archive_evidence(workspace, "form-completion", completed)
+            if completed.status != 'passed':
+                _refuse('form', completed, reference)
+            payload = completed.evidence['request']
         expanded = expand_testbench_request(payload, prompt_text=prompt,
                                            host_interface=interface, design_top=design_top)
         reference = _archive_evidence(workspace, "expansion", ToolResult(

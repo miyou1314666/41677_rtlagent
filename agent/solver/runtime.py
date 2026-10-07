@@ -18,13 +18,14 @@ from agent.run.artifacts import RunArtifacts
 from agent.run.context_metrics import ContextBudgetExceeded, with_reported_usage
 from agent.run.events import Events
 from agent.run.workspace import Workspace
-from agent.solver.candidates import CandidateResponseError, extract_candidate
+from agent.solver.candidates import CandidateExtraction, CandidateResponseError, extract_candidate
 from agent.solver import routing
 from agent.solver.stages import (decompose_problem, design_guidance, error_guidance,
                                  extract_experience,
                                  static_observation, verification_observation)
 from agent.verification.base import ToolResult
 from agent.verification.rtl import review_text
+from agent.verification.repair import DECLARATION_REPAIR_VERSION, repair_candidate_declarations
 from agent.verification.selftest import TestbenchError, generate_testbench
 
 
@@ -33,6 +34,12 @@ from agent.verification.selftest import TestbenchError, generate_testbench
 CONFIG_MODEL_TIMEOUT_CAP_S = 20.0
 CONFIG_MODEL_MAX_TOKENS = 1024
 CONFIG_VERIFICATION_RESERVE_S = 60.0
+
+# Runtime policy, separate from the pure source-repair tool.
+REPAIR_SMALL_SOURCE_BYTES = 8000
+REPAIR_COMPILE_TIMEOUT_CAP_S = 45.0
+REPAIR_FUNCTION_TIMEOUT_CAP_S = 90.0
+REPAIR_VERIFICATION_RESERVE_S = 30.0
 
 
 @dataclass(frozen=True)
@@ -451,7 +458,7 @@ class Runtime:
                 raise ValueError(f"Unsupported transition from {stage} to {target}")
             return target
 
-        def use_stage(stage):
+        def use_stage(stage, *, execution=None):
             route = routing.ROUTES[stage]
             if route.execution == "external":
                 raise ValueError("Experience promotion runs outside the solve loop")
@@ -459,14 +466,14 @@ class Runtime:
                 state["phase"] = stage
             if not self.skills_enabled:
                 # 只记录宿主阶段，不读取 Skill 文件，也不记录为 Skill 调用。
-                events.emit("solver_stage", "entered", phase=stage, execution=route.execution)
+                events.emit("solver_stage", "entered", phase=stage, execution=execution or route.execution)
                 return None
             skill = self.skill_catalog.load(route.skill)
             identity = skill.identity()
             if not any(item["name"] == skill.name for item in invoked):
                 invoked.append(identity)
             events.emit("runtime_skill", "invoked", **identity,
-                        phase=stage, execution=route.execution)
+                        phase=stage, execution=execution or route.execution)
             return skill
 
         def persist_state(state):
@@ -582,96 +589,153 @@ class Runtime:
                 archive.validate_stage_evidence(parent_attempt,
                                                 require_verification=parent_attempt in observations)
                 candidate = archive.attempt_path(parent_attempt).read_text(encoding="utf-8")
-            stage_skill = use_stage(code_stage)
+            tool_repair = None
+            if parent_attempt is not None:
+                tool_repair = repair_candidate_declarations(candidate, repair_observation, top=top)
+                repair_probe = {
+                    "method": "declaration_tool", "version": DECLARATION_REPAIR_VERSION,
+                    "parent_attempt_id": repair_observation["attempt_id"],
+                    "parent_hash": repair_observation["candidate_hash"],
+                    "observation_ref": repair_observation["archive_ref"],
+                    "status": "proposed" if tool_repair.source is not None else "unsupported",
+                    "reason": tool_repair.reason, "edits": list(tool_repair.edits)}
+                probe_ref = f"repairs/{round_number:03d}-declarations.json"
+                archive.write_record(probe_ref, repair_probe)
+                events.emit("repair_declarations", "result", round=round_number,
+                            execution="host", status=repair_probe["status"], evidence_ref=probe_ref)
+            tool_used = tool_repair is not None and tool_repair.source is not None
+            stage_skill = use_stage(code_stage, execution="host" if tool_used else None)
             stage_name = stage_skill.name if stage_skill else code_stage
             persist_state(state)
             active_guidance = guidance if parent_attempt is None else current_guidance
             lesson_ids = [memory_id for item in (active_guidance or {}).get("guidance", [])
                           for memory_id in item.get("memory_ids", [])]
             events.emit("lessons", "result", round=round_number, ids=lesson_ids)
-            try:
-                prompt_bundle = build_messages(
-                    prompt, interface, candidate, feedback,
-                    self.limits.context_chars,
-                    stage_instructions=(stage_skill.model_instructions
-                                        if stage_skill is not None else ""),
-                    stage_policy_complete=stage_skill is not None,
-                    repair_response=parent_attempt is not None,
-                    response_feedback=response_feedback,
-                    max_context_tokens=self.limits.context_tokens,
-                    problem_definition=problem if self.skills_enabled else None,
-                    guidance=active_guidance if self.skills_enabled else None,
-                    observation=repair_observation,
-                )
-            except ContextBudgetExceeded as exc:
-                events.emit("llm_context", "rejected", round=round_number,
-                            stage=stage_name, context_manifest=exc.manifest)
-                stop = "context_limit"
-                break
-            except ValueError:
-                stop = "context_limit"
-                break
-            context = prompt_bundle.messages
-            prompt_manifest = prompt_bundle.manifest
-            if remaining() <= 0:
-                stop = "deadline"
-                break
-            events.emit("llm", "started", round=round_number, stage=stage_name,
-                        context_manifest=prompt_manifest)
-            call_started = time.monotonic()
-            try:
-                reply = self.model.complete(context, timeout=remaining(),
-                                            max_tokens=self.limits.max_tokens)
-            except ModelError as exc:
-                events.emit("llm", "result", round=round_number, rc=1,
-                            excerpt=str(exc), stage=stage_name,
-                            context_manifest=prompt_manifest)
-                stop = "model_error"
-                break
-            measured_context = with_reported_usage(
-                prompt_manifest, tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
-                cached_tokens_in=reply.cached_tokens_in,
-                cache_write_tokens_in=reply.cache_write_tokens_in)
-            events.emit("llm", "result", round=round_number, rc=0, model=reply.model,
-                        tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
-                        cached_tokens_in=reply.cached_tokens_in,
-                        cache_write_tokens_in=reply.cache_write_tokens_in,
-                        finish_reason=reply.finish_reason,
-                        elapsed_s=time.monotonic() - call_started, stage=stage_name,
-                        context_manifest=measured_context)
-            archive.write_record(f"calls/{round_number:03d}.json",
-                                 {"messages": context, "response": asdict(reply),
-                                  "context_manifest": measured_context,
-                                  "stage": code_stage, "skills_enabled": self.skills_enabled,
-                                  "stage_skill": stage_skill.identity() if stage_skill else None})
-            if reply.finish_reason != "stop":
-                stop = "incomplete_generation"
-                break
             repair_call = parent_attempt is not None
-            parent_source = candidate if repair_call else None
-            try:
-                extracted = extract_candidate(
-                    reply.content, parent_source=parent_source,
-                    allow_patch=repair_call)
-            except CandidateResponseError as exc:
-                response_feedback = str(exc)
-                events.emit(
-                    "extract_rtl", "result", round=round_number, rc=1,
-                    stage=stage_name, repair=repair_call,
-                    response_format="invalid", response_chars=len(reply.content),
-                    candidate_chars=None, patch_hunks=None,
-                    rejection=response_feedback)
-                if self.model.name == "mock-contract-only":
-                    stop = "mock_contract_only"
+            if tool_used:
+                if remaining() <= 0:
+                    stop = "deadline"
                     break
-                continue
+                extracted = CandidateExtraction(tool_repair.source, "tool_repair")
+                response_chars = 0
+                guidance_ids = []
+                generation_record = {
+                    "model_name": "not-invoked", "model_version": "not-invoked",
+                    "parameters": {}, "method": "declaration_tool",
+                    "tool_version": repair_probe["version"], "response_chars": 0,
+                    "prompt_ref": repair_observation["archive_ref"],
+                    "repair_evidence_ref": probe_ref}
+            else:
+                try:
+                    prompt_bundle = build_messages(
+                        prompt, interface, candidate, feedback,
+                        self.limits.context_chars,
+                        stage_instructions=(stage_skill.model_instructions
+                                            if stage_skill is not None else ""),
+                        stage_policy_complete=stage_skill is not None,
+                        repair_response=parent_attempt is not None,
+                        repair_full_source=(parent_attempt is not None and (
+                            len(candidate.encode()) <= REPAIR_SMALL_SOURCE_BYTES or bool(response_feedback))),
+                        response_feedback=response_feedback,
+                        max_context_tokens=self.limits.context_tokens,
+                        problem_definition=problem if self.skills_enabled else None,
+                        guidance=active_guidance if self.skills_enabled else None,
+                        observation=repair_observation,
+                    )
+                except ContextBudgetExceeded as exc:
+                    events.emit("llm_context", "rejected", round=round_number,
+                                stage=stage_name, context_manifest=exc.manifest)
+                    stop = "context_limit"
+                    break
+                except ValueError:
+                    stop = "context_limit"
+                    break
+                context = prompt_bundle.messages
+                prompt_manifest = prompt_bundle.manifest
+                if remaining() <= 0:
+                    stop = "deadline"
+                    break
+                call_timeout = remaining()
+                if parent_attempt is not None:
+                    call_budget = call_timeout - REPAIR_VERIFICATION_RESERVE_S
+                    if call_budget <= 0:
+                        stop = "repair_budget_exhausted"
+                        break
+                    failed_stage = next((stage.get("name") for stage in
+                                         repair_observation.get("stages", [])
+                                         if stage.get("outcome") == "failed"),
+                                        "static" if "gates" in repair_observation else "unknown")
+                    cap = (REPAIR_COMPILE_TIMEOUT_CAP_S if failed_stage in ("compile", "static")
+                           else REPAIR_FUNCTION_TIMEOUT_CAP_S)
+                    call_timeout = min(call_budget, cap)
+                events.emit("llm", "started", round=round_number, stage=stage_name,
+                            timeout_s=call_timeout, context_manifest=prompt_manifest)
+                call_started = time.monotonic()
+                try:
+                    reply = self.model.complete(context, timeout=call_timeout,
+                                                max_tokens=self.limits.max_tokens)
+                except ModelError as exc:
+                    events.emit("llm", "result", round=round_number, rc=1,
+                                excerpt=str(exc), stage=stage_name,
+                                context_manifest=prompt_manifest)
+                    stop = "model_error"
+                    break
+                measured_context = with_reported_usage(
+                    prompt_manifest, tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
+                    cached_tokens_in=reply.cached_tokens_in,
+                    cache_write_tokens_in=reply.cache_write_tokens_in)
+                events.emit("llm", "result", round=round_number, rc=0, model=reply.model,
+                            tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
+                            cached_tokens_in=reply.cached_tokens_in,
+                            cache_write_tokens_in=reply.cache_write_tokens_in,
+                            finish_reason=reply.finish_reason,
+                            elapsed_s=time.monotonic() - call_started, stage=stage_name,
+                            context_manifest=measured_context)
+                archive.write_record(f"calls/{round_number:03d}.json",
+                                     {"messages": context, "response": asdict(reply),
+                                      "context_manifest": measured_context,
+                                      "stage": code_stage, "timeout_s": call_timeout,
+                                      "skills_enabled": self.skills_enabled,
+                                      "stage_skill": stage_skill.identity() if stage_skill else None})
+                if reply.finish_reason != "stop":
+                    stop = "incomplete_generation"
+                    break
+                repair_call = parent_attempt is not None
+                parent_source = candidate if repair_call else None
+                try:
+                    extracted = extract_candidate(
+                        reply.content, parent_source=parent_source,
+                        allow_patch=repair_call)
+                except CandidateResponseError as exc:
+                    response_feedback = str(exc)
+                    events.emit(
+                        "extract_rtl", "result", round=round_number, rc=1,
+                        stage=stage_name, repair=repair_call,
+                        response_format="invalid", response_chars=len(reply.content),
+                        candidate_chars=None, patch_hunks=None,
+                        rejection=response_feedback)
+                    if self.model.name == "mock-contract-only":
+                        stop = "mock_contract_only"
+                        break
+                    continue
+                generation_record = {"model_name": reply.model,
+                                     "model_version": "provider-unspecified",
+                                     "parameters": {"temperature": 0.0,
+                                                    "max_tokens": self.limits.max_tokens,
+                                                    "timeout_s": call_timeout},
+                                     "response_chars": len(reply.content),
+                                     "context_manifest": measured_context,
+                                     "prompt": json.dumps(context, ensure_ascii=False),
+                                     "method": "model"}
+                response_chars = len(reply.content)
+                guidance_ids = list(prompt_bundle.guidance_ids)
             candidate = extracted.source
             response_feedback = ""
             events.emit(
                 "extract_rtl", "result", round=round_number, rc=0,
                 stage=stage_name, repair=repair_call,
                 response_format=extracted.response_format,
-                response_chars=len(reply.content), candidate_chars=len(candidate),
+                response_chars=response_chars, candidate_chars=len(candidate),
                 patch_hunks=extracted.patch_hunks)
             digest = hashlib.sha256(candidate.encode()).hexdigest()
             if digest in observed:
@@ -683,7 +747,7 @@ class Runtime:
                      "problem_definition_ref": "state/problem-definition.json",
                      "assumption_ids": [item["id"] for item in problem.get("ambiguities", [])
                                         if item.get("assumption")],
-                     "guidance_ids": list(prompt_bundle.guidance_ids)}
+                     "guidance_ids": guidance_ids}
             repair_record = None
             if parent_attempt is not None:
                 next_attempt = len(archive.summary["attempts"]) + 1
@@ -696,6 +760,7 @@ class Runtime:
                     "observation_ref": (observations.get(parent_attempt) or
                                         static_observations.get(parent_attempt, {})).get("archive_ref"),
                     "repair_index": round_number - 1,
+                    "method": "declaration_tool" if tool_used else "model",
                     "response_format": extracted.response_format,
                     "patch_hunks": extracted.patch_hunks,
                     "affected_requirement_ids": [],
@@ -708,16 +773,10 @@ class Runtime:
                 origin="repair" if parent_attempt is not None else "initial_generation",
                 basis=basis,
                 repair=repair_record,
-                generation={"model_name": reply.model,
-                            "model_version": "provider-unspecified",
-                            "parameters": {"temperature": 0.0,
-                                           "max_tokens": self.limits.max_tokens},
+                generation={**generation_record,
                             "response_format": extracted.response_format,
-                            "response_chars": len(reply.content),
                             "reconstructed_candidate_chars": len(candidate),
-                            "patch_hunks": extracted.patch_hunks,
-                            "context_manifest": measured_context,
-                            "prompt": json.dumps(context, ensure_ascii=False)})
+                            "patch_hunks": extracted.patch_hunks})
             attempt_record = archive.summary["attempts"][attempt - 1]
             if attempt_record["candidate_hash"] != digest:
                 raise ValueError("Archived candidate hash differs from generated RTL")

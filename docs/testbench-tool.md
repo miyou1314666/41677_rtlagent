@@ -1,17 +1,19 @@
 # 配置式测试台工具：技术说明与交付边界
 
 状态：配置校验、参考求值、测试台生成和 Agent 接入已实现；通过
-`AGENT_SELFTEST=config` 显式启用。模型填写组件组装请求，工具展开完整配置，
-沿用既有冻结、验证与修复流程。本次交付基于远端 `main@ca4f560`。
+`AGENT_SELFTEST=config` 显式启用。模型填写当题缺少的字段，工具恢复组装请求并展开完整配置，
+沿用既有冻结、验证与修复流程。本轮简化基于远端 `main@e8b150c`。
 开发工作包、原始模型响应与运行日志保存在源码树外，不作为运行时输入。
+候选声明错误的独立修复能力见 [RTL 修复工具](rtl-repair-tool.md)；它不修改冻结测试台。
 
 ## 1. 一项工具，三个内部步骤
 
-核心实现与 schema 集中在 `agent/tools/testbench/` 包中；四个职责模块为
-`assembly.py/validate.py/evaluate.py/build.py`，schema 归包内 `schemas/`。
+核心实现与 schema 集中在 `agent/tools/testbench/` 包中；职责模块为
+`form.py/assembly.py/validate.py/evaluate.py/build.py`，schema 归包内 `schemas/`。
 `__init__.py` 不提前导入可选依赖；验证编排、测试、文档和运行日志按原职责存放。
 
-模型从题面选择已有组装类型，填写端口角色和行为参数。宿主提供连接、激励与
+宿主按题面和接口生成填空表，模型选择可用类型并填写剩余行为参数或端口语义。
+宿主提供连接、激励与
 检查，再校验完整配置、计算有限逐拍期望并生成自检 SystemVerilog。模型无需
 编写组件连接图、逐拍向量、Python 或测试台程序。
 候选 RTL 只进入真实验证，不能参与参考求值，避免以候选自身行为充当答案。
@@ -22,7 +24,9 @@
 
 ```mermaid
 flowchart LR
-    Spec[题面与组装参数] --> Expand[宿主展开完整配置]
+    Spec[题面与接口] --> Form[宿主生成填空表]
+    Form --> Reply[模型填写缺少字段]
+    Reply --> Expand[宿主展开完整配置]
     Expand --> Validate[T03 配置校验]
     Validate --> Evaluate[T04 参考求值]
     Evaluate --> Build[T05 生成 SV]
@@ -34,6 +38,7 @@ flowchart LR
 
 | 位置 | 职责与接口 | 状态 |
 | --- | --- | --- |
+| [form.py](../agent/tools/testbench/form.py) | `prepare_testbench_form` 裁剪候选类型与必填项；`complete_testbench_form` 恢复既有请求 | 已接入配置模型入口；纯计算，预填来源只有题面与接口 |
 | [validate.py](../agent/tools/testbench/validate.py) | `validate_config(config, prompt_text)`，先 Draft-07 结构校验、后 85 条语义规则 | 已实现；失败短路，返回 `unknown` |
 | [schema](../agent/tools/testbench/schemas/testbench_config.schema.json) | 按模块路径加载的自带结构资源 | 内部草案已按本轮裁决修订，不能再声称与旧版逐字节相同 |
 | [evaluate.py](../agent/tools/testbench/evaluate.py) | `evaluate(config)`，纯计算：参考状态、激励、期望与条件窗口 | 已实现；不读 DUT、文件、模型或仿真器 |
@@ -47,6 +52,32 @@ flowchart LR
 “打包为一项工具”指同一配置路径组合这三个内部步骤；无需把所有代码塞进一份
 文件，也无需新增发布包、服务或插件框架。生产工具不得导入验证编排层、适配器、
 开发脚本或测试。测试与证据不成为比赛 Agent 的运行时输入。
+
+### 模型现在填什么
+
+`config` 模式不再发送七类请求的完整 schema。宿主依据端口方向、数量和标量约束
+保留兼容类型，并预填同名角色或方向上唯一剩余角色。两路算术输入的角色始终需要
+填写，名称 `a/b` 和端口顺序都不能证明减法方向。明确的时钟边沿、复位语义和既有
+字面参数识别复用题面信息；信号名 `rst_n` 不能代替低有效复位语义。
+
+例如接口为 `clk/reset/d[7:0]/q[7:0]`，题面明确上升沿、同步高有效复位到 0，
+且要求两级寄存器时，唯一类型的 `fill` 为 `{"stages":"integer"}`。模型只回复：
+
+```json
+{"stages":2}
+```
+
+多类型仍需 `type`，事实不明确时列为待填字段，不能覆盖已确认值；不支持时回复
+`{"type":"unsupported"}`。完整行为是否适用仍需从题面判断，填空表不构成题意证明。
+旧的 `type/ports/params/clock` 请求和完整 `schema_version:2` 配置仍经过原有完整门禁。
+原始回复保存在 `selftest/request.json`；新增 `form.json` 记录当题填空表，
+`form-completion.json` 记录恢复请求或拒绝依据，之后沿用展开、校验、求值、生成、冻结
+归档。字段错误属于配置失败，继续原有 DUT 验证；不会因填空失败判候选错误。
+
+2026-10-07 确定性两级寄存器案例：固定提示和表结构从 6536 字符降至 732 字符
+（88.8%，不含题面）；最小回复从 172 字节降至 12 字节。七类填空请求与对应旧请求
+逐项全等，展开的完整配置相同；数值 oracle 和 Runtime 修复复用另有独立断言。
+这些是软件与接口尺寸验证，本轮未调用真实 14B 模型，不据此声明题集收益。
 
 ## 2. 返回值与数据所有权
 

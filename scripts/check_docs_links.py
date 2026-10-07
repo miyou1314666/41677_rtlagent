@@ -19,7 +19,7 @@ GUIDES = (
     "skill/rtl-candidate-repair/SKILL.md", "skill/rtl-candidate-selection/SKILL.md",
     "skill/rtl-experience-extraction/SKILL.md", "skill/rtl-experience-promotion/SKILL.md",
     "skill/rtl-problem-decomposition/SKILL.md", "docs/runtime-experience-policy.md",
-    "docs/testbench-tool.md",
+    "docs/testbench-tool.md", "docs/rtl-repair-tool.md",
 )
 
 

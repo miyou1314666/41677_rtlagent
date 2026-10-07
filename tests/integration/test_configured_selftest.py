@@ -78,7 +78,8 @@ def stage_report(source, testbench, evidence, *, statuses=None):
 
 class SelftestHarness:
     def solve(self, replies, *, mode="config", outcomes=None, availability_status="passed",
-              rounds=2, skills_enabled=False, hard_deadline=None):
+              rounds=2, skills_enabled=False, hard_deadline=None,
+              prompt=PROMPT, interface=INTERFACE):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -87,7 +88,7 @@ class SelftestHarness:
         self.addCleanup(events.close)
         model = QueueModel(replies)
         archive = RunArtifacts(root / "runs", "configured-case",
-                               {"problem": PROMPT, "interface": INTERFACE})
+                               {"problem": prompt, "interface": interface})
         dut_calls, simulation_calls = [], []
         outcomes = list(outcomes or [])
         counter = {"n": 0}
@@ -116,7 +117,7 @@ class SelftestHarness:
                           availability=lambda: availability,
                           simulation_verifier=(simulation_verifier if outcomes is not None
                                                and mode != "off" else None))
-        result = runtime.solve(prompt=PROMPT, interface=INTERFACE, output=output,
+        result = runtime.solve(prompt=prompt, interface=interface, output=output,
                                events=events, archive=archive, hard_deadline=hard_deadline)
         records = [json.loads(line) for line in
                    (root / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -125,7 +126,58 @@ class SelftestHarness:
     def config_calls(self, model):
         """Count only the configuration-purpose calls, not candidate generations."""
         return [(call, kwargs) for call, kwargs in model.calls
-                if "Configuration schema:" in json.dumps(call)]
+                if any(marker in json.dumps(call) for marker in
+                       ("Configuration schema:", "Testbench fill-in form:"))]
+
+
+class FillInRuntimeTests(SelftestHarness, unittest.TestCase):
+    interface = ("module %s(input clk, input reset, input [7:0] d, output [7:0] q);"
+                 % DESIGN_TOP)
+    prompt = ("Implement a two-stage pipeline. At each rising edge of clk. "
+              "Synchronous active-high reset. Reset value: 0.\n" + interface)
+    bad_rtl = interface + "\nassign q = d;\nendmodule\n"
+    good_rtl = (interface + "\nreg [7:0] s1, s2;\n"
+                "always @(posedge clk) if (reset) begin s1 <= 0; s2 <= 0; end "
+                "else begin s1 <= d; s2 <= s1; end\nassign q = s2;\nendmodule\n")
+
+    def test_single_number_reaches_runtime_and_freezes_once_across_repair(self):
+        result, output, model, archive, dut, simulations, records, root = self.solve(
+            [self.bad_rtl, '{"stages":2}', self.good_rtl],
+            prompt=self.prompt, interface=self.interface, rounds=3,
+            outcomes=[ToolResult("failed", "check mismatch", True,
+                                 {"statuses": {"simulate": False}}), ToolResult("passed", "ok")])
+        self.assertEqual(result["selftest"], "passed_coverage_unreviewed")
+        calls = self.config_calls(model)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn(self.bad_rtl, json.dumps(calls[0][0]))
+        self.assertEqual(len(simulations), 2)
+        self.assertEqual(simulations[0][0], self.bad_rtl)
+        self.assertEqual(simulations[1][0], self.good_rtl)
+        for field in ("sha256", "config_sha256", "config_file_sha256"):
+            self.assertEqual(getattr(simulations[0][1], field), getattr(simulations[1][1], field))
+        self.assertEqual(len([item for item in records if item["event"] == "frozen"]), 1)
+        self.assertEqual(dut, [])
+        form = json.loads((archive.path / "selftest/form.json").read_text())
+        self.assertEqual(form["templates"]["register"]["fill"], {"stages": "integer"})
+        for name in ("form-completion", "expansion", "validation", "evaluation", "build"):
+            self.assertEqual(json.loads((archive.path / f"selftest/{name}.json").read_text())
+                             ["status"], "passed", name)
+
+    def test_invalid_flat_form_continues_dut_verification_without_blame(self):
+        result, output, model, archive, dut, simulations, records, root = self.solve(
+            [self.good_rtl, '{"stages":2,"reset_mode":"async"}'],
+            prompt=self.prompt, interface=self.interface,
+            outcomes=[ToolResult("passed", "ok")])
+        self.assertEqual(result["selftest"], "config_failed")
+        self.assertEqual(len(self.config_calls(model)), 1)
+        self.assertEqual(simulations, [])
+        self.assertEqual(len(dut), 1)
+        self.assertEqual(dut[0][0], self.good_rtl)
+        self.assertFalse((archive.path / "selftest/tb_fodex.sv").exists())
+        completion = json.loads((archive.path / "selftest/form-completion.json").read_text())
+        self.assertEqual(completion["status"], "unknown")
+        self.assertEqual(completion["evidence"]["findings"][0]["path"], ["reset_mode"])
+
 
 class ConfiguredRuntimeTests(SelftestHarness, unittest.TestCase):
     def test_config_mode_asks_the_model_once_and_freezes_the_tools_output(self):

@@ -122,13 +122,19 @@
 #### 2026-10-07：有界路由与候选修复（已实现）
 
 - 初始化/题面拆解/设计检索 → 生成 → 静态门禁 → Vivado → 候选选择；只有候选所有且可行动、允许重试、轮次与剩余时间足够的失败才走错误检索/修复。静态拒绝可直接进入修复，省去不必要工具启动。
-- 修复优先处理补丁，支持完整源码回退；重复候选、未知/环境失败、超时与轮次限制均留下停止原因。发布后才提取运行内经验候选；共享经验不会在活动解题中更新。真实流程见 `agent/solver/runtime.py`、`routing.py`、`candidates.py`、`stages.py`，证据见运行时与 Skill 测试。
+- 修复先尝试适用的声明工具；模型回退对小文件或格式纠错请求完整源码，对较大父候选保留严格补丁路径；重复候选、未知/环境失败、超时与轮次限制均留下停止原因。发布后才提取运行内经验候选；共享经验不会在活动解题中更新。真实流程见 `agent/solver/runtime.py`、`routing.py`、`candidates.py`、`stages.py`，证据见运行时与 Skill 测试。
 - `main@27eafe2` 已由队友拆分初始化、自测准备、验证计划、证据保留、选择及经验提取职责；入口截止时间包含工作区初始化耗时，取消时只保留已有正式选择记录的发布，否则清空尚未提交的输出。配置自测沿用这些阶段，仍在静态通过后冻结一次。证据见 `tests/unit/test_runtime.py`、`tests/unit/test_selftest.py` 和配置自测集成测试；这些上游改动记录为项目事实，不声称由本人独立完成。
 
 
 *一次解题的完整流程。哪一步调模型、哪一步调工具、循环的退出条件是什么。*
 
 ### 4.2 重试与回退策略
+
+#### 2026-10-07：独立声明修复工具与重试预留（已实现）
+
+- 独立声明修复工具：针对 VRFC 10-1280（过程赋值输出声明为 net）补充 `reg`，VRFC 10-9336（ANSI 输出在模块体内重复声明）规范化为端口声明并删除体内冗余。该工具为纯宿主计算，不调用模型、不写临时文件、不启动 Vivado，由 `agent/verification/repair.py` 核对 compile 失败归因后调用。
+- 工具子候选生成与复验：工具命中时直接创建子候选，记录 `method=declaration_tool`，重新执行静态检查与相同验证计划，严格复用已冻结的自测台；不额外增加轮次，工具失败不予发布。
+- 模型修复回退与耗时控制：不支持的复杂声明或其他错误继续回退模型修复。小文件（≤8000 UTF-8 字节）或补丁格式错误后优先请求完整 RTL；模型调用限制为静态/编译 45s、其他 90s，并严格预留 30s 复验预算，预算不足直接停止不发起调用。真实流程见 `agent/tools/repair/declarations.py`、`agent/solver/runtime.py`、`docs/rtl-repair-tool.md`，证据见单元与集成测试。
 
 *失败之后做什么。是重新生成、局部修补，还是换一条思路？重试上限是多少，依据是什么？
 墙钟预算怎么分配到各次重试？*
@@ -149,7 +155,7 @@
 
 #### 2026-10-07：组装接口复用配置式工具（已实现；收益待测）
 
-- `AGENT_SELFTEST=config` 中模型只选现有组装类型并填写端口角色、行为参数和时钟/复位事实；宿主提供组件连接、激励与检查，经过完整 schema/85 条规则、独立参考求值、确定性 SV 生成和共享源码门禁后冻结一次。同一候选—修复序列复用配置/SV；参考模型不读取候选 RTL。
+- `AGENT_SELFTEST=config` 中宿主按题面与接口生成填空表，仅展示端口数量兼容的现有组装类型；明确的角色和字面事实由宿主预填，模型只填写剩余参数，类型唯一时可省略类型。恢复组装请求后经过完整 schema/85 条规则、独立参考求值、确定性 SV 生成和共享源码门禁后冻结一次。同一候选—修复序列复用配置/SV；参考模型不读取候选 RTL。旧组装请求与完整配置保持兼容，未确认的复位语义和算术操作数顺序不能由宿主猜测。入口见 `agent/tools/testbench/form.py`。
 - 七类入口为 truth_table、binary、segmented_carry、qualified_priority、register、counter、qualified_filter。底层完整配置能力仍可手动调用，并支持 11 类组合件、9 类状态件、11 类检查；不能把代码存在当作任意参数都已验证。
 - 工具不支持或配置无效返回 unknown，记录后继续既有 DUT 验证。只有已冻结 checks/requirements 声明且字段齐全、配对一致的仿真失配才归候选；冻结变更、测试台错误和环境错误保留不同归因。默认 generate 与 off/auto 保持原模式。
 - 入口与限制见 `docs/testbench-tool.md`、`agent/verification/selftest_config.py`；软件证据见配置校验、求值、生成、组装及配置式自测测试。
@@ -178,12 +184,14 @@
 | rtl-static-check | 语法结构、独立源码与接口门禁 | 失败短路 Vivado，回传可行动诊断 |
 | rtl-vivado-verification | 冻结计划与工具证据 | passed/failed/unknown/unavailable 分开 |
 | rtl-error-memory-retrieval | 候选错误经验检索 | 只读受审快照，不读取开发经验库 |
-| rtl-candidate-repair | 保持题意的补丁优先修复 | 子尝试与原证据绑定 |
+| rtl-candidate-repair | 保持题意的声明工具与完整源码/严格补丁修复 | 子尝试与原证据绑定 |
 | rtl-candidate-selection | 有证据发布或空发布 | 选择与验证范围不混淆 |
 | rtl-experience-extraction | 发布后运行内经验候选 | 净化不可信候选，不自动晋升 |
 | rtl-experience-promotion | 解题外审查与快照发布 | 外部授权整理，不在 solve 路由执行 |
 
 PR #28 已加入受审错误 seed 的解题外同步；`main@27eafe2`（队友 PR #30）进一步把受审 design/error seeds 作为同一可回滚事务发布。`scripts/experience_catalog.py` 在同一锁内预检两份清单与证据，`scripts/closeout.py` 仅在回归/审计通过后调用；默认 design 清单仍为空，运行时只读取组合快照，不消费未受审候选。证据见 `tests/unit/test_experience_catalog.py` 与 `tests/integration/test_closeout.py`。这是项目事实，不计作本次工具贡献或推断新的比赛增益。
+
+`main@e8b150c`（队友 PR #32）加入 `agent/run/experience_review.py`：单题入口在解除 deadline 后将运行内经验候选导入统一审查目录，批次收尾复用同一接口做幂等核对。收集器核对结构、哈希和证据引用，保留来源、目录锁与历史快照；不改变已发布 RTL，也不把审查候选加入运行时知识。证据见 `tests/unit/test_experience_candidates.py`、单题与批次入口回归。这是队友已合入的项目能力，不计作本人贡献。
 
 
 | 技能名称 | 解决什么问题 | 适用条件 | 已验证有效的场景 |
@@ -262,7 +270,14 @@ PR #28 已加入受审错误 seed 的解题外同步；`main@27eafe2`（队友 P
 - Windows XSim 2026.1：检查专项 20 例、新组装正反对照 8 例均符合预期，执行范围为编译/展开/仿真，不含综合。T06 历史 scripted Completion 链证明一次配置、两候选复用冻结配置及失配修复，不代表真实模型收益。
 - 2026-10-07 基于 `main@ca4f560` 的融合回归：797 收集、787 通过、10 个明确环境/可选依赖跳过，0 失败；较先前 792 项库存新增 5 项，另核对队友 main 的 1 项改名，映射后丢失 0 项。源码归拢为 `agent/tools/testbench/` 包，边界检查 115 模块零错误，29 份指南零断链。本次融合未再调用真实模型或启动 Vivado。
 - 2026-10-07 基于 `main@27eafe2` 的接缝回归：811 收集、801 通过、10 个环境/可选依赖跳过、0 失败；较上述 797 项库存，核对两项上游测试改名后丢失 0 项、新增 14 项（上游 10 项、日志接缝 4 项）。边界 117 模块零错误，29 份指南零断链；本次源码树外现场审计 pending=0，既有 T05/T06 记录未改。命令为 `python -B -m scripts.closeout run --no-runtime-experience-sync --incidents-dir <本次目录> --runs-dir <本次目录>`，未再调用真实模型或启动 Vivado。
+- 2026-10-07 第二轮 RTL 修复工具与云上复放验证：新增 `tests.unit.test_rtl_repair` 与 `tests.integration.test_rtl_repair` 共 22 项测试全部通过；全量软件回归收集 833 项，823 通过、10 项环境依赖跳过（Vivado/Windows桥/XSim）、0 失败；模块边界（122 模块）与文档链接（30 指南）零错误。基于 TEST--OUT 原始 3 例编译失败候选（s02 异或反馈寄存器、s04 计数器、s07 移位字），使用 Windows 本地 `xvlog.bat` 真实编译复放，3 例声明工具修复子候选均由 rc1 变为 rc0 通过编译；不属于声明工具的表达式语法错误（s10）安全跳过。复放未调用付费模型、未重跑完整 16 题，不计入全题集端到端通过率提升。
 - 官方功能等级、全题集分数、config/off 同候选误杀率与修复净收益尚未测得，相关报告表格保留未知。
+
+#### 2026-10-07：填空接口缩减与完整工具链回归（已验证）
+
+- 两级寄存器的确定性案例中，固定策略与模型结构由 6536 字符降至 732 字符（88.8%，不含题面）；最小回复由 172 字节降至 `{"stages":2}` 的 12 字节。这是字符/字节实算，未使用 tokenizer，不作为真实模型 token 或收益数据。
+- 七类填空请求与对应旧请求逐项全等，完整配置展开相同；公共入口另用手算逐拍值核对两级寄存器，Runtime 集成断言一次配置、不同候选共享冻结身份，非法覆盖复位语义只导致配置 unknown 并继续 DUT 验证。减法端口即使命名为 a/b 也保留左右角色必填，并用 a-b/b-a 全值域对照核验；聚焦 103 项全部通过。
+- 全量软件检查收集 860 项，850 通过、10 项既有环境依赖跳过；边界 127 模块、文档 30 指南零错误。未调用付费模型、未启动真实 Vivado，本轮未测真实 14B 的题意正确率或 Agent 净收益。
 
 
 **增益的来源：** *方案相对裸跑多出来的分，具体是哪一环带来的？是自我验证把 L2 提到了
@@ -309,6 +324,7 @@ PR #28 已加入受审错误 seed 的解题外同步；`main@27eafe2`（队友 P
 
 - Python ≥3.10；显式 config 模式需要 `python -m pip install -r requirements.txt`，固定 jsonschema 4.26.0 及闭包。自带 schema 按模块路径加载，其他自测模式不因配置依赖缺失而提前导入它。
 - 普通回归使用 `python -B -m unittest discover -s tests/unit`、integration、contract，以及 `scripts/check_boundaries.py`、`scripts/check_docs_links.py`；不会暗中调用模型或真实工具。Windows XSim 验收需要显式 Windows Python、Vivado root、Windows 本地 scratch 三项配置，准确命令见工具技术说明。
+- 填空入口的确定性复现：`python -B -m unittest tests.unit.test_testbench_form tests.integration.test_configured_selftest -v`。归档 `selftest/form.json` 与 `form-completion.json` 可核对当题待填字段、宿主恢复内容和拒绝理由，随后查看原有完整门禁与冻结记录。
 - 模型权重、最终推理栈和完整镜像尚无本轮交付证据，不由示例脚本或空占位文件推断完成。
 
 
@@ -412,6 +428,7 @@ PR #28 已加入受审错误 seed 的解题外同步；`main@27eafe2`（队友 P
 - 同目录 `amd-batch/`、`final-replay/`、`xsim-monitor-results.json`、`xsim-assemblies/`：真实请求、原始响应哈希、冻结重放与逐阶段仿真日志。
 - `~/fodex-task-artifacts/testbench-library/t08/pr-integration/`：基于 `main@ca4f560` 的本次融合、测试库存与回归输出。运行日志与题库原件不进入本次 PR。
 - `~/fodex-task-artifacts/testbench-library/t08/pr-conflict-resolution/20261007T092301Z/`：基于 `main@27eafe2` 的日志接缝、完整回归、全仓覆盖清单与两项测试改名核对证据。
+- `~/fodex-task-artifacts/testbench-library/t10/model-form/`：接口尺寸实算、聚焦与全量回归、当前全仓模块/12 项运行时 Skill/证据覆盖核对；真实 14B 与官方收益待验证。
 
 
 *最能说明问题的几段 `trace.jsonl` 摘录：一次成功的修复循环、一次失败的震荡。
