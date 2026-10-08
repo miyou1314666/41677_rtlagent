@@ -211,10 +211,13 @@ def _merge_design_guidance(items: list[dict]) -> list[dict]:
     merged = []
     by_decision = {}
     for item in items:
-        key = (item["design_decision"].strip().lower(),
+        # Guidance can contain case-sensitive RTL identifiers. Similar prose
+        # is not sufficient evidence that two decisions are interchangeable.
+        key = (item["design_decision"].strip(),
                tuple(sorted(_normalized_terms(item["preconditions"]))),
-               tuple(sorted(_normalized_terms(item["applicability"]))),
-               tuple(sorted(_normalized_terms(item["avoid_when"]))))
+               tuple(sorted(value.strip() for value in item["applicability"])),
+               tuple(sorted(value.strip() for value in item["avoid_when"])),
+               tuple(sorted(value.strip() for value in item["invariants"])))
         existing = by_decision.get(key)
         if existing is None:
             by_decision[key] = item
@@ -469,10 +472,10 @@ def _merge_error_guidance(items: list[dict]) -> list[dict]:
     by_cause_action_and_conditions = {}
     for item in items:
         key = (
-            item["supported_cause"].strip().lower(),
-            tuple(value.strip().lower() for value in item["corrective_actions"]),
-            tuple(sorted(_normalized_terms(item["applicability"]))),
-            tuple(sorted(_normalized_terms(item["counterindications"]))),
+            item["supported_cause"].strip(),
+            tuple(value.strip() for value in item["corrective_actions"]),
+            tuple(sorted(value.strip() for value in item["applicability"])),
+            tuple(sorted(value.strip() for value in item["counterindications"])),
             tuple((field, tuple(values)) for field, values in
                   sorted(item["match_conditions"].items())),
         )
