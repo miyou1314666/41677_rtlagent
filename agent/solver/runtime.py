@@ -371,8 +371,14 @@ class Runtime:
                 [stage.get("name") for stage in report.get("stages", [])]
                 == verification_plan["stages"] and all(
                     isinstance(stage, dict) and stage.get("success") is True
+                    and stage.get("returncode") == 0
+                    and not stage.get("timed_out") and not stage.get("cleanup_error")
                     for stage in report.get("stages", [])))
-            if result.status == "passed" and not (
+            if result.status in ("passed", "failed") and not archived_verification["source_match"]:
+                result = ToolResult(
+                    "unknown", "Verifier report lacks retained candidate input identity",
+                    evidence=result.evidence)
+            elif result.status == "passed" and not (
                     archived_verification["success"]
                     and archived_verification["source_match"]
                     and complete_stage_evidence):
@@ -834,6 +840,11 @@ class Runtime:
                     continue
                 stop = "static_" + observation["status"]
                 break
+            # Routing chooses the next stage; it cannot grant tool eligibility.
+            # Keep this gate ahead of both lazy selftest generation and Vivado.
+            if (observation.get("status") != "passed"
+                    or observation.get("eligible_for_vivado") is not True):
+                raise ValueError("Vivado route requires a passed, eligible static observation")
             if remaining() <= 0:
                 stop = "deadline"
                 break

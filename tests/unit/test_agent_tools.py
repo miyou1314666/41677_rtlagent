@@ -132,7 +132,7 @@ class FoundationTests(unittest.TestCase):
 class CandidateFlowTests(unittest.TestCase):
     """Fake executable results verify orchestration, never actual RTL behavior."""
 
-    def run_flow(self, *, bad_stage=None, diagnostic="", missing_artifact=False,
+    def run_flow(self, *, bad_stage=None, diagnostic="", bad_returncode=0, missing_artifact=False,
                  code="module TopModule(input a, output y); assign y=a; endmodule"):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -152,7 +152,8 @@ class CandidateFlowTests(unittest.TestCase):
                 for filename in ("synthesized.dcp", "utilization.rpt", "timing_summary.rpt"):
                     (cwd / filename).write_text("fake contract evidence")
             log.write_text(text)
-            return ProcessResult(0, False, 0.001, str(log))
+            return ProcessResult(bad_returncode if name == bad_stage else 0,
+                                 False, 0.001, str(log))
 
         tools = {name: name for name in ("vivado", "xvlog", "xelab", "xsim")}
         with patch.dict(os.environ, {"EDA_TMP": str(root)}), \
@@ -246,6 +247,9 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertEqual(details["stage"], "synthesize")
         self.assertEqual(details["diagnostic_codes"], ["[Synth 8-2715]"])
         self.assertEqual(details["location"], {"file": "solution.sv", "line": 17})
+        self.assertEqual(details["source_ref"],
+                         result.evidence["report"]["stages"][-1]["log"])
+        self.assertEqual(details["primary"]["log_lines"], [201])
 
     def test_license_error_is_environment_even_with_zero_exit(self):
         result, _ = self.run_flow(bad_stage="synthesize", diagnostic="License checkout failed")
@@ -259,11 +263,94 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertTrue(result.retryable)
         self.assertEqual([call[0] for call in calls], ["preflight", "compile"])
 
+    def test_process_crash_preserves_exit_code_without_requesting_rtl_repair(self):
+        log = ("INFO: [Common 17-3922] A valid Vivado license has been detected.\n"
+               "INFO: [Synth 8-6155] done synthesizing module 'TopModule'\n")
+        for returncode in (0xC0000374, -1073740940, -11):
+            with self.subTest(returncode=returncode):
+                result, calls = self.run_flow(
+                    bad_stage="synthesize", diagnostic=log, bad_returncode=returncode)
+                self.assertEqual(result.status, "unavailable")
+                self.assertFalse(result.retryable)
+                report = result.evidence["report"]
+                self.assertFalse(report["success"])
+                self.assertEqual(report["stages"][-1]["returncode"], returncode)
+                self.assertFalse(report["stages"][-1]["timed_out"])
+                process_exit = report["diagnostic"]["process_exit"]
+                self.assertEqual(process_exit["returncode"], returncode)
+                if returncode == -11:
+                    self.assertEqual(process_exit["kind"], "signal")
+                    self.assertEqual(process_exit["signal"], 11)
+                else:
+                    self.assertEqual(process_exit["kind"], "windows_exception")
+                    self.assertEqual(int(process_exit["hex_code"], 16), 0xC0000374)
+                    self.assertEqual(process_exit["name"], "STATUS_HEAP_CORRUPTION")
+                self.assertEqual(report["diagnostic"]["diagnostic_codes"], [])
+                self.assertEqual([call[0] for call in calls],
+                                 ["preflight", "compile", "elaborate", "synthesize"])
 
+    def test_unsuccessful_exit_without_rtl_diagnostic_is_unavailable(self):
+        for log in ("", "INFO: [Synth 8-6155] done synthesizing module 'TopModule'\n"):
+            for returncode in (1, 2):
+                with self.subTest(log=log, returncode=returncode):
+                    result, _ = self.run_flow(
+                        bad_stage="synthesize", diagnostic=log, bad_returncode=returncode)
+                    self.assertEqual(result.status, "unavailable")
+                    self.assertFalse(result.retryable)
+                    self.assertEqual(result.evidence["report"]["stages"][-1]["returncode"], returncode)
 
+    def test_crash_feedback_is_bounded_while_the_complete_log_is_retained(self):
+        log = ("INFO: [Common 17-3922] A valid Vivado license has been detected.\n"
+               + "INFO: synthesis progress " + "detail " * 1000 + "\n")
+        result, _ = self.run_flow(
+            bad_stage="synthesize", diagnostic=log, bad_returncode=0xC0000374)
+        details = result.evidence["report"]["diagnostic"]
+        self.assertEqual(result.status, "unavailable")
+        self.assertLessEqual(len(result.summary), 2000)
+        self.assertLessEqual(len(details["summary"]), 2000)
+        self.assertTrue(details["truncated"])
+        self.assertIn("0xC0000374", details["primary"]["summary"])
+        self.assertNotIn("INFO:", details["primary"]["summary"])
+        self.assertEqual(details["diagnostic_codes"], [])
+        self.assertIsNone(details["location"])
+        self.assertEqual(Path(details["source_ref"]).read_text(encoding="utf-8"), log)
 
+    def test_zero_exit_without_synthesis_completion_is_unavailable(self):
+        result, _ = self.run_flow(
+            bad_stage="synthesize",
+            diagnostic="INFO: [Synth 8-6155] done synthesizing module 'TopModule'\n")
+        self.assertEqual(result.status, "unavailable")
+        self.assertFalse(result.retryable)
+        self.assertFalse(result.evidence["report"]["stages"][-1]["marker_found"])
 
+    def test_rtl_diagnostics_remain_repairable_for_zero_and_nonzero_exit(self):
+        notice = "INFO: [Common 17-3922] A valid Vivado license has been detected.\n"
+        cases = (
+            ("compile", "ERROR: [VRFC 10-9336] redeclaration of ANSI port 'q' "
+             "is not allowed [solution.sv:13]", "[VRFC 10-9336]"),
+            ("synthesize", "ERROR: [Synth 8-2715] width mismatch [solution.sv:17]",
+             "[Synth 8-2715]"),
+            ("synthesize", "CRITICAL WARNING: [Synth 8-9873] overwriting previous "
+             "definition [solution.sv:70]", "[Synth 8-9873]"),
+        )
+        for stage, diagnostic, code in cases:
+            for returncode in (0, 1, 2):
+                with self.subTest(stage=stage, code=code, returncode=returncode):
+                    result, calls = self.run_flow(
+                        bad_stage=stage, diagnostic=notice + diagnostic,
+                        bad_returncode=returncode)
+                    self.assertEqual(result.status, "failed")
+                    self.assertTrue(result.retryable)
+                    details = result.evidence["report"]["diagnostic"]
+                    self.assertEqual(details["primary"]["summary"], diagnostic)
+                    self.assertEqual(details["diagnostic_codes"], [code])
+                    self.assertEqual(calls[-1][0], stage)
+                    self.assertEqual(len(calls), 2 if stage == "compile" else 4)
 
+    def test_success_marker_without_required_artifacts_is_unavailable(self):
+        result, _ = self.run_flow(missing_artifact=True)
+        self.assertEqual(result.status, "unavailable")
+        self.assertFalse(result.retryable)
 
     def test_wrong_version_stops_before_compile(self):
         result, calls = self.run_flow(bad_stage="preflight", diagnostic="ERROR: Required Vivado version is 2026.1")

@@ -382,7 +382,10 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
     status_message = result.summary or report.get("error", "")
     structured = result.evidence.get("diagnostic") or report.get("diagnostic") or {}
     structured = structured if isinstance(structured, dict) else {}
-    diagnostic = structured.get("summary") or status_message
+    primary = structured.get("primary")
+    primary = primary if isinstance(primary, dict) and primary.get("summary") else None
+    repair_diagnostic = primary if primary is not None else structured
+    diagnostic = repair_diagnostic.get("summary") or status_message
     # Process metadata remains reliable when tool output is empty or truncated.
     records = report.get("stages", [])
     stopped = any(item.get("timed_out") for item in records)
@@ -409,11 +412,12 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
     else:
         owner = "internal"
     actionable = owner == "candidate" and bool(result.retryable)
-    structured_codes = structured.get("diagnostic_codes", [])
+    structured_codes = repair_diagnostic.get("diagnostic_codes", [])
     structured_codes = structured_codes if isinstance(structured_codes, list) else []
     diagnostic_codes = list(dict.fromkeys([
         *[code for code in structured_codes if isinstance(code, str) and code],
-        *re.findall(r"\[[A-Za-z][A-Za-z0-9_ ]*\d+-\d+\]", diagnostic),
+        *(re.findall(r"\[[A-Za-z][A-Za-z0-9_ ]*\d+-\d+\]", diagnostic)
+          if primary is None else []),
     ]))
     stages = []
     for item in report.get("stages", []):
@@ -445,10 +449,12 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
             "stages": stages,
             "diagnostic": {"summary": diagnostic,
                            "source_ref": structured.get("source_ref"),
-                           "location": structured.get("location"),
+                           **({"log_lines": primary.get("log_lines", [])}
+                              if primary is not None else {}),
+                           "location": repair_diagnostic.get("location"),
                            "requirement_ids": structured.get("requirement_ids", []),
-                           "expected": structured.get("expected"),
-                           "actual": structured.get("actual")},
+                           "expected": repair_diagnostic.get("expected"),
+                           "actual": repair_diagnostic.get("actual")},
             "scope": {"established": established,
                       "not_established": [item for item in ("functional_behavior", "timing_closure", "bitstream", "hardware")
                                           if item not in established],

@@ -523,6 +523,41 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(model.contexts), 1)
         self.assertEqual(len(calls), 1)
 
+    def test_verifier_evidence_conflict_cannot_publish_or_drive_repair(self):
+        original = RunArtifacts.add_vivado_result
+        cases = (
+            ("failure_without_inputs", "failed", lambda r: r.update(inputs=[])),
+            ("pass_with_timeout", "passed", lambda r: r["stages"][-1].update(timed_out=True)),
+            ("pass_with_exit_error", "passed", lambda r: r["stages"][-1].update(returncode=1)),
+            ("pass_with_cleanup_error", "passed",
+             lambda r: r["stages"][-1].update(cleanup_error="synthetic cleanup failure")),
+        )
+        for enabled in (True, False):
+            for label, status, mutate in cases:
+                with self.subTest(case=label, skills_enabled=enabled):
+                    def corrupt_report(archive, number, report):
+                        mutate(report)
+                        return original(archive, number, report)
+
+                    with patch.object(RunArtifacts, "add_vivado_result", corrupt_report):
+                        result, output, model, calls, _ = self.run_solve(
+                            [GOOD], [ToolResult(status, "synthetic result", True)],
+                            skills_enabled=enabled)
+                    self.assertEqual(result["stop_reason"], "verification_unknown")
+                    self.assertEqual(result["verification"], "unknown")
+                    self.assertEqual(output.read("solution.v"), "")
+                    self.assertEqual(len(model.contexts), 1)
+                    self.assertEqual(len(calls), 1)
+                    archive = Path(result["archive"])
+                    summary = json.loads((archive / "result.json").read_text(encoding="utf-8"))
+                    attempt = summary["attempts"][0]
+                    observation = json.loads((archive / attempt["verification_observation"]["path"]
+                                              ).read_text(encoding="utf-8"))
+                    self.assertFalse(observation["cause"]["actionable"])
+                    self.assertFalse(observation["scope"]["established"])
+                    experience = json.loads((archive / "experience/candidates.json").read_text(
+                        encoding="utf-8"))
+                    self.assertEqual(experience["candidates"], [])
 
     def test_truncated_completion_never_sent_to_tools(self):
         result, output, _, calls, _ = self.run_solve(
