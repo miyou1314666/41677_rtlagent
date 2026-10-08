@@ -265,6 +265,44 @@ class RuntimeTests(unittest.TestCase):
                     self.assertEqual(errors[0]["trust_state"], "candidate")
                     self.assertIn("duplicate module definition in candidate RTL", errors[0]["claim"])
 
+    def test_ansi_redeclaration_is_archived_and_repaired_before_tool_call(self):
+        wrong = INTERFACE + "\nreg y;\nalways @* y=a;\nendmodule\n"
+        correct = "module TopModule(input a, output reg y);\nalways @* y=a;\nendmodule\n"
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                result, output, model, calls, _ = self.run_solve(
+                    [wrong, correct], [ToolResult("passed", "checked")],
+                    skills_enabled=skills_enabled)
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(calls, [correct])
+                self.assertEqual(len(model.contexts), 2)
+                self.assertIn("ANSI port 'y'", model.contexts[1][-1]["content"])
+                self.assertIn(wrong, model.contexts[1][-1]["content"])
+                unannotated = re.sub(r"(?m)^([ \t]*)\[R\d+\] ", r"\1",
+                                     model.contexts[1][-1]["content"])
+                self.assertIn(PROMPT, unannotated)
+                self.assertIn(INTERFACE, model.contexts[1][-1]["content"])
+                run = output.root / "runs/test"
+                repair_call = json.loads((run / "calls/002.json").read_text())
+                if skills_enabled:
+                    self.assertEqual(repair_call["skill_projection"]["reason"],
+                                     "explicit_ansi_redeclaration")
+                    self.assertIn("Declaration/assignment fixes", model.contexts[1][0]["content"])
+                    self.assertIn("removing a holding", model.contexts[1][0]["content"])
+                    self.assertNotIn("Retry fixes:", model.contexts[1][0]["content"])
+                else:
+                    self.assertIsNone(repair_call["skill_projection"])
+                first = json.loads((run / "result.json").read_text())["attempts"][0]
+                self.assertEqual((run / first["inputs"][0]["path"]).read_text(), wrong)
+                self.assertIsNone(first["verification"])
+                self.assertEqual(output.read("solution.v"), correct)
+                if skills_enabled:
+                    lessons = json.loads((run / "experience/candidates.json").read_text())["candidates"]
+                    errors = [item for item in lessons if item["kind"] == "error_lesson"]
+                    self.assertEqual(len(errors), 1)
+                    self.assertEqual(errors[0]["trust_state"], "candidate")
+                    self.assertIn("ANSI port is redeclared in the module body", errors[0]["claim"])
+                    self.assertNotIn("ANSI port 'y'", errors[0]["claim"])
 
     def test_small_source_and_invalid_repair_both_request_full_source(self):
         invalid = PATCH_BAD_TO_GOOD.replace("-module Wrong", "-module Missing")
@@ -552,9 +590,16 @@ class RuntimeTests(unittest.TestCase):
 
     def test_unpromoted_history_does_not_reach_repair_prompt(self):
         alternate = GOOD.replace("assign y = a", "assign y = (a)")
-        result, _, model, calls, trace = self.run_solve(
-            [GOOD, alternate], [ToolResult("failed", "syntax error", True),
-                               ToolResult("passed", "checked")])
+        from agent.context.experience import catalog_snapshot
+        fixture = ROOT / "tests/fixtures/reviewed_experience"
+        reviewed = catalog_snapshot((fixture / "design-lessons.json",
+                                     fixture / "error-lessons.json"))
+        # This test isolates unpromoted run history from unrelated admitted
+        # guidance added to the mutable project catalog by later experiments.
+        with patch("agent.solver.runtime.catalog_snapshot", return_value=reviewed):
+            result, _, model, calls, trace = self.run_solve(
+                [GOOD, alternate], [ToolResult("failed", "syntax error", True),
+                                   ToolResult("passed", "checked")])
         marker = "Bounded stage guidance:\n"
         self.assertNotIn(marker, model.contexts[0][-1]["content"])
         repair_prompt = model.contexts[1][-1]["content"]

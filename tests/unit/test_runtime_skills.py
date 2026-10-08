@@ -535,6 +535,18 @@ class StructuredStageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unique"):
                 catalog_snapshot((design, error))
 
+    def test_reviewed_experience_fixture_contains_only_reviewed_entries(self):
+        root = ROOT / "tests/fixtures/reviewed_experience"
+        catalog, snapshot = catalog_snapshot((
+            root / "design-lessons.json", root / "error-lessons.json"))
+        ids = [item["id"] for item in catalog["lessons"]]
+        self.assertEqual(ids[:2], [
+            "vector-operator-semantics", "explicit-vector-packing"])
+        self.assertEqual(ids[2:], ["vivado-candidate-declaration-syntax",
+                                   "ansi-port-redeclaration"])
+        self.assertFalse(snapshot["empty"])
+        self.assertEqual(snapshot["counts"]["design_pattern"], 2)
+        self.assertEqual(snapshot["counts"]["error_lesson"], len(ids[2:]))
 
     def test_missing_top_blocks_without_inventing_topmodule(self):
         problem = decompose_problem("Create a small combinational circuit.", "")
