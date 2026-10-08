@@ -154,6 +154,84 @@
         "policy_version": "full-regression-error-seed-v1",
         "evaluation_ref": "tests/fixtures/runtime_error_experience/evaluation.json"
       }
+    },
+    {
+      "id": "procedural-assignment-variable-target",
+      "kind": "error_lesson",
+      "applicability": [
+        "Vivado reports procedural assignment to a non-register and the source confirms a procedural assignment to a net."
+      ],
+      "limitations": [
+        "Applies only to candidate-owned procedural assignments to nets confirmed by the diagnostic and source.",
+        "Successful declaration correction does not establish correctness of unrelated arithmetic, state or timing behavior.",
+        "Retained Qwen3-14B repairs passed independent functional checks; isolated score gain from this lesson has not been measured."
+      ],
+      "verification_scope": [
+        "compile",
+        "elaborate",
+        "simulate",
+        "synthesize"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:897f2f7edd8e2f7bbab3d25b94158aa95dcdb860d20d7512f614a60b647bf598",
+          "sha256:822208426a45a9f4d190e343cd933b91fb978c5f34339661e5c6a8e52caa4373",
+          "sha256:54bdaa0cf48b141a63d9de15820e60493b91202611f87f35bb5b5a75e6dcafba",
+          "sha256:6064c69eeb7ba894945584f24d97f17588cad5939c8b2fd91df77268a508f873",
+          "sha256:6745532e15622f3ab969ef244a8329f496422fca0dc2398fddbb8a88c367ecac",
+          "sha256:c8709441d869a10001c02421b67bbc5168d7faa405791eaa504e97a4866eae7f",
+          "sha256:58513fe6ccedaa5a665f3798a1d6f0d1bfc2dee9a92e6825c12497ca01c22f6a",
+          "sha256:c0bc4f0c05ad6d7eb9578c80a8db008bb8d11eb200e936df95c6dd6f05faf15e",
+          "sha256:b9f375edf1bd459d938d29853d2bf7a03e15139f60f822a5cf205065b1f3aa5e",
+          "sha256:f0c593db78da98aa62075810a1f1968e9837ad1cd2ae30bd5e95f9d8ccf0c232"
+        ],
+        "evidence_refs": [
+          "experience-review/reviews/procedural-assignment-variable-target.json",
+          "experience-review/candidates.json#exp_722977c5aac42102"
+        ]
+      },
+      "diagnostic_codes": [
+        "[VRFC 10-1280]"
+      ],
+      "stable_phrases": [
+        "procedural assignment to a non-register"
+      ],
+      "cause": "An object assigned in an always block is declared as a wire or default net port and cannot be a procedural assignment target.",
+      "actions": [
+        "Locate the reported object and its drivers. Use a variable type only for procedural assignment targets, preserving width and signedness.",
+        "If variable ports are permitted, declare output reg/logic once in the ANSI header without redeclaring it in the body. If the interface requires a net port, drive it continuously from an internal variable.",
+        "Pure combinational logic may instead use an equivalent continuous assignment, preserving every branch, expression and four-state behavior. Do not replace sequential storage with combinational logic.",
+        "Rerun the original verification plan. This correction addresses declaration and driver-type errors; it does not establish correctness of unrelated behavior."
+      ],
+      "counterindications": [
+        "Do not alter valid continuously driven nets, inout ports or specified resolved multi-driver nets.",
+        "Multiple procedural drivers require separate conflict resolution; changing the declaration alone is insufficient.",
+        "Do not apply this RTL correction to tool, license, network or testbench failures."
+      ],
+      "match_conditions": {
+        "stages": [
+          "compile"
+        ],
+        "tools": [
+          "vivado"
+        ],
+        "tool_versions": [
+          "2026.1"
+        ],
+        "languages": [
+          "systemverilog"
+        ],
+        "rtl_constructs": [
+          "procedural_assignment",
+          "net_or_variable_declaration"
+        ]
+      },
+      "trust_state": "promoted",
+      "promotion": {
+        "reviewer": "user-authorized-evidence-review",
+        "policy_version": "bounded-declaration-repair-14b-review-v1",
+        "evaluation_ref": "experience-review/reviews/procedural-assignment-variable-target.json"
+      }
     }
   ]
 }
