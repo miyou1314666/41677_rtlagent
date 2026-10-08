@@ -663,7 +663,32 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(model.contexts), 1)
         self.assertTrue(any(row.get("rc") == 1 for row in trace))
 
+    def test_failed_model_wait_is_measured_separately_from_total_solve(self):
+        clock = [100.0]
+        def fail(model, messages, **kwargs):
+            model.contexts.append(messages)
+            clock[0] += 12.5
+            raise ModelError("Model connection failed or timed out")
+        with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \
+                patch.object(SequenceModel, "complete", fail):
+            result, _, _, calls, trace = self.run_solve([], [])
+        started = next(row for row in trace if row["tool"] == "llm" and row["event"] == "started")
+        failed = next(row for row in trace if row["tool"] == "llm" and row.get("rc") == 1)
+        self.assertEqual(failed["elapsed_s"], 12.5)
+        self.assertEqual(failed["timeout_s"], started["timeout_s"])
+        self.assertGreater(failed["timeout_s"], 12.5)
+        self.assertEqual(result["stop_reason"], "model_error")
+        self.assertEqual(calls, [])
 
+    def test_verification_duration_is_retained_for_pass_and_failure(self):
+        for status in ("passed", "failed"):
+            with self.subTest(status=status):
+                _, _, _, _, trace = self.run_solve(
+                    [GOOD], [ToolResult(status, "checked", False)])
+                row = next(row for row in trace if row["tool"] == "verify_candidate"
+                           and row["event"] == "result")
+                self.assertGreaterEqual(row["elapsed_s"], 0)
+                self.assertEqual(row["status"], status)
 
     def test_estimated_context_limit_stops_before_model_call(self):
         result, output, model, calls, trace = self.run_solve(

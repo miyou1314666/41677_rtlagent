@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import difflib
 import hashlib
 import json
+import math
 from pathlib import Path
 import time
 from typing import Callable
@@ -53,12 +54,16 @@ class Limits:
     context_chars: int = 60_000
     context_tokens: int = 60_000
     guidance_chars: int = DEFAULT_GUIDANCE_CONTEXT_CHARS
+    verification_reserve_s: float = 0
 
     def __post_init__(self):
         if not 1 <= self.rounds <= 4:
             raise ValueError("Use one generation plus at most three repair attempts")
         if not 0 <= self.reserve_s < self.deadline_s <= 3600:
             raise ValueError("Require 0 <= reserve < deadline <= 3600 seconds")
+        if (not math.isfinite(self.verification_reserve_s)
+                or not 0 <= self.verification_reserve_s < self.deadline_s - self.reserve_s):
+            raise ValueError("Verification reserve must fit inside the work deadline")
         if (not 1 <= self.max_tokens <= 32768
                 or not 1000 <= self.context_chars <= 200_000
                 or not 1000 <= self.context_tokens <= 1_000_000
@@ -175,7 +180,10 @@ class Runtime:
             return None, "disabled", "deadline"
         if self.selftest_mode == "generate":
             try:
-                return generate(top), "frozen_unverified", None
+                bench = generate(top)
+                if bench is None:
+                    return None, "budget_reserved", "verification_budget_reserved"
+                return bench, "frozen_unverified", None
             except (TestbenchError, ModelError) as exc:
                 events.emit("selftest", "failed", reason=str(exc))
                 return None, "generation_failed", "selftest_generation_failed"
@@ -420,11 +428,21 @@ class Runtime:
         def remaining(hard=False):
             return (hard_deadline if hard else work_deadline) - time.monotonic()
 
+        def model_budget():
+            return remaining() - self.limits.verification_reserve_s
+
         def generate_selftest(design_top):
+            timeout = model_budget()
+            if timeout <= 0:
+                events.emit("llm", "skipped", purpose="testbench",
+                            reason="verification_budget_reserved",
+                            remaining_s=remaining(),
+                            verification_reserve_s=self.limits.verification_reserve_s)
+                return None
             return generate_testbench(
                 self.model, prompt=prompt, interface=interface,
                 design_top=design_top, archive=archive.path, events=events,
-                timeout=max(remaining(), 0.001), max_tokens=self.limits.max_tokens,
+                timeout=timeout, max_tokens=self.limits.max_tokens,
                 context_chars=self.limits.context_chars,
                 context_tokens=self.limits.context_tokens)
 
@@ -564,7 +582,7 @@ class Runtime:
             stop = selftest_stop
 
         runnable = bool(top and state["status"] == "ready"
-                        and selftest_status != "generation_failed")
+                        and selftest_status not in ("generation_failed", "budget_reserved"))
         rounds = range(1, self.limits.rounds + 1) if runnable else ()
         for round_number in rounds:
             if remaining() <= 0:
@@ -652,7 +670,9 @@ class Runtime:
                     )
                 except ContextBudgetExceeded as exc:
                     events.emit("llm_context", "rejected", round=round_number,
-                                stage=stage_name, context_manifest=exc.manifest)
+                                stage=stage_name, context_manifest=exc.manifest,
+                                parent_attempt_id=(f"attempt_{parent_attempt:03d}"
+                                                   if parent_attempt is not None else None))
                     stop = "context_limit"
                     break
                 except ValueError:
@@ -663,7 +683,13 @@ class Runtime:
                 if remaining() <= 0:
                     stop = "deadline"
                     break
-                call_timeout = remaining()
+                call_timeout = model_budget()
+                if call_timeout <= 0:
+                    stop = "verification_budget_reserved"
+                    events.emit("llm", "skipped", round=round_number, stage=stage_name,
+                                reason=stop, remaining_s=remaining(),
+                                verification_reserve_s=self.limits.verification_reserve_s)
+                    break
                 if parent_attempt is not None:
                     call_budget = call_timeout - REPAIR_VERIFICATION_RESERVE_S
                     if call_budget <= 0:
@@ -677,14 +703,20 @@ class Runtime:
                            else REPAIR_FUNCTION_TIMEOUT_CAP_S)
                     call_timeout = min(call_budget, cap)
                 events.emit("llm", "started", round=round_number, stage=stage_name,
-                            timeout_s=call_timeout, context_manifest=prompt_manifest)
+                            timeout_s=call_timeout,
+                            verification_reserve_s=self.limits.verification_reserve_s,
+                            parent_attempt_id=(f"attempt_{parent_attempt:03d}"
+                                               if parent_attempt is not None else None),
+                            context_manifest=prompt_manifest)
                 call_started = time.monotonic()
                 try:
-                    reply = self.model.complete(context, timeout=call_timeout,
+                    reply = self.model.complete(context, timeout=min(call_timeout, remaining()),
                                                 max_tokens=self.limits.max_tokens)
                 except ModelError as exc:
                     events.emit("llm", "result", round=round_number, rc=1,
                                 excerpt=str(exc), stage=stage_name,
+                                elapsed_s=time.monotonic() - call_started,
+                                timeout_s=call_timeout,
                                 context_manifest=prompt_manifest)
                     stop = "model_error"
                     break
@@ -858,6 +890,10 @@ class Runtime:
                 try:
                     bench = (configure_selftest(top) if self.selftest_mode == "config"
                              else generate_selftest(top))
+                    if bench is None:
+                        selftest_status = "budget_reserved"
+                        stop = "verification_budget_reserved"
+                        break
                     archive.add_testbench_inputs(
                         attempt, [bench.path], testbench_origin=bench.origin)
                     if bench.method == "configured":
@@ -891,6 +927,7 @@ class Runtime:
                 stop = "deadline"
                 break
             events.emit("verify_candidate", "started", round=round_number)
+            verification_started = time.monotonic()
             if bench and self.simulation_verifier:
                 result = self.simulation_verifier(archived_source, testbench=bench,
                                                   top=top, timeout=remaining(),
@@ -901,6 +938,7 @@ class Runtime:
             result, report, verification_ref = self._retain_verification_result(
                 result, verification_plan=verification_plan, attempt=attempt,
                 attempt_record=attempt_record, archive=archive)
+            verification_elapsed = time.monotonic() - verification_started
             vivado_observation = verification_observation(attempt_record["attempt_id"],
                                                           digest, result,
                                                           plan_id=verification_plan["plan_id"],
@@ -919,7 +957,8 @@ class Runtime:
                             timed_out=stage.get("timed_out", False))
             events.result("verify_candidate", ToolResult(
                 result.status, result.summary, result.retryable,
-                {"result_file": result.evidence.get("result_file")}), round=round_number)
+                {"result_file": result.evidence.get("result_file")}), round=round_number,
+                elapsed_s=verification_elapsed)
             verification_next = advance("vivado_verification", vivado_observation, round_number)
             if verification_next == "candidate_selection":
                 if result.status == "passed":
