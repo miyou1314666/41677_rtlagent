@@ -6,8 +6,7 @@ import re
 
 from agent.context.guidance import model_guidance_view
 from agent.context.observation import model_observation_view
-from agent.context.problem import (annotate_requirement_lines, model_problem_view,
-                                   referenced_requirement_lines)
+from agent.context.problem import annotate_referenced_requirements, model_problem_view
 from agent.run.context_metrics import context_manifest, enforce_context_budget
 
 
@@ -122,10 +121,9 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 if not isinstance(values, list):
                     raise ValueError("model guidance requirement IDs must be a list")
                 referenced_ids.extend(values)
-        active_requirement_lines = (referenced_requirement_lines(
-            problem_definition, referenced_ids) if problem_definition else {})
-        annotated_prompt = (annotate_requirement_lines(
-            prompt, active_requirement_lines) if active_requirement_lines else prompt)
+        annotated_prompt = (annotate_referenced_requirements(
+            prompt, problem_definition, referenced_ids)
+            if problem_definition and referenced_ids else prompt)
         sections.append((
             "user", "original_specification",
             "Original specification (do not weaken):\n" + annotated_prompt,

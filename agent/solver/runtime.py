@@ -12,6 +12,7 @@ from typing import Callable
 from agent.context.experience import DEFAULT_CATALOGS, catalog_snapshot
 from agent.context.guidance import DEFAULT_GUIDANCE_CONTEXT_CHARS
 from agent.context.prompts import build_messages
+from agent.context.observation import model_observation_view
 from agent.context.runtime_skills import RuntimeSkillCatalog
 from agent.models.base import Model, ModelError
 from agent.run.artifacts import RunArtifacts
@@ -20,6 +21,7 @@ from agent.run.events import Events
 from agent.run.workspace import Workspace
 from agent.solver.candidates import CandidateExtraction, CandidateResponseError, extract_candidate
 from agent.solver import routing
+from agent.solver.requirements import bind_observation_requirements
 from agent.solver.stages import (decompose_problem, design_guidance, error_guidance,
                                  extract_experience,
                                  static_observation, verification_observation)
@@ -770,7 +772,8 @@ class Runtime:
                     "method": "declaration_tool" if tool_used else "model",
                     "response_format": extracted.response_format,
                     "patch_hunks": extracted.patch_hunks,
-                    "affected_requirement_ids": [],
+                    "affected_requirement_ids": model_observation_view(
+                        repair_observation)["requirement_ids"] if repair_observation else [],
                     "change_summary": source_diff[:8000],
                     "change_summary_truncated": len(source_diff) > 8000,
                 }
@@ -810,7 +813,8 @@ class Runtime:
             standalone, interface_result = review_text(archived_code, prompt, interface, top)
             observation = static_observation(attempt_record["attempt_id"], digest,
                                              standalone, interface_result,
-                                             source=archived_code)
+                                              source=archived_code)
+            bind_observation_requirements(observation, problem)
             observation["archive_ref"] = archive.add_static_observation(attempt, observation)
             static_observations[attempt] = observation
             persist_state(state)
@@ -901,6 +905,7 @@ class Runtime:
                                                           digest, result,
                                                           plan_id=verification_plan["plan_id"],
                                                           source=archived_code)
+            bind_observation_requirements(vivado_observation, problem)
             vivado_observation["artifact_manifest_ref"] = verification_ref
             vivado_observation["archive_ref"] = archive.add_verification_observation(
                 attempt, vivado_observation)

@@ -253,7 +253,30 @@ class RuntimeTests(unittest.TestCase):
 
 
 
+    def test_repair_archive_retains_evidence_backed_requirement_ids(self):
+        result, output, model, calls, _ = self.run_solve(
+            [BAD, GOOD], [ToolResult("passed", "checked")])
+        run = output.root / "runs/test"
+        first = json.loads((run / "attempts/attempt_001/observations/static.json").read_text())
+        second = json.loads((run / "attempts/attempt_002/candidate-attempt.json").read_text())
+        ids = first["gates"][1]["requirement_ids"]
+        self.assertTrue(ids)
+        self.assertEqual(second["repair"]["affected_requirement_ids"], ids)
+        self.assertNotIn("R4", ids)  # Assign y=a is behavior, not the interface failure.
+        self.assertIn("[R1] Implement", model.contexts[1][-1]["content"])
+        self.assertEqual(calls, [GOOD])
 
+    def test_reported_behavior_requirement_reaches_prompt_and_repair_archive(self):
+        wrong = GOOD.replace("assign y = a", "assign y = ~a")
+        failure = ToolResult("failed", "output mismatch", True, {
+            "diagnostic": {"summary": "output mismatch", "requirement_ids": ["R4"]}})
+        _, output, model, calls, _ = self.run_solve(
+            [wrong, GOOD], [failure, ToolResult("passed", "checked")])
+        self.assertIn("[R4] Assign y = a.", model.contexts[1][-1]["content"])
+        child = json.loads((output.root /
+            "runs/test/attempts/attempt_002/candidate-attempt.json").read_text())
+        self.assertEqual(child["repair"]["affected_requirement_ids"], ["R4"])
+        self.assertEqual(calls, [wrong, GOOD])
 
     def test_three_rounds_route_generation_then_two_repairs(self):
         second = BAD.replace("Wrong", "StillWrong")
