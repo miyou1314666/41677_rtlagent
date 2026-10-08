@@ -46,6 +46,14 @@ RTL 和测试台分别传入，综合只读取 RTL。当前支持独立 `.v`/`.s
 模型自测试同样不会把已通过阶段的 warning 混入摘要。需要复核或重新诊断时始终以
 各阶段 `*.console.log` 为准。
 
+Windows 下把 `EDA_TMP` 设为短英文路径，例如 `E:/Fodex-work/eda`。
+Vivado 2026.1 的本机对照中，同一份 RTL 在英文工作目录综合通过，在中文工作目录
+以 `0xC0000374` 异常退出。工具工作目录与结果归档目录分开配置，归档目录仍可使用中文名称。
+
+工具进程异常退出时，核心验证器保留退出码和日志，返回 `unavailable`，求解器停止
+本轮 RTL 修复。正常的许可证 `INFO` 信息不作为错误主因；带明确
+`ERROR/FATAL/CRITICAL WARNING` 的普通工具失败仍按候选错误处理。
+
 ## 从归档生成辅助图片
 
 Agent 执行这一流程时使用 [波形与资源统计图 Skill](../.agents/skills/verification-plots/SKILL.md)。
