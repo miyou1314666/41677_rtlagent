@@ -225,6 +225,29 @@ class RuntimeTests(unittest.TestCase):
                     if row.get("tool") == "extract_rtl" and row.get("rc") == 1]
         self.assertEqual(rejected[-1]["response_format"], "invalid")
 
+    def test_duplicate_modules_are_archived_but_never_sent_to_verifier(self):
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                duplicate = GOOD + GOOD
+                result, output, model, calls, trace = self.run_solve(
+                    [duplicate, GOOD], [ToolResult("passed", "checked")],
+                    skills_enabled=skills_enabled)
+                self.assertEqual(calls, [GOOD])
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertIn("Duplicate module definition", model.contexts[1][-1]["content"])
+                run = output.root / "runs/test"
+                first = json.loads((run / "result.json").read_text())["attempts"][0]
+                self.assertEqual((run / first["inputs"][0]["path"]).read_text(), duplicate)
+                self.assertEqual(first["static_observation"]["status"], "failed")
+                self.assertIsNone(first["verification"])
+                self.assertIsNone(first["verification_observation"])
+                self.assertEqual(output.read("solution.v"), GOOD)
+                if skills_enabled:
+                    lessons = json.loads((run / "experience/candidates.json").read_text())["candidates"]
+                    errors = [item for item in lessons if item["kind"] == "error_lesson"]
+                    self.assertEqual(len(errors), 1)
+                    self.assertEqual(errors[0]["trust_state"], "candidate")
+                    self.assertIn("duplicate module definition in candidate RTL", errors[0]["claim"])
 
 
 

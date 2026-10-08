@@ -404,6 +404,32 @@ class StructuredStageTests(unittest.TestCase):
             "actual": ";",
         })
 
+    def test_error_retrieval_uses_code_not_escaped_names_or_string_comment_markers(self):
+        failure = ToolResult("failed", "ERROR: [VRFC 10-4982] syntax error", True,
+            evidence={"report": {"vivado_version": "2026.1", "stages": [
+                {"name": "compile", "success": False}], "diagnostic": {
+                    "summary": "ERROR: [VRFC 10-4982] syntax error",
+                    "diagnostic_codes": ["[VRFC 10-4982]"]}}})
+        cases = (
+            ("module Demo; wire \\always_ff ; endmodule", "sequential_logic", False),
+            ("module Demo; wire \\signed ; endmodule", "signed_arithmetic", False),
+            ('module Demo; localparam TEXT="//"; wire signed [7:0] data; endmodule',
+             "signed_arithmetic", True),
+            ('module Demo; localparam TEXT="/*"; always_ff @(posedge clk) q<=d; endmodule',
+             "sequential_logic", True),
+            ('module Demo; localparam TEXT="always_ff signed"; endmodule',
+             "sequential_logic", False),
+        )
+        for source, construct, should_match in cases:
+            with self.subTest(source=source, construct=construct):
+                observation = verification_observation("attempt_001", "a" * 64,
+                                                       failure, source=source)
+                lesson = _promoted_error()
+                lesson["match_conditions"]["rtl_constructs"] = [construct]
+                result = error_guidance(observation, {}, {"lessons": [lesson]}, {})
+                self.assertEqual(bool(result["guidance"]), should_match)
+                if not should_match:
+                    self.assertEqual(result["rejection_summary"]["rtl_construct_mismatch"], 1)
 
     def test_design_guidance_uses_current_requirement_text_not_historical_ids(self):
         problem = {"retrieval_features": ["counter"], "requirements": [

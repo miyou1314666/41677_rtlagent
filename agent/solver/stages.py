@@ -6,6 +6,7 @@ import re
 
 from agent.context.guidance import (DEFAULT_GUIDANCE_CONTEXT_CHARS,
                                     select_guidance_prefix)
+from agent.verification.rtl import code_tokens
 
 
 def sha256_text(value: str) -> str:
@@ -239,9 +240,7 @@ def _merge_design_guidance(items: list[dict]) -> list[dict]:
 def _rtl_constructs(source: str, diagnostic: str) -> list[str]:
     """Return conservative normalized RTL facts for error-lesson filtering."""
     facts = set()
-    lowered_source = re.sub(
-        r'//[^\r\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', " ", source,
-        flags=re.S).lower()
+    lowered_source = code_tokens(source).lower()
     lowered_diagnostic = diagnostic.lower()
     source_patterns = {
         "module_declaration": r"\bmodule\b",
@@ -630,6 +629,13 @@ def _stable_static_diagnostic(gate: dict) -> str | None:
         return "public interface does not match the explicit contract"
     if "host operations or external files" in summary:
         return "generated RTL uses a forbidden host operation or external dependency"
+    if gate.get("name") == "interface":
+        if re.match(r"ansi port '[a-z_][a-z0-9_$]*' declared at line \d+ "
+                    r"is redeclared in the module body at line \d+;", summary):
+            return "ANSI port is redeclared in the module body"
+        if re.match(r"duplicate module definition '[a-z_][a-z0-9_$]*' "
+                    r"at lines \d+ and \d+;", summary):
+            return "duplicate module definition in candidate RTL"
     return None
 
 
