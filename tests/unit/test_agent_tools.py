@@ -80,7 +80,27 @@ class RtlTests(unittest.TestCase):
         with self.assertRaises(CandidateResponseError):
             extract_candidate(response)
 
+    def test_patch_mismatch_reports_parent_and_patch_coordinates(self):
+        parent = "module TopModule();\nendmodule\n"
+        response = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                    "@@ -2 +2 @@\n-module Wrong();\n+endmodule\n```")
+        with self.assertRaises(CandidateResponseError) as error:
+            extract_candidate(response, parent_source=parent, allow_patch=True)
+        message = str(error.exception)
+        self.assertIn("hunk 1, patch line 4, parent line 2", message)
+        self.assertIn("parent excerpt: 'endmodule'", message)
+        self.assertIn("patch excerpt: 'module Wrong();'", message)
 
+    def test_patch_mismatch_feedback_is_bounded_and_handles_end_of_parent(self):
+        parent = "module TopModule();\nendmodule\n"
+        for start, text, expected in ((2, "x" * 10_000, "parent excerpt: 'endmodule'"),
+                                      (3, "missing", "<end of parent>")):
+            response = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                        f"@@ -{start} +{start} @@\n-{text}\n+endmodule\n```")
+            with self.subTest(start=start), self.assertRaises(CandidateResponseError) as error:
+                extract_candidate(response, parent_source=parent, allow_patch=True)
+            self.assertIn(expected, str(error.exception))
+            self.assertLess(len(str(error.exception)), 600)
 
     def test_inherited_width_and_reordered_ports(self):
         result = check_interface("module TopModule(output [7:0] z, input [7:0] a,b); endmodule", "",

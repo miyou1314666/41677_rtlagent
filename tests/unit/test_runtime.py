@@ -250,8 +250,76 @@ class RuntimeTests(unittest.TestCase):
                     self.assertIn("duplicate module definition in candidate RTL", errors[0]["claim"])
 
 
+    def test_small_source_and_invalid_repair_both_request_full_source(self):
+        invalid = PATCH_BAD_TO_GOOD.replace("-module Wrong", "-module Missing")
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                result, output, model, calls, trace = self.run_solve(
+                    [BAD, invalid, GOOD], [ToolResult("passed", "checked")],
+                    skills_enabled=skills_enabled)
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(len(model.contexts), 3)
+                self.assertEqual(calls, [GOOD])
+                self.assertIn("Do not return a diff", model.contexts[1][0]["content"])
+                self.assertIn("Do not return a diff", model.contexts[2][0]["content"])
+                self.assertIn(BAD, model.contexts[2][-1]["content"])
+                self.assertIn("parent line 1", model.contexts[2][-1]["content"])
+                self.assertIn(PROMPT, re.sub(r"\[R\d+\] ?", "", model.contexts[2][-1]["content"]))
+                run = output.root / "runs/test"
+                attempts = json.loads((run / "result.json").read_text())["attempts"]
+                self.assertEqual(len(attempts), 2)
+                self.assertEqual(attempts[1]["parent_attempt_id"], "attempt_001")
+                self.assertEqual(attempts[1]["repair"]["response_format"], "full_rtl")
+                self.assertEqual((run / attempts[0]["inputs"][0]["path"]).read_text(), BAD)
+                self.assertEqual(output.read("solution.v"), GOOD)
 
+    def test_late_patch_failure_keeps_parent_and_partial_edits_out_of_tools(self):
+        parent = "module Wrong(input a, output y);\nassign y = a;\nendmodule\n"
+        repaired = parent.replace("module Wrong", "module TopModule")
+        invalid = (
+            "```diff\n--- previous.sv\n+++ revised.sv\n"
+            "@@ -1 +1 @@\n-module Wrong(input a, output y);\n"
+            "+module TopModule(input a, output y);\n"
+            "@@ -2 +2 @@\n-assign y = missing;\n+assign y = a;\n```")
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                result, output, model, calls, trace = self.run_solve(
+                    [parent, invalid, repaired], [ToolResult("passed", "checked")],
+                    skills_enabled=skills_enabled)
+                self.assertEqual(calls, [repaired])
+                recovery = model.contexts[2][-1]["content"]
+                self.assertIn("```verilog\n" + parent + "```", recovery)
+                self.assertIn("hunk 2", recovery)
+                self.assertIn("Do not return a diff", model.contexts[2][0]["content"])
+                run = output.root / "runs/test"
+                attempts = json.loads((run / "result.json").read_text())["attempts"]
+                self.assertEqual(len(attempts), 2)
+                self.assertEqual((run / attempts[0]["inputs"][0]["path"]).read_text(), parent)
+                self.assertEqual((run / attempts[1]["inputs"][0]["path"]).read_text(), repaired)
+                self.assertEqual(json.loads((run / "calls/002.json").read_text())
+                                 ["response"]["content"], invalid)
+                rejected = [row for row in trace if row.get("tool") == "extract_rtl"
+                            and row.get("rc") == 1]
+                self.assertEqual(len(rejected), 1)
+                self.assertIsNone(rejected[0]["candidate_chars"])
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(output.read("solution.v"), repaired)
 
+    def test_full_source_recovery_does_not_disable_later_localized_patches(self):
+        second = BAD.replace("Wrong", "StillWrong")
+        invalid = PATCH_BAD_TO_GOOD.replace("-module Wrong", "-module Missing")
+        final_patch = PATCH_BAD_TO_GOOD.replace("-module Wrong", "-module StillWrong")
+        result, output, model, calls, _ = self.run_solve(
+            [BAD, invalid, second, final_patch], [ToolResult("passed", "checked")],
+            limits=Limits(rounds=4))
+        self.assertIn("Do not return a diff", model.contexts[2][0]["content"])
+        # The main branch requests complete output for small parents, but the
+        # parser still accepts a valid patch after recovery.
+        self.assertIn("Do not return a diff", model.contexts[3][0]["content"])
+        self.assertNotIn("Previous model response was rejected", model.contexts[3][-1]["content"])
+        self.assertEqual(result["selected_attempt"], 3)
+        self.assertEqual(calls, [GOOD])
+        self.assertEqual(output.read("solution.v"), GOOD)
 
     def test_repair_archive_retains_evidence_backed_requirement_ids(self):
         result, output, model, calls, _ = self.run_solve(
