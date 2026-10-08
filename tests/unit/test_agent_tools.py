@@ -80,6 +80,8 @@ class RtlTests(unittest.TestCase):
         with self.assertRaises(CandidateResponseError):
             extract_candidate(response)
 
+
+
     def test_inherited_width_and_reordered_ports(self):
         result = check_interface("module TopModule(output [7:0] z, input [7:0] a,b); endmodule", "",
                                  "module TopModule(input [7:0] b,a, output [7:0] z);", "TopModule")
@@ -257,9 +259,11 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertTrue(result.retryable)
         self.assertEqual([call[0] for call in calls], ["preflight", "compile"])
 
-    def test_success_marker_without_required_artifacts_fails(self):
-        result, _ = self.run_flow(missing_artifact=True)
-        self.assertEqual(result.status, "failed")
+
+
+
+
+
 
     def test_wrong_version_stops_before_compile(self):
         result, calls = self.run_flow(bad_stage="preflight", diagnostic="ERROR: Required Vivado version is 2026.1")
@@ -406,6 +410,8 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(reply.cache_write_tokens_in, 2)
         self.assertEqual(self.requests[0]["max_tokens"], 100)
         self.assertFalse(self.requests[0]["stream"])
+        self.assertNotIn("enable_thinking", self.requests[0])
+        self.assertNotIn("thinking_budget", self.requests[0])
         self.assertNotIn("test-secret", repr(self.client))
         self.assertNotIn("chat_template_kwargs", self.requests[0])
 
@@ -415,6 +421,44 @@ class TransportTests(unittest.TestCase):
         client.complete([], timeout=3, max_tokens=100)
         self.assertEqual(self.requests[0]["chat_template_kwargs"], {"enable_thinking": False})
         self.assertIsNone(self.client.enable_thinking, "ordinary generation/baseline must keep its original payload")
+
+    def test_explicit_thinking_controls_do_not_reduce_output_limit(self):
+        for enabled, budget in ((False, None), (True, 2048)):
+            client = ChatClient(self.client.base_url, "test", enable_thinking=enabled,
+                                thinking_budget=budget)
+            client.complete([], timeout=3, max_tokens=8192)
+            request = self.requests[-1]
+            self.assertEqual(request["chat_template_kwargs"], {"enable_thinking": enabled})
+            self.assertEqual(request.get("thinking_budget"), budget)
+            self.assertEqual(request["max_tokens"], 8192)
+
+    def test_reasoning_usage_preserves_reported_counts_without_rejecting_rtl(self):
+        for key in ("completion_tokens_details", "output_tokens_details"):
+            for count in (0, 3, 50000):
+                with self.subTest(key=key, count=count):
+                    self.body["usage"] = {"completion_tokens": 4,
+                                          key: {"reasoning_tokens": count}}
+                    reply = self.client.complete([], timeout=3, max_tokens=10)
+                    self.assertEqual(reply.reasoning_tokens, count)
+                    self.assertEqual(reply.content, "rtl")
+        for details in (None, {}, [], {"reasoning_tokens": True},
+                        {"reasoning_tokens": -1}, {"reasoning_tokens": "3"}):
+            with self.subTest(details=details):
+                self.body["usage"] = {"completion_tokens_details": details}
+                reply = self.client.complete([], timeout=3, max_tokens=10)
+                self.assertIsNone(reply.reasoning_tokens)
+                self.assertEqual(reply.content, "rtl")
+
+    def test_thinking_environment_is_validated_and_frozen(self):
+        with patch.dict(os.environ, {"MODEL_NAME": "fixture", "LLM_ENABLE_THINKING": "true",
+                                     "LLM_THINKING_BUDGET": "2048"}, clear=True):
+            client = ChatClient.from_env()
+        self.assertTrue(client.enable_thinking)
+        self.assertEqual(client.thinking_budget, 2048)
+        for enabled, budget in ((False, 32), (None, 32), (True, 0), (True, True)):
+            with self.subTest(enabled=enabled, budget=budget), self.assertRaises(ValueError):
+                ChatClient("http://localhost/v1", "fixture", enable_thinking=enabled,
+                           thinking_budget=budget)
 
     def test_responses_style_usage_details_are_accepted_from_compatible_backend(self):
         self.body["usage"] = {

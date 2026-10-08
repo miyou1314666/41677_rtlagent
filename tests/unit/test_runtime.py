@@ -4,6 +4,7 @@ import json
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -41,7 +42,7 @@ class SequenceModel:
     def complete(self, messages, **kwargs):
         self.contexts.append(messages)
         reply = next(self.replies)
-        if isinstance(reply, Exception):
+        if isinstance(reply, BaseException):
             raise reply
         return reply if isinstance(reply, Completion) else Completion(reply, self.name, "stop", 20, 10)
 
@@ -107,7 +108,7 @@ class RuntimeTests(unittest.TestCase):
             result = runtime.solve(
                 prompt=prompt, interface=interface, output=output, events=events, archive=archive,
                 hard_deadline=hard_deadline)
-        trace = [json.loads(line) for line in (root / "trace.jsonl").read_text().splitlines()]
+        trace = [json.loads(line) for line in (root / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
         return result, output, model, verifier_calls, trace
 
     def test_missing_tool_does_not_publish_without_explicit_policy(self):
@@ -223,6 +224,13 @@ class RuntimeTests(unittest.TestCase):
         rejected = [row for row in trace
                     if row.get("tool") == "extract_rtl" and row.get("rc") == 1]
         self.assertEqual(rejected[-1]["response_format"], "invalid")
+
+
+
+
+
+
+
 
     def test_three_rounds_route_generation_then_two_repairs(self):
         second = BAD.replace("Wrong", "StillWrong")
@@ -492,6 +500,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(model.contexts), 1)
         self.assertEqual(len(calls), 1)
 
+
     def test_truncated_completion_never_sent_to_tools(self):
         result, output, _, calls, _ = self.run_solve(
             [Completion(GOOD, "test-model", "length")], [])
@@ -504,6 +513,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "model_error")
         self.assertEqual(len(model.contexts), 1)
         self.assertTrue(any(row.get("rc") == 1 for row in trace))
+
+
 
     def test_estimated_context_limit_stops_before_model_call(self):
         result, output, model, calls, trace = self.run_solve(
@@ -525,12 +536,15 @@ class RuntimeTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 Limits(**kwargs)
 
+
+
     def test_verification_failure_survives_later_model_error(self):
         result, _, _, calls, _ = self.run_solve(
             [GOOD, ModelError("mock request failure")], [ToolResult("failed", "syntax error", True)])
         self.assertEqual(len(calls), 1)
         self.assertEqual(result["stop_reason"], "model_error")
         self.assertEqual(result["verification"], "failed")
+
 
     def test_extraction_exception_keeps_published_solution(self):
         with patch("agent.solver.runtime.extract_experience", side_effect=RuntimeError("mock extraction failure")):
@@ -580,6 +594,9 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "post_publication_error")
         self.assertTrue(result["publication_preserved"])
 
+
+
+
     def test_cancelled_extraction_reaches_entry_cancellation_handler(self):
         from agent.main import Cancelled
         with patch("agent.solver.runtime.extract_experience", side_effect=Cancelled()):
@@ -611,6 +628,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(result["publication_preserved"])
         self.assertFalse(any((output.root / "runs").glob("*/final/selection-record.json")))
         self.assertEqual(trace[-1]["event"], "cancelled")
+
 
     def test_elapsed_entry_budget_blocks_new_model_calls(self):
         with patch("agent.solver.runtime.time.monotonic", return_value=356.0):
@@ -696,6 +714,7 @@ class RuntimeTests(unittest.TestCase):
 
 
 class EntryTests(unittest.TestCase):
+
     @unittest.skipIf(os.name == "nt", "POSIX SIGTERM contract")
     def test_sigterm_during_model_request_exits_with_trace(self):
         requested, release = threading.Event(), threading.Event()

@@ -689,6 +689,7 @@ class Runtime:
                             cached_tokens_in=reply.cached_tokens_in,
                             cache_write_tokens_in=reply.cache_write_tokens_in,
                             finish_reason=reply.finish_reason,
+                            reasoning_tokens=reply.reasoning_tokens,
                             elapsed_s=time.monotonic() - call_started, stage=stage_name,
                             context_manifest=measured_context)
                 archive.write_record(f"calls/{round_number:03d}.json",

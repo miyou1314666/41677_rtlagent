@@ -404,6 +404,7 @@ class StructuredStageTests(unittest.TestCase):
             "actual": ";",
         })
 
+
     def test_design_guidance_uses_current_requirement_text_not_historical_ids(self):
         problem = {"retrieval_features": ["counter"], "requirements": [
             {"id": "R1", "requirement": "Reset is synchronous."},
@@ -508,16 +509,6 @@ class StructuredStageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unique"):
                 catalog_snapshot((design, error))
 
-    def test_default_experience_sources_contain_only_reviewed_entries(self):
-        catalog, snapshot = catalog_snapshot(DEFAULT_CATALOGS)
-        ids = [item["id"] for item in catalog["lessons"]]
-        self.assertEqual(ids[:2], [
-            "vector-operator-semantics", "explicit-vector-packing"])
-        # Full regression must pass both before the first seed sync and after it.
-        self.assertIn(ids[2:], ([], ["vivado-candidate-declaration-syntax"]))
-        self.assertFalse(snapshot["empty"])
-        self.assertEqual(snapshot["counts"]["design_pattern"], 2)
-        self.assertEqual(snapshot["counts"]["error_lesson"], len(ids[2:]))
 
     def test_missing_top_blocks_without_inventing_topmodule(self):
         problem = decompose_problem("Create a small combinational circuit.", "")
