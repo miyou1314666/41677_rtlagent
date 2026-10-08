@@ -44,6 +44,103 @@ class RuntimeSkill:
                 "path": f"skill/{self.name}/SKILL.md"}
 
 
+def _ansi_declaration_failure(observation: dict | None) -> bool:
+    """Recognize only a candidate-owned ANSI redeclaration, not generic syntax."""
+    if not observation:
+        return False
+    cause = observation.get("cause", {})
+    if (cause.get("owner") != "candidate" or cause.get("actionable") is not True
+            or cause.get("retryable") is not True):
+        return False
+    producer = observation.get("producer", {}).get("tool")
+    if producer == "fodex-static" and observation.get("status") == "failed":
+        gates = observation.get("gates", [])
+        failed = [gate for gate in gates if gate.get("status") != "passed"]
+        return (len(gates) == 2
+                and {gate.get("name") for gate in gates} == {"source_support", "interface"}
+                and len(failed) == 1 and failed[0].get("name") == "interface"
+                and failed[0].get("status") == "failed"
+                and re.match(
+                    r"^ANSI port '[A-Za-z_][A-Za-z0-9_$]*' declared at line \d+ "
+                    r"is redeclared in the module body at line \d+;",
+                    failed[0].get("summary", "")) is not None)
+    if producer == "vivado" and observation.get("outcome") == "failed":
+        failed = [stage for stage in observation.get("stages", [])
+                  if stage.get("outcome") != "passed"]
+        return (len(failed) == 1 and failed[0].get("name") == "compile"
+                and failed[0].get("outcome") == "failed"
+                and failed[0].get("diagnostic_codes") == ["[VRFC 10-9336]"]
+                and re.fullmatch(
+                    r"ERROR: \[VRFC 10-9336\] redeclaration of ANSI port "
+                    r"'[A-Za-z_][A-Za-z0-9_$]*' is not allowed(?: \[[^\r\n]+\])?",
+                    observation.get("diagnostic", {}).get("summary", "").strip())
+                is not None)
+    return False
+
+
+def select_model_instructions(skill: RuntimeSkill, problem: dict, *,
+                              prompt: str, interface: str,
+                              observation: dict | None = None) -> tuple[str, dict]:
+    """Conservatively omit unrelated Skill bullets, never task evidence.
+
+    Absence of a feature is not proof of irrelevance. Only an explicit pure
+    combinational contract with no contradictory hints enables this first policy.
+    Repair projection requires an explicit ANSI redeclaration observation.
+    Unknown diagnostics or changed bullet structure retain full text.
+    The cached Skill remains immutable and shared safely across different tasks.
+    """
+    full = skill.model_instructions
+    selected = full
+    omitted = []
+    reason = "full_guidance_fallback"
+    policy = ("ansi-declaration-repair-v1" if skill.name == "rtl-candidate-repair"
+              else "conservative-combinational-v1")
+    prefixes = {}
+    text = prompt + "\n" + interface
+    explicit = re.search(r"\b(?:purely|strictly)\s+combinational\b", prompt, re.I)
+    conflict = re.search(
+        r"\b(?:not|no|never|without|cannot|don['’]t|isn['’]t|"
+        r"clock\w*|clk\w*|rst\w*|reset\w*|state\w*|register\w*|latch\w*|"
+        r"cycl\w*|edge\w*|history|previous|past|sample\w*|delay\w*|"
+        r"retry\w*|retries|sequence\w*|posedge|negedge)\b", text, re.I)
+    if (skill.name == "rtl-candidate-generation"
+            and problem.get("classification") == "combinational"
+            and explicit and not conflict):
+        prefixes = {
+            "event_qualification": "- Derive the event predicate from the specification,",
+            "retry_accounting": "- Give each retry counter one meaning",
+            "sequence_prefix": "- For a required consecutive-token sequence,",
+        }
+    elif skill.name == "rtl-candidate-repair" and _ansi_declaration_failure(observation):
+        expected = ["- Declaration/assignment fixes:", "- Combinational fixes:",
+                    "- Sequential fixes:", "- Retry fixes:", "- Sequence fixes:",
+                    "- Arithmetic/parameter fixes:"]
+        bullets = re.findall(r"(?m)^- [^\n]+", full)
+        if len(bullets) == len(expected) and all(
+                bullet.startswith(prefix) for bullet, prefix in zip(bullets, expected)):
+            prefixes = dict(zip(
+                ("combinational_repair", "sequential_repair", "retry_repair",
+                 "sequence_repair", "arithmetic_repair"), expected[1:]))
+    if prefixes:
+        spans = []
+        for identifier, prefix in prefixes.items():
+            matches = list(re.finditer(
+                r"(?m)^" + re.escape(prefix) + r"[^\n]*(?:\n[ \t]+[^\n]*)*\n?", full))
+            if len(matches) != 1:
+                break
+            spans.append((matches[0].start(), matches[0].end(), identifier))
+        if len(spans) == len(prefixes):
+            for start, end, identifier in sorted(spans, reverse=True):
+                selected = selected[:start] + selected[end:]
+            omitted = [item[2] for item in sorted(spans)]
+            reason = ("explicit_ansi_redeclaration" if skill.name == "rtl-candidate-repair"
+                      else "explicit_pure_combinational")
+    return selected, {"policy": policy, "reason": reason,
+                      "omitted_rules": omitted, "full_chars": len(full),
+                      "selected_chars": len(selected),
+                      "selected_sha256": hashlib.sha256(selected.encode("utf-8")).hexdigest()}
+
+
 class RuntimeSkillCatalog:
     """Fixed allow-list loader; this is not a general plugin discovery system."""
 

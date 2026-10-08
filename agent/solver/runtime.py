@@ -14,7 +14,7 @@ from agent.context.experience import DEFAULT_CATALOGS, catalog_snapshot
 from agent.context.guidance import DEFAULT_GUIDANCE_CONTEXT_CHARS
 from agent.context.prompts import build_messages
 from agent.context.observation import model_observation_view
-from agent.context.runtime_skills import RuntimeSkillCatalog
+from agent.context.runtime_skills import RuntimeSkillCatalog, select_model_instructions
 from agent.models.base import Model, ModelError
 from agent.run.artifacts import RunArtifacts
 from agent.run.context_metrics import ContextBudgetExceeded, with_reported_usage
@@ -634,6 +634,13 @@ class Runtime:
             tool_used = tool_repair is not None and tool_repair.source is not None
             stage_skill = use_stage(code_stage, execution="host" if tool_used else None)
             stage_name = stage_skill.name if stage_skill else code_stage
+            stage_instructions, skill_projection = (select_model_instructions(
+                stage_skill, problem, prompt=prompt, interface=interface,
+                observation=repair_observation)
+                if stage_skill is not None else ("", None))
+            if skill_projection is not None:
+                events.emit("skill_projection", "selected", round=round_number,
+                            stage=code_stage, **skill_projection)
             persist_state(state)
             active_guidance = guidance if parent_attempt is None else current_guidance
             lesson_ids = [memory_id for item in (active_guidance or {}).get("guidance", [])
@@ -658,8 +665,7 @@ class Runtime:
                     prompt_bundle = build_messages(
                         prompt, interface, candidate, feedback,
                         self.limits.context_chars,
-                        stage_instructions=(stage_skill.model_instructions
-                                            if stage_skill is not None else ""),
+                        stage_instructions=stage_instructions,
                         stage_policy_complete=stage_skill is not None,
                         repair_response=parent_attempt is not None,
                         repair_full_source=(parent_attempt is not None and (
@@ -750,7 +756,8 @@ class Runtime:
                                       "context_manifest": measured_context,
                                       "stage": code_stage, "timeout_s": call_timeout,
                                       "skills_enabled": self.skills_enabled,
-                                      "stage_skill": stage_skill.identity() if stage_skill else None})
+                                      "stage_skill": stage_skill.identity() if stage_skill else None,
+                                      "skill_projection": skill_projection})
                 if reply.finish_reason != "stop":
                     stop = "incomplete_generation"
                     break

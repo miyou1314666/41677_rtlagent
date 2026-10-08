@@ -210,6 +210,21 @@ restrictions in requirements; record unresolved facts in ambiguities. Keep sourc
 references concise and consistent with the source vocabulary. All dependency and
 verification requirement IDs must resolve within this object.
 
+The current host indexes exact source fragments without an extra model call.
+It also records `source_span: {"start": 0, "end": 10}` using zero-based character
+offsets and an exclusive end; these offsets must reproduce `requirement` exactly.
+Long prose lines are split at sentence boundaries, while conditional clauses,
+formulas, table rows and fenced code retain their context. Explicit leading
+conditions are quoted, and table rows reference their header requirement.
+Other dependencies remain unspecified unless supported by evidence. This source
+index is not a claim that the host has inferred every behavioral relationship.
+Only referenced fragments are labeled in model context; the original prompt
+remains complete and requirement bodies are not duplicated as an extra checklist.
+Prose fragments also retain a `source_paragraph` character range for their original
+paragraph. This is source-layout context, not an inferred state scope or inherited
+condition. Blank lines, tables and code boundaries end the prose group. A referenced
+code fence is labeled on a separate preceding line to preserve the original block.
+
 ## Completion
 
 - `ready`: the required public contract is complete and consistent.
