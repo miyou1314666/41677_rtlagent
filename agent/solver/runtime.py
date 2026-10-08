@@ -201,7 +201,8 @@ class Runtime:
             static_observations: dict[int, dict], archive: RunArtifacts,
             output: Workspace, stop: str, snapshot: dict,
             invoked: list[dict[str, str]], retrieved_memory_ids: list[str],
-            verification: str) -> tuple[int | None, str, str, bool, dict]:
+            verification: str, context_failure: dict | None = None
+            ) -> tuple[int | None, str, str, bool, dict]:
         if selected_number is None and self.allow_unverified:
             for attempt in unverified_candidates:
                 outcome = observations.get(attempt, {}).get("outcome")
@@ -276,7 +277,7 @@ class Runtime:
                 "output_hash": "sha256:" + hashlib.sha256(selected.encode()).hexdigest(),
                 "archive_record_ref": "final/selection.json" if selected_number else None,
             },
-            "failure": None,
+            "failure": context_failure,
         }
         archive.record_selection(selection)
         return selected_number, selected, verification, unverified_publication, selection
@@ -424,6 +425,7 @@ class Runtime:
         parent_attempt = None
         current_guidance: dict = {}
         repair_observation = None
+        context_failure = None
 
         def remaining(hard=False):
             return (hard_deadline if hard else work_deadline) - time.monotonic()
@@ -675,8 +677,19 @@ class Runtime:
                                                    if parent_attempt is not None else None))
                     stop = "context_limit"
                     break
-                except ValueError:
-                    stop = "context_limit"
+                except ValueError as exc:
+                    context_failure = {
+                        "kind": "context_contract_error", "owner": "agent",
+                        "phase": "context_assembly", "stage": code_stage,
+                        "round": round_number, "exception_type": type(exc).__name__,
+                        "parent_attempt_id": (f"attempt_{parent_attempt:03d}"
+                                              if parent_attempt is not None else None),
+                        "observation_ref": (repair_observation or {}).get("archive_ref"),
+                    }
+                    events.emit("llm_context", "failed", **context_failure, error=str(exc))
+                    context_failure["event_seq"] = events.sequence
+                    state["failure"] = context_failure
+                    stop = "context_contract_error"
                     break
                 context = prompt_bundle.messages
                 prompt_manifest = prompt_bundle.manifest
@@ -1000,7 +1013,7 @@ class Runtime:
              static_observations=static_observations, archive=archive, output=output,
              stop=stop, snapshot=snapshot, invoked=invoked,
              retrieved_memory_ids=state["retrieved_memory_ids"],
-             verification=verification)
+             verification=verification, context_failure=context_failure)
         state["selection"] = "final/selection-record.json"
         state["phase"] = "selected"
         persist_state(state)
@@ -1021,6 +1034,8 @@ class Runtime:
                           else advance("experience_extraction", extraction))
         if terminal_stage != "complete":
             raise ValueError(f"Unsupported transition from experience_extraction to {terminal_stage}")
+        history_ref = archive.record_solve_history(events.path, stop_reason=stop)
+        state["history_ref"] = history_ref
         state["phase"] = terminal_stage
         state["status"] = "complete"
         persist_state(state)
@@ -1033,10 +1048,13 @@ class Runtime:
                    "solution_sha256": hashlib.sha256(selected.encode()).hexdigest(),
                    "elapsed_s": time.monotonic() - started, "archive": str(archive.path),
                    "selection_record": "final/selection-record.json",
+                   "history_record": history_ref,
                    "experience_extraction": {"status": extraction["status"],
                                                "ref": extraction["storage_ref"]},
                    "invoked_skills": [item["name"] for item in invoked],
                    "knowledge_snapshot": snapshot}
+        if context_failure is not None:
+            summary["failure"] = context_failure
         output.write("solve-result.json", json.dumps(summary, indent=2))
         events.emit("agent", "finished", **summary)
         return summary

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import signal
 import time
+import traceback
 import uuid
 
 from agent import bootstrap, config
@@ -69,6 +70,55 @@ def _record_candidate_collection(output: Workspace, archive: RunArtifacts | None
             output.write("solve-result.json", json.dumps(result, ensure_ascii=False, indent=2))
     except (OSError, ValueError, TypeError):
         pass
+
+
+def _retain_interruption(events: Events, archive: RunArtifacts | None, *,
+                         exception: BaseException, stop_reason: str, cancelled=False,
+                         publication_preserved: bool | None = None) -> dict:
+    """Best-effort evidence only; never replace the primary error or publication.
+
+    State describes the last persisted phase, not necessarily the throwing line.
+    Stack locations carry no source text or locals; diagnostic text goes through
+    Events redaction and byte bounds. The result only contains metadata/links.
+    """
+    failure = {"exception_type": type(exception).__name__,
+               "last_recorded_phase": None, "last_attempt_id": None}
+    if archive is not None:
+        try:
+            state = json.loads((archive.path / "state/solve-state.json").read_text(encoding="utf-8"))
+            phase = state.get("phase")
+            if isinstance(phase, str):
+                failure["last_recorded_phase"] = phase
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            if archive.summary["attempts"]:
+                failure["last_attempt_id"] = archive.summary["attempts"][-1]["attempt_id"]
+        except (KeyError, TypeError, AttributeError):
+            pass
+    try:
+        project_root = Path(__file__).resolve().parents[1]
+        stack = []
+        for frame in traceback.extract_tb(exception.__traceback__)[-8:]:
+            path = Path(frame.filename).resolve()
+            stack.append({"file": (path.relative_to(project_root).as_posix()
+                                   if path.is_relative_to(project_root) else path.name),
+                          "line": frame.lineno, "function": frame.name})
+        events.emit("agent", "cancelled" if cancelled else "error", **failure,
+                    error=str(exception), stack=stack,
+                    **({"publication_preserved": publication_preserved}
+                       if publication_preserved is not None else {}),
+                    **({"reason": "signal_or_deadline"} if cancelled else {}))
+        failure["event_seq"] = events.sequence
+    except Exception as diagnostic_error:
+        failure["event_error_type"] = type(diagnostic_error).__name__
+    if archive is not None:
+        try:
+            failure["history_record"] = archive.record_solve_history(
+                events.path, stop_reason=stop_reason, interrupted=True)
+        except Exception as history_error:
+            failure["history_error_type"] = type(history_error).__name__
+    return failure
 
 
 def main(argv=None):
@@ -135,26 +185,31 @@ def main(argv=None):
             hard_deadline=hard_deadline)
 
     # 异常安全兜底与比赛契约保护
-    except Cancelled:
+    except Cancelled as exc:
         publication = _published_selection(output, archive)
         if publication is None:
             output.write("solution.v", "")
-        events.emit("agent", "cancelled", reason="signal_or_deadline",
-                    publication_preserved=publication is not None)
+        failure = _retain_interruption(
+            events, archive, exception=exc, stop_reason="cancelled", cancelled=True,
+            publication_preserved=publication is not None)
         output.write("solve-result.json", json.dumps({
-            "stop_reason": "cancelled", "official_level": None,
+            "stop_reason": "cancelled", "official_level": None, "failure": failure,
+            "archive": str(archive.path) if archive else None,
+            "history_record": failure.get("history_record"),
             "publication_preserved": publication is not None,
             "selection_record": (str(archive.path / "final/selection-record.json")
                                  if publication is not None and archive is not None else None)}))
     except Exception as exc:
-        # Exception text can contain credentials or server response bodies.
-        events.emit("agent", "error", exception_type=type(exc).__name__)
         publication = _published_selection(output, archive)
+        stop_reason = "post_publication_error" if publication else "error"
+        failure = _retain_interruption(events, archive, exception=exc, stop_reason=stop_reason)
         if publication is None:
             output.write("solution.v", "")
         output.write("solve-result.json", json.dumps({
-            "stop_reason": "post_publication_error" if publication else "error",
+            "stop_reason": stop_reason,
             "exception_type": type(exc).__name__,
+            "failure": failure, "archive": str(archive.path) if archive else None,
+            "history_record": failure.get("history_record"),
             "publication_preserved": publication is not None,
             "selection_record": (str(archive.path / "final/selection-record.json")
                                  if publication and archive is not None else None)}))

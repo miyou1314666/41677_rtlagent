@@ -85,6 +85,70 @@ class RunArtifacts:
         _write_json(path, value)
         return path.relative_to(self.path).as_posix()
 
+    def record_solve_history(self, trace_path, *, stop_reason, interrupted=False):
+        """Index retained calls and candidates without deriving solving policy or scores.
+
+        Round numbers describe model turns, not candidate numbers: rejected or
+        truncated responses and model errors can leave a round without a candidate.
+        Diagnostics here come only from the already-sanitized event stream.
+        Interrupted runs use a separate record so completed evidence is retained.
+        """
+        trace_path = Path(trace_path)
+        rounds = {}
+        unscoped = []
+        last_sequence = 0
+        fields = ("seq", "tool", "event", "stage", "phase", "rc", "status",
+                  "owner", "exception_type", "finish_reason", "success", "timed_out",
+                  "summary", "excerpt", "error", "reason", "rejection",
+                  "last_recorded_phase", "last_attempt_id", "stack")
+        with trace_path.open(encoding="utf-8") as stream:
+            for line in stream:
+                event = json.loads(line)
+                last_sequence = event["seq"]
+                if event.get("event") not in (
+                        "started", "result", "failed", "rejected", "error", "cancelled"):
+                    continue
+                milestone = {key: event[key] for key in fields if key in event}
+                number = event.get("round")
+                if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+                    unscoped.append(milestone)
+                    continue
+                row = rounds.setdefault(number, {
+                    "round": number, "parent_attempt_id": None,
+                    "call_ref": None, "candidate": None, "events": []})
+                row["events"].append(milestone)
+                if "parent_attempt_id" in event:
+                    row["parent_attempt_id"] = event["parent_attempt_id"]
+                if event.get("tool") == "archive" and "attempt" in event:
+                    attempt = self._attempt(event["attempt"])
+                    row["parent_attempt_id"] = attempt["parent_attempt_id"]
+                    row["candidate"] = {
+                        "attempt_id": attempt["attempt_id"],
+                        "candidate_hash": "sha256:" + attempt["candidate_hash"],
+                        "record_ref": attempt["directory"] + "/candidate-attempt.json",
+                        "generation_ref": attempt["generation"],
+                        "inputs": [{key: item[key] for key in ("role", "path", "sha256")}
+                                   for item in attempt["inputs"]],
+                        "static_observation": attempt["static_observation"],
+                        "verification_observation": attempt["verification_observation"],
+                        "verification": attempt["verification"],
+                    }
+        for number, row in rounds.items():
+            call_ref = f"calls/{number:03d}.json"
+            if (self.path / call_ref).is_file():
+                row["call_ref"] = call_ref
+        name = "final/interrupted-history.json" if interrupted else "final/solve-history.json"
+        return self.write_record(name, {
+            "schema_version": 1, "purpose": "run_evidence_index",
+            "completion": "interrupted" if interrupted else "complete",
+            "solve_stop_reason": stop_reason,
+            "selection_ref": ("final/selection-record.json"
+                              if (self.path / "final/selection-record.json").is_file() else None),
+            "trace": {"path": str(trace_path.resolve()), "through_seq": last_sequence},
+            "rounds": [rounds[number] for number in sorted(rounds)],
+            "unscoped_events": unscoped,
+        })
+
     @staticmethod
     def _input_signature(items):
         if not isinstance(items, list):

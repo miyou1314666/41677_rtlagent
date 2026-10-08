@@ -224,6 +224,22 @@ class RuntimeTests(unittest.TestCase):
         rejected = [row for row in trace
                     if row.get("tool") == "extract_rtl" and row.get("rc") == 1]
         self.assertEqual(rejected[-1]["response_format"], "invalid")
+        archive = Path(result["archive"])
+        history = json.loads((archive / result["history_record"]).read_text(encoding="utf-8"))
+        rounds = history["rounds"]
+        self.assertEqual([row["round"] for row in rounds], [1, 2, 3])
+        self.assertEqual([row["candidate"]["attempt_id"] if row["candidate"] else None
+                          for row in rounds], ["attempt_001", None, "attempt_002"])
+        self.assertEqual([row["parent_attempt_id"] for row in rounds],
+                         [None, "attempt_001", "attempt_001"])
+        self.assertEqual(history["solve_stop_reason"], "checks_passed")
+        for row, expected_response in zip(rounds, (BAD, invalid, PATCH_BAD_TO_GOOD)):
+            call = json.loads((archive / row["call_ref"]).read_text(encoding="utf-8"))
+            self.assertEqual(call["response"]["content"], expected_response)
+        selected = json.loads((archive / rounds[2]["candidate"]["record_ref"]).read_text(
+            encoding="utf-8"))
+        self.assertEqual(selected["repair"]["observation_ref"],
+                         rounds[0]["candidate"]["static_observation"]["path"])
 
     def test_duplicate_modules_are_archived_but_never_sent_to_verifier(self):
         for skills_enabled in (True, False):
@@ -656,6 +672,13 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "incomplete_generation")
         self.assertFalse(calls)
         self.assertEqual(output.read("solution.v"), "")
+        archive = Path(result["archive"])
+        history = json.loads((archive / result["history_record"]).read_text(encoding="utf-8"))
+        row, = history["rounds"]
+        self.assertIsNone(row["candidate"])
+        call = json.loads((archive / row["call_ref"]).read_text(encoding="utf-8"))
+        self.assertEqual(call["response"]["content"], GOOD)
+        self.assertEqual(call["response"]["finish_reason"], "length")
 
     def test_model_failure_is_traced_and_not_retried(self):
         result, output, model, _, trace = self.run_solve([ModelError("Model HTTP 401")], [])
@@ -710,7 +733,61 @@ class RuntimeTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 Limits(**kwargs)
 
+    def test_malformed_problem_is_agent_context_error_not_budget_exhaustion(self):
+        from agent.solver.stages import decompose_problem
 
+        def malformed(prompt, interface):
+            problem = decompose_problem(prompt, interface)
+            problem["ports"] = None
+            return problem
+
+        with patch("agent.solver.runtime.decompose_problem", side_effect=malformed):
+            result, output, model, calls, trace = self.run_solve([], [])
+        self.assertEqual(result["stop_reason"], "context_contract_error")
+        self.assertFalse(model.contexts)
+        self.assertFalse(calls)
+        self.assertEqual(output.read("solution.v"), "")
+        failure = result["failure"]
+        event = next(row for row in trace if row["seq"] == failure["event_seq"])
+        self.assertEqual(event["tool"], "llm_context")
+        self.assertEqual(event["event"], "failed")
+        self.assertEqual(event["owner"], "agent")
+        self.assertEqual(event["phase"], "context_assembly")
+        self.assertEqual(event["stage"], "candidate_generation")
+        self.assertEqual(event["error"], "problem definition has malformed model-facing fields")
+        self.assertIsNone(failure["parent_attempt_id"])
+        archive = Path(result["archive"])
+        for name in ("state/solve-state.json", "final/selection-record.json"):
+            self.assertEqual(json.loads((archive / name).read_text(encoding="utf-8"))["failure"],
+                             failure)
+
+    def test_repair_context_error_retains_parent_and_sanitized_diagnostic(self):
+        from agent.context.prompts import build_messages
+        secret = "synthetic-context-secret"
+
+        def fail_repair(*args, **kwargs):
+            if kwargs.get("repair_response"):
+                raise ValueError("invalid reference api_key=" + secret + " " + "x" * 3000)
+            return build_messages(*args, **kwargs)
+
+        with patch("agent.solver.runtime.build_messages", side_effect=fail_repair):
+            result, output, model, calls, trace = self.run_solve([BAD], [])
+        self.assertEqual(result["stop_reason"], "context_contract_error")
+        self.assertEqual(len(model.contexts), 1)
+        self.assertFalse(calls)
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertEqual(result["failure"]["parent_attempt_id"], "attempt_001")
+        self.assertEqual(result["failure"]["stage"], "candidate_repair")
+        self.assertEqual(result["failure"]["round"], 2)
+        archive = Path(result["archive"])
+        observation = json.loads((archive / result["failure"]["observation_ref"]).read_text(
+            encoding="utf-8"))
+        self.assertEqual(observation["status"], "failed")
+        event = next(row for row in trace if row["seq"] == result["failure"]["event_seq"])
+        self.assertIn("[redacted]", event["error"])
+        self.assertLessEqual(len(event["error"].encode()), 2048)
+        self.assertNotIn(secret, json.dumps(trace))
+        self.assertNotIn("error", result["failure"])
 
     def test_verification_failure_survives_later_model_error(self):
         result, _, _, calls, _ = self.run_solve(
@@ -719,6 +796,59 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "model_error")
         self.assertEqual(result["verification"], "failed")
 
+    def test_history_keeps_tool_failure_invalid_repair_and_later_api_error_separate(self):
+        invalid = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                   "@@ -1 +1 @@\n-module Missing(); endmodule\n"
+                   "+module TopModule(); endmodule\n```")
+        original = RunArtifacts.add_vivado_result
+
+        def compile_failure(archive, number, report):
+            report["stages"] = report["stages"][:2]
+            report["stages"][-1].update(success=False, returncode=1)
+            return original(archive, number, report)
+
+        for enabled in (True, False):
+            with self.subTest(skills_enabled=enabled), \
+                    patch.object(RunArtifacts, "add_vivado_result", compile_failure):
+                result, output, model, calls, trace = self.run_solve(
+                    [GOOD, invalid, ModelError("HTTP 429 Bearer synthetic-key")],
+                    [ToolResult("failed", "ERROR: [VRFC 10-9336] duplicate declaration", True)],
+                    skills_enabled=enabled)
+                archive = Path(result["archive"])
+                history = json.loads((archive / result["history_record"]).read_text(encoding="utf-8"))
+                self.assertEqual(result["stop_reason"], "model_error")
+                self.assertEqual(result["verification"], "failed")
+                self.assertEqual(history["solve_stop_reason"], "model_error")
+                self.assertEqual(len(model.contexts), 3)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(output.read("solution.v"), "")
+                first, second, third = history["rounds"]
+                candidate = first["candidate"]
+                self.assertEqual(candidate["attempt_id"], "attempt_001")
+                self.assertEqual((archive / candidate["inputs"][0]["path"]).read_text(
+                    encoding="utf-8"), GOOD)
+                observation = json.loads((archive / candidate["verification_observation"]["path"]
+                                          ).read_text(encoding="utf-8"))
+                self.assertEqual(observation["cause"]["owner"], "candidate")
+                self.assertEqual(observation["stages"][-1]["name"], "compile")
+                self.assertIn("VRFC 10-9336", observation["diagnostic"]["summary"])
+                files = json.loads((archive / candidate["verification"]["files"]).read_text(
+                    encoding="utf-8"))
+                self.assertTrue(all((archive / item["path"]).is_file() for item in files))
+                self.assertIsNone(second["candidate"])
+                self.assertEqual(second["parent_attempt_id"], "attempt_001")
+                response = json.loads((archive / second["call_ref"]).read_text(encoding="utf-8"))
+                self.assertEqual(response["response"]["content"], invalid)
+                rejection = next(e for e in second["events"] if e["tool"] == "extract_rtl")
+                self.assertIn("patch context does not exactly match", rejection["rejection"])
+                self.assertIsNone(third["candidate"])
+                self.assertIsNone(third["call_ref"])
+                self.assertEqual(third["parent_attempt_id"], "attempt_001")
+                failure = next(e for e in third["events"] if e.get("rc") == 1)
+                self.assertIn("HTTP 429", failure["excerpt"])
+                self.assertNotIn("synthetic-key", json.dumps(history))
+                self.assertTrue(all(e["seq"] in {t["seq"] for t in trace}
+                                    for row in history["rounds"] for e in row["events"]))
 
     def test_extraction_exception_keeps_published_solution(self):
         with patch("agent.solver.runtime.extract_experience", side_effect=RuntimeError("mock extraction failure")):
@@ -767,9 +897,98 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(output.read("solution.v"), GOOD)
         self.assertEqual(result["stop_reason"], "post_publication_error")
         self.assertTrue(result["publication_preserved"])
+        self.assertEqual(result["failure"]["last_recorded_phase"], "experience_extraction")
+        self.assertEqual(result["failure"]["last_attempt_id"], "attempt_001")
+        archive = Path(result["archive"])
+        history = json.loads((archive / result["history_record"]).read_text(encoding="utf-8"))
+        self.assertEqual(history["completion"], "interrupted")
+        self.assertTrue((archive / history["selection_ref"]).is_file())
+        error = next(e for e in history["unscoped_events"] if e["event"] == "error")
+        self.assertEqual(error["error"], "mock archive write failure")
+        self.assertTrue(error["stack"])
+        self.assertTrue(all(set(frame) == {"file", "line", "function"} for frame in error["stack"]))
 
+    def test_interrupted_verification_retains_diagnostic_without_promoting_or_publishing(self):
+        secret = "synthetic-entry-key"
+        message = "verification contract broke Bearer other-secret " + secret + " " + "雪" * 3000
+        with patch.dict(os.environ, {"LLM_API_KEY": secret}), \
+                patch("agent.solver.runtime.verification_observation", side_effect=ValueError(message)):
+            result, output, model, calls, trace = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(result["stop_reason"], "error")
+        self.assertEqual(result["exception_type"], "ValueError")
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(len(calls), 1)
+        archive = Path(result["archive"])
+        history = json.loads((archive / result["history_record"]).read_text(encoding="utf-8"))
+        self.assertIsNone(history["selection_ref"])
+        self.assertEqual(history["completion"], "interrupted")
+        self.assertEqual(result["failure"]["last_recorded_phase"], "vivado_verification")
+        event = next(e for e in trace if e["seq"] == result["failure"]["event_seq"])
+        self.assertIn("verification contract broke", event["error"])
+        self.assertIn("[redacted]", event["error"])
+        self.assertLessEqual(len(event["error"].encode()), 2048)
+        for data in (result, trace, history):
+            self.assertNotIn(secret, json.dumps(data))
+            self.assertNotIn("other-secret", json.dumps(data))
+        row, = history["rounds"]
+        self.assertTrue(any(e["tool"] == "verify_candidate" and e["event"] == "started"
+                            for e in row["events"]))
+        candidate = row["candidate"]
+        self.assertIsNone(candidate["verification_observation"])
+        self.assertTrue((archive / candidate["verification"]["path"]).is_file())
+        self.assertEqual((archive / candidate["inputs"][0]["path"]).read_text(encoding="utf-8"), GOOD)
+        self.assertFalse((archive / "experience/candidates.json").exists())
 
+    def test_interruption_record_failure_cannot_replace_primary_error(self):
+        emit = Events.emit
 
+        for break_event in (False, True):
+            with self.subTest(break_event=break_event):
+                def emit_or_fail(events, tool, event, **fields):
+                    if break_event and event == "error":
+                        raise OSError("synthetic trace write failure")
+                    return emit(events, tool, event, **fields)
+
+                with patch("agent.solver.runtime.verification_observation",
+                           side_effect=ValueError("primary verification contract failure")), \
+                        patch.object(RunArtifacts, "record_solve_history",
+                                     side_effect=OSError("secondary history write failure")), \
+                        patch.object(Events, "emit", emit_or_fail):
+                    result, output, model, calls, _ = self.run_solve(
+                        [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+                self.assertEqual(result["stop_reason"], "error")
+                self.assertEqual(result["exception_type"], "ValueError")
+                self.assertEqual(result["failure"]["history_error_type"], "OSError")
+                if break_event:
+                    self.assertEqual(result["failure"]["event_error_type"], "OSError")
+                self.assertIsNone(result["history_record"])
+                self.assertEqual(output.read("solution.v"), "")
+                self.assertEqual(len(model.contexts), 1)
+
+    def test_late_error_preserves_completed_history_and_published_code(self):
+        write = Workspace.write
+        saved = []
+
+        def fail_first_result(output, name, text):
+            if name == "solve-result.json" and not saved:
+                history = next((output.root / "runs").glob("*/final/solve-history.json"))
+                saved.append((history, history.read_bytes()))
+                raise OSError("synthetic final result write failure")
+            return write(output, name, text)
+
+        with patch.object(Workspace, "write", fail_first_result):
+            result, output, model, calls, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(result["stop_reason"], "post_publication_error")
+        self.assertTrue(result["publication_preserved"])
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertEqual(saved[0][0].read_bytes(), saved[0][1])
+        self.assertEqual(result["history_record"], "final/interrupted-history.json")
+        partial = json.loads((Path(result["archive"]) / result["history_record"]).read_text(
+            encoding="utf-8"))
+        self.assertEqual(partial["solve_stop_reason"], "post_publication_error")
 
     def test_cancelled_extraction_reaches_entry_cancellation_handler(self):
         from agent.main import Cancelled
@@ -802,7 +1021,26 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(result["publication_preserved"])
         self.assertFalse(any((output.root / "runs").glob("*/final/selection-record.json")))
         self.assertEqual(trace[-1]["event"], "cancelled")
+        history = json.loads((Path(result["archive"]) / result["history_record"]).read_text(
+            encoding="utf-8"))
+        self.assertEqual(history["solve_stop_reason"], "cancelled")
+        self.assertEqual(history["completion"], "interrupted")
+        self.assertEqual(history["unscoped_events"][-1]["event"], "cancelled")
 
+    def test_cancelled_model_call_keeps_started_turn_without_inventing_response(self):
+        from agent.main import Cancelled
+        result, output, model, calls, trace = self.run_solve([Cancelled()], [], through_entry=True)
+        # SequenceModel deliberately propagates BaseException from complete.
+        self.assertEqual(result["stop_reason"], "cancelled")
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertEqual(len(model.contexts), 1)
+        self.assertFalse(calls)
+        history = json.loads((Path(result["archive"]) / result["history_record"]).read_text(
+            encoding="utf-8"))
+        row, = history["rounds"]
+        self.assertIsNone(row["candidate"])
+        self.assertIsNone(row["call_ref"])
+        self.assertTrue(any(e["tool"] == "llm" and e["event"] == "started" for e in row["events"]))
 
     def test_elapsed_entry_budget_blocks_new_model_calls(self):
         with patch("agent.solver.runtime.time.monotonic", return_value=356.0):
@@ -888,6 +1126,29 @@ class RuntimeTests(unittest.TestCase):
 
 
 class EntryTests(unittest.TestCase):
+    def test_input_error_before_archive_retains_reason_and_clears_stale_publication(self):
+        from agent.main import main
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, output = root / "input", root / "output"
+            source.mkdir()
+            output.mkdir()
+            (source / "prompt.txt").write_text("", encoding="utf-8")
+            (output / "solution.v").write_text(GOOD, encoding="utf-8")
+            with patch("agent.main.config.limits_from_env", return_value=Limits()), \
+                    patch("agent.main.bootstrap.build_runtime") as build:
+                self.assertEqual(main(["--input", str(source), "--output", str(output)]), 0)
+            build.assert_not_called()
+            result = json.loads((output / "solve-result.json").read_text(encoding="utf-8"))
+            self.assertEqual(result["stop_reason"], "error")
+            self.assertIsNone(result["archive"])
+            self.assertIsNone(result["history_record"])
+            self.assertEqual((output / "solution.v").read_text(encoding="utf-8"), "")
+            trace = [json.loads(line) for line in (output / "trace.jsonl").read_text(
+                encoding="utf-8").splitlines()]
+            error = next(e for e in trace if e["seq"] == result["failure"]["event_seq"])
+            self.assertEqual(error["error"], "prompt.txt is empty")
+            self.assertTrue(error["stack"])
 
     @unittest.skipIf(os.name == "nt", "POSIX SIGTERM contract")
     def test_sigterm_during_model_request_exits_with_trace(self):
