@@ -1,15 +1,20 @@
 """Requirement-grounded design selection, with no model or HDL tool."""
 
 from copy import deepcopy
+from pathlib import Path
 import unittest
 
-from agent.context.experience import DEFAULT_CATALOGS, catalog_snapshot
+from agent.context.experience import catalog_snapshot
 from agent.solver.stages import decompose_problem, design_guidance
 
 
 class DesignGuidanceConditionTests(unittest.TestCase):
     def setUp(self):
-        self.catalog, self.snapshot = catalog_snapshot(DEFAULT_CATALOGS)
+        # A fixed reviewed oracle keeps these matching assertions independent
+        # of later knowledge additions and temporary experiments.
+        root = Path(__file__).resolve().parents[1] / "fixtures/reviewed_experience"
+        self.catalog, self.snapshot = catalog_snapshot((
+            root / "design-lessons.json", root / "error-lessons.json"))
 
     def retrieve(self, text, *, features=None, catalog=None):
         # 故意给题目加上某个标签，检查程序是否仍会核对题目原文，而不是只看标签选经验。

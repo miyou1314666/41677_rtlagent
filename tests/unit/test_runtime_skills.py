@@ -618,6 +618,33 @@ class StructuredStageTests(unittest.TestCase):
             "actual": ";",
         })
 
+    def test_error_retrieval_uses_code_not_escaped_names_or_string_comment_markers(self):
+        failure = ToolResult("failed", "ERROR: [VRFC 10-4982] syntax error", True,
+            evidence={"report": {"vivado_version": "2026.1", "stages": [
+                {"name": "compile", "success": False}], "diagnostic": {
+                    "summary": "ERROR: [VRFC 10-4982] syntax error",
+                    "diagnostic_codes": ["[VRFC 10-4982]"]}}})
+        cases = (
+            ("module Demo; wire \\always_ff ; endmodule", "sequential_logic", False),
+            ("module Demo; wire \\signed ; endmodule", "signed_arithmetic", False),
+            ('module Demo; localparam TEXT="//"; wire signed [7:0] data; endmodule',
+             "signed_arithmetic", True),
+            ('module Demo; localparam TEXT="/*"; always_ff @(posedge clk) q<=d; endmodule',
+             "sequential_logic", True),
+            ('module Demo; localparam TEXT="always_ff signed"; endmodule',
+             "sequential_logic", False),
+        )
+        for source, construct, should_match in cases:
+            with self.subTest(source=source, construct=construct):
+                observation = verification_observation("attempt_001", "a" * 64,
+                                                       failure, source=source)
+                lesson = _promoted_error()
+                lesson["match_conditions"]["rtl_constructs"] = [construct]
+                result = error_guidance(observation, {}, {"lessons": [lesson]}, {})
+                self.assertEqual(bool(result["guidance"]), should_match)
+                if not should_match:
+                    self.assertEqual(result["rejection_summary"]["rtl_construct_mismatch"], 1)
+
     def test_design_guidance_uses_current_requirement_text_not_historical_ids(self):
         problem = {"retrieval_features": ["counter"], "requirements": [
             {"id": "R1", "requirement": "Reset is synchronous."},
@@ -722,13 +749,15 @@ class StructuredStageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unique"):
                 catalog_snapshot((design, error))
 
-    def test_default_experience_sources_contain_only_reviewed_entries(self):
-        catalog, snapshot = catalog_snapshot(DEFAULT_CATALOGS)
+    def test_reviewed_experience_fixture_contains_only_reviewed_entries(self):
+        root = ROOT / "tests/fixtures/reviewed_experience"
+        catalog, snapshot = catalog_snapshot((
+            root / "design-lessons.json", root / "error-lessons.json"))
         ids = [item["id"] for item in catalog["lessons"]]
         self.assertEqual(ids[:2], [
             "vector-operator-semantics", "explicit-vector-packing"])
-        # Full regression must pass both before the first seed sync and after it.
-        self.assertIn(ids[2:], ([], ["vivado-candidate-declaration-syntax"]))
+        self.assertEqual(ids[2:], ["vivado-candidate-declaration-syntax",
+                                   "ansi-port-redeclaration"])
         self.assertFalse(snapshot["empty"])
         self.assertEqual(snapshot["counts"]["design_pattern"], 2)
         self.assertEqual(snapshot["counts"]["error_lesson"], len(ids[2:]))

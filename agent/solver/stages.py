@@ -7,6 +7,8 @@ import re
 from agent.context.guidance import (DEFAULT_GUIDANCE_CONTEXT_CHARS,
                                     select_guidance_prefix)
 from agent.context.problem import focused_requirement_ids
+from agent.solver.requirements import source_requirements
+from agent.verification.rtl import code_tokens
 
 
 def sha256_text(value: str) -> str:
@@ -261,16 +263,7 @@ def decompose_problem(prompt: str, interface: str) -> dict:
     sequential = "sequential" in affirmed
     combinational = "combinational" in affirmed
     classification = "mixed" if sequential and combinational else "sequential" if sequential else "combinational" if combinational else "ambiguous"
-    source_lines = [(line_number, line.strip())
-                    for line_number, line in enumerate(prompt.splitlines(), 1)
-                    if line.strip()]
-    requirements = []
-    for number, (line_number, line) in enumerate(source_lines[:100], 1):
-        category = "interface" if re.search(r"\b(?:input|output|inout|module)\b", line, re.I) else "behavior"
-        requirements.append({"id": f"R{number}", "category": category,
-                             "requirement": line, "source": "problem",
-                             "source_line": line_number,
-                             "conditions": [], "dependencies": [], "status": "specified"})
+    requirements = source_requirements(prompt)
     ambiguities = []
     status = "ready"
     if top is None:
@@ -364,10 +357,13 @@ def _merge_design_guidance(items: list[dict]) -> list[dict]:
     merged = []
     by_decision = {}
     for item in items:
-        key = (item["design_decision"].strip().lower(),
+        # Guidance can contain case-sensitive RTL identifiers. Similar prose
+        # is not sufficient evidence that two decisions are interchangeable.
+        key = (item["design_decision"].strip(),
                tuple(sorted(_normalized_terms(item["preconditions"]))),
-               tuple(sorted(_normalized_terms(item["applicability"]))),
-               tuple(sorted(_normalized_terms(item["avoid_when"]))))
+               tuple(sorted(value.strip() for value in item["applicability"])),
+               tuple(sorted(value.strip() for value in item["avoid_when"])),
+               tuple(sorted(value.strip() for value in item["invariants"])))
         existing = by_decision.get(key)
         if existing is None:
             by_decision[key] = item
@@ -385,9 +381,7 @@ def _merge_design_guidance(items: list[dict]) -> list[dict]:
 def _rtl_constructs(source: str, diagnostic: str) -> list[str]:
     """Return conservative normalized RTL facts for error-lesson filtering."""
     facts = set()
-    lowered_source = re.sub(
-        r'//[^\r\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', " ", source,
-        flags=re.S).lower()
+    lowered_source = code_tokens(source).lower()
     lowered_diagnostic = diagnostic.lower()
     source_patterns = {
         "module_declaration": r"\bmodule\b",
@@ -529,7 +523,10 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
     status_message = result.summary or report.get("error", "")
     structured = result.evidence.get("diagnostic") or report.get("diagnostic") or {}
     structured = structured if isinstance(structured, dict) else {}
-    diagnostic = structured.get("summary") or status_message
+    primary = structured.get("primary")
+    primary = primary if isinstance(primary, dict) and primary.get("summary") else None
+    repair_diagnostic = primary if primary is not None else structured
+    diagnostic = repair_diagnostic.get("summary") or status_message
     # Process metadata remains reliable when tool output is empty or truncated.
     records = report.get("stages", [])
     stopped = any(item.get("timed_out") for item in records)
@@ -556,11 +553,12 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
     else:
         owner = "internal"
     actionable = owner == "candidate" and bool(result.retryable)
-    structured_codes = structured.get("diagnostic_codes", [])
+    structured_codes = repair_diagnostic.get("diagnostic_codes", [])
     structured_codes = structured_codes if isinstance(structured_codes, list) else []
     diagnostic_codes = list(dict.fromkeys([
         *[code for code in structured_codes if isinstance(code, str) and code],
-        *re.findall(r"\[[A-Za-z][A-Za-z0-9_ ]*\d+-\d+\]", diagnostic),
+        *(re.findall(r"\[[A-Za-z][A-Za-z0-9_ ]*\d+-\d+\]", diagnostic)
+          if primary is None else []),
     ]))
     stages = []
     for item in report.get("stages", []):
@@ -592,10 +590,12 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
             "stages": stages,
             "diagnostic": {"summary": diagnostic,
                            "source_ref": structured.get("source_ref"),
-                           "location": structured.get("location"),
+                           **({"log_lines": primary.get("log_lines", [])}
+                              if primary is not None else {}),
+                           "location": repair_diagnostic.get("location"),
                            "requirement_ids": structured.get("requirement_ids", []),
-                           "expected": structured.get("expected"),
-                           "actual": structured.get("actual")},
+                           "expected": repair_diagnostic.get("expected"),
+                           "actual": repair_diagnostic.get("actual")},
             "scope": {"established": established,
                       "not_established": [item for item in ("functional_behavior", "timing_closure", "bitstream", "hardware")
                                           if item not in established],
@@ -618,10 +618,10 @@ def _merge_error_guidance(items: list[dict]) -> list[dict]:
     by_cause_action_and_conditions = {}
     for item in items:
         key = (
-            item["supported_cause"].strip().lower(),
-            tuple(value.strip().lower() for value in item["corrective_actions"]),
-            tuple(sorted(_normalized_terms(item["applicability"]))),
-            tuple(sorted(_normalized_terms(item["counterindications"]))),
+            item["supported_cause"].strip(),
+            tuple(value.strip() for value in item["corrective_actions"]),
+            tuple(sorted(value.strip() for value in item["applicability"])),
+            tuple(sorted(value.strip() for value in item["counterindications"])),
             tuple((field, tuple(values)) for field, values in
                   sorted(item["match_conditions"].items())),
         )
@@ -779,6 +779,13 @@ def _stable_static_diagnostic(gate: dict) -> str | None:
         return "public interface does not match the explicit contract"
     if "host operations or external files" in summary:
         return "generated RTL uses a forbidden host operation or external dependency"
+    if gate.get("name") == "interface":
+        if re.match(r"ansi port '[a-z_][a-z0-9_$]*' declared at line \d+ "
+                    r"is redeclared in the module body at line \d+;", summary):
+            return "ANSI port is redeclared in the module body"
+        if re.match(r"duplicate module definition '[a-z_][a-z0-9_$]*' "
+                    r"at lines \d+ and \d+;", summary):
+            return "duplicate module definition in candidate RTL"
     return None
 
 

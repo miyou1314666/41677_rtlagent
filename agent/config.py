@@ -23,6 +23,7 @@ def limits_from_env() -> Limits:
     return Limits(rounds=int(os.environ.get("AGENT_MAX_ROUNDS", "3")),
                   deadline_s=float(os.environ.get("AGENT_DEADLINE_S", "360")),
                   reserve_s=float(os.environ.get("AGENT_RESERVE_S", "5")),
+                  verification_reserve_s=float(os.environ.get("AGENT_VERIFICATION_RESERVE_S", "0")),
                   max_tokens=int(os.environ.get("AGENT_MAX_TOKENS", "8192")),
                   context_chars=int(os.environ.get("AGENT_CONTEXT_CHARS", "60000")),
                   context_tokens=int(os.environ.get("AGENT_CONTEXT_TOKENS", "60000")),

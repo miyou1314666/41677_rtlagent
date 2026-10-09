@@ -1,6 +1,6 @@
 ---
 name: rtl-problem-decomposition
-description: Apply the current deterministic RTL problem parser to infer a simple top/interface, line-based requirements, conservative retrieval features, ambiguities, and verification obligations.
+description: Apply the current deterministic RTL problem parser to infer a simple top/interface, source-grounded requirements, conservative retrieval features, ambiguities, and verification obligations.
 ---
 
 # RTL Problem Decomposition
@@ -82,20 +82,29 @@ maps that class to both generic packs. Other tasks use the matching class, or
 
 ### Requirements and obligations
 
-The parser takes at most the first 100 nonempty physical problem lines. Each
-line becomes one requirement in source order:
+The parser traverses the complete problem and indexes exact source fragments in
+source order without another model call. IDs are `R1`, `R2`, and so on. Every
+entry retains its one-based physical `source_line` and a zero-based,
+end-exclusive `source_span`; slicing the original problem with that span must
+reproduce the requirement exactly.
 
-- IDs are `R1`, `R2`, and so on;
-- the physical one-based prompt line is retained in `source_line`;
-- category is `interface` when the line contains `input`, `output`, `inout` or
-  `module`, otherwise `behavior`;
-- the stripped line is retained verbatim as the requirement;
-- conditions and dependencies are empty and status is `specified`.
+Long prose lines split only at sentence boundaries. Bracketed expressions,
+formulas, table rows, fenced code and unfenced RTL statements retain their
+context. Explicit leading conditions are quoted. Table rows depend only on the
+identified table header. Prose entries also retain the character range of their
+original paragraph as source-layout context; this does not imply inherited
+conditions or behavioral dependencies. Blank lines, tables and code boundaries
+end a prose paragraph.
+
+Category is `interface` for recognized module/port fragments, `evidence` for
+tables and code, and `behavior` otherwise. Other conditions and dependencies
+remain empty unless the source explicitly establishes them. This is a source
+index, not a claim that the host has inferred every behavioral relationship.
 
 Each requirement receives one verification obligation whose observable text is
-that same line. This mapping provides traceability; it does not establish that a
-compound sentence, table, equation, timing relationship or waveform was
-semantically decomposed.
+that same source fragment. Only referenced fragments are labeled in model
+context; the original prompt remains complete and requirement bodies are not
+duplicated as a second checklist.
 
 The current implementation always emits empty `behavioral_evidence` arrays. It
 does not normalize supplied tables, diagrams or waveforms into structured

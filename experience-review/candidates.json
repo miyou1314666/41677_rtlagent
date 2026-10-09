@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "catalog_kind": "experience_candidate_catalog",
-  "revision": 1,
-  "catalog_hash": "sha256:3f27b74773a45530a94749b7da0fa83ef2f20ffbb84e5a052f713765faee5251",
+  "revision": 3,
+  "catalog_hash": "sha256:a7154f15cec19a5c85b49119500c75d52206dd42d0aca7b56768e5dae887aea7",
   "candidates": [
     {
       "candidate_key": "sha256:292139136b3de0d6bb76528e1a485b6b7d5e7a3dfd5307bd2758af4b37b6d1ed",
@@ -64,6 +64,125 @@
       ]
     },
     {
+      "candidate_key": "sha256:2a3465d8bcc24255216572f91a56a4455c5d58d2246ca629e831e21ce869db7a",
+      "candidate_id": "exp_f2500704a795ac07",
+      "kind": "error_lesson",
+      "trust_state": "candidate",
+      "claim": "A literal contains digits incompatible with its base; the retained example is the invalid binary literal 2'b2.",
+      "applicability": [
+        "The invalid-digit diagnostic identifies the offending literal in the retained source."
+      ],
+      "preconditions": [
+        "The invalid-digit diagnostic identifies the offending literal in the retained source.",
+        "The diagnostic belongs to the current RTL candidate; inspect the reported source location and actual driver or expression.",
+        "The retained evidence uses Vivado 2026.1. Preserve the specified interface, widths and verification conditions."
+      ],
+      "invariants_or_actions": [
+        "Confirm the required value, width and signedness; represent the value two as 2'b10 or 2'd2 when a two-bit unsigned literal is appropriate.",
+        "Check related comparisons and assignments for the same invalid literal, preserving branch values and control priority.",
+        "Do not replace valid X/Z digits with constants or alter truncation and signed semantics to fix syntax; rerun the original verification plan."
+      ],
+      "counterindications_or_avoid_when": [
+        "Valid X/Z digits and valid signed or wider literals are outside this rule.",
+        "Do not apply this RTL correction to tool, license, network or testbench failures."
+      ],
+      "limitations": [
+        "Retained runs passed compilation, elaboration and synthesis. The claim is limited to the specific RTL correction described here.",
+        "No candidate-enabled versus candidate-disabled effectiveness evaluation has been completed; this entry has not been promoted."
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:9239008c682a47e547df54b7974ce2116481651eb6d134a49ff05429cd069388",
+          "sha256:31b102c938aea59415c8cd5006730b5ca3b7323361f7e9fb0ed23a14cecaa04c"
+        ],
+        "attempt_ids": [
+          "attempt_001",
+          "attempt_002"
+        ],
+        "observation_refs": [
+          "Fodex_新题集set01_qwen3.5-9B（硅基流动商用API）_skill-v1-on_tb-off-20261003/data/original-run/work/Prob062/agent/runs/99c45b5a458c42da908c24ef3176cc92/attempts/attempt_001/observations/vivado.json",
+          "Fodex_新题集set01_qwen3.5-9B（硅基流动商用API）_skill-v1-on_tb-off-20261003/data/original-run/work/Prob062/agent/runs/99c45b5a458c42da908c24ef3176cc92/attempts/attempt_002/observations/vivado.json"
+        ],
+        "verification_scope": [
+          "compile",
+          "elaborate",
+          "synthesize"
+        ]
+      },
+      "retrieved_memory_ids": [],
+      "review_status": "pending",
+      "provenance": [
+        {
+          "run_id": "99c45b5a458c42da908c24ef3176cc92",
+          "candidate_id": "exp_f2500704a795ac07",
+          "collection_hash": "sha256:1f1963c013933ec43febd246d128a8f0f57dec29d571b4a25e4cbfa4f81df867",
+          "collection_file_hash": "sha256:f5c21f8dce17984198e0a3b684c36e0228e89044d01e0a70363e3f2cdbe691c3",
+          "collection_ref": "error_candidates.json",
+          "selection_ref": "Fodex_新题集set01_qwen3.5-9B（硅基流动商用API）_skill-v1-on_tb-off-20261003/data/original-run/work/Prob062/agent/runs/99c45b5a458c42da908c24ef3176cc92/final/selection-record.json"
+        }
+      ]
+    },
+    {
+      "candidate_key": "sha256:81c0b8f88509f52398bc08b5d439aa4c8abe86f0cb92140092066ee64daf2449",
+      "candidate_id": "exp_11d68182cf93cdbe",
+      "kind": "error_lesson",
+      "trust_state": "candidate",
+      "claim": "A state variable declaration and its expression references use inconsistent names; the retained example mixes limit and limit_r.",
+      "applicability": [
+        "The retained source confirms an inconsistent rename or spelling of the same variable."
+      ],
+      "preconditions": [
+        "The retained source confirms an inconsistent rename or spelling of the same variable.",
+        "The diagnostic belongs to the current RTL candidate; inspect the reported source location and actual driver or expression.",
+        "The retained evidence uses Vivado 2026.1. Preserve the specified interface, widths and verification conditions."
+      ],
+      "invariants_or_actions": [
+        "Start at the first undeclared-identifier diagnostic and inspect the scope, intended declaration and every reference.",
+        "Unify names only after confirming that the same object was renamed or misspelled. Do not add an uninitialized or never-updated variable merely to suppress the error.",
+        "Preserve width, signedness, reset value and all update and read paths; rerun the original verification plan."
+      ],
+      "counterindications_or_avoid_when": [
+        "A genuinely missing function, state or module requires its specified implementation rather than a variable rename.",
+        "Do not merge objects from different scopes or with different roles.",
+        "Do not apply this RTL correction to tool, license, network or testbench failures."
+      ],
+      "limitations": [
+        "Retained runs passed compilation, elaboration and synthesis. The claim is limited to the specific RTL correction described here.",
+        "No candidate-enabled versus candidate-disabled effectiveness evaluation has been completed; this entry has not been promoted."
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:f8300ff5a202afb6900ee397bbcf1c19965a932cc171cf862eac7ea82bd31d41",
+          "sha256:f3959ae0c5c30015f3c7b5ccb92a4e40aae22de006f69d95d97a62e7745ba597"
+        ],
+        "attempt_ids": [
+          "attempt_001",
+          "attempt_002"
+        ],
+        "observation_refs": [
+          "Fodex_新题集set02_Qwen3.8-27B_AMD-Groq-API_skill-v1-on_tb-off-20261004/data/groq/attempts/on/round_99/Prob123/agent/runs/0bd7ab66d32345c191f9f6fa3e8da754/attempts/attempt_001/observations/vivado.json",
+          "Fodex_新题集set02_Qwen3.8-27B_AMD-Groq-API_skill-v1-on_tb-off-20261004/data/groq/attempts/on/round_99/Prob123/agent/runs/0bd7ab66d32345c191f9f6fa3e8da754/attempts/attempt_002/observations/vivado.json"
+        ],
+        "verification_scope": [
+          "compile",
+          "elaborate",
+          "synthesize"
+        ]
+      },
+      "retrieved_memory_ids": [],
+      "review_status": "pending",
+      "provenance": [
+        {
+          "run_id": "0bd7ab66d32345c191f9f6fa3e8da754",
+          "candidate_id": "exp_11d68182cf93cdbe",
+          "collection_hash": "sha256:1f1963c013933ec43febd246d128a8f0f57dec29d571b4a25e4cbfa4f81df867",
+          "collection_file_hash": "sha256:f5c21f8dce17984198e0a3b684c36e0228e89044d01e0a70363e3f2cdbe691c3",
+          "collection_ref": "error_candidates.json",
+          "selection_ref": "Fodex_新题集set02_Qwen3.8-27B_AMD-Groq-API_skill-v1-on_tb-off-20261004/data/groq/attempts/on/round_99/Prob123/agent/runs/0bd7ab66d32345c191f9f6fa3e8da754/final/selection-record.json"
+        }
+      ]
+    },
+    {
       "candidate_key": "sha256:9c553228b7b66113c0abe3a8b742944072b273eff1734a08e61f8c5a08facc91",
       "candidate_id": "exp_061c58027e04368d",
       "kind": "design_pattern",
@@ -117,6 +236,128 @@
           "collection_file_hash": "sha256:ed48566082aa4cea42d646d8461f6e5ac5f79b8f9460fd6410c391836943872f",
           "collection_ref": "experience/candidates.json",
           "selection_ref": "final/selection-record.json"
+        }
+      ]
+    },
+    {
+      "candidate_key": "sha256:cda7b5ff21cdcaafa809aec9bce6ca199c56585a4366c5e26b8c4b552a48742c",
+      "candidate_id": "exp_24a87c2ec42effec",
+      "kind": "error_lesson",
+      "trust_state": "candidate",
+      "claim": "A single-driver combinational carry node has two continuous assignments, one of which reads the same node, creating multiple drivers and self-feedback.",
+      "applicability": [
+        "The specification requires a single-driver combinational carry chain."
+      ],
+      "preconditions": [
+        "The specification requires a single-driver combinational carry chain.",
+        "The diagnostic belongs to the current RTL candidate; inspect the reported source location and actual driver or expression.",
+        "The retained evidence uses Vivado 2026.1. Preserve the specified interface, widths and verification conditions."
+      ],
+      "invariants_or_actions": [
+        "Confirm the required single-driver carry chain, then combine the arithmetic carry and mask condition into one continuous assignment per node.",
+        "Calculate each node from the preceding carry; do not use the current node itself as the mask branch input.",
+        "Preserve per-bit add/subtract modes, carry-break masks and output bit order; check for duplicate drivers, latches and feedback.",
+        "Rerun compilation, elaboration, synthesis and relevant functional counterexamples. License INFO messages and ERROR text echoed from Tcl are not causal RTL diagnostics."
+      ],
+      "counterindications_or_avoid_when": [
+        "Do not apply when the specification requires tri-state or other resolved multi-driver nets.",
+        "If the specification permits feedback or storage, analyze it against that requirement rather than removing it unconditionally.",
+        "Do not apply this RTL correction to tool, license, network or testbench failures."
+      ],
+      "limitations": [
+        "Retained runs passed compilation, elaboration and synthesis. The claim is limited to the specific RTL correction described here.",
+        "No candidate-enabled versus candidate-disabled effectiveness evaluation has been completed; this entry has not been promoted."
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:58e0b8c7b03b6623fa5cf2d1899c36e26cd7fa86956cc21306dd6e656e6b0bb5",
+          "sha256:e94bddcb231ad3ec37a73e088f733a6dc480180185f8e548c346f76f50b71123"
+        ],
+        "attempt_ids": [
+          "attempt_001",
+          "attempt_002"
+        ],
+        "observation_refs": [
+          "Fodex_新题集set01_qwen3.5-9B（硅基流动商用API）_skill-v1-on_tb-off-20261003/data/original-run/work/Prob057/agent/runs/9b39e5856cc845b3aabbcdc5d94e2c89/attempts/attempt_001/observations/vivado.json",
+          "Fodex_新题集set01_qwen3.5-9B（硅基流动商用API）_skill-v1-on_tb-off-20261003/data/original-run/work/Prob057/agent/runs/9b39e5856cc845b3aabbcdc5d94e2c89/attempts/attempt_002/observations/vivado.json"
+        ],
+        "verification_scope": [
+          "compile",
+          "elaborate",
+          "synthesize"
+        ]
+      },
+      "retrieved_memory_ids": [],
+      "review_status": "pending",
+      "provenance": [
+        {
+          "run_id": "9b39e5856cc845b3aabbcdc5d94e2c89",
+          "candidate_id": "exp_24a87c2ec42effec",
+          "collection_hash": "sha256:1f1963c013933ec43febd246d128a8f0f57dec29d571b4a25e4cbfa4f81df867",
+          "collection_file_hash": "sha256:f5c21f8dce17984198e0a3b684c36e0228e89044d01e0a70363e3f2cdbe691c3",
+          "collection_ref": "error_candidates.json",
+          "selection_ref": "Fodex_新题集set01_qwen3.5-9B（硅基流动商用API）_skill-v1-on_tb-off-20261003/data/original-run/work/Prob057/agent/runs/9b39e5856cc845b3aabbcdc5d94e2c89/final/selection-record.json"
+        }
+      ]
+    },
+    {
+      "candidate_key": "sha256:df42943cb21c043ce355102d4761e438bbbedc1f1b3ca4e5f3ffc246d1017191",
+      "candidate_id": "exp_722977c5aac42102",
+      "kind": "error_lesson",
+      "trust_state": "candidate",
+      "claim": "An object assigned in an always block is declared as a wire or default net port and cannot be a procedural assignment target.",
+      "applicability": [
+        "Vivado reports procedural assignment to a non-register and the source confirms a procedural assignment to a net."
+      ],
+      "preconditions": [
+        "Vivado reports procedural assignment to a non-register and the source confirms a procedural assignment to a net.",
+        "The diagnostic belongs to the current RTL candidate; inspect the reported source location and actual driver or expression.",
+        "The retained evidence uses Vivado 2026.1. Preserve the specified interface, widths and verification conditions."
+      ],
+      "invariants_or_actions": [
+        "Locate the reported object and its drivers. Use a variable type only for procedural assignment targets, preserving width and signedness.",
+        "If variable ports are permitted, declare output reg/logic once in the ANSI header without redeclaring it in the body. If the interface requires a net port, drive it continuously from an internal variable.",
+        "Pure combinational logic may instead use an equivalent continuous assignment, preserving every branch, expression and four-state behavior. Do not replace sequential storage with combinational logic.",
+        "Rerun the original verification plan. This correction addresses declaration and driver-type errors; it does not establish correctness of unrelated behavior."
+      ],
+      "counterindications_or_avoid_when": [
+        "Do not alter valid continuously driven nets, inout ports or specified resolved multi-driver nets.",
+        "Multiple procedural drivers require separate conflict resolution; changing the declaration alone is insufficient.",
+        "Do not apply this RTL correction to tool, license, network or testbench failures."
+      ],
+      "limitations": [
+        "Retained runs passed compilation, elaboration and synthesis. The claim is limited to the specific RTL correction described here.",
+        "No candidate-enabled versus candidate-disabled effectiveness evaluation has been completed; this entry has not been promoted."
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:33e48cebddb9c5bb7729fbedc93ed3cea17b899e72d8302dd8994e5ec4a13021",
+          "sha256:6b2bf128f692f1d37f21b6a272d540b0c5d29f15a00e9304d47844482d046c37"
+        ],
+        "attempt_ids": [
+          "attempt_001",
+          "attempt_002"
+        ],
+        "observation_refs": [
+          "Fodex_新题集set02_Qwen3.8-27B_AMD-Groq-API_skill-v1-on_tb-off-20261004/data/tasks/Prob141/agent/runs/1c8bc4504ac14bc9b7d2f1cba5f496bc/attempts/attempt_001/observations/vivado.json",
+          "Fodex_新题集set02_Qwen3.8-27B_AMD-Groq-API_skill-v1-on_tb-off-20261004/data/tasks/Prob141/agent/runs/1c8bc4504ac14bc9b7d2f1cba5f496bc/attempts/attempt_002/observations/vivado.json"
+        ],
+        "verification_scope": [
+          "compile",
+          "elaborate",
+          "synthesize"
+        ]
+      },
+      "retrieved_memory_ids": [],
+      "review_status": "promoted",
+      "provenance": [
+        {
+          "run_id": "1c8bc4504ac14bc9b7d2f1cba5f496bc",
+          "candidate_id": "exp_722977c5aac42102",
+          "collection_hash": "sha256:1f1963c013933ec43febd246d128a8f0f57dec29d571b4a25e4cbfa4f81df867",
+          "collection_file_hash": "sha256:f5c21f8dce17984198e0a3b684c36e0228e89044d01e0a70363e3f2cdbe691c3",
+          "collection_ref": "error_candidates.json",
+          "selection_ref": "Fodex_新题集set02_Qwen3.8-27B_AMD-Groq-API_skill-v1-on_tb-off-20261004/data/tasks/Prob141/agent/runs/1c8bc4504ac14bc9b7d2f1cba5f496bc/final/selection-record.json"
         }
       ]
     }

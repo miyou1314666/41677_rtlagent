@@ -46,6 +46,7 @@ class ChatClient:
     api_key: str = field(default="", repr=False)
     enable_thinking: bool | None = None
     thinking_format: str = "chat_template_kwargs"
+    thinking_budget: int | None = None
 
     def __post_init__(self):
         parsed = urllib.parse.urlsplit(self.base_url)
@@ -59,18 +60,24 @@ class ChatClient:
         if self.thinking_format not in ("chat_template_kwargs", "top_level"):
             raise ValueError(
                 "LLM_THINKING_FORMAT must be chat_template_kwargs or top_level")
+        if self.thinking_budget is not None:
+            if (type(self.thinking_budget) is not int or self.thinking_budget <= 0
+                    or self.enable_thinking is not True):
+                raise ValueError("thinking_budget requires a positive integer and enable_thinking=True")
 
     # 从系统环境变量中读取服务地址、模型名称与 API Key
     @classmethod
     def from_env(cls):
+        budget = os.environ.get("LLM_THINKING_BUDGET")
         return cls(os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8000/v1"),
                    os.environ.get("MODEL_NAME") or os.environ.get("LLM_MODEL", ""),
                    os.environ.get("LLM_API_KEY")
                    or os.environ.get("DASHSCOPE_API_KEY")
                    or os.environ.get("AMD_API_KEY", ""),
-                   _optional_boolean_from_env("LLM_ENABLE_THINKING"),
-                   os.environ.get(
-                       "LLM_THINKING_FORMAT", "chat_template_kwargs").strip().lower())
+                   enable_thinking=_optional_boolean_from_env("LLM_ENABLE_THINKING"),
+                   thinking_format=os.environ.get(
+                       "LLM_THINKING_FORMAT", "chat_template_kwargs").strip().lower(),
+                   thinking_budget=int(budget) if budget is not None else None)
 
     # 发送 HTTP POST 请求执行推理并解析返回结果
     def complete(self, messages, *, timeout, max_tokens):
@@ -82,6 +89,8 @@ class ChatClient:
             else:
                 payload["chat_template_kwargs"] = {
                     "enable_thinking": self.enable_thinking}
+        if self.thinking_budget is not None:
+            payload["thinking_budget"] = self.thinking_budget
         headers = {"Content-Type": "application/json", "User-Agent": "FodexAgent/1.0"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -119,12 +128,21 @@ class ChatClient:
             cached_tokens = _usage_count(details.get("cached_tokens"), "cached tokens")
             cache_write_tokens = _usage_count(
                 details.get("cache_write_tokens"), "cache-write tokens")
+            output_details = usage.get("completion_tokens_details")
+            if output_details is None:
+                output_details = usage.get("output_tokens_details")
+            reasoning_tokens = (output_details.get("reasoning_tokens")
+                                if isinstance(output_details, dict) else None)
+            # Optional telemetry must not discard otherwise usable RTL. Preserve
+            # unknown rather than inventing zero or inferring from output size.
+            if type(reasoning_tokens) is not int or reasoning_tokens < 0:
+                reasoning_tokens = None
             if (tokens_in is not None
                     and ((cached_tokens or 0) + (cache_write_tokens or 0) > tokens_in)):
                 raise ModelError("Malformed model response: cache tokens exceed input tokens")
             return Completion(
                 content, self.name, finish, tokens_in, tokens_out,
-                cached_tokens, cache_write_tokens)
+                cached_tokens, cache_write_tokens, reasoning_tokens)
         except urllib.error.HTTPError as exc:
             status = exc.code
             exc.close()

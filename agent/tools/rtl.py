@@ -95,6 +95,77 @@ def module_ports(code: str, top: str) -> dict[str, _Port] | None:
     return ports
 
 
+def _complex_module_scope(clean: str) -> bool:
+    return bool(re.search(r"`(?!timescale\b|default_nettype\b)", clean) or re.search(
+        r"\b(?:extern|package|interface|program|checker|class)\b", clean))
+
+
+def _duplicate_module_definition(clean: str) -> tuple[str, int, int] | None:
+    """Find a proven duplicate in flat, literal module declarations.
+
+    Do not interpret macros, extern prototypes or nested scopes. Those need the
+    compiler; counting their textual names can reject legal alternatives. The
+    caller supplies the offset-preserving code view, never the original source.
+    """
+    if _complex_module_scope(clean):
+        return None
+    declarations = []
+    in_module = False
+    for token in re.finditer(r"\b(?:module|endmodule)\b", clean):
+        if token[0] == "endmodule":
+            if not in_module:
+                return None
+            in_module = False
+            continue
+        if in_module:
+            return None
+        name = re.match(r"\s+(?:(?:automatic|static)\s+)?(" + IDENT +
+                        r")(?=\s|[;#(])", clean[token.end():])
+        if name is None:
+            return None
+        declarations.append((name[1], clean.count("\n", 0, token.start()) + 1))
+        in_module = True
+    if in_module:
+        return None
+    seen = {}
+    for name, line in declarations:
+        if name in seen:
+            return name, seen[name], line
+        seen[name] = line
+    return None
+
+
+def _ansi_redeclaration(clean: str, top: str) -> dict | None:
+    """Recognize a simple ANSI port redeclared in the module's declaration prefix.
+
+    Stop at the first unsupported statement or scope. In particular, function,
+    task, procedural and generate-local variables may legally shadow ports.
+    Non-ANSI and symbolic/parameterized headers are left to the compiler.
+    """
+    if _complex_module_scope(clean):
+        return None
+    ports = module_ports(clean, top)
+    header = re.search(r"\bmodule\s+" + re.escape(top) + r"\s*\((.*?)\)\s*;", clean, re.S)
+    if not ports or header is None:
+        return None
+    offset = header.end()
+    declaration = re.compile(
+        r"\s*(?:wire|reg|logic)\s+(?:(?:signed|unsigned)\s+)?"
+        r"(?:\[\s*\d+\s*:\s*\d+\s*\]\s*)?"
+        r"(?P<names>" + IDENT + r"(?:\s*,\s*" + IDENT + r")*)\s*;")
+    while match := declaration.match(clean, offset):
+        for name in re.finditer(IDENT, match["names"]):
+            if name[0] in ports:
+                position = match.start("names") + name.start()
+                port = re.search(r"(?<![A-Za-z0-9_$])" + re.escape(name[0])
+                                 + r"(?![A-Za-z0-9_$])", header[1])
+                return {"module": top, "port": name[0], "declaration_lines": [
+                    clean.count("\n", 0, header.start(1) + port.start()) + 1,
+                    clean.count("\n", 0, position) + 1]}
+        offset = match.end()
+    return None
+
+
 # 端口接口一致性检查：比对生成的代码端口与题目规格要求是否吻合
 def prompt_ports(prompt: str) -> list[dict] | None:
     """Read a complete simple specification port list; do not certify partial rows."""
@@ -111,8 +182,26 @@ def prompt_ports(prompt: str) -> list[dict] | None:
 
 def check_interface(code: str, prompt: str, interface: str, top: str) -> ToolResult:
     clean = code_tokens(code)
+    duplicate = _duplicate_module_definition(clean)
+    if duplicate:
+        name, first, second = duplicate
+        return ToolResult(
+            "failed", f"Duplicate module definition '{name}' at lines {first} and {second}; "
+            "return one definition per module, preserving distinct helper modules", True,
+            evidence={"module": name, "declaration_lines": [first, second]})
     if not re.search(r"\bmodule\s+" + re.escape(top) + r"\b", clean):
         return ToolResult("failed", f"Required module {top} is missing", True)
+    redeclaration = _ansi_redeclaration(clean, top)
+    if redeclaration:
+        first, second = redeclaration["declaration_lines"]
+        return ToolResult(
+            "failed", f"ANSI port '{redeclaration['port']}' declared at line {first} "
+            f"is redeclared in the module body at line {second}; preserve the required "
+            "interface. For a procedural output, declare the variable once in the ANSI "
+            "header if allowed; if the port must remain a net, use a distinct internal "
+            "variable and a continuous assignment to the port. Remove the duplicate "
+            "body declaration while preserving its drivers and behavior", True,
+            evidence=redeclaration)
     actual = module_ports(code, top)
     advisory = not interface.strip()
     if advisory:

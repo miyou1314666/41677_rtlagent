@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import difflib
 import hashlib
 import json
+import math
 from pathlib import Path
 import time
 from typing import Callable
@@ -12,7 +13,8 @@ from typing import Callable
 from agent.context.experience import DEFAULT_CATALOGS, catalog_snapshot
 from agent.context.guidance import DEFAULT_GUIDANCE_CONTEXT_CHARS
 from agent.context.prompts import build_messages
-from agent.context.runtime_skills import RuntimeSkillCatalog
+from agent.context.observation import model_observation_view
+from agent.context.runtime_skills import RuntimeSkillCatalog, select_model_instructions
 from agent.models.base import Model, ModelError
 from agent.run.artifacts import RunArtifacts
 from agent.run.context_metrics import ContextBudgetExceeded, with_reported_usage
@@ -20,6 +22,7 @@ from agent.run.events import Events
 from agent.run.workspace import Workspace
 from agent.solver.candidates import CandidateExtraction, CandidateResponseError, extract_candidate
 from agent.solver import routing
+from agent.solver.requirements import bind_observation_requirements
 from agent.solver.stages import (affected_requirement_ids, decompose_problem,
                                  design_guidance, error_guidance, extract_experience,
                                  static_observation, verification_observation)
@@ -51,12 +54,16 @@ class Limits:
     context_chars: int = 60_000
     context_tokens: int = 60_000
     guidance_chars: int = DEFAULT_GUIDANCE_CONTEXT_CHARS
+    verification_reserve_s: float = 0
 
     def __post_init__(self):
         if not 1 <= self.rounds <= 4:
             raise ValueError("Use one generation plus at most three repair attempts")
         if not 0 <= self.reserve_s < self.deadline_s <= 3600:
             raise ValueError("Require 0 <= reserve < deadline <= 3600 seconds")
+        if (not math.isfinite(self.verification_reserve_s)
+                or not 0 <= self.verification_reserve_s < self.deadline_s - self.reserve_s):
+            raise ValueError("Verification reserve must fit inside the work deadline")
         if (not 1 <= self.max_tokens <= 32768
                 or not 1000 <= self.context_chars <= 200_000
                 or not 1000 <= self.context_tokens <= 1_000_000
@@ -173,7 +180,10 @@ class Runtime:
             return None, "disabled", "deadline"
         if self.selftest_mode == "generate":
             try:
-                return generate(top), "frozen_unverified", None
+                bench = generate(top)
+                if bench is None:
+                    return None, "budget_reserved", "verification_budget_reserved"
+                return bench, "frozen_unverified", None
             except (TestbenchError, ModelError) as exc:
                 events.emit("selftest", "failed", reason=str(exc))
                 return None, "generation_failed", "selftest_generation_failed"
@@ -191,7 +201,8 @@ class Runtime:
             static_observations: dict[int, dict], archive: RunArtifacts,
             output: Workspace, stop: str, snapshot: dict,
             invoked: list[dict[str, str]], retrieved_memory_ids: list[str],
-            verification: str) -> tuple[int | None, str, str, bool, dict]:
+            verification: str, context_failure: dict | None = None
+            ) -> tuple[int | None, str, str, bool, dict]:
         if selected_number is None and self.allow_unverified:
             for attempt in unverified_candidates:
                 outcome = observations.get(attempt, {}).get("outcome")
@@ -266,7 +277,7 @@ class Runtime:
                 "output_hash": "sha256:" + hashlib.sha256(selected.encode()).hexdigest(),
                 "archive_record_ref": "final/selection.json" if selected_number else None,
             },
-            "failure": None,
+            "failure": context_failure,
         }
         archive.record_selection(selection)
         return selected_number, selected, verification, unverified_publication, selection
@@ -371,8 +382,14 @@ class Runtime:
                 [stage.get("name") for stage in report.get("stages", [])]
                 == verification_plan["stages"] and all(
                     isinstance(stage, dict) and stage.get("success") is True
+                    and stage.get("returncode") == 0
+                    and not stage.get("timed_out") and not stage.get("cleanup_error")
                     for stage in report.get("stages", [])))
-            if result.status == "passed" and not (
+            if result.status in ("passed", "failed") and not archived_verification["source_match"]:
+                result = ToolResult(
+                    "unknown", "Verifier report lacks retained candidate input identity",
+                    evidence=result.evidence)
+            elif result.status == "passed" and not (
                     archived_verification["success"]
                     and archived_verification["source_match"]
                     and complete_stage_evidence):
@@ -409,15 +426,26 @@ class Runtime:
         current_guidance: dict = {}
         repair_observation = None
         domain_rule_packs: tuple[tuple[str, str], ...] = ()
+        context_failure = None
 
         def remaining(hard=False):
             return (hard_deadline if hard else work_deadline) - time.monotonic()
 
+        def model_budget():
+            return remaining() - self.limits.verification_reserve_s
+
         def generate_selftest(design_top):
+            timeout = model_budget()
+            if timeout <= 0:
+                events.emit("llm", "skipped", purpose="testbench",
+                            reason="verification_budget_reserved",
+                            remaining_s=remaining(),
+                            verification_reserve_s=self.limits.verification_reserve_s)
+                return None
             return generate_testbench(
                 self.model, prompt=prompt, interface=interface,
                 design_top=design_top, archive=archive.path, events=events,
-                timeout=max(remaining(), 0.001), max_tokens=self.limits.max_tokens,
+                timeout=timeout, max_tokens=self.limits.max_tokens,
                 context_chars=self.limits.context_chars,
                 context_tokens=self.limits.context_tokens)
 
@@ -557,7 +585,7 @@ class Runtime:
             stop = selftest_stop
 
         runnable = bool(top and state["status"] == "ready"
-                        and selftest_status != "generation_failed")
+                        and selftest_status not in ("generation_failed", "budget_reserved"))
         rounds = range(1, self.limits.rounds + 1) if runnable else ()
         for round_number in rounds:
             if remaining() <= 0:
@@ -609,6 +637,13 @@ class Runtime:
             stage_name = stage_skill.name if stage_skill else code_stage
             if stage_skill is not None and stage_skill.name == "rtl-candidate-generation":
                 domain_rule_packs = stage_skill.conditional_rule_packs
+            stage_instructions, skill_projection = (select_model_instructions(
+                stage_skill, problem, prompt=prompt, interface=interface,
+                observation=repair_observation)
+                if stage_skill is not None else ("", None))
+            if skill_projection is not None:
+                events.emit("skill_projection", "selected", round=round_number,
+                            stage=code_stage, **skill_projection)
             persist_state(state)
             active_guidance = guidance if parent_attempt is None else current_guidance
             lesson_ids = [memory_id for item in (active_guidance or {}).get("guidance", [])
@@ -633,8 +668,7 @@ class Runtime:
                     prompt_bundle = build_messages(
                         prompt, interface, candidate, feedback,
                         self.limits.context_chars,
-                        stage_instructions=(stage_skill.model_instructions
-                                            if stage_skill is not None else ""),
+                        stage_instructions=stage_instructions,
                         conditional_rule_packs=(domain_rule_packs
                                                 if stage_skill is not None else ()),
                         stage_policy_complete=stage_skill is not None,
@@ -649,18 +683,37 @@ class Runtime:
                     )
                 except ContextBudgetExceeded as exc:
                     events.emit("llm_context", "rejected", round=round_number,
-                                stage=stage_name, context_manifest=exc.manifest)
+                                stage=stage_name, context_manifest=exc.manifest,
+                                parent_attempt_id=(f"attempt_{parent_attempt:03d}"
+                                                   if parent_attempt is not None else None))
                     stop = "context_limit"
                     break
-                except ValueError:
-                    stop = "context_limit"
+                except ValueError as exc:
+                    context_failure = {
+                        "kind": "context_contract_error", "owner": "agent",
+                        "phase": "context_assembly", "stage": code_stage,
+                        "round": round_number, "exception_type": type(exc).__name__,
+                        "parent_attempt_id": (f"attempt_{parent_attempt:03d}"
+                                              if parent_attempt is not None else None),
+                        "observation_ref": (repair_observation or {}).get("archive_ref"),
+                    }
+                    events.emit("llm_context", "failed", **context_failure, error=str(exc))
+                    context_failure["event_seq"] = events.sequence
+                    state["failure"] = context_failure
+                    stop = "context_contract_error"
                     break
                 context = prompt_bundle.messages
                 prompt_manifest = prompt_bundle.manifest
                 if remaining() <= 0:
                     stop = "deadline"
                     break
-                call_timeout = remaining()
+                call_timeout = model_budget()
+                if call_timeout <= 0:
+                    stop = "verification_budget_reserved"
+                    events.emit("llm", "skipped", round=round_number, stage=stage_name,
+                                reason=stop, remaining_s=remaining(),
+                                verification_reserve_s=self.limits.verification_reserve_s)
+                    break
                 if parent_attempt is not None:
                     call_budget = call_timeout - REPAIR_VERIFICATION_RESERVE_S
                     if call_budget <= 0:
@@ -674,15 +727,20 @@ class Runtime:
                            else REPAIR_FUNCTION_TIMEOUT_CAP_S)
                     call_timeout = min(call_budget, cap)
                 events.emit("llm", "started", round=round_number, stage=stage_name,
-                            timeout_s=call_timeout, context_manifest=prompt_manifest)
+                            timeout_s=call_timeout,
+                            verification_reserve_s=self.limits.verification_reserve_s,
+                            parent_attempt_id=(f"attempt_{parent_attempt:03d}"
+                                               if parent_attempt is not None else None),
+                            context_manifest=prompt_manifest)
                 call_started = time.monotonic()
                 try:
-                    reply = self.model.complete(context, timeout=call_timeout,
+                    reply = self.model.complete(context, timeout=min(call_timeout, remaining()),
                                                 max_tokens=self.limits.max_tokens)
                 except ModelError as exc:
                     events.emit("llm", "result", round=round_number, rc=1,
                                 excerpt=str(exc), stage=stage_name,
                                 elapsed_s=time.monotonic() - call_started,
+                                timeout_s=call_timeout,
                                 context_manifest=prompt_manifest)
                     stop = "model_error"
                     break
@@ -695,6 +753,7 @@ class Runtime:
                             cached_tokens_in=reply.cached_tokens_in,
                             cache_write_tokens_in=reply.cache_write_tokens_in,
                             finish_reason=reply.finish_reason,
+                            reasoning_tokens=reply.reasoning_tokens,
                             elapsed_s=time.monotonic() - call_started, stage=stage_name,
                             context_manifest=measured_context)
                 archive.write_record(f"calls/{round_number:03d}.json",
@@ -702,7 +761,8 @@ class Runtime:
                                       "context_manifest": measured_context,
                                       "stage": code_stage, "timeout_s": call_timeout,
                                       "skills_enabled": self.skills_enabled,
-                                      "stage_skill": stage_skill.identity() if stage_skill else None})
+                                      "stage_skill": stage_skill.identity() if stage_skill else None,
+                                      "skill_projection": skill_projection})
                 if reply.finish_reason != "stop":
                     stop = "incomplete_generation"
                     break
@@ -810,7 +870,8 @@ class Runtime:
             standalone, interface_result = review_text(archived_code, prompt, interface, top)
             observation = static_observation(attempt_record["attempt_id"], digest,
                                              standalone, interface_result,
-                                             source=archived_code)
+                                              source=archived_code)
+            bind_observation_requirements(observation, problem)
             observation["archive_ref"] = archive.add_static_observation(attempt, observation)
             static_observations[attempt] = observation
             persist_state(state)
@@ -840,6 +901,11 @@ class Runtime:
                     continue
                 stop = "static_" + observation["status"]
                 break
+            # Routing chooses the next stage; it cannot grant tool eligibility.
+            # Keep this gate ahead of both lazy selftest generation and Vivado.
+            if (observation.get("status") != "passed"
+                    or observation.get("eligible_for_vivado") is not True):
+                raise ValueError("Vivado route requires a passed, eligible static observation")
             if remaining() <= 0:
                 stop = "deadline"
                 break
@@ -849,6 +915,10 @@ class Runtime:
                 try:
                     bench = (configure_selftest(top) if self.selftest_mode == "config"
                              else generate_selftest(top))
+                    if bench is None:
+                        selftest_status = "budget_reserved"
+                        stop = "verification_budget_reserved"
+                        break
                     archive.add_testbench_inputs(
                         attempt, [bench.path], testbench_origin=bench.origin)
                     if bench.method == "configured":
@@ -882,6 +952,7 @@ class Runtime:
                 stop = "deadline"
                 break
             events.emit("verify_candidate", "started", round=round_number)
+            verification_started = time.monotonic()
             if bench and self.simulation_verifier:
                 result = self.simulation_verifier(archived_source, testbench=bench,
                                                   top=top, timeout=remaining(),
@@ -892,10 +963,12 @@ class Runtime:
             result, report, verification_ref = self._retain_verification_result(
                 result, verification_plan=verification_plan, attempt=attempt,
                 attempt_record=attempt_record, archive=archive)
+            verification_elapsed = time.monotonic() - verification_started
             vivado_observation = verification_observation(attempt_record["attempt_id"],
                                                           digest, result,
                                                           plan_id=verification_plan["plan_id"],
                                                           source=archived_code)
+            bind_observation_requirements(vivado_observation, problem)
             vivado_observation["artifact_manifest_ref"] = verification_ref
             vivado_observation["archive_ref"] = archive.add_verification_observation(
                 attempt, vivado_observation)
@@ -909,7 +982,8 @@ class Runtime:
                             timed_out=stage.get("timed_out", False))
             events.result("verify_candidate", ToolResult(
                 result.status, result.summary, result.retryable,
-                {"result_file": result.evidence.get("result_file")}), round=round_number)
+                {"result_file": result.evidence.get("result_file")}), round=round_number,
+                elapsed_s=verification_elapsed)
             verification_next = advance("vivado_verification", vivado_observation, round_number)
             if verification_next == "candidate_selection":
                 if result.status == "passed":
@@ -951,7 +1025,7 @@ class Runtime:
              static_observations=static_observations, archive=archive, output=output,
              stop=stop, snapshot=snapshot, invoked=invoked,
              retrieved_memory_ids=state["retrieved_memory_ids"],
-             verification=verification)
+             verification=verification, context_failure=context_failure)
         state["selection"] = "final/selection-record.json"
         state["phase"] = "selected"
         persist_state(state)
@@ -972,6 +1046,8 @@ class Runtime:
                           else advance("experience_extraction", extraction))
         if terminal_stage != "complete":
             raise ValueError(f"Unsupported transition from experience_extraction to {terminal_stage}")
+        history_ref = archive.record_solve_history(events.path, stop_reason=stop)
+        state["history_ref"] = history_ref
         state["phase"] = terminal_stage
         state["status"] = "complete"
         persist_state(state)
@@ -984,10 +1060,13 @@ class Runtime:
                    "solution_sha256": hashlib.sha256(selected.encode()).hexdigest(),
                    "elapsed_s": time.monotonic() - started, "archive": str(archive.path),
                    "selection_record": "final/selection-record.json",
+                   "history_record": history_ref,
                    "experience_extraction": {"status": extraction["status"],
                                                "ref": extraction["storage_ref"]},
                    "invoked_skills": [item["name"] for item in invoked],
                    "knowledge_snapshot": snapshot}
+        if context_failure is not None:
+            summary["failure"] = context_failure
         output.write("solve-result.json", json.dumps(summary, indent=2))
         events.emit("agent", "finished", **summary)
         return summary

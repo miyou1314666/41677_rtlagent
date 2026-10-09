@@ -11,33 +11,37 @@ invocation. The coordinator owns retries and stopping.
 
 ## Model Instructions
 
-Treat the original problem and explicit interface as the highest authority.
-Requirement labels, compact assumptions, rule packs and DesignGuidance are
-secondary data and apply only when consistent with those inputs. Keep the exact
-public interface.
+Treat the problem and explicit interface as the highest authority.
+Implement every specified mode. Preserve every required behavior, boundary, timing, width,
+signedness and exact public interface. Declare signals legally and once; use
+complete synthesizable RTL with no overlapping drivers.
 
-Implement every specified mode, priority, latency and boundary. Do not replace a
-required behavior with a familiar convention or add latency to meet timing.
+- Derive the event predicate from the specification, preserving edge/level meaning.
+- Give each retry counter one meaning; count only the specified event.
+- For a required consecutive-token sequence, preserve mismatch/overlap policy.
 
-Use synthesizable RTL with complete assignments, intentional storage and no
-overlapping drivers. Use nonblocking assignments for state. Reset timing is
+Use nonblocking assignments for state. Reset timing is
 behavior: test a synchronous reset inside clock-only event control and never
 add a reset edge; for an asynchronous reset add only the specified assertion
 edge and polarity. Never infer asynchronous reset from a name or template or
-invent a reset. Preserve required clock edge and reset/control priority. Before
-arithmetic, confirm operand, intermediate, comparison and destination widths and
-signedness. Apply only supplied task-specific packs; never infer missing
-feature from one.
+invent a reset. Preserve the
+required clock edge, value and control priority.
+
+Check formula operators, widths and signedness before arithmetic. Apply only
+supplied task-specific packs; never infer a missing feature.
 
 Return only one complete `verilog` code fence containing the exact top and every
-required helper as synthesizable RTL. Do not return prose or a testbench.
+required helper. Do not return prose or a testbench.
 
 ## Conditional Model Instructions
 
 ### combinational
 
 Assign every output and temporary on every path, use blocking assignments in
-combinational procedures, and do not create a latch or a second driver.
+combinational procedures, and do not create a latch or a second driver. Continuous
+assignments are concurrent: use stage nets or ordered blocking updates for
+dependent calculations. Select transformed versus raw input before its consumers
+and preserve any consumer that explicitly requires the raw value.
 
 ### sequential
 
@@ -49,19 +53,23 @@ assertion edge: `negedge` for active-low or `posedge` for active-high, then hand
 reset first. Do not use both reset edges, infer timing or polarity from a name,
 or change synchronous reset to asynchronous for convenience. Assign every
 resettable state and output its specified reset value, preserve the stated
-reset/load/enable priority, and retain sampled-old-state semantics, stage
-boundaries, throughput and cycle latency.
+reset/load/enable priority, and retain sampled-old-state semantics, stage boundaries, throughput,
+pulse clearing and cycle latency.
 
 ### arithmetic_signedness
 
 Size and sign operands, intermediates, bounds and destinations deliberately.
 Clamp or reduce before narrowing when specified; modulo-by-slicing requires the
-matching power of two. Handle two's-complement zero and minimum-negative cases.
+matching power of two. For N-bit signed addition, overflow follows operand and
+N-bit result signs, not carry bit N. Apply signed interpretation to both operands
+of the affected comparison while preserving unsigned consumers. Handle zero,
+-1 and the minimum two's-complement value where relevant.
 
 ### counter
 
 Size the counter for its inclusive range, distinguish counts from indices, and
-implement terminal rollover, hold and pulse timing from the specified sampled state.
+implement terminal rollover, hold and pulse timing from the specified sampled
+state. Count retries, gaps or attempts exactly once at their stated boundary.
 
 ### packing_mapping
 
@@ -82,7 +90,8 @@ transparency and hold behavior without substituting an edge-triggered register.
 ### fsm_handshake
 
 Cover all states, transitions, priorities and Moore/Mealy timing. Accept data only
-under the specified handshake and hold payload and state under backpressure.
+under the specified handshake and hold payload and state under backpressure. Map
+sequence states to reachable accepted prefixes and preserve completion effects.
 
 ## Maintainer Reference
 
@@ -92,9 +101,11 @@ into every generation call. `Conditional Model Instructions` is the canonical
 shared source for eight specialist packs. The host ranks positive
 ProblemDefinition feature matches and injects at most two packs into generation
 and later repair calls in the same candidate chain; it never expands them into
-another full Skill. This audience, maintenance text and linked references are not
-model context. Each call's context manifest hashes the exact projections and
-records selected pack IDs.
+another full Skill. The conservative projection selector may remove the three
+event/retry/sequence bullets only for an explicit purely combinational contract
+without contradictory timing terms. This audience, maintenance text and linked
+references are not model context. Each call's context manifest hashes the exact
+projections and records selected pack IDs.
 
 The host calls the model once, extracts the fenced source, rejects incomplete or
 repeated output, archives a `CandidateAttempt`, and routes it to static and

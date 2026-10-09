@@ -87,8 +87,13 @@ def _apply_unified_diff(parent: str, patch: str) -> tuple[str, int]:
             marker, text = line[0], line[1:]
             if marker in " -":
                 if original_cursor >= len(original) or original[original_cursor] != text:
+                    expected = (repr(original[original_cursor][:160])
+                                if original_cursor < len(original) else "<end of parent>")
                     raise CandidateResponseError(
-                        "patch context does not exactly match the archived parent")
+                        "patch context does not exactly match the archived parent "
+                        f"(hunk {hunks + 1}, patch line {index + 1}, "
+                        f"parent line {original_cursor + 1}); "
+                        f"parent excerpt: {expected}; patch excerpt: {text[:160]!r}")
                 original_cursor += 1
                 seen_old += 1
             if marker in " +":
@@ -98,7 +103,10 @@ def _apply_unified_diff(parent: str, patch: str) -> tuple[str, int]:
                 hunk_changed = True
             index += 1
         if seen_old != old_count or seen_new != new_count:
-            raise CandidateResponseError("patch hunk line counts do not match its header")
+            raise CandidateResponseError(
+                f"patch hunk {hunks + 1} line counts do not match its header: "
+                f"declared old/new {old_count}/{new_count}, "
+                f"observed {seen_old}/{seen_new}")
         if not hunk_changed:
             raise CandidateResponseError("each patch hunk must change at least one line")
         changed = True

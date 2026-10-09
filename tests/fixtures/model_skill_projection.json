@@ -3,33 +3,33 @@
   "purpose": "mod10_runtime_skill_projection_regression",
   "skills": {
     "rtl-candidate-generation": {
-      "full_skill_chars": 5222,
-      "full_skill_sha256": "sha256:79367a1df9579e88efac5eba83bbab911017ad7440229a4c2af761d484d2eef8",
-      "model_instructions_chars": 1199,
-      "context_total_chars": 3429,
+      "full_skill_chars": 5982,
+      "full_skill_sha256": "sha256:d58fbffb59c839f73d7ebcdf8a86bbe7911da2a88fb8d8835b71d90d0f6030b0",
+      "model_instructions_chars": 1165,
+      "context_total_chars": 3682,
       "context_sections": {
         "system_policy": 689,
-        "stage_skill": 1259,
-        "conditional_stage_skill": 488,
+        "stage_skill": 1225,
+        "conditional_stage_skill": 775,
         "original_specification": 784,
         "explicit_interface": 209
       }
     },
     "rtl-candidate-repair": {
-      "full_skill_chars": 4146,
-      "full_skill_sha256": "sha256:bdac145fc5ba1a1575d09a47cf42c1976d9c896318264f6bc049b9b9046f0d68",
-      "model_instructions_chars": 987,
-      "context_total_chars": 4270,
+      "full_skill_chars": 4310,
+      "full_skill_sha256": "sha256:dce6338730dac622d0452605130d254ffdc6b64778ac3186dcb676f6a0a384ac",
+      "model_instructions_chars": 997,
+      "context_total_chars": 4567,
       "context_sections": {
         "system_policy": 689,
-        "stage_skill": 1047,
-        "conditional_stage_skill": 488,
+        "stage_skill": 1057,
+        "conditional_stage_skill": 775,
         "original_specification": 789,
         "explicit_interface": 209,
         "previous_candidate": 671,
         "candidate_observation": 377
       },
-      "pre_observation_projection_context_chars": 4836,
+      "pre_observation_projection_context_chars": 5133,
       "observation_projection_saved_chars": 566
     }
   }

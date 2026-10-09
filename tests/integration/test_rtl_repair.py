@@ -120,7 +120,9 @@ class RepairRuntimeTests(unittest.TestCase):
                                       and event['event'] == 'started']), 1)
 
     def test_duplicate_ansi_declaration_is_repaired_and_reverified(self):
-        source = SOURCE.replace(' always', ' reg [7:0] q;\n always')
+        # A declaration after the process reaches the compiler: the static
+        # prefix checker intentionally stops at the first executable statement.
+        source = SOURCE.replace('endmodule', ' reg [7:0] q;\nendmodule')
         result, output, archive, model, calls, _ = self.solve(
             [source], [('compile', DUPLICATE), (None, 'checked')])
         self.assertEqual(result['selected_attempt'], 2)

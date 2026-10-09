@@ -16,11 +16,115 @@ from agent.run.workspace import Workspace
 from agent.run.artifacts import RunArtifacts
 from agent.run.events import Events
 from agent.solver.runtime import Limits, Runtime
+from agent.solver.routing import next_stage
+from agent.solver.stages import verification_observation
+from agent.tools.execution.base import ProcessResult
+from agent.tools.vivado.candidate import verify_candidate
 from serve.service import ServiceError, SolveRequest
 from serve.api import main
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+class ToolFailureRepairTests(unittest.TestCase):
+    """Run the real verifier and solver with recorded-style process outcomes."""
+
+    def run_solve(self, *, diagnostic, returncode, skills_enabled=True):
+        from tests.unit.test_runtime import GOOD, INTERFACE, PROMPT, SequenceModel
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        repaired = GOOD.replace("assign y = a;", "assign y = (a);")
+        model = SequenceModel([GOOD, repaired])
+        verification_results = []
+
+        def fake_execute(argv, *, cwd, log, timeout):
+            stage = log.name.split(".")[0]
+            first_verification = not verification_results
+            failed = stage == "synthesize" and first_verification
+            content = {"preflight": "FODEX_PREFLIGHT_PASS\n",
+                       "synthesize": "FODEX_SYNTH_PASS\n"}.get(stage, "")
+            if failed:
+                content = diagnostic
+            log.write_text(content, encoding="utf-8")
+            if stage == "synthesize" and not failed:
+                for name in ("synthesized.dcp", "utilization.rpt", "timing_summary.rpt"):
+                    (cwd / name).write_text("fixture artifact", encoding="utf-8")
+            return ProcessResult(returncode if failed else 0, False, 0.001, str(log))
+
+        def verify(source, *, top, timeout):
+            result = verify_candidate(source, top=top, timeout=timeout,
+                                      use_environment=False, scratch=root / "eda")
+            verification_results.append(result)
+            return result
+
+        events = Events(root / "trace.jsonl")
+        self.addCleanup(events.close)
+        tools = {name: name for name in ("vivado", "xvlog", "xelab", "xsim")}
+        with patch("agent.tools.vivado.candidate.discover_tools", return_value=tools), \
+                patch("agent.tools.vivado.candidate.native.execute", side_effect=fake_execute):
+            result = Runtime(model, verify, Limits(), skills_enabled=skills_enabled,
+                             selftest_mode="off").solve(
+                prompt=PROMPT, interface=INTERFACE, output=Workspace(root), events=events,
+                archive=RunArtifacts(root / "runs", "fixture", {"problem": PROMPT}))
+        trace = [json.loads(line) for line in (root / "trace.jsonl").read_text(
+            encoding="utf-8").splitlines()]
+        return result, root, model, verification_results, trace, repaired
+
+    def test_tool_crash_stops_before_model_repair_with_skills_on_or_off(self):
+        diagnostic = (
+            "INFO: [Common 17-3922] A valid Vivado license has been detected.\n"
+            "INFO: [Synth 8-6155] done synthesizing module 'TopModule'\n")
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                result, root, model, outcomes, trace, _ = self.run_solve(
+                    diagnostic=diagnostic, returncode=0xC0000374,
+                    skills_enabled=skills_enabled)
+                self.assertEqual(len(model.contexts), 1)
+                self.assertEqual(len(outcomes), 1)
+                self.assertEqual(result["stop_reason"], "verification_unavailable")
+                self.assertIsNone(result["selected_attempt"])
+                self.assertEqual((root / "solution.v").read_text(encoding="utf-8"), "")
+                self.assertFalse(any(row.get("stage") == "rtl-candidate-repair"
+                                     for row in trace if row.get("tool") == "llm"))
+                observation = verification_observation("attempt_001", "a" * 64, outcomes[0])
+                self.assertFalse(observation["cause"]["actionable"])
+                self.assertFalse(observation["cause"]["retryable"])
+                self.assertNotEqual(observation["cause"]["owner"], "candidate")
+                self.assertEqual(next_stage("vivado_verification", observation,
+                                            round_number=1, round_limit=3, remaining_s=10),
+                                 "candidate_selection")
+                failed_stage = next(row for row in trace if row.get("tool") == "synthesize")
+                self.assertEqual(failed_stage["rc"], 0xC0000374)
+                stored = json.loads((Path(result["archive"]) / "attempts/attempt_001/verification"
+                                     / "vivado-result.json").read_text(encoding="utf-8"))
+                self.assertEqual(stored["stages"][-1]["returncode"], 0xC0000374)
+                self.assertEqual(stored["status"], "unavailable")
+
+    def test_real_rtl_error_and_critical_warning_still_enter_model_repair(self):
+        notice = "INFO: [Common 17-3922] A valid Vivado license has been detected.\n"
+        for diagnostic in (
+                "ERROR: [Synth 8-2715] width mismatch [solution.sv:17]",
+                "CRITICAL WARNING: [Synth 8-9873] overwriting previous definition [solution.sv:70]"):
+            for returncode in (1, 2):
+                with self.subTest(diagnostic=diagnostic, returncode=returncode):
+                    result, root, model, outcomes, trace, repaired = self.run_solve(
+                        diagnostic=notice + diagnostic, returncode=returncode)
+                    self.assertEqual(len(model.contexts), 2)
+                    self.assertEqual(len(outcomes), 2)
+                    observation = verification_observation("attempt_001", "a" * 64, outcomes[0])
+                    self.assertEqual(observation["cause"]["owner"], "candidate")
+                    self.assertTrue(observation["cause"]["actionable"])
+                    self.assertEqual(next_stage("vivado_verification", observation,
+                                                round_number=1, round_limit=3, remaining_s=10),
+                                     "error_memory_retrieval")
+                    self.assertEqual(result["selected_attempt"], 2)
+                    self.assertEqual((root / "solution.v").read_text(encoding="utf-8"), repaired)
+                    sent = "\n".join(message["content"] for message in model.contexts[1])
+                    self.assertIn(diagnostic, sent)
+                    self.assertTrue(any(row.get("stage") == "rtl-candidate-repair"
+                                        for row in trace if row.get("tool") == "llm"))
 
 
 class TraceSafetyTests(unittest.TestCase):

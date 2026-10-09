@@ -6,6 +6,15 @@ retrieval stage, tool call or source dependency.
 
 ## Responsibilities
 
+The model-facing checklist uses concise rules for constructs present in the task.
+It asks for one focused review of the chosen implementation instead of a separate
+example trace for every requirement and unrelated circuit family. This preserves
+the required behavior and host verification gates; it does not limit correction
+of a discovered inconsistency. Event qualification, retry accounting, sequence
+prefixes and transformed operands remain explicit because archived failures
+showed that generic instructions alone can miss them. Shorter instructions are
+not evidence of faster inference or equal correctness; those require model runs.
+
 The model writes a complete DUT and its helpers in one Verilog code fence, saved
 by the host as a single `candidate.sv`. The host's call, identity and archive
 responsibilities are described in the [handoff reference](handoff.md).
@@ -102,6 +111,31 @@ slice valid at the default can fail at the smallest value. Separate address
 width from occupancy width, and use an elaboration-time branch when legal
 parameter values need different declarations. Preserve the declared domain.
 
+## Mixed Signed and Unsigned Consumers
+
+Archived Set02 Skill-v1 Prob050 compares two's-complement operands with a
+handwritten sign branch whose opposite-sign case is reversed: `~a[3]`.
+The original prompt and final source identify the error; the retained evaluator
+reports 128 mismatches in 256 samples. Set01 Skill-v1 Prob051 uses the unsigned
+carry bit of a widened sum as the sign of the narrow signed result; its retained
+evaluator reports 64 mismatches in 256 samples. These are functional failures
+after compilation and synthesis, not model-transport failures.
+
+The model rules therefore scope signedness to each operation. Do not redeclare
+shared unsigned ports as signed to repair one signed comparison: other outputs
+may intentionally use unsigned arithmetic. For equal-width two's-complement
+operands, `$signed(a) <= $signed(b)` expresses the signed comparison directly;
+different widths require the intended extension first. For N-bit signed addition,
+overflow is equal operand signs with a different sign in the N-bit sum. Carry
+bit N answers a different question. A subtraction requires its own overflow
+condition; do not apply the addition rule unchanged.
+
+Independent four-bit review cases: `7+1` has signed overflow without unsigned
+carry; bit patterns `15+1` have unsigned carry but represent `-1+1` without
+signed overflow. Signed `-8 <= 0` is true while the same unsigned bit patterns
+satisfy `8 <= 0` as false. These examples review the mathematical distinction;
+they are not new RTL simulation or evidence that a model follows the rule.
+
 ## Saturating Add/Subtract
 
 Apply this decision when the current task explicitly requires a saturated
@@ -136,6 +170,104 @@ per candidate chain. This reference
 is maintenance material and is not loaded into model context. The edit adds no retrieved entry:
 catalog promotion still requires the separate evidence review and held-out
 evaluation in the [experience policy](../../../docs/runtime-experience-policy.md).
+
+## Transformed Operands and Sequence Transitions
+
+These checks address two distinct causal mistakes: a downstream expression still
+uses the raw input after a branch transforms a temporary, or a state transition
+accepts a sequence without consuming every required token. Apply the corresponding
+check only when the current specification requires that transform or sequence.
+Generation traces the dependence or transition before emitting RTL; repair starts
+from the mismatching output and the affected path. Both keep the existing output
+format and model-call budget.
+
+For a procedural calculation, selecting an effective value must precede computing
+results that depend on it. Merely assigning the effective-value temporary later
+does not update an earlier product. A separate continuous expression may be a
+valid implementation; don't require one procedural layout or remove required
+pipeline stages. Some consumers intentionally use raw data.
+
+Independent arithmetic review example: a five-bit payload is XOR-decoded with 9
+only when enabled, then multiplied by a position and reduced modulo 32.
+
+| Raw payload | Decode enabled | Position | Effective payload | Required contribution | Contribution incorrectly using raw input |
+| --- | --- | --- | --- | --- | --- |
+| 10 | yes | 3 | 3 | 9 | 30 |
+| 31 | yes | 5 | 22 | 14 | 27 |
+| 10 | no | 3 | 10 | 30 | 30 |
+
+For a consecutive sequence, derive the meaning of each prefix state from the
+specification. A completion transition must correspond to consuming the entire
+sequence; checking only that the next-state encoding equals a success value does
+not establish that its incoming transitions are valid. Mismatch, overlap, stalls,
+reset/abort and the post-match state need their specified policies.
+
+Independent sequence review example: detect `A,B,A` on accepted tokens, allow
+overlapping matches, ignore unaccepted tokens, and clear history on reset/abort.
+
+| Accepted token stream | Required match positions (one-based) | What it distinguishes |
+| --- | --- | --- |
+| A,A | none | Missing the middle token cannot complete a match |
+| A,A,B,A | 4 | A repeated first token restarts the prefix |
+| A,B,A,B,A | 3 and 5 | This example explicitly permits overlap |
+| A,B,B,A | none | Wrong order cannot preserve an unsupported partial match |
+
+If an unaccepted C occurs between A and B, it does not enter the accepted stream.
+Reset/abort coincident with a would-be final A suppresses the match and clears
+history in this example. A task requiring a nonoverlapping detector or a locked
+post-match state must retain that different behavior. These examples are review
+oracles, not benchmark answers, simulated RTL, or evidence of model improvement.
+
+The concise conditional checks live in both stages' `Model Instructions`.
+This reference remains maintainer-only; no error-catalog entry is automatically
+promoted, and no extra selftest, model call, or verification claim is introduced.
+
+## Event Qualification, Retry Accounting and Repair Preservation
+
+Set02 Skill-v2 retained failures motivate these checks. The model-facing rules
+are in generation and repair; this section is maintenance context, not an
+additional model prompt. No benchmark answer or testbench is injected.
+
+| Evidence reviewed | Causal mistake | Required check and boundary |
+| --- | --- | --- |
+| Prob121/122/123: final RTL and independent logs, first pulse mismatch at sample 263 | Added an old-history-low condition to a high-level predicate | With enabled samples `1,1,1`, a high-level predicate accepts all three, whereas rising-edge detection starting from low accepts only the first. Select the predicate from the specification; retain explicitly required history updates and sample enables. |
+| Prob147: final RTL and independent log, premature failure at sample 27 | Initialized a remaining-retries counter to zero and required it to be positive for retry | Used-count starts at zero and compares below the allowed number; remaining-count starts at the allowed number and compares above zero. Update on the specified retry-consumption edge, and keep the initial attempt separate. Zero allowed retries must still allow the initial attempt. |
+| Prob147: first compilation log, parent candidate and second model response | Fixing declaration placement removed the idle cancel branch | Compare parent/child control priority against the original task. If cancel wins over start, asserting both in idle must stay idle. Do not preserve a parent branch that contradicts the specification. This particular idle combination was absent from the retained testbench; it is a source-level finding, not a measured test failure. |
+
+Review retry boundaries with zero, one and multiple allowed retries, cancellation
+in each state, and success coincident with expiration. These are conditional
+design checks, not a mandate for a particular state encoding or counter layout.
+
+The model-facing retry rule pairs initialization with its availability predicate:
+for R retries *after* the initial attempt, used starts at zero and compares below
+R, or remaining starts at R and compares above zero. Consume one retry at the
+task's specified edge, not at both gap entry and exit. When every attempt expires
+and no cancellation occurs, R=0,1,2 allow respectively 1,2,3 attempts. A new
+transaction restores its budget. These relations do not apply unchanged to a
+specification whose limit counts total attempts rather than additional retries.
+This refines the existing rule in both model stages; it does not add a catalog
+entry, require a separate reasoning response, or establish model improvement.
+
+The independent developer test
+`tests.integration.test_event_qualification` checks sampled level and rising-edge
+predicates with two equivalent correct implementations and three deliberate faults:
+forcing edge qualification, forcing level qualification, and updating history
+while sampling is disabled. Its oracle uses accepted sample history, enumerates
+five-edge streams for both modes and checks reset priority. It requires an
+explicit Windows `FODEX_TEST_VIVADO_ROOT` and an ASCII artifact directory outside
+the source tree. It establishes the example's behavioral distinctions, not model
+adherence, benchmark improvement, arbitrary X/Z behavior or synthesis quality.
+The existing sequence-prefix rule already covers Prob156's missing intermediate
+state; avoid appending another copy of that rule. Existing declaration and
+strict-patch rules likewise remain the authority for those constructs.
+
+Prob145's archived first response took about 593 seconds, including about
+574 seconds before formal content; Skill/context preparation took about 0.118
+seconds. These timings locate the wait but do not establish that the Skill
+caused it. Prompt changes require later model evaluation for accuracy and latency;
+software regression alone cannot establish either improvement. No deadline,
+model setting, tool invocation, scoring policy or shared experience catalog is
+changed by these instructions.
 
 ## Keep the First Candidate Direct
 

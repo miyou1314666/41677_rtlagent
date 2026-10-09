@@ -33,7 +33,9 @@
       "cause": "The candidate RTL contains an incomplete or malformed declaration or statement that the Vivado SystemVerilog compiler cannot parse.",
       "actions": [
         "Start with the first causal VRFC diagnostic and its retained candidate source location.",
-        "Correct the smallest incomplete declaration or statement while preserving the public interface and unrelated behavior.",
+        "Correct the smallest incomplete declaration or statement and its affected uses, preferably with a localized patch; preserve the exact public interface.",
+        "For sequential RTL, compare affected state branches with the original task and parent. Preserve specified reset, cancellation, start, hold and completion priority; a branch that holds state can still block a lower-priority action. Do not preserve parent behavior that contradicts the task.",
+        "If returning full source, retain unrelated parent branches and check simultaneous controls in affected states; a declaration diagnostic does not justify redesigning the controller.",
         "Rerun the complete frozen verification plan on the reconstructed candidate."
       ],
       "counterindications": [
@@ -51,8 +53,8 @@
       ],
       "evidence": {
         "source_hashes": [
-          "sha256:8f07e548c53e73fcf2ee384ea23792dfb14ca355c75c28b930e57c23f6dc329c",
-          "sha256:641bed7e4601653ae4605d13072d90d8309ee71cfa0a72a05244327365e788c1"
+          "sha256:29e129b187b8b51b307f904b5db9d22bd33b8faa2ca63e7b650ced3d93c9bc58",
+          "sha256:894c1d11515dcdaf36d58e8b52562f3336ac621d299c1b6a78ecea2644173946"
         ],
         "evidence_refs": [
           "tests/fixtures/runtime_error_experience/evaluation.json",
@@ -60,6 +62,7 @@
           "tests/unit/test_runtime.py#test_verified_focused_repair_extracts_only_run_local_candidate_experience",
           "tests/unit/test_runtime_skills.py#test_verification_observation_records_matching_context",
           "tests/unit/test_runtime_skills.py#test_error_guidance_ranks_exact_code_before_phrase_and_merges_duplicates",
+          "tests/unit/test_runtime_error_knowledge.py",
           "tests/fixtures/runtime_error_experience/failed_candidate.sv",
           "tests/fixtures/runtime_error_experience/repaired_candidate.sv"
         ]
@@ -69,6 +72,165 @@
         "reviewer": "repository-reviewed-full-regression",
         "policy_version": "full-regression-error-seed-v1",
         "evaluation_ref": "tests/fixtures/runtime_error_experience/evaluation.json"
+      }
+    },
+    {
+      "id": "ansi-port-redeclaration",
+      "kind": "error_lesson",
+      "applicability": [
+        "Candidate ANSI port is declared again as a body variable; use only when the declaration diagnostic identifies this conflict."
+      ],
+      "diagnostic_codes": [
+        "[VRFC 10-9336]"
+      ],
+      "stable_phrases": [
+        "redeclaration of ANSI port",
+        "is redeclared in the module body"
+      ],
+      "match_conditions": {
+        "stages": [
+          "compile",
+          "static"
+        ],
+        "tools": [
+          "vivado",
+          "fodex-static"
+        ],
+        "tool_versions": [
+          "2026.1",
+          "1"
+        ],
+        "languages": [
+          "systemverilog"
+        ],
+        "rtl_constructs": [
+          "module_interface",
+          "net_or_variable_declaration"
+        ]
+      },
+      "cause": "An ANSI header already declares the port; a separate body declaration attempts to redeclare the same object.",
+      "actions": [
+        "Locate the reported port in the header and body, then identify its existing drivers before changing declarations.",
+        "For a procedurally driven output whose interface permits a variable, declare reg/logic once in the ANSI header and remove only the duplicate body declaration.",
+        "If the output must remain a net, use a distinct internal variable and a continuous assignment; redirect its existing procedural drivers without adding a register stage.",
+        "Preserve port order, direction, width, signedness and required net type. Do not rename or delete the public port, remove its drivers, or change state branches, reset, hold or control priority.",
+        "Apply the same focused correction to each reported duplicate, then rerun static checks and the frozen verification plan. Declaration success is not functional proof."
+      ],
+      "counterindications": [
+        "Non-ANSI port declarations legitimately split header names and body declarations.",
+        "A nested local variable shares a name but does not redeclare the port.",
+        "Multiple drivers, width errors or generic syntax errors without this declaration conflict.",
+        "Environment, testbench, license or cancellation failures."
+      ],
+      "limitations": [
+        "Reviewed against Vivado 2026.1 and the Fodex static ANSI declaration check version 1.",
+        "No change to the design algorithm is justified by this diagnostic.",
+        "Software tests establish retrieval and exclusion, not model-quality improvement."
+      ],
+      "verification_scope": [
+        "compile",
+        "elaborate",
+        "synthesize"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:cc334e72401e22e63ded0c16ba13957f4f3e1c5a1c3e70bdf850a0b07e10893f",
+          "sha256:21010653ff3f0ed3c784d10d80257b6b6cd4155a98eaf6cb94cbb1c982ec26ce"
+        ],
+        "evidence_refs": [
+          "tests/fixtures/runtime_error_experience/ansi_review.json",
+          "tests/unit/test_runtime_error_knowledge.py",
+          ".agents/skills/verilog-error-memory/references/error-memory.json#rtl-syntax-error",
+          "tests/unit/test_runtime.py#test_verified_focused_repair_extracts_only_run_local_candidate_experience",
+          "tests/unit/test_runtime_skills.py#test_verification_observation_records_matching_context",
+          "tests/unit/test_runtime_skills.py#test_error_guidance_ranks_exact_code_before_phrase_and_merges_duplicates",
+          "tests/fixtures/runtime_error_experience/ansi_failed.sv",
+          "tests/fixtures/runtime_error_experience/ansi_repaired.sv"
+        ]
+      },
+      "trust_state": "promoted",
+      "promotion": {
+        "reviewer": "repository-reviewed-full-regression",
+        "policy_version": "full-regression-error-seed-v1",
+        "evaluation_ref": "tests/fixtures/runtime_error_experience/evaluation.json"
+      }
+    },
+    {
+      "id": "procedural-assignment-variable-target",
+      "kind": "error_lesson",
+      "applicability": [
+        "Vivado reports procedural assignment to a non-register and the source confirms a procedural assignment to a net."
+      ],
+      "limitations": [
+        "Applies only to candidate-owned procedural assignments to nets confirmed by the diagnostic and source.",
+        "Successful declaration correction does not establish correctness of unrelated arithmetic, state or timing behavior.",
+        "Retained Qwen3-14B repairs passed independent functional checks; isolated score gain from this lesson has not been measured."
+      ],
+      "verification_scope": [
+        "compile",
+        "elaborate",
+        "simulate",
+        "synthesize"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:897f2f7edd8e2f7bbab3d25b94158aa95dcdb860d20d7512f614a60b647bf598",
+          "sha256:822208426a45a9f4d190e343cd933b91fb978c5f34339661e5c6a8e52caa4373",
+          "sha256:54bdaa0cf48b141a63d9de15820e60493b91202611f87f35bb5b5a75e6dcafba",
+          "sha256:6064c69eeb7ba894945584f24d97f17588cad5939c8b2fd91df77268a508f873",
+          "sha256:6745532e15622f3ab969ef244a8329f496422fca0dc2398fddbb8a88c367ecac",
+          "sha256:c8709441d869a10001c02421b67bbc5168d7faa405791eaa504e97a4866eae7f",
+          "sha256:58513fe6ccedaa5a665f3798a1d6f0d1bfc2dee9a92e6825c12497ca01c22f6a",
+          "sha256:c0bc4f0c05ad6d7eb9578c80a8db008bb8d11eb200e936df95c6dd6f05faf15e",
+          "sha256:b9f375edf1bd459d938d29853d2bf7a03e15139f60f822a5cf205065b1f3aa5e",
+          "sha256:f0c593db78da98aa62075810a1f1968e9837ad1cd2ae30bd5e95f9d8ccf0c232"
+        ],
+        "evidence_refs": [
+          "experience-review/reviews/procedural-assignment-variable-target.json",
+          "experience-review/candidates.json#exp_722977c5aac42102"
+        ]
+      },
+      "diagnostic_codes": [
+        "[VRFC 10-1280]"
+      ],
+      "stable_phrases": [
+        "procedural assignment to a non-register"
+      ],
+      "cause": "An object assigned in an always block is declared as a wire or default net port and cannot be a procedural assignment target.",
+      "actions": [
+        "Locate the reported object and its drivers. Use a variable type only for procedural assignment targets, preserving width and signedness.",
+        "If variable ports are permitted, declare output reg/logic once in the ANSI header without redeclaring it in the body. If the interface requires a net port, drive it continuously from an internal variable.",
+        "Pure combinational logic may instead use an equivalent continuous assignment, preserving every branch, expression and four-state behavior. Do not replace sequential storage with combinational logic.",
+        "Rerun the original verification plan. This correction addresses declaration and driver-type errors; it does not establish correctness of unrelated behavior."
+      ],
+      "counterindications": [
+        "Do not alter valid continuously driven nets, inout ports or specified resolved multi-driver nets.",
+        "Multiple procedural drivers require separate conflict resolution; changing the declaration alone is insufficient.",
+        "Do not apply this RTL correction to tool, license, network or testbench failures."
+      ],
+      "match_conditions": {
+        "stages": [
+          "compile"
+        ],
+        "tools": [
+          "vivado"
+        ],
+        "tool_versions": [
+          "2026.1"
+        ],
+        "languages": [
+          "systemverilog"
+        ],
+        "rtl_constructs": [
+          "procedural_assignment",
+          "net_or_variable_declaration"
+        ]
+      },
+      "trust_state": "promoted",
+      "promotion": {
+        "reviewer": "user-authorized-evidence-review",
+        "policy_version": "bounded-declaration-repair-14b-review-v1",
+        "evaluation_ref": "experience-review/reviews/procedural-assignment-variable-target.json"
       }
     }
   ]

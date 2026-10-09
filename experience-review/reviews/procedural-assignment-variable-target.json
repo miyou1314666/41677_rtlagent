@@ -1,0 +1,276 @@
+{
+  "schema_version": 1,
+  "date": "2026-10-08",
+  "candidate_id": "exp_722977c5aac42102",
+  "decision": "promoted",
+  "catalog_entry_id": "procedural-assignment-variable-target",
+  "replaces_trial_id": "trial-exp-722977c5aac42102",
+  "reviewer": "user-authorized-evidence-review",
+  "policy_version": "bounded-declaration-repair-14b-review-v1",
+  "authorization": "User requested formal promotion of the supported lesson and candidate-only retention of the other five.",
+  "claim_scope": [
+    "Vivado reports procedural assignment to a non-register and the source confirms a procedural assignment to a net."
+  ],
+  "comparison_scope": "Completed repair-chain evidence; not a controlled measurement of isolated lesson gain.",
+  "source_generation": "Candidate originated in earlier 27B evidence; evaluation below uses later 14B runs.",
+  "related_tasks": "Prob013-015 are variants of one task family and are not counted as independent task families.",
+  "boundary_case": {
+    "task": "Prob052_signed_rounding_v04",
+    "score": 0.2,
+    "mismatches": 32,
+    "samples": 64,
+    "use": "Retained limitation example, excluded from successful functional evidence."
+  },
+  "parent_catalog_hash": "sha256:7c78b7400a89b8e8386dc3fbf0ca14c3a16d58e07c6be892c2706fd4347fec84",
+  "evidence": [
+    {
+      "task": "Prob013_line_code_encoder_v04",
+      "model": "qwen3-14b",
+      "score": 1.0,
+      "independent_samples": 16,
+      "mismatches": 0,
+      "change": "Declaration type only; all remaining RTL text is unchanged.",
+      "artifacts": [
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob013/agent/runs/488875e192cc4a8f8b74c37edd0fdeb6/attempts/attempt_001/inputs/rtl/0_candidate.sv",
+          "sha256": "sha256:897f2f7edd8e2f7bbab3d25b94158aa95dcdb860d20d7512f614a60b647bf598"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob013/agent/runs/488875e192cc4a8f8b74c37edd0fdeb6/attempts/attempt_002/inputs/rtl/0_candidate.sv",
+          "sha256": "sha256:822208426a45a9f4d190e343cd933b91fb978c5f34339661e5c6a8e52caa4373"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob013/agent/runs/488875e192cc4a8f8b74c37edd0fdeb6/attempts/attempt_001/observations/vivado.json",
+          "sha256": "sha256:aca20343aadad4dc1e7a2bd477c970841e3934a870da80b1bfb32c32789ef448"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob013/agent/runs/488875e192cc4a8f8b74c37edd0fdeb6/calls/002.json",
+          "sha256": "sha256:1c8fd8be7806c4365529126b534c75058d05fb13895e427853996ac563404adb"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob013/agent/runs/488875e192cc4a8f8b74c37edd0fdeb6/attempts/attempt_002/verification/vivado-result.json",
+          "sha256": "sha256:2477d436b10ca73dbaead9e81b30f9404fd65cec3a02eb4ce61e77679d082b46"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob013/result.json",
+          "sha256": "sha256:3ecd07e49049e93f58c7785c1ce3a14b7b69eb275cf078f9be790bf63dffc81b"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob013/evaluation/judge.log",
+          "sha256": "sha256:2c71fee421c0bd7585746f63badcd8e7ac3a33583544f6b36e48fa5f15843668"
+        }
+      ],
+      "diagnostic": {
+        "stage": "compile",
+        "code": "[VRFC 10-1280]",
+        "message": "procedural assignment to a non-register"
+      },
+      "repair_diff": "--- before.sv\n+++ after.sv\n@@ -2,3 +2,3 @@\n     input  [3:0] symbol,\n-    output [5:0] code\n+    output reg [5:0] code\n );\n",
+      "verification": {
+        "internal_compile_elaborate_synthesize": "passed",
+        "independent_reference_test": "passed",
+        "tool": "Vivado 2026.1"
+      }
+    },
+    {
+      "task": "Prob014_line_code_encoder_v05",
+      "model": "qwen3-14b",
+      "score": 1.0,
+      "independent_samples": 16,
+      "mismatches": 0,
+      "change": "Declaration type only; all remaining RTL text is unchanged.",
+      "artifacts": [
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob014/agent/runs/03599eb080c94237b87a43fb9d12014a/attempts/attempt_001/inputs/rtl/0_candidate.sv",
+          "sha256": "sha256:54bdaa0cf48b141a63d9de15820e60493b91202611f87f35bb5b5a75e6dcafba"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob014/agent/runs/03599eb080c94237b87a43fb9d12014a/attempts/attempt_002/inputs/rtl/0_candidate.sv",
+          "sha256": "sha256:6064c69eeb7ba894945584f24d97f17588cad5939c8b2fd91df77268a508f873"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob014/agent/runs/03599eb080c94237b87a43fb9d12014a/attempts/attempt_001/observations/vivado.json",
+          "sha256": "sha256:e43bab8349e3b20b45be084467f324a1aebbe44921eceb4ec1c1852b0f48b88b"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob014/agent/runs/03599eb080c94237b87a43fb9d12014a/calls/002.json",
+          "sha256": "sha256:11475e4c3a8a880e6dd7a812264cdbed26633308189690470fd1b5af25ec0f42"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob014/agent/runs/03599eb080c94237b87a43fb9d12014a/attempts/attempt_002/verification/vivado-result.json",
+          "sha256": "sha256:d32334f2b99ca51bf972bff1ee532990c9b5b69bf2db45be3580353b7ddfb249"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob014/result.json",
+          "sha256": "sha256:27d5388e28662a40d887852fc5bb66296daf8dc531f9c74e28fad53ae59b11a6"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob014/evaluation/judge.log",
+          "sha256": "sha256:63db82f782cd3c46f08ed447b9cbb291f1da11daab1305044c374543854c941c"
+        }
+      ],
+      "diagnostic": {
+        "stage": "compile",
+        "code": "[VRFC 10-1280]",
+        "message": "procedural assignment to a non-register"
+      },
+      "repair_diff": "--- before.sv\n+++ after.sv\n@@ -2,3 +2,3 @@\n     input  [3:0] symbol,\n-    output [5:0] code\n+    output logic [5:0] code\n );\n",
+      "verification": {
+        "internal_compile_elaborate_synthesize": "passed",
+        "independent_reference_test": "passed",
+        "tool": "Vivado 2026.1"
+      }
+    },
+    {
+      "task": "Prob015_line_code_encoder_v06",
+      "model": "qwen3-14b",
+      "score": 1.0,
+      "independent_samples": 16,
+      "mismatches": 0,
+      "change": "Declaration type only; all remaining RTL text is unchanged.",
+      "artifacts": [
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob015/agent/runs/79bddc1ff6614d429c556dd8ab726d2d/attempts/attempt_001/inputs/rtl/0_candidate.sv",
+          "sha256": "sha256:6745532e15622f3ab969ef244a8329f496422fca0dc2398fddbb8a88c367ecac"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob015/agent/runs/79bddc1ff6614d429c556dd8ab726d2d/attempts/attempt_002/inputs/rtl/0_candidate.sv",
+          "sha256": "sha256:c8709441d869a10001c02421b67bbc5168d7faa405791eaa504e97a4866eae7f"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob015/agent/runs/79bddc1ff6614d429c556dd8ab726d2d/attempts/attempt_001/observations/vivado.json",
+          "sha256": "sha256:fa9db9c775abc5615b4843557f91cc13d12a35daa9bded79990752218ec7e98a"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob015/agent/runs/79bddc1ff6614d429c556dd8ab726d2d/calls/002.json",
+          "sha256": "sha256:b5da623e62d9474d1f3eb2c19dde83d1f61472a91820f0995e18858d03cf7602"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob015/agent/runs/79bddc1ff6614d429c556dd8ab726d2d/attempts/attempt_002/verification/vivado-result.json",
+          "sha256": "sha256:059944d7337f3c68286cb6bab117fdb57fb0ee3768a989476c2add7890cb4157"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob015/result.json",
+          "sha256": "sha256:3371feb85ec498c79738bf27f9e6a19f0fe83b7c41f4e334493faacbbc4af487"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob015/evaluation/judge.log",
+          "sha256": "sha256:09d17e329f88a488d2e8ac53d83a8d3aa7d0e7501bd4628480efeaa9fea9bd02"
+        }
+      ],
+      "diagnostic": {
+        "stage": "compile",
+        "code": "[VRFC 10-1280]",
+        "message": "procedural assignment to a non-register"
+      },
+      "repair_diff": "--- before.sv\n+++ after.sv\n@@ -2,3 +2,3 @@\n     input  [3:0] symbol,\n-    output [5:0] code\n+    output logic [5:0] code\n );\n",
+      "verification": {
+        "internal_compile_elaborate_synthesize": "passed",
+        "independent_reference_test": "passed",
+        "tool": "Vivado 2026.1"
+      }
+    },
+    {
+      "task": "Prob032_byte_shifter_v05",
+      "model": "qwen3-14b",
+      "score": 1.0,
+      "independent_samples": 4096,
+      "mismatches": 0,
+      "change": "Declaration type only; all remaining RTL text is unchanged.",
+      "artifacts": [
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob032/agent/runs/864a90fdfc404386ab19013b361b31d3/attempts/attempt_001/inputs/rtl/0_candidate.sv",
+          "sha256": "sha256:58513fe6ccedaa5a665f3798a1d6f0d1bfc2dee9a92e6825c12497ca01c22f6a"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob032/agent/runs/864a90fdfc404386ab19013b361b31d3/attempts/attempt_002/inputs/rtl/0_candidate.sv",
+          "sha256": "sha256:c0bc4f0c05ad6d7eb9578c80a8db008bb8d11eb200e936df95c6dd6f05faf15e"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob032/agent/runs/864a90fdfc404386ab19013b361b31d3/attempts/attempt_001/observations/vivado.json",
+          "sha256": "sha256:d082715a3d0d047be80bfd5df12d445c65d81925ac621feca644346aa0291006"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob032/agent/runs/864a90fdfc404386ab19013b361b31d3/calls/002.json",
+          "sha256": "sha256:9312478377a5f6d3fefd1ad7582127d1fc3375ca23cc157661294c4aeab6ea99"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob032/agent/runs/864a90fdfc404386ab19013b361b31d3/attempts/attempt_002/verification/vivado-result.json",
+          "sha256": "sha256:1a0abb6b5b85cca20b2bc95880163fc8b13d5aba2229b7bd50acd63d15207f45"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob032/result.json",
+          "sha256": "sha256:76c44fa86778edb91cdf5d6820289e412cfcf4edbcd4ab17f3a610facc053e1b"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_2/Prob032/evaluation/judge.log",
+          "sha256": "sha256:df91ecfedd0821113c7064cd967f6a207f08c411c52a1e0e2a43840869af8fff"
+        }
+      ],
+      "diagnostic": {
+        "stage": "compile",
+        "code": "[VRFC 10-1280]",
+        "message": "procedural assignment to a non-register"
+      },
+      "repair_diff": "--- before.sv\n+++ after.sv\n@@ -4,3 +4,3 @@\n     input  [1:0] mode,\n-    output [7:0] y\n+    output reg [7:0] y\n );\n",
+      "verification": {
+        "internal_compile_elaborate_synthesize": "passed",
+        "independent_reference_test": "passed",
+        "tool": "Vivado 2026.1"
+      }
+    },
+    {
+      "task": "Prob063_bitfield_blend_v06",
+      "model": "qwen3-14b",
+      "score": 1.0,
+      "independent_samples": 1024,
+      "mismatches": 0,
+      "change": "Declaration type only; all remaining RTL text is unchanged.",
+      "artifacts": [
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob063/agent/runs/39b191a0f56149fdbd26c3ff188f0d6c/attempts/attempt_001/inputs/rtl/0_candidate.sv",
+          "sha256": "sha256:b9f375edf1bd459d938d29853d2bf7a03e15139f60f822a5cf205065b1f3aa5e"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob063/agent/runs/39b191a0f56149fdbd26c3ff188f0d6c/attempts/attempt_002/inputs/rtl/0_candidate.sv",
+          "sha256": "sha256:f0c593db78da98aa62075810a1f1968e9837ad1cd2ae30bd5e95f9d8ccf0c232"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob063/agent/runs/39b191a0f56149fdbd26c3ff188f0d6c/attempts/attempt_001/observations/vivado.json",
+          "sha256": "sha256:19fed182b973db87a1f6215c3f553be136f8345f81e641b9f8dcd280410ba70e"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob063/agent/runs/39b191a0f56149fdbd26c3ff188f0d6c/calls/002.json",
+          "sha256": "sha256:8eb686d9ecddef73358ab7acbf1558b86f5f7fb8eba2f16ee057e485e011f83b"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob063/agent/runs/39b191a0f56149fdbd26c3ff188f0d6c/attempts/attempt_002/verification/vivado-result.json",
+          "sha256": "sha256:a82997eb001ba85d673ec5fbc62708a5c5d44f17ab96af7578cb7e09e006f9a0"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob063/result.json",
+          "sha256": "sha256:7ec8b51b50ca6b11bb80ce60df3392b0e43e6d279092e92594de5401f67a89de"
+        },
+        {
+          "ref": "../Fodex-dataset/010_set2_Qwen3-14B_Qianwen-MaaS-API_all156_skill-v3-interim-on_trial6_tb-off/data/runs/data/on/round_1/Prob063/evaluation/judge.log",
+          "sha256": "sha256:6a30e20fff0bf625b8b46d27912300afab7fdc9b18bfe45aabb25be4926c7cfd"
+        }
+      ],
+      "diagnostic": {
+        "stage": "compile",
+        "code": "[VRFC 10-1280]",
+        "message": "procedural assignment to a non-register"
+      },
+      "repair_diff": "--- before.sv\n+++ after.sv\n@@ -22,3 +22,3 @@\n     // Apply operation based on mode\n-    wire [7:0] result;\n+    reg [7:0] result;\n \n",
+      "verification": {
+        "internal_compile_elaborate_synthesize": "passed",
+        "independent_reference_test": "passed",
+        "tool": "Vivado 2026.1"
+      }
+    }
+  ],
+  "evidence_layout": {
+    "repository": "Diagnostic, exact declaration diff, verification summary and source hashes are included in this record.",
+    "dataset": "Full source, model requests, tool logs and independent evaluation artifacts remain in the shared experiment archive; artifact refs are relative to the Fodex repository root."
+  }
+}

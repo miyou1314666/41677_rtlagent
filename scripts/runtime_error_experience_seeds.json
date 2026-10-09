@@ -7,7 +7,8 @@
     ".agents/skills/verilog-error-memory/references/error-memory.json#rtl-syntax-error",
     "tests/unit/test_runtime.py#test_verified_focused_repair_extracts_only_run_local_candidate_experience",
     "tests/unit/test_runtime_skills.py#test_verification_observation_records_matching_context",
-    "tests/unit/test_runtime_skills.py#test_error_guidance_ranks_exact_code_before_phrase_and_merges_duplicates"
+    "tests/unit/test_runtime_skills.py#test_error_guidance_ranks_exact_code_before_phrase_and_merges_duplicates",
+    "tests/unit/test_runtime_error_knowledge.py"
   ],
   "entries": [
     {
@@ -53,7 +54,9 @@
         "cause": "The candidate RTL contains an incomplete or malformed declaration or statement that the Vivado SystemVerilog compiler cannot parse.",
         "actions": [
           "Start with the first causal VRFC diagnostic and its retained candidate source location.",
-          "Correct the smallest incomplete declaration or statement while preserving the public interface and unrelated behavior.",
+          "Correct the smallest incomplete declaration or statement and its affected uses, preferably with a localized patch; preserve the exact public interface.",
+          "For sequential RTL, compare affected state branches with the original task and parent. Preserve specified reset, cancellation, start, hold and completion priority; a branch that holds state can still block a lower-priority action. Do not preserve parent behavior that contradicts the task.",
+          "If returning full source, retain unrelated parent branches and check simultaneous controls in affected states; a declaration diagnostic does not justify redesigning the controller.",
           "Rerun the complete frozen verification plan on the reconstructed candidate."
         ],
         "counterindications": [
@@ -73,6 +76,84 @@
           "source_hashes": [],
           "evidence_refs": [
             "tests/fixtures/runtime_error_experience/evaluation.json"
+          ]
+        }
+      }
+    },
+    {
+      "candidate_id": "reviewed-ansi-port-redeclaration",
+      "reason_codes": [
+        "repository_reviewed",
+        "historical_real_tool_evidence",
+        "full_regression_required"
+      ],
+      "source_files": [
+        "tests/fixtures/runtime_error_experience/ansi_failed.sv",
+        "tests/fixtures/runtime_error_experience/ansi_repaired.sv"
+      ],
+      "entry": {
+        "id": "ansi-port-redeclaration",
+        "kind": "error_lesson",
+        "applicability": [
+          "Candidate ANSI port is declared again as a body variable; use only when the declaration diagnostic identifies this conflict."
+        ],
+        "diagnostic_codes": [
+          "[VRFC 10-9336]"
+        ],
+        "stable_phrases": [
+          "redeclaration of ANSI port",
+          "is redeclared in the module body"
+        ],
+        "match_conditions": {
+          "stages": [
+            "compile",
+            "static"
+          ],
+          "tools": [
+            "vivado",
+            "fodex-static"
+          ],
+          "tool_versions": [
+            "2026.1",
+            "1"
+          ],
+          "languages": [
+            "systemverilog"
+          ],
+          "rtl_constructs": [
+            "module_interface",
+            "net_or_variable_declaration"
+          ]
+        },
+        "cause": "An ANSI header already declares the port; a separate body declaration attempts to redeclare the same object.",
+        "actions": [
+          "Locate the reported port in the header and body, then identify its existing drivers before changing declarations.",
+          "For a procedurally driven output whose interface permits a variable, declare reg/logic once in the ANSI header and remove only the duplicate body declaration.",
+          "If the output must remain a net, use a distinct internal variable and a continuous assignment; redirect its existing procedural drivers without adding a register stage.",
+          "Preserve port order, direction, width, signedness and required net type. Do not rename or delete the public port, remove its drivers, or change state branches, reset, hold or control priority.",
+          "Apply the same focused correction to each reported duplicate, then rerun static checks and the frozen verification plan. Declaration success is not functional proof."
+        ],
+        "counterindications": [
+          "Non-ANSI port declarations legitimately split header names and body declarations.",
+          "A nested local variable shares a name but does not redeclare the port.",
+          "Multiple drivers, width errors or generic syntax errors without this declaration conflict.",
+          "Environment, testbench, license or cancellation failures."
+        ],
+        "limitations": [
+          "Reviewed against Vivado 2026.1 and the Fodex static ANSI declaration check version 1.",
+          "No change to the design algorithm is justified by this diagnostic.",
+          "Software tests establish retrieval and exclusion, not model-quality improvement."
+        ],
+        "verification_scope": [
+          "compile",
+          "elaborate",
+          "synthesize"
+        ],
+        "evidence": {
+          "source_hashes": [],
+          "evidence_refs": [
+            "tests/fixtures/runtime_error_experience/ansi_review.json",
+            "tests/unit/test_runtime_error_knowledge.py"
           ]
         }
       }

@@ -455,6 +455,10 @@ Windows 原生运行会明确跳过 POSIX shell、进程组和信号测试；在
 回环 HTTP，不调用付费 API。`baseline.py` 和 shell 脚本按 LF 检出，保持
 基线字节校验与 Linux 入口一致。
 
+独立的 [RTL 行为回归](tests/fixtures/rtl_behavior/README.md)按明确配置调用 Icarus，
+用同一组独立预期接受正确实现、拒绝故意错误变体。未配置时普通回归跳过这两项；
+它属于开发测试，不改变 Agent 内置测试台或 Skill 开关，也不证明模型得分提升。
+
 真实 Vivado 测试默认跳过。需要将它们纳入回归时，在当前终端设置测试工具路径并明确要求运行：
 
 ```powershell
@@ -500,3 +504,28 @@ python -B -m scripts.closeout run --require-vivado
 5. 一阶段工作完成并自行验证可用后，由用户在 GitHub 网页从自己的分支向 `main` 手动创建 Pull Request（PR）。AI 检查分支实际改动和每个 commit，提供可粘贴的中文 PR 标题与描述，写明改动内容、逐条 commit 简介以及实际验证方法和结果。尚未完成的内容继续留在自己的分支。
 6. 合并前，作者检查 PR 中的改动和验证结果。涉及公共接口、容器构建或入口脚本等关键改动时，建议请任一队友再看一遍；不强制要求 GitHub 的正式 Review 或 Approve。
 7. AI 在推送成功后、创建 MR/PR 前，提醒一次邀请其他人审查代码和验证结果；用户仍可自行合并，无需为了这条提醒等待回复或正式审查批准。合并确认成功后，提醒清理已合并的本地和远程源分支，并切换到 `main` 拉取最新代码。清理前保留未提交或未合并的工作，提醒本身不代表自动执行删除。具体流程见 [Git 协作提醒 Skill](.agents/skills/git-review-merge-reminders/SKILL.md)。
+
+## 长生成任务的可选预算设置
+
+`AGENT_VERIFICATION_RESERVE_S` 默认 `0`，表示保持原调用预算。设为正数后，每次
+RTL 生成、修复或内置自测台生成的调用超时上限为当前剩余工作时间减去该预留；时间不足时不发起调用，
+记录 `verification_budget_reserved`。它与最终保存预留 `AGENT_RESERVE_S` 独立，
+不会延长总截止时间，也不保证模型能在预算内给出答案。示例：360 秒总预算、
+5 秒保存预留、100 秒验证预留时，初次模型调用最多约 255 秒。后端必须遵守调用
+超时约定，外层总截止机制仍需要保留；不能把缩短等待当作解题成功。
+自测生成预算不足时，`selftest` 记录为 `budget_reserved`，不会绕过自测改做
+DUT-only 验证；后续发布仍遵循原有已验证或显式允许未验证的策略。
+
+内置 OpenAI 兼容客户端增加两个显式可选参数：
+
+- `LLM_ENABLE_THINKING=true|false`：沿用 main 的 `chat_template_kwargs.enable_thinking` 请求格式。
+- `LLM_THINKING_BUDGET`：正整数，传递顶层 `thinking_budget`，要求前者为 `true`。
+
+未设置时不发送这些字段；设置后不会修改 `AGENT_MAX_TOKENS`。后端是否支持、
+允许的预算范围及是否要求流式返回，必须按实际模型验证。当前内置客户端仍采用
+非流式调用；只支持流式思考的服务不能直接使用 `true` 模式。不要自动重试不支持
+的参数或静默切换配置。外部注入的实验模型客户端需自行适配，不会自动获得这些设置。
+配置在启动时读取，修改后须重新启动。正式比较时将实际设置记录到实验配置。
+
+参考：[百炼深度思考参数](https://www.alibabacloud.com/help/zh/model-studio/deep-thinking)。
+该文档不证明第三方网关或某个模型部署一定支持这些参数。
