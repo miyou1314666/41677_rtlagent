@@ -107,3 +107,70 @@ def annotate_requirement_lines(prompt: str, requirement_lines: dict[str, int]) -
         prefix = "".join(f"[{identifier}]" for identifier in labels)
         rendered.append(prefix + (" " if prefix else "") + line)
     return "".join(rendered)
+
+
+def annotate_referenced_requirements(prompt: str, problem: dict,
+                                     requirement_ids: list[str]) -> str:
+    """Label exact source spans; accept legacy line-only requirement records."""
+    selected = referenced_requirement_lines(problem, requirement_ids)
+    rows = {row["id"]: row for row in problem["requirements"]}
+    pending = list(selected)
+    while pending:
+        for dependency in rows[pending.pop()].get("dependencies", []):
+            if dependency not in rows:
+                raise ValueError("requirement dependency is absent from the problem")
+            if dependency not in selected:
+                selected[dependency] = rows[dependency]["source_line"]
+                pending.append(dependency)
+    line_starts = []
+    fenced_lines = {}
+    fence = None
+    fence_start = None
+    offset = 0
+    for number, line in enumerate(prompt.splitlines(keepends=True), 1):
+        line_starts.append(offset)
+        stripped = line.strip()
+        if fence:
+            fenced_lines[number] = fence_start
+            if re.fullmatch(re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*", stripped):
+                fence = None
+        elif opening := re.match(r"`{3,}|~{3,}", stripped):
+            fence = opening[0]
+            fence_start = offset
+            fenced_lines[number] = offset
+        offset += len(line)
+    labels = {}
+    block_starts = {}
+    for identifier, row in rows.items():
+        if identifier not in selected:
+            continue
+        source_line = row["source_line"]
+        if source_line > len(line_starts):
+            raise ValueError("requirement source line is outside the original prompt")
+        span = row.get("source_span")
+        if span is None:
+            start = line_starts[source_line - 1]
+        else:
+            if not isinstance(span, dict):
+                raise ValueError("requirement source span is malformed")
+            start, end = span.get("start"), span.get("end")
+            if (any(not isinstance(value, int) or isinstance(value, bool) for value in (start, end))
+                    or not 0 <= start < end <= len(prompt)
+                    or prompt[start:end] != row.get("requirement")
+                    or prompt.count("\n", 0, start) + 1 != source_line):
+                raise ValueError("requirement source span does not match the original prompt")
+        # Keep references outside the block, including legacy line-only rows
+        # pointing inside it. Otherwise labels become literal code or break the
+        # opening fence. All source lines and indentation remain intact.
+        if source_line in fenced_lines:
+            start = fenced_lines[source_line]
+            line_end = prompt.find("\n", start)
+            block_starts[start] = "\r\n" if line_end > start and prompt[line_end - 1] == "\r" else "\n"
+        labels.setdefault(start, []).append(identifier)
+    rendered, cursor = [], 0
+    for start, identifiers in sorted(labels.items()):
+        rendered.extend((prompt[cursor:start], "".join(f"[{value}]" for value in identifiers)
+                         + block_starts.get(start, " ")))
+        cursor = start
+    rendered.append(prompt[cursor:])
+    return "".join(rendered)

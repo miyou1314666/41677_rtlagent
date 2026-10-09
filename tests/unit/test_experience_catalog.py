@@ -164,7 +164,9 @@ class ExperienceCatalogTests(unittest.TestCase):
             sources=self.sources)
         self.assertEqual(first["status"], "published")
         catalog, snapshot = catalog_snapshot(self.sources)
-        self.assertEqual(snapshot["counts"], {"design_pattern": 0, "error_lesson": 1})
+        self.assertEqual(snapshot["counts"], {"design_pattern": 0, "error_lesson": 2})
+        self.assertEqual([item["id"] for item in catalog["lessons"]],
+                         ["vivado-candidate-declaration-syntax", "ansi-port-redeclaration"])
         entry = catalog["lessons"][0]
         self.assertEqual(entry["id"], "vivado-candidate-declaration-syntax")
         self.assertEqual(entry["trust_state"], "promoted")

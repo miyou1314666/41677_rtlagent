@@ -11,3 +11,7 @@ skill/rtl-candidate-repair/SKILL.md text eol=lf
 baseline.py text eol=lf
 # 防止 Shell 脚本带着 CRLF 换行进入 Linux / WSL 后启动报错。
 *.sh text eol=lf
+tests/fixtures/runtime_error_experience/failed_candidate.sv text eol=lf
+tests/fixtures/runtime_error_experience/repaired_candidate.sv text eol=lf
+tests/fixtures/runtime_error_experience/ansi_failed.sv text eol=lf
+tests/fixtures/runtime_error_experience/ansi_repaired.sv text eol=lf

@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "status": "updated",
+  "source_key": "581fbe06c6706a7d",
+  "source_kind": "dataset_documents",
+  "source_name": "Fodex-dataset",
+  "reference_root": "dataset",
+  "reference_note": "For imported candidates, provenance.collection_ref, provenance.selection_ref and evidence.observation_refs are relative to the dataset repository root. Original run IDs are retained.",
+  "candidate_catalog_ref": "candidates.json",
+  "collection_result_ref": "collection-results/dataset-581fbe06c6706a7d.json",
+  "parent_catalog_hash": "sha256:3f27b74773a45530a94749b7da0fa83ef2f20ffbb84e5a052f713765faee5251",
+  "catalog_hash": "sha256:f924d34072b666a9d6b6f795f19188321dc8d90d0d92111a26f2f8679d678674",
+  "revision": 2,
+  "counts": {
+    "source_documents": 2,
+    "candidates_discovered": 4,
+    "candidates_added": 4,
+    "provenance_links_added": 4,
+    "catalog_candidates": 6,
+    "design_pattern": 2,
+    "error_lesson": 4
+  },
+  "sources": [
+    {
+      "collection_ref": "design_candidates.json",
+      "collection_file_hash": "sha256:4259c00263c66600e78e920ad4c32b22841e39e508f6f96b9f3ca3b58e1d24d2",
+      "content_hash": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "candidate_count": 0,
+      "status": "empty"
+    },
+    {
+      "collection_ref": "error_candidates.json",
+      "collection_file_hash": "sha256:f5c21f8dce17984198e0a3b684c36e0228e89044d01e0a70363e3f2cdbe691c3",
+      "content_hash": "sha256:1f1963c013933ec43febd246d128a8f0f57dec29d571b4a25e4cbfa4f81df867",
+      "candidate_count": 4,
+      "status": "extracted"
+    }
+  ]
+}

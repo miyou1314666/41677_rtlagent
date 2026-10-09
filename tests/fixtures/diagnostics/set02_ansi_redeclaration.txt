@@ -1,0 +1,5 @@
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "solution.sv" into library work
+INFO: [VRFC 10-311] analyzing module TopModule
+ERROR: [VRFC 10-9336] redeclaration of ANSI port 'q' is not allowed [solution.sv:11]
+ERROR: [VRFC 10-9336] redeclaration of ANSI port 'streak' is not allowed [solution.sv:12]
+ERROR: [VRFC 10-8530] module 'TopModule' is ignored due to previous errors [solution.sv:1]

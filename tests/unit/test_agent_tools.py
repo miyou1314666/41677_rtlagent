@@ -80,6 +80,28 @@ class RtlTests(unittest.TestCase):
         with self.assertRaises(CandidateResponseError):
             extract_candidate(response)
 
+    def test_patch_mismatch_reports_parent_and_patch_coordinates(self):
+        parent = "module TopModule();\nendmodule\n"
+        response = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                    "@@ -2 +2 @@\n-module Wrong();\n+endmodule\n```")
+        with self.assertRaises(CandidateResponseError) as error:
+            extract_candidate(response, parent_source=parent, allow_patch=True)
+        message = str(error.exception)
+        self.assertIn("hunk 1, patch line 4, parent line 2", message)
+        self.assertIn("parent excerpt: 'endmodule'", message)
+        self.assertIn("patch excerpt: 'module Wrong();'", message)
+
+    def test_patch_mismatch_feedback_is_bounded_and_handles_end_of_parent(self):
+        parent = "module TopModule();\nendmodule\n"
+        for start, text, expected in ((2, "x" * 10_000, "parent excerpt: 'endmodule'"),
+                                      (3, "missing", "<end of parent>")):
+            response = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                        f"@@ -{start} +{start} @@\n-{text}\n+endmodule\n```")
+            with self.subTest(start=start), self.assertRaises(CandidateResponseError) as error:
+                extract_candidate(response, parent_source=parent, allow_patch=True)
+            self.assertIn(expected, str(error.exception))
+            self.assertLess(len(str(error.exception)), 600)
+
     def test_inherited_width_and_reordered_ports(self):
         result = check_interface("module TopModule(output [7:0] z, input [7:0] a,b); endmodule", "",
                                  "module TopModule(input [7:0] b,a, output [7:0] z);", "TopModule")
@@ -130,7 +152,7 @@ class FoundationTests(unittest.TestCase):
 class CandidateFlowTests(unittest.TestCase):
     """Fake executable results verify orchestration, never actual RTL behavior."""
 
-    def run_flow(self, *, bad_stage=None, diagnostic="", missing_artifact=False,
+    def run_flow(self, *, bad_stage=None, diagnostic="", bad_returncode=0, missing_artifact=False,
                  code="module TopModule(input a, output y); assign y=a; endmodule"):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -150,7 +172,8 @@ class CandidateFlowTests(unittest.TestCase):
                 for filename in ("synthesized.dcp", "utilization.rpt", "timing_summary.rpt"):
                     (cwd / filename).write_text("fake contract evidence")
             log.write_text(text)
-            return ProcessResult(0, False, 0.001, str(log))
+            return ProcessResult(bad_returncode if name == bad_stage else 0,
+                                 False, 0.001, str(log))
 
         tools = {name: name for name in ("vivado", "xvlog", "xelab", "xsim")}
         with patch.dict(os.environ, {"EDA_TMP": str(root)}), \
@@ -244,6 +267,9 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertEqual(details["stage"], "synthesize")
         self.assertEqual(details["diagnostic_codes"], ["[Synth 8-2715]"])
         self.assertEqual(details["location"], {"file": "solution.sv", "line": 17})
+        self.assertEqual(details["source_ref"],
+                         result.evidence["report"]["stages"][-1]["log"])
+        self.assertEqual(details["primary"]["log_lines"], [201])
 
     def test_license_error_is_environment_even_with_zero_exit(self):
         result, _ = self.run_flow(bad_stage="synthesize", diagnostic="License checkout failed")
@@ -257,9 +283,94 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertTrue(result.retryable)
         self.assertEqual([call[0] for call in calls], ["preflight", "compile"])
 
-    def test_success_marker_without_required_artifacts_fails(self):
+    def test_process_crash_preserves_exit_code_without_requesting_rtl_repair(self):
+        log = ("INFO: [Common 17-3922] A valid Vivado license has been detected.\n"
+               "INFO: [Synth 8-6155] done synthesizing module 'TopModule'\n")
+        for returncode in (0xC0000374, -1073740940, -11):
+            with self.subTest(returncode=returncode):
+                result, calls = self.run_flow(
+                    bad_stage="synthesize", diagnostic=log, bad_returncode=returncode)
+                self.assertEqual(result.status, "unavailable")
+                self.assertFalse(result.retryable)
+                report = result.evidence["report"]
+                self.assertFalse(report["success"])
+                self.assertEqual(report["stages"][-1]["returncode"], returncode)
+                self.assertFalse(report["stages"][-1]["timed_out"])
+                process_exit = report["diagnostic"]["process_exit"]
+                self.assertEqual(process_exit["returncode"], returncode)
+                if returncode == -11:
+                    self.assertEqual(process_exit["kind"], "signal")
+                    self.assertEqual(process_exit["signal"], 11)
+                else:
+                    self.assertEqual(process_exit["kind"], "windows_exception")
+                    self.assertEqual(int(process_exit["hex_code"], 16), 0xC0000374)
+                    self.assertEqual(process_exit["name"], "STATUS_HEAP_CORRUPTION")
+                self.assertEqual(report["diagnostic"]["diagnostic_codes"], [])
+                self.assertEqual([call[0] for call in calls],
+                                 ["preflight", "compile", "elaborate", "synthesize"])
+
+    def test_unsuccessful_exit_without_rtl_diagnostic_is_unavailable(self):
+        for log in ("", "INFO: [Synth 8-6155] done synthesizing module 'TopModule'\n"):
+            for returncode in (1, 2):
+                with self.subTest(log=log, returncode=returncode):
+                    result, _ = self.run_flow(
+                        bad_stage="synthesize", diagnostic=log, bad_returncode=returncode)
+                    self.assertEqual(result.status, "unavailable")
+                    self.assertFalse(result.retryable)
+                    self.assertEqual(result.evidence["report"]["stages"][-1]["returncode"], returncode)
+
+    def test_crash_feedback_is_bounded_while_the_complete_log_is_retained(self):
+        log = ("INFO: [Common 17-3922] A valid Vivado license has been detected.\n"
+               + "INFO: synthesis progress " + "detail " * 1000 + "\n")
+        result, _ = self.run_flow(
+            bad_stage="synthesize", diagnostic=log, bad_returncode=0xC0000374)
+        details = result.evidence["report"]["diagnostic"]
+        self.assertEqual(result.status, "unavailable")
+        self.assertLessEqual(len(result.summary), 2000)
+        self.assertLessEqual(len(details["summary"]), 2000)
+        self.assertTrue(details["truncated"])
+        self.assertIn("0xC0000374", details["primary"]["summary"])
+        self.assertNotIn("INFO:", details["primary"]["summary"])
+        self.assertEqual(details["diagnostic_codes"], [])
+        self.assertIsNone(details["location"])
+        self.assertEqual(Path(details["source_ref"]).read_text(encoding="utf-8"), log)
+
+    def test_zero_exit_without_synthesis_completion_is_unavailable(self):
+        result, _ = self.run_flow(
+            bad_stage="synthesize",
+            diagnostic="INFO: [Synth 8-6155] done synthesizing module 'TopModule'\n")
+        self.assertEqual(result.status, "unavailable")
+        self.assertFalse(result.retryable)
+        self.assertFalse(result.evidence["report"]["stages"][-1]["marker_found"])
+
+    def test_rtl_diagnostics_remain_repairable_for_zero_and_nonzero_exit(self):
+        notice = "INFO: [Common 17-3922] A valid Vivado license has been detected.\n"
+        cases = (
+            ("compile", "ERROR: [VRFC 10-9336] redeclaration of ANSI port 'q' "
+             "is not allowed [solution.sv:13]", "[VRFC 10-9336]"),
+            ("synthesize", "ERROR: [Synth 8-2715] width mismatch [solution.sv:17]",
+             "[Synth 8-2715]"),
+            ("synthesize", "CRITICAL WARNING: [Synth 8-9873] overwriting previous "
+             "definition [solution.sv:70]", "[Synth 8-9873]"),
+        )
+        for stage, diagnostic, code in cases:
+            for returncode in (0, 1, 2):
+                with self.subTest(stage=stage, code=code, returncode=returncode):
+                    result, calls = self.run_flow(
+                        bad_stage=stage, diagnostic=notice + diagnostic,
+                        bad_returncode=returncode)
+                    self.assertEqual(result.status, "failed")
+                    self.assertTrue(result.retryable)
+                    details = result.evidence["report"]["diagnostic"]
+                    self.assertEqual(details["primary"]["summary"], diagnostic)
+                    self.assertEqual(details["diagnostic_codes"], [code])
+                    self.assertEqual(calls[-1][0], stage)
+                    self.assertEqual(len(calls), 2 if stage == "compile" else 4)
+
+    def test_success_marker_without_required_artifacts_is_unavailable(self):
         result, _ = self.run_flow(missing_artifact=True)
-        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.status, "unavailable")
+        self.assertFalse(result.retryable)
 
     def test_wrong_version_stops_before_compile(self):
         result, calls = self.run_flow(bad_stage="preflight", diagnostic="ERROR: Required Vivado version is 2026.1")
@@ -406,6 +517,8 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(reply.cache_write_tokens_in, 2)
         self.assertEqual(self.requests[0]["max_tokens"], 100)
         self.assertFalse(self.requests[0]["stream"])
+        self.assertNotIn("enable_thinking", self.requests[0])
+        self.assertNotIn("thinking_budget", self.requests[0])
         self.assertNotIn("test-secret", repr(self.client))
         self.assertNotIn("chat_template_kwargs", self.requests[0])
 
@@ -415,6 +528,44 @@ class TransportTests(unittest.TestCase):
         client.complete([], timeout=3, max_tokens=100)
         self.assertEqual(self.requests[0]["chat_template_kwargs"], {"enable_thinking": False})
         self.assertIsNone(self.client.enable_thinking, "ordinary generation/baseline must keep its original payload")
+
+    def test_explicit_thinking_controls_do_not_reduce_output_limit(self):
+        for enabled, budget in ((False, None), (True, 2048)):
+            client = ChatClient(self.client.base_url, "test", enable_thinking=enabled,
+                                thinking_budget=budget)
+            client.complete([], timeout=3, max_tokens=8192)
+            request = self.requests[-1]
+            self.assertEqual(request["chat_template_kwargs"], {"enable_thinking": enabled})
+            self.assertEqual(request.get("thinking_budget"), budget)
+            self.assertEqual(request["max_tokens"], 8192)
+
+    def test_reasoning_usage_preserves_reported_counts_without_rejecting_rtl(self):
+        for key in ("completion_tokens_details", "output_tokens_details"):
+            for count in (0, 3, 50000):
+                with self.subTest(key=key, count=count):
+                    self.body["usage"] = {"completion_tokens": 4,
+                                          key: {"reasoning_tokens": count}}
+                    reply = self.client.complete([], timeout=3, max_tokens=10)
+                    self.assertEqual(reply.reasoning_tokens, count)
+                    self.assertEqual(reply.content, "rtl")
+        for details in (None, {}, [], {"reasoning_tokens": True},
+                        {"reasoning_tokens": -1}, {"reasoning_tokens": "3"}):
+            with self.subTest(details=details):
+                self.body["usage"] = {"completion_tokens_details": details}
+                reply = self.client.complete([], timeout=3, max_tokens=10)
+                self.assertIsNone(reply.reasoning_tokens)
+                self.assertEqual(reply.content, "rtl")
+
+    def test_thinking_environment_is_validated_and_frozen(self):
+        with patch.dict(os.environ, {"MODEL_NAME": "fixture", "LLM_ENABLE_THINKING": "true",
+                                     "LLM_THINKING_BUDGET": "2048"}, clear=True):
+            client = ChatClient.from_env()
+        self.assertTrue(client.enable_thinking)
+        self.assertEqual(client.thinking_budget, 2048)
+        for enabled, budget in ((False, 32), (None, 32), (True, 0), (True, True)):
+            with self.subTest(enabled=enabled, budget=budget), self.assertRaises(ValueError):
+                ChatClient("http://localhost/v1", "fixture", enable_thinking=enabled,
+                           thinking_budget=budget)
 
     def test_responses_style_usage_details_are_accepted_from_compatible_backend(self):
         self.body["usage"] = {

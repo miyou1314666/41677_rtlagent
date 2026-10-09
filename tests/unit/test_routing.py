@@ -201,6 +201,32 @@ class RoutingTests(unittest.TestCase):
         self.assertIsNone(result["selected_attempt"])
         self.assertEqual(output.read("solution.v"), "")
 
+    def test_route_cannot_override_static_tool_eligibility(self):
+        from tests.unit.test_runtime import RuntimeTests, GOOD, BAD
+        from agent.solver.stages import static_observation
+        for skills_enabled in (True, False):
+            for status, eligible, source in (
+                    ("failed", False, BAD), ("unknown", False, GOOD),
+                    ("passed", False, GOOD), ("passed", "true", GOOD)):
+                with self.subTest(skills=skills_enabled, status=status, eligible=eligible):
+                    runner = RuntimeTests()
+                    self.addCleanup(runner.doCleanups)
+                    routes = {**ROUTES, "static_check": replace(
+                        ROUTES["static_check"], transitions={status: "vivado_verification"})}
+
+                    def observation(*args, **kwargs):
+                        value = static_observation(*args, **kwargs)
+                        value.update(status=status, eligible_for_vivado=eligible)
+                        return value
+
+                    with patch("agent.solver.routing.ROUTES", routes), \
+                            patch("agent.solver.runtime.static_observation", side_effect=observation), \
+                            patch("agent.solver.runtime.generate_testbench") as selftest:
+                        with self.assertRaisesRegex(ValueError, "passed, eligible static observation"):
+                            # No verification outcomes: an accidental tool call fails the test.
+                            runner.run_solve([source], [], skills_enabled=skills_enabled)
+                    selftest.assert_not_called()
+
     def test_generation_and_repair_work_without_docs(self):
         root = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as directory:

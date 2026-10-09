@@ -61,8 +61,9 @@
 其验证字段保留带日期的证据和原始本地路径；这些路径不代表当前输出目录要求。
 [错误经验目录](../skill/rtl-error-memory-retrieval/experiences/lessons.json)和
 [设计经验目录](../skill/rtl-design-memory-retrieval/experiences/lessons.json)按类型独立维护；
-错误目录由全量 closeout 同步一条经过仓库审查、范围受限的语法错误种子；同一 closeout
-现在也会同步单独清单中已审查的 design seeds，当前默认 design 清单为空，设计目录已有
+错误目录由全量 closeout 同步两条经过仓库审查、范围受限的错误种子：声明语法错误、
+ANSI 端口重复声明；后者支持静态门禁和 Vivado 编译两种诊断来源。同一 closeout
+也会同步单独清单中已审查的 design seeds，当前默认 design 清单为空，设计目录已有
 两条经过独立行为复核和解题外发布的 `promoted` 条目。原有八条旧 `verified` 错误记录
 仍未批量迁移，也未冒充新策略要求的 `promoted` 条目。加载器从不读取开发经验库或
 编码 Skill。任务失败证据保留在各自运行中；共享知识只接受显式审查发布或通过全量

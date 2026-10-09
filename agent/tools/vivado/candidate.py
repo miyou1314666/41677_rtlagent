@@ -18,10 +18,10 @@ from agent.tools.vivado.flow import ERROR_LINE, IDENTIFIER, tcl_quote, discover_
 PART = "xczu3eg-sbva484-1-e"
 
 _DIAGNOSTIC_CODE = re.compile(r"\[[A-Za-z][A-Za-z0-9_ ]*\d+-\d+\]")
-_ERROR_OR_FATAL = re.compile(r"\b(?:ERROR|FATAL)\b", re.I)
-_WARNING = re.compile(r"\bWARNING\b", re.I)
+_WARNING = re.compile(r"^\s*(?:CRITICAL )?WARNING\s*:", re.I)
 _IMPORTANT_FALLBACK = re.compile(
-    r"\blicense\b|\b(?:failed|failure|timeout|timed out)\b|FODEX_\w*FAIL", re.I)
+    r"\b(?:failed|failure|timeout|timed out|crashed|abnormal termination)\b"
+    r"|FODEX_\w*FAIL", re.I)
 _LOCATION_PATTERNS = (
     re.compile(
         r"\[(?P<file>(?:[A-Za-z]:)?[^\[\]\r\n]+?\."
@@ -91,6 +91,37 @@ def _expected_actual(lines: list[str], preferred: list[int]
     return expected, actual, _unique(evidence)
 
 
+def _primary_record(lines: list[str], primary: int, limit: int) -> dict:
+    """Bind metadata only to this message and explicit adjacent continuations.
+
+    Nearby errors, warnings and progress messages are not missing metadata for
+    the first error. Unknown prose remains in the archived diagnostic summary.
+    """
+    indices = [primary]
+    for index in range(primary + 1, min(len(lines), primary + 5)):
+        line = lines[index]
+        if (_DIAGNOSTIC_CODE.search(line)
+                or re.match(r"\s*(?:ERROR|FATAL|CRITICAL WARNING|WARNING|INFO|NOTE)\s*:",
+                            line, re.I)):
+            break
+        # Recognize explicit simulator/checker fields, never arbitrary proximity.
+        if not re.match(r"\s*(?:expected|actual|got|time|iteration|process|scope|file|line)\s*[:=]",
+                        line, re.I):
+            break
+        indices.append(index)
+    location = _location_from_line(lines[primary])
+    # A File: continuation is a location only when the primary has none.
+    if location is None:
+        location = next((_location_from_line(lines[index]) for index in indices[1:]
+                         if re.match(r"\s*file\s*:", lines[index], re.I)), None)
+    expected, actual, _ = _expected_actual(lines, indices)
+    summary, truncated = _pack_lines(lines, indices, limit)
+    return {"summary": summary,
+            "diagnostic_codes": _unique(_DIAGNOSTIC_CODE.findall(lines[primary])),
+            "location": location, "expected": expected, "actual": actual,
+            "log_lines": [index + 1 for index in indices], "truncated": truncated}
+
+
 def _related_warning_indices(lines: list[str], primary: int,
                              primary_codes: list[str], limit: int = 2) -> list[int]:
     causal = lines[primary]
@@ -150,6 +181,19 @@ def license_failure(log: str) -> bool:
         r"(?:obtain|acquire|check out) (?:a |the )?license\b", log, re.I))
 
 
+def _process_exit_record(returncode: int) -> dict:
+    """Retain OS termination evidence separately from RTL diagnostics."""
+    record = {"returncode": returncode, "kind": "exit"}
+    if -128 < returncode < 0:
+        return {**record, "kind": "signal", "signal": -returncode}
+    code = returncode & 0xFFFFFFFF
+    if code >= 0xC0000000 or code in (0x80000003, 0x80000004):
+        record.update(kind="windows_exception", hex_code=f"0x{code:08X}")
+        if code == 0xC0000374:
+            record["name"] = "STATUS_HEAP_CORRUPTION"
+    return record
+
+
 # 探测本机 Vivado 工具链可用性（自动识别 Linux 原生环境或 Windows 桥接）
 def availability(*, vivado_root=None, use_environment=True, search_path=None) -> ToolResult:
     try:
@@ -170,59 +214,47 @@ def diagnostic_record(log: str, limit: int = 2000, *, stage: str | None = None) 
         raise ValueError("diagnostic character limit must be a positive integer")
     lines = log.splitlines()
     error_indices = [index for index, line in enumerate(lines)
-                     if _ERROR_OR_FATAL.search(line)]
-    code_indices = [index for index, line in enumerate(lines)
-                    if _DIAGNOSTIC_CODE.search(line)]
+                     if ERROR_LINE.search(line)]
     fallback_indices = [index for index, line in enumerate(lines)
-                        if _IMPORTANT_FALLBACK.search(line)]
+                        if not line.lstrip().startswith(("#", "//"))
+                        and (license_failure(line) or (
+                            _IMPORTANT_FALLBACK.search(line)
+                            and not re.match(r"^\s*(?:INFO|NOTE)\s*:", line, re.I)))]
     warning_indices = [index for index, line in enumerate(lines) if _WARNING.search(line)]
-    primary = next(iter(error_indices or code_indices or fallback_indices or warning_indices), None)
+    primary = next(iter(error_indices or fallback_indices or warning_indices), None)
 
     if primary is None:
         candidates = [index for index, line in enumerate(lines) if line.strip()][-20:]
         summary, truncated = _pack_lines(lines, candidates, limit)
         return {"schema_version": 1, "stage": stage, "summary": summary,
+                "primary": None,
                 "diagnostic_codes": [], "location": None,
                 "expected": None, "actual": None, "warnings": [],
                 "truncated": truncated}
 
-    context_indices = list(range(max(0, primary - 3), min(len(lines), primary + 4)))
-    priority_for_metadata = _unique([
-        primary, *error_indices[:4], *code_indices[:4], *context_indices])
-    location = None
-    location_index = None
-    for index in priority_for_metadata:
-        location = _location_from_line(lines[index])
-        if location:
-            location_index = index
-            break
-    expected, actual, value_indices = _expected_actual(lines, priority_for_metadata)
-
-    error_codes = [code for index in error_indices
-                   for code in _DIAGNOSTIC_CODE.findall(lines[index])]
-    diagnostic_codes = _unique(error_codes or [
-        code for index in code_indices
-        for code in _DIAGNOSTIC_CODE.findall(lines[index])])[:8]
+    primary_record = _primary_record(lines, primary, limit)
     primary_codes = _DIAGNOSTIC_CODE.findall(lines[primary])
     related_warnings = _related_warning_indices(lines, primary, primary_codes)
 
     candidates = [primary]
-    candidates.extend(index for index in code_indices[:4]
-                      if index != primary and (
-                          not _WARNING.search(lines[index]) or index in related_warnings))
+    candidates.extend(index for index in error_indices[:4] if index != primary)
     for index in range(max(0, primary - 2), min(len(lines), primary + 3)):
         if not _WARNING.search(lines[index]) or index in related_warnings:
             candidates.append(index)
-    candidates.extend(index for index in error_indices[:3] if index != primary)
-    if location_index is not None:
-        candidates.append(location_index)
-    candidates.extend(value_indices)
+    candidates.extend(index - 1 for index in primary_record["log_lines"])
     candidates.extend(related_warnings)
+    candidates.extend(index for index in range(max(0, len(lines) - 8), len(lines))
+                      if not _WARNING.search(lines[index]) or index == primary
+                      or index in related_warnings)
     summary, truncated = _pack_lines(lines, candidates, limit)
     return {"schema_version": 1, "stage": stage, "summary": summary,
-            "diagnostic_codes": diagnostic_codes, "location": location,
-            "expected": expected, "actual": actual,
-            "warnings": [lines[index].strip() for index in related_warnings],
+            "primary": primary_record,
+            "diagnostic_codes": primary_record["diagnostic_codes"],
+            "location": primary_record["location"],
+            "expected": primary_record["expected"], "actual": primary_record["actual"],
+            "warnings": [lines[index].strip() for index in _unique([
+                *([primary] if _WARNING.search(lines[primary]) else []),
+                *related_warnings])],
             "truncated": truncated}
 
 
@@ -330,10 +362,46 @@ exit 0
         records.append(record)
         if not ok:
             details = diagnostic_record(log, stage=name)
-            diagnostic = details["summary"] or f"{name} failed without diagnostic output"
+            details["source_ref"] = str(result.log)
+            process_exit = _process_exit_record(result.returncode)
+            details["process_exit"] = process_exit
+            has_error = bool(ERROR_LINE.search(log))
+            process_failure = process_exit["kind"] != "exit"
+            diagnostic = details["summary"]
+            if result.timed_out:
+                process_exit["kind"] = "timeout"
+                message = f"{name} exceeded the verification time budget"
+            elif result.cleanup_error:
+                message = f"{name} process cleanup failed: {result.cleanup_error}"
+            elif process_failure:
+                code = process_exit.get("hex_code", str(result.returncode))
+                exception = process_exit.get("name")
+                message = (f"{name} process terminated abnormally with exit code "
+                           f"{result.returncode} ({code}"
+                           + (f" {exception}" if exception else "") + ")")
+            elif not has_error:
+                message = (f"{name} exited with code {result.returncode} without an error diagnostic"
+                           if result.returncode else
+                           f"{name} did not produce the required verification evidence")
+            else:
+                message = ""
+            if message:
+                diagnostic = message + ("\nRecent tool output:\n" + diagnostic if diagnostic else "")
+                if not has_error:
+                    # Keep progress/INFO codes in context, not in the causal
+                    # metadata consumed by the existing observation interface.
+                    details["primary"] = {
+                        "summary": message, "diagnostic_codes": [], "location": None,
+                        "expected": None, "actual": None, "log_lines": [],
+                        "truncated": False}
+                    details.update(diagnostic_codes=[], location=None,
+                                   expected=None, actual=None)
+            diagnostic = diagnostic or f"{name} failed without diagnostic output"
+            diagnostic, shortened = _shorten_line(diagnostic, 2000)
+            details["truncated"] = details.get("truncated", False) or shortened
             details["summary"] = diagnostic
             environment = (name == "preflight" or result.timed_out or result.cleanup_error
-                           or license_failure(log))
+                           or license_failure(log) or process_failure or not has_error)
             return finish("unavailable" if environment else "failed", diagnostic,
                           not environment, details)
         if name == "preflight":

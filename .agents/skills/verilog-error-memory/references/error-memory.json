@@ -4,7 +4,10 @@
     {
       "id": "skill-validator-missing-pyyaml",
       "stage": "skill_validation",
-      "keywords": ["No module named 'yaml'", "ModuleNotFoundError: yaml"],
+      "keywords": [
+        "No module named 'yaml'",
+        "ModuleNotFoundError: yaml"
+      ],
       "cause": "The skill-creator quick_validate.py utility imports PyYAML, which is not installed in the active Python environment. The Vivado agent itself uses only the standard library.",
       "actions": [
         "Install PyYAML into an isolated temporary directory with python -m pip install --target DIRECTORY PyYAML.",
@@ -16,7 +19,10 @@
     {
       "id": "patch-duplicate-target",
       "stage": "editing",
-      "keywords": ["multiple operations target", "invalid patch"],
+      "keywords": [
+        "multiple operations target",
+        "invalid patch"
+      ],
       "cause": "A single apply_patch request attempted to delete and add the same file. The patch was rejected before changes were applied.",
       "actions": [
         "Use one Update File operation for that path, with scoped hunks.",
@@ -27,7 +33,11 @@
     {
       "id": "python-contract-test-bracket-syntax",
       "stage": "contract_test_import",
-      "keywords": ["SyntaxError", "closing parenthesis does not match opening parenthesis", "test_timeout_cleanup_diagnostic_reaches_incident"],
+      "keywords": [
+        "SyntaxError",
+        "closing parenthesis does not match opening parenthesis",
+        "test_timeout_cleanup_diagnostic_reaches_incident"
+      ],
       "cause": "A Python test's assertIn list comprehension was missing its closing square bracket, so unittest failed while importing the test module and ran no tests.",
       "actions": [
         "Read the import traceback and inspect the complete expression at the reported line.",
@@ -39,7 +49,10 @@
     {
       "id": "version-command-exit-code",
       "stage": "version_probe",
-      "keywords": ["Tool Version Limit", "vivado -version"],
+      "keywords": [
+        "Tool Version Limit",
+        "vivado -version"
+      ],
       "cause": "On the tested Windows installation, vivado -version printed its version but returned exit code 1; the underlying reason is not established.",
       "actions": [
         "Do not infer a successful usable toolchain merely from version text, or infer a license failure from that exit code alone.",
@@ -49,7 +62,10 @@
     },
     {
       "id": "windows-batch-quoting",
-      "keywords": ["is not recognized as an internal or external command", "不是内部或外部命令"],
+      "keywords": [
+        "is not recognized as an internal or external command",
+        "不是内部或外部命令"
+      ],
       "cause": "Passing an already quoted cmd /c command as a subprocess argument list can introduce literal backslash-quote sequences. cmd.exe does not parse quotes like the C runtime.",
       "actions": [
         "Read the recorded command and console log before changing source code.",
@@ -62,7 +78,12 @@
     {
       "id": "vivado-user-app-cache-permission",
       "stage": "preflight",
-      "keywords": ["[Common 17-356]", "Failed to install all user apps", "[Common 17-39]", "load_features failed"],
+      "keywords": [
+        "[Common 17-356]",
+        "Failed to install all user apps",
+        "[Common 17-39]",
+        "load_features failed"
+      ],
       "cause": "Vivado could not initialize its user application data in a restricted execution environment. The license and installation were usable, and the unchanged command passed when allowed to access the normal user cache.",
       "actions": [
         "Confirm the failure occurs before source compilation and read the complete preflight log; do not modify RTL.",
@@ -75,7 +96,9 @@
     {
       "id": "part-not-installed",
       "stage": "preflight",
-      "keywords": ["requested part is not installed"],
+      "keywords": [
+        "requested part is not installed"
+      ],
       "cause": "The explicitly requested FPGA part is not available in this Vivado installation.",
       "actions": [
         "Confirm the target part from the task or board specification and inspect get_parts.",
@@ -87,7 +110,10 @@
     {
       "id": "rtl-syntax-error",
       "stage": "compile",
-      "keywords": ["syntax error", "incorrect syntax"],
+      "keywords": [
+        "syntax error",
+        "incorrect syntax"
+      ],
       "cause": "The compiler rejected RTL or testbench syntax; synthesis cannot establish correctness of this input.",
       "actions": [
         "Read the first VRFC error and map the staged filename to result.json inputs.",
@@ -99,7 +125,11 @@
     {
       "id": "simulation-assertion-failed",
       "stage": "simulate",
-      "keywords": ["fatal:", "count mismatch", "intentional failure"],
+      "keywords": [
+        "fatal:",
+        "count mismatch",
+        "intentional failure"
+      ],
       "cause": "A testbench assertion or watchdog failed. A success token or zero process exit code alone cannot override this failure.",
       "actions": [
         "Read the assertion time, expected/actual values, and simulation.wdb.",
@@ -113,7 +143,9 @@
     {
       "id": "simulation-no-completion-proof",
       "stage": "simulate",
-      "keywords": ["simulation completion marker missing"],
+      "keywords": [
+        "simulation completion marker missing"
+      ],
       "cause": "The simulation did not emit its agreed final pass marker; it may have stopped early, selected the wrong top, or failed an assertion.",
       "actions": [
         "First inspect ERROR/Fatal/watchdog messages and the selected testbench top.",
@@ -124,7 +156,9 @@
     },
     {
       "id": "wall-clock-timeout",
-      "keywords": ["wall clock timeout"],
+      "keywords": [
+        "wall clock timeout"
+      ],
       "cause": "A tool exceeded the configured wall-clock deadline.",
       "actions": [
         "Read the last completed tool action and distinguish license/startup delay from a nonterminating testbench.",
@@ -135,7 +169,13 @@
     },
     {
       "id": "windows-timeout-wrapper-cleanup",
-      "keywords": ["test_timeout_kills_process", "taskkill returned 1", "ERROR: Access denied", "timeout.console.log", "WinError 32"],
+      "keywords": [
+        "test_timeout_kills_process",
+        "taskkill returned 1",
+        "ERROR: Access denied",
+        "timeout.console.log",
+        "WinError 32"
+      ],
       "cause": "On Windows, the runner launched even .exe tools through cmd.exe. In the restricted test environment taskkill /T /F was denied; its return code was discarded, so the runner waited for the Python child to finish naturally. Killing only cmd.exe left that child holding the console log open.",
       "actions": [
         "Capture taskkill's return code and stderr instead of discarding them; retain cleanup_error in the stage record.",
@@ -148,7 +188,12 @@
     {
       "id": "netlist-primitives-versus-utilization",
       "stage": "visualization",
-      "keywords": ["synthesized primitive count", "Slice LUT utilization", "LUT instances", "synthesis_summary.png"],
+      "keywords": [
+        "synthesized primitive count",
+        "Slice LUT utilization",
+        "LUT instances",
+        "synthesis_summary.png"
+      ],
       "cause": "The exported structural netlist's primitive instance declarations and Vivado's utilization report count different quantities; equating them made a correct seven-instance plot appear inconsistent with a five-Slice-LUT report.",
       "actions": [
         "Count and label the primitive declarations in the archived synthesized.v when making the instance-summary chart.",
@@ -160,7 +205,11 @@
     },
     {
       "id": "board-constraints-missing",
-      "keywords": ["NSTD-1", "UCIO-1", "CFGBVS-1"],
+      "keywords": [
+        "NSTD-1",
+        "UCIO-1",
+        "CFGBVS-1"
+      ],
       "cause": "This synthesis-only demo has no board pin assignments, I/O standards or configuration voltage specification.",
       "actions": [
         "Report these findings explicitly as deferred board checks; synthesis success does not establish bitstream readiness.",
@@ -584,6 +633,82 @@
       ],
       "verification": "2026-10-07: retained focused-direction-fixed.log has one misplaced register positive assertion failure. The unchanged assertion restored to the ambiguity test and the independent subtraction test pass in all 103 focused cases. Evidence: /home/yl/fodex-task-artifacts/testbench-library/t10/model-form/focused-final-reviewed.log.",
       "limitations": "A developer test insertion defect, not a production Runtime failure or justification to weaken assertions."
+    },
+    {
+      "id": "windows-vivado-unicode-scratch-and-crash-classification",
+      "stage": "synthesize",
+      "keywords": [
+        "0xC0000374",
+        "STATUS_HEAP_CORRUPTION",
+        "3221226356"
+      ],
+      "cause": "On this Windows Vivado 2026.1 installation, the same archived RTL and synthesis Tcl passed under an ASCII scratch path but crashed under a Unicode scratch path. The agent also incorrectly classified the process exception as a repairable RTL error and selected valid-license INFO as the primary diagnostic.",
+      "actions": [
+        "Set EDA_TMP to a short ASCII working path; preserve the requested archive location separately.",
+        "Keep the original exit code, abnormal-termination kind, hexadecimal code and complete tool log.",
+        "Classify process exceptions, signal termination or missing causal error evidence as tool unavailable and stop RTL repair. Retain normal candidate-error repair for actual ERROR, FATAL or CRITICAL WARNING.",
+        "Select diagnostics by severity; normal INFO codes are context rather than a source-error primary.",
+        "Verify with the same archived RTL and commands, then run the existing software and repair-routing regressions."
+      ],
+      "verification": "2026-10-07: archived Prob101 RTL SHA256 5e9e222a6b050902e4c2dcb894339ea6e75640ae96b2daa404f03e5eb58f4ccf; fixed ASCII run passed preflight, compile, elaborate and synthesis (53.141s synthesis); fixed Unicode run reproduced 0xC0000374 and returned unavailable/nonretryable. Focused regression passed 30 tests, software closeout passed 415 tests with 24 skips; boundary check found 0 errors. Evidence: E:\\Fodex-dataset\\Fodex_新题集set02_Qwen3.8-27B_Aliyun-MaaS-API_hard27_skill-v3-on_tb-off_20261007\\data\\run-records\\toolchain-fix-20261007",
+      "limitations": "The controlled reproduction establishes the scratch-path trigger for this installed Windows/Vivado version and archived DUT, not a universal cause for every heap-corruption exit. These checks are tool-flow and software evidence, not an independently scored functional result. Developer lesson only; runtime catalogs are unchanged."
+    },
+    {
+      "id": "main-sync-dependencies-and-byte-bound-fixtures",
+      "stage": "test_suite",
+      "keywords": [
+        "ModuleNotFoundError: jsonschema",
+        "model_skill_projection",
+        "reviewed seed conflicts with existing entry",
+        "CRLF",
+        "source_hashes"
+      ],
+      "cause": "A main update introduced schema-validation dependencies; the test subprocess lacked those dependencies and UTF-8 mode. A pre-existing projected-Skill measurement fixture was stale, and checkout converted LF-bound RTL evidence fixtures to CRLF, changing raw hashes without changing RTL semantics. A subsequent main integration changed the retained RTL fixture bytes while the shipped seed lesson retained its previous source hashes, violating the exact seed/catalog identity contract.",
+      "actions": [
+        "Install the dependency versions declared by the updated main into an isolated environment and pass that environment to test subprocesses.",
+        "Preserve the original regression failure log. Inspect exact projection differences before updating measurements; verify original specification and interface sections are unchanged and context limits remain enforced.",
+        "Apply the repository-declared LF rules to byte-hashed evidence fixtures instead of weakening catalog identity or updating hashes for accidental checkout transformations.",
+        "After intentionally retaining updated main fixtures, recompute reviewed seed evidence from the actual retained source files and synchronize only the affected evidence; preserve lesson actions, exact identity validation and unrelated trial lessons.",
+        "Rerun the complete software suite and separately audit the retained incidents."
+      ],
+      "verification": "Verified on 2026-10-07 after integrating local changes onto e8b150c7: focused 55 tests passed; final software suite ran 922 tests, 895 passed and 27 platform/live-tool tests skipped. Full log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261007-212508\\incidents\\verification-20261007T133334-1609a63b.log On 2026-10-08, after integration onto b00b1bdf and correction of the affected evidence hashes, scripts.closeout run --no-runtime-experience-sync ran 959 tests: 932 passed and 27 skipped. Fresh log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261008\\incidents\\verification-20261008T120208-f09886c0.log",
+      "limitations": "Windows Python 3.13 integration evidence only; no real model or real Vivado executed in this synchronization. This does not establish any RTL score improvement."
+    },
+    {
+      "id": "mutable-experience-catalog-test-oracle",
+      "stage": "test_suite",
+      "keywords": [
+        "Bounded stage guidance",
+        "fixed expected memory_ids",
+        "mutable experience catalog",
+        "trial experience"
+      ],
+      "cause": "Reviewed-pattern and unpromoted-history tests read the live knowledge catalog while asserting a fixed list or absence of guidance. Authorized trial entries legitimately matched new queries and invalidated the fixture assumptions; this was not evidence of candidate-history leakage.",
+      "actions": [
+        "Retain the failing output and independently confirm which IDs actually entered the prompt.",
+        "Pin tests of historical reviewed patterns and run-history isolation to immutable catalog fixtures, preserving every original behavioral assertion.",
+        "Separately validate the active trial catalog, original-entry integrity, matching conditions, baseline exclusion, experimental notices and model-facing projection.",
+        "Do not remove allowed guidance or weaken trust/matching assertions merely to satisfy a stale fixture."
+      ],
+      "verification": "Verified 2026-10-07: an unchanged original test setup reproduces 9 failures; fixed reviewed fixtures preserve assertions; 76 focused tests pass, all6 trial entries match and enter bounded prompts while provenance is excluded, and the full suite runs922 tests with895 passes and27 skips. Log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-experience-trial-20261007\\incidents\\verification-20261007T151921-535fa1c9.log",
+      "limitations": "Software-level fixture and retrieval evidence only; neither trial effectiveness nor independent RTL correctness has been established."
+    },
+    {
+      "id": "main-integration-runtime-preservation",
+      "stage": "test_suite",
+      "keywords": [
+        "main integration",
+        "remaining deadline",
+        "parent_attempt_id"
+      ],
+      "cause": "Introducing the main declaration-tool branch moved local model-call logic; the merge omitted the final remaining-time clamp and repair-parent identity on context-budget rejection. Existing regressions did not assert those two behaviors.",
+      "actions": [
+        "Compare conflicting runtime branches with the preserved pre-merge local source, including event payloads and final call arguments.",
+        "Retain the latest main tool/model split while restoring the local deadline clamp and rejected-context parent identity.",
+        "Exercise call-start recording delay and repair context rejection, then rerun the full software suite."
+      ],
+      "verification": "Both targeted regressions failed before restoration. Full rerun: 961 tests, 934 passed and 27 skipped on 2026-10-08. C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261008\\incidents\\verification-20261008T122314-89de5787.log",
+      "limitations": "Software-only merge preservation checks; no model quality or real Vivado performance claim."
     }
   ]
 }

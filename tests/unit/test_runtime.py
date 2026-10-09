@@ -4,6 +4,7 @@ import json
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -41,7 +42,7 @@ class SequenceModel:
     def complete(self, messages, **kwargs):
         self.contexts.append(messages)
         reply = next(self.replies)
-        if isinstance(reply, Exception):
+        if isinstance(reply, BaseException):
             raise reply
         return reply if isinstance(reply, Completion) else Completion(reply, self.name, "stop", 20, 10)
 
@@ -107,7 +108,7 @@ class RuntimeTests(unittest.TestCase):
             result = runtime.solve(
                 prompt=prompt, interface=interface, output=output, events=events, archive=archive,
                 hard_deadline=hard_deadline)
-        trace = [json.loads(line) for line in (root / "trace.jsonl").read_text().splitlines()]
+        trace = [json.loads(line) for line in (root / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
         return result, output, model, verifier_calls, trace
 
     def test_missing_tool_does_not_publish_without_explicit_policy(self):
@@ -223,6 +224,181 @@ class RuntimeTests(unittest.TestCase):
         rejected = [row for row in trace
                     if row.get("tool") == "extract_rtl" and row.get("rc") == 1]
         self.assertEqual(rejected[-1]["response_format"], "invalid")
+        archive = Path(result["archive"])
+        history = json.loads((archive / result["history_record"]).read_text(encoding="utf-8"))
+        rounds = history["rounds"]
+        self.assertEqual([row["round"] for row in rounds], [1, 2, 3])
+        self.assertEqual([row["candidate"]["attempt_id"] if row["candidate"] else None
+                          for row in rounds], ["attempt_001", None, "attempt_002"])
+        self.assertEqual([row["parent_attempt_id"] for row in rounds],
+                         [None, "attempt_001", "attempt_001"])
+        self.assertEqual(history["solve_stop_reason"], "checks_passed")
+        for row, expected_response in zip(rounds, (BAD, invalid, PATCH_BAD_TO_GOOD)):
+            call = json.loads((archive / row["call_ref"]).read_text(encoding="utf-8"))
+            self.assertEqual(call["response"]["content"], expected_response)
+        selected = json.loads((archive / rounds[2]["candidate"]["record_ref"]).read_text(
+            encoding="utf-8"))
+        self.assertEqual(selected["repair"]["observation_ref"],
+                         rounds[0]["candidate"]["static_observation"]["path"])
+
+    def test_duplicate_modules_are_archived_but_never_sent_to_verifier(self):
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                duplicate = GOOD + GOOD
+                result, output, model, calls, trace = self.run_solve(
+                    [duplicate, GOOD], [ToolResult("passed", "checked")],
+                    skills_enabled=skills_enabled)
+                self.assertEqual(calls, [GOOD])
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertIn("Duplicate module definition", model.contexts[1][-1]["content"])
+                run = output.root / "runs/test"
+                first = json.loads((run / "result.json").read_text())["attempts"][0]
+                self.assertEqual((run / first["inputs"][0]["path"]).read_text(), duplicate)
+                self.assertEqual(first["static_observation"]["status"], "failed")
+                self.assertIsNone(first["verification"])
+                self.assertIsNone(first["verification_observation"])
+                self.assertEqual(output.read("solution.v"), GOOD)
+                if skills_enabled:
+                    lessons = json.loads((run / "experience/candidates.json").read_text())["candidates"]
+                    errors = [item for item in lessons if item["kind"] == "error_lesson"]
+                    self.assertEqual(len(errors), 1)
+                    self.assertEqual(errors[0]["trust_state"], "candidate")
+                    self.assertIn("duplicate module definition in candidate RTL", errors[0]["claim"])
+
+    def test_ansi_redeclaration_is_archived_and_repaired_before_tool_call(self):
+        wrong = INTERFACE + "\nreg y;\nalways @* y=a;\nendmodule\n"
+        correct = "module TopModule(input a, output reg y);\nalways @* y=a;\nendmodule\n"
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                result, output, model, calls, _ = self.run_solve(
+                    [wrong, correct], [ToolResult("passed", "checked")],
+                    skills_enabled=skills_enabled)
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(calls, [correct])
+                self.assertEqual(len(model.contexts), 2)
+                self.assertIn("ANSI port 'y'", model.contexts[1][-1]["content"])
+                self.assertIn(wrong, model.contexts[1][-1]["content"])
+                unannotated = re.sub(r"(?m)^([ \t]*)\[R\d+\] ", r"\1",
+                                     model.contexts[1][-1]["content"])
+                self.assertIn(PROMPT, unannotated)
+                self.assertIn(INTERFACE, model.contexts[1][-1]["content"])
+                run = output.root / "runs/test"
+                repair_call = json.loads((run / "calls/002.json").read_text())
+                if skills_enabled:
+                    self.assertEqual(repair_call["skill_projection"]["reason"],
+                                     "explicit_ansi_redeclaration")
+                    self.assertIn("Declaration/assignment fixes", model.contexts[1][0]["content"])
+                    self.assertIn("removing a holding", model.contexts[1][0]["content"])
+                    self.assertNotIn("Retry fixes:", model.contexts[1][0]["content"])
+                else:
+                    self.assertIsNone(repair_call["skill_projection"])
+                first = json.loads((run / "result.json").read_text())["attempts"][0]
+                self.assertEqual((run / first["inputs"][0]["path"]).read_text(), wrong)
+                self.assertIsNone(first["verification"])
+                self.assertEqual(output.read("solution.v"), correct)
+                if skills_enabled:
+                    lessons = json.loads((run / "experience/candidates.json").read_text())["candidates"]
+                    errors = [item for item in lessons if item["kind"] == "error_lesson"]
+                    self.assertEqual(len(errors), 1)
+                    self.assertEqual(errors[0]["trust_state"], "candidate")
+                    self.assertIn("ANSI port is redeclared in the module body", errors[0]["claim"])
+                    self.assertNotIn("ANSI port 'y'", errors[0]["claim"])
+
+    def test_small_source_and_invalid_repair_both_request_full_source(self):
+        invalid = PATCH_BAD_TO_GOOD.replace("-module Wrong", "-module Missing")
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                result, output, model, calls, trace = self.run_solve(
+                    [BAD, invalid, GOOD], [ToolResult("passed", "checked")],
+                    skills_enabled=skills_enabled)
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(len(model.contexts), 3)
+                self.assertEqual(calls, [GOOD])
+                self.assertIn("Do not return a diff", model.contexts[1][0]["content"])
+                self.assertIn("Do not return a diff", model.contexts[2][0]["content"])
+                self.assertIn(BAD, model.contexts[2][-1]["content"])
+                self.assertIn("parent line 1", model.contexts[2][-1]["content"])
+                self.assertIn(PROMPT, re.sub(r"\[R\d+\] ?", "", model.contexts[2][-1]["content"]))
+                run = output.root / "runs/test"
+                attempts = json.loads((run / "result.json").read_text())["attempts"]
+                self.assertEqual(len(attempts), 2)
+                self.assertEqual(attempts[1]["parent_attempt_id"], "attempt_001")
+                self.assertEqual(attempts[1]["repair"]["response_format"], "full_rtl")
+                self.assertEqual((run / attempts[0]["inputs"][0]["path"]).read_text(), BAD)
+                self.assertEqual(output.read("solution.v"), GOOD)
+
+    def test_late_patch_failure_keeps_parent_and_partial_edits_out_of_tools(self):
+        parent = "module Wrong(input a, output y);\nassign y = a;\nendmodule\n"
+        repaired = parent.replace("module Wrong", "module TopModule")
+        invalid = (
+            "```diff\n--- previous.sv\n+++ revised.sv\n"
+            "@@ -1 +1 @@\n-module Wrong(input a, output y);\n"
+            "+module TopModule(input a, output y);\n"
+            "@@ -2 +2 @@\n-assign y = missing;\n+assign y = a;\n```")
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                result, output, model, calls, trace = self.run_solve(
+                    [parent, invalid, repaired], [ToolResult("passed", "checked")],
+                    skills_enabled=skills_enabled)
+                self.assertEqual(calls, [repaired])
+                recovery = model.contexts[2][-1]["content"]
+                self.assertIn("```verilog\n" + parent + "```", recovery)
+                self.assertIn("hunk 2", recovery)
+                self.assertIn("Do not return a diff", model.contexts[2][0]["content"])
+                run = output.root / "runs/test"
+                attempts = json.loads((run / "result.json").read_text())["attempts"]
+                self.assertEqual(len(attempts), 2)
+                self.assertEqual((run / attempts[0]["inputs"][0]["path"]).read_text(), parent)
+                self.assertEqual((run / attempts[1]["inputs"][0]["path"]).read_text(), repaired)
+                self.assertEqual(json.loads((run / "calls/002.json").read_text())
+                                 ["response"]["content"], invalid)
+                rejected = [row for row in trace if row.get("tool") == "extract_rtl"
+                            and row.get("rc") == 1]
+                self.assertEqual(len(rejected), 1)
+                self.assertIsNone(rejected[0]["candidate_chars"])
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(output.read("solution.v"), repaired)
+
+    def test_full_source_recovery_does_not_disable_later_localized_patches(self):
+        second = BAD.replace("Wrong", "StillWrong")
+        invalid = PATCH_BAD_TO_GOOD.replace("-module Wrong", "-module Missing")
+        final_patch = PATCH_BAD_TO_GOOD.replace("-module Wrong", "-module StillWrong")
+        result, output, model, calls, _ = self.run_solve(
+            [BAD, invalid, second, final_patch], [ToolResult("passed", "checked")],
+            limits=Limits(rounds=4))
+        self.assertIn("Do not return a diff", model.contexts[2][0]["content"])
+        # The main branch requests complete output for small parents, but the
+        # parser still accepts a valid patch after recovery.
+        self.assertIn("Do not return a diff", model.contexts[3][0]["content"])
+        self.assertNotIn("Previous model response was rejected", model.contexts[3][-1]["content"])
+        self.assertEqual(result["selected_attempt"], 3)
+        self.assertEqual(calls, [GOOD])
+        self.assertEqual(output.read("solution.v"), GOOD)
+
+    def test_repair_archive_retains_evidence_backed_requirement_ids(self):
+        result, output, model, calls, _ = self.run_solve(
+            [BAD, GOOD], [ToolResult("passed", "checked")])
+        run = output.root / "runs/test"
+        first = json.loads((run / "attempts/attempt_001/observations/static.json").read_text())
+        second = json.loads((run / "attempts/attempt_002/candidate-attempt.json").read_text())
+        ids = first["gates"][1]["requirement_ids"]
+        self.assertTrue(ids)
+        self.assertEqual(second["repair"]["affected_requirement_ids"], ids)
+        self.assertNotIn("R4", ids)  # Assign y=a is behavior, not the interface failure.
+        self.assertIn("[R1] Implement", model.contexts[1][-1]["content"])
+        self.assertEqual(calls, [GOOD])
+
+    def test_reported_behavior_requirement_reaches_prompt_and_repair_archive(self):
+        wrong = GOOD.replace("assign y = a", "assign y = ~a")
+        failure = ToolResult("failed", "output mismatch", True, {
+            "diagnostic": {"summary": "output mismatch", "requirement_ids": ["R4"]}})
+        _, output, model, calls, _ = self.run_solve(
+            [wrong, GOOD], [failure, ToolResult("passed", "checked")])
+        self.assertIn("[R4] Assign y = a.", model.contexts[1][-1]["content"])
+        child = json.loads((output.root /
+            "runs/test/attempts/attempt_002/candidate-attempt.json").read_text())
+        self.assertEqual(child["repair"]["affected_requirement_ids"], ["R4"])
+        self.assertEqual(calls, [wrong, GOOD])
 
     def test_three_rounds_route_generation_then_two_repairs(self):
         second = BAD.replace("Wrong", "StillWrong")
@@ -414,9 +590,16 @@ class RuntimeTests(unittest.TestCase):
 
     def test_unpromoted_history_does_not_reach_repair_prompt(self):
         alternate = GOOD.replace("assign y = a", "assign y = (a)")
-        result, _, model, calls, trace = self.run_solve(
-            [GOOD, alternate], [ToolResult("failed", "syntax error", True),
-                               ToolResult("passed", "checked")])
+        from agent.context.experience import catalog_snapshot
+        fixture = ROOT / "tests/fixtures/reviewed_experience"
+        reviewed = catalog_snapshot((fixture / "design-lessons.json",
+                                     fixture / "error-lessons.json"))
+        # This test isolates unpromoted run history from unrelated admitted
+        # guidance added to the mutable project catalog by later experiments.
+        with patch("agent.solver.runtime.catalog_snapshot", return_value=reviewed):
+            result, _, model, calls, trace = self.run_solve(
+                [GOOD, alternate], [ToolResult("failed", "syntax error", True),
+                                   ToolResult("passed", "checked")])
         marker = "Bounded stage guidance:\n"
         self.assertNotIn(marker, model.contexts[0][-1]["content"])
         repair_prompt = model.contexts[1][-1]["content"]
@@ -492,18 +675,88 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(model.contexts), 1)
         self.assertEqual(len(calls), 1)
 
+    def test_verifier_evidence_conflict_cannot_publish_or_drive_repair(self):
+        original = RunArtifacts.add_vivado_result
+        cases = (
+            ("failure_without_inputs", "failed", lambda r: r.update(inputs=[])),
+            ("pass_with_timeout", "passed", lambda r: r["stages"][-1].update(timed_out=True)),
+            ("pass_with_exit_error", "passed", lambda r: r["stages"][-1].update(returncode=1)),
+            ("pass_with_cleanup_error", "passed",
+             lambda r: r["stages"][-1].update(cleanup_error="synthetic cleanup failure")),
+        )
+        for enabled in (True, False):
+            for label, status, mutate in cases:
+                with self.subTest(case=label, skills_enabled=enabled):
+                    def corrupt_report(archive, number, report):
+                        mutate(report)
+                        return original(archive, number, report)
+
+                    with patch.object(RunArtifacts, "add_vivado_result", corrupt_report):
+                        result, output, model, calls, _ = self.run_solve(
+                            [GOOD], [ToolResult(status, "synthetic result", True)],
+                            skills_enabled=enabled)
+                    self.assertEqual(result["stop_reason"], "verification_unknown")
+                    self.assertEqual(result["verification"], "unknown")
+                    self.assertEqual(output.read("solution.v"), "")
+                    self.assertEqual(len(model.contexts), 1)
+                    self.assertEqual(len(calls), 1)
+                    archive = Path(result["archive"])
+                    summary = json.loads((archive / "result.json").read_text(encoding="utf-8"))
+                    attempt = summary["attempts"][0]
+                    observation = json.loads((archive / attempt["verification_observation"]["path"]
+                                              ).read_text(encoding="utf-8"))
+                    self.assertFalse(observation["cause"]["actionable"])
+                    self.assertFalse(observation["scope"]["established"])
+                    experience = json.loads((archive / "experience/candidates.json").read_text(
+                        encoding="utf-8"))
+                    self.assertEqual(experience["candidates"], [])
+
     def test_truncated_completion_never_sent_to_tools(self):
         result, output, _, calls, _ = self.run_solve(
             [Completion(GOOD, "test-model", "length")], [])
         self.assertEqual(result["stop_reason"], "incomplete_generation")
         self.assertFalse(calls)
         self.assertEqual(output.read("solution.v"), "")
+        archive = Path(result["archive"])
+        history = json.loads((archive / result["history_record"]).read_text(encoding="utf-8"))
+        row, = history["rounds"]
+        self.assertIsNone(row["candidate"])
+        call = json.loads((archive / row["call_ref"]).read_text(encoding="utf-8"))
+        self.assertEqual(call["response"]["content"], GOOD)
+        self.assertEqual(call["response"]["finish_reason"], "length")
 
     def test_model_failure_is_traced_and_not_retried(self):
         result, output, model, _, trace = self.run_solve([ModelError("Model HTTP 401")], [])
         self.assertEqual(result["stop_reason"], "model_error")
         self.assertEqual(len(model.contexts), 1)
         self.assertTrue(any(row.get("rc") == 1 for row in trace))
+
+    def test_failed_model_wait_is_measured_separately_from_total_solve(self):
+        clock = [100.0]
+        def fail(model, messages, **kwargs):
+            model.contexts.append(messages)
+            clock[0] += 12.5
+            raise ModelError("Model connection failed or timed out")
+        with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \
+                patch.object(SequenceModel, "complete", fail):
+            result, _, _, calls, trace = self.run_solve([], [])
+        started = next(row for row in trace if row["tool"] == "llm" and row["event"] == "started")
+        failed = next(row for row in trace if row["tool"] == "llm" and row.get("rc") == 1)
+        self.assertEqual(failed["elapsed_s"], 12.5)
+        self.assertEqual(failed["timeout_s"], started["timeout_s"])
+        self.assertGreater(failed["timeout_s"], 12.5)
+        self.assertEqual(result["stop_reason"], "model_error")
+        self.assertEqual(calls, [])
+
+    def test_verification_duration_is_retained_for_pass_and_failure(self):
+        for status in ("passed", "failed"):
+            with self.subTest(status=status):
+                _, _, _, _, trace = self.run_solve(
+                    [GOOD], [ToolResult(status, "checked", False)])
+                row = next(row for row in trace if row["tool"] == "verify_candidate"
+                           and row["event"] == "result")
+                self.assertGreaterEqual(row["elapsed_s"], 0)
+                self.assertEqual(row["status"], status)
 
     def test_estimated_context_limit_stops_before_model_call(self):
         result, output, model, calls, trace = self.run_solve(
@@ -525,12 +778,122 @@ class RuntimeTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 Limits(**kwargs)
 
+    def test_malformed_problem_is_agent_context_error_not_budget_exhaustion(self):
+        from agent.solver.stages import decompose_problem
+
+        def malformed(prompt, interface):
+            problem = decompose_problem(prompt, interface)
+            problem["ports"] = None
+            return problem
+
+        with patch("agent.solver.runtime.decompose_problem", side_effect=malformed):
+            result, output, model, calls, trace = self.run_solve([], [])
+        self.assertEqual(result["stop_reason"], "context_contract_error")
+        self.assertFalse(model.contexts)
+        self.assertFalse(calls)
+        self.assertEqual(output.read("solution.v"), "")
+        failure = result["failure"]
+        event = next(row for row in trace if row["seq"] == failure["event_seq"])
+        self.assertEqual(event["tool"], "llm_context")
+        self.assertEqual(event["event"], "failed")
+        self.assertEqual(event["owner"], "agent")
+        self.assertEqual(event["phase"], "context_assembly")
+        self.assertEqual(event["stage"], "candidate_generation")
+        self.assertEqual(event["error"], "problem definition has malformed model-facing fields")
+        self.assertIsNone(failure["parent_attempt_id"])
+        archive = Path(result["archive"])
+        for name in ("state/solve-state.json", "final/selection-record.json"):
+            self.assertEqual(json.loads((archive / name).read_text(encoding="utf-8"))["failure"],
+                             failure)
+
+    def test_repair_context_error_retains_parent_and_sanitized_diagnostic(self):
+        from agent.context.prompts import build_messages
+        secret = "synthetic-context-secret"
+
+        def fail_repair(*args, **kwargs):
+            if kwargs.get("repair_response"):
+                raise ValueError("invalid reference api_key=" + secret + " " + "x" * 3000)
+            return build_messages(*args, **kwargs)
+
+        with patch("agent.solver.runtime.build_messages", side_effect=fail_repair):
+            result, output, model, calls, trace = self.run_solve([BAD], [])
+        self.assertEqual(result["stop_reason"], "context_contract_error")
+        self.assertEqual(len(model.contexts), 1)
+        self.assertFalse(calls)
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertEqual(result["failure"]["parent_attempt_id"], "attempt_001")
+        self.assertEqual(result["failure"]["stage"], "candidate_repair")
+        self.assertEqual(result["failure"]["round"], 2)
+        archive = Path(result["archive"])
+        observation = json.loads((archive / result["failure"]["observation_ref"]).read_text(
+            encoding="utf-8"))
+        self.assertEqual(observation["status"], "failed")
+        event = next(row for row in trace if row["seq"] == result["failure"]["event_seq"])
+        self.assertIn("[redacted]", event["error"])
+        self.assertLessEqual(len(event["error"].encode()), 2048)
+        self.assertNotIn(secret, json.dumps(trace))
+        self.assertNotIn("error", result["failure"])
+
     def test_verification_failure_survives_later_model_error(self):
         result, _, _, calls, _ = self.run_solve(
             [GOOD, ModelError("mock request failure")], [ToolResult("failed", "syntax error", True)])
         self.assertEqual(len(calls), 1)
         self.assertEqual(result["stop_reason"], "model_error")
         self.assertEqual(result["verification"], "failed")
+
+    def test_history_keeps_tool_failure_invalid_repair_and_later_api_error_separate(self):
+        invalid = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                   "@@ -1 +1 @@\n-module Missing(); endmodule\n"
+                   "+module TopModule(); endmodule\n```")
+        original = RunArtifacts.add_vivado_result
+
+        def compile_failure(archive, number, report):
+            report["stages"] = report["stages"][:2]
+            report["stages"][-1].update(success=False, returncode=1)
+            return original(archive, number, report)
+
+        for enabled in (True, False):
+            with self.subTest(skills_enabled=enabled), \
+                    patch.object(RunArtifacts, "add_vivado_result", compile_failure):
+                result, output, model, calls, trace = self.run_solve(
+                    [GOOD, invalid, ModelError("HTTP 429 Bearer synthetic-key")],
+                    [ToolResult("failed", "ERROR: [VRFC 10-9336] duplicate declaration", True)],
+                    skills_enabled=enabled)
+                archive = Path(result["archive"])
+                history = json.loads((archive / result["history_record"]).read_text(encoding="utf-8"))
+                self.assertEqual(result["stop_reason"], "model_error")
+                self.assertEqual(result["verification"], "failed")
+                self.assertEqual(history["solve_stop_reason"], "model_error")
+                self.assertEqual(len(model.contexts), 3)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(output.read("solution.v"), "")
+                first, second, third = history["rounds"]
+                candidate = first["candidate"]
+                self.assertEqual(candidate["attempt_id"], "attempt_001")
+                self.assertEqual((archive / candidate["inputs"][0]["path"]).read_text(
+                    encoding="utf-8"), GOOD)
+                observation = json.loads((archive / candidate["verification_observation"]["path"]
+                                          ).read_text(encoding="utf-8"))
+                self.assertEqual(observation["cause"]["owner"], "candidate")
+                self.assertEqual(observation["stages"][-1]["name"], "compile")
+                self.assertIn("VRFC 10-9336", observation["diagnostic"]["summary"])
+                files = json.loads((archive / candidate["verification"]["files"]).read_text(
+                    encoding="utf-8"))
+                self.assertTrue(all((archive / item["path"]).is_file() for item in files))
+                self.assertIsNone(second["candidate"])
+                self.assertEqual(second["parent_attempt_id"], "attempt_001")
+                response = json.loads((archive / second["call_ref"]).read_text(encoding="utf-8"))
+                self.assertEqual(response["response"]["content"], invalid)
+                rejection = next(e for e in second["events"] if e["tool"] == "extract_rtl")
+                self.assertIn("patch context does not exactly match", rejection["rejection"])
+                self.assertIsNone(third["candidate"])
+                self.assertIsNone(third["call_ref"])
+                self.assertEqual(third["parent_attempt_id"], "attempt_001")
+                failure = next(e for e in third["events"] if e.get("rc") == 1)
+                self.assertIn("HTTP 429", failure["excerpt"])
+                self.assertNotIn("synthetic-key", json.dumps(history))
+                self.assertTrue(all(e["seq"] in {t["seq"] for t in trace}
+                                    for row in history["rounds"] for e in row["events"]))
 
     def test_extraction_exception_keeps_published_solution(self):
         with patch("agent.solver.runtime.extract_experience", side_effect=RuntimeError("mock extraction failure")):
@@ -579,6 +942,98 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(output.read("solution.v"), GOOD)
         self.assertEqual(result["stop_reason"], "post_publication_error")
         self.assertTrue(result["publication_preserved"])
+        self.assertEqual(result["failure"]["last_recorded_phase"], "experience_extraction")
+        self.assertEqual(result["failure"]["last_attempt_id"], "attempt_001")
+        archive = Path(result["archive"])
+        history = json.loads((archive / result["history_record"]).read_text(encoding="utf-8"))
+        self.assertEqual(history["completion"], "interrupted")
+        self.assertTrue((archive / history["selection_ref"]).is_file())
+        error = next(e for e in history["unscoped_events"] if e["event"] == "error")
+        self.assertEqual(error["error"], "mock archive write failure")
+        self.assertTrue(error["stack"])
+        self.assertTrue(all(set(frame) == {"file", "line", "function"} for frame in error["stack"]))
+
+    def test_interrupted_verification_retains_diagnostic_without_promoting_or_publishing(self):
+        secret = "synthetic-entry-key"
+        message = "verification contract broke Bearer other-secret " + secret + " " + "雪" * 3000
+        with patch.dict(os.environ, {"LLM_API_KEY": secret}), \
+                patch("agent.solver.runtime.verification_observation", side_effect=ValueError(message)):
+            result, output, model, calls, trace = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(result["stop_reason"], "error")
+        self.assertEqual(result["exception_type"], "ValueError")
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(len(calls), 1)
+        archive = Path(result["archive"])
+        history = json.loads((archive / result["history_record"]).read_text(encoding="utf-8"))
+        self.assertIsNone(history["selection_ref"])
+        self.assertEqual(history["completion"], "interrupted")
+        self.assertEqual(result["failure"]["last_recorded_phase"], "vivado_verification")
+        event = next(e for e in trace if e["seq"] == result["failure"]["event_seq"])
+        self.assertIn("verification contract broke", event["error"])
+        self.assertIn("[redacted]", event["error"])
+        self.assertLessEqual(len(event["error"].encode()), 2048)
+        for data in (result, trace, history):
+            self.assertNotIn(secret, json.dumps(data))
+            self.assertNotIn("other-secret", json.dumps(data))
+        row, = history["rounds"]
+        self.assertTrue(any(e["tool"] == "verify_candidate" and e["event"] == "started"
+                            for e in row["events"]))
+        candidate = row["candidate"]
+        self.assertIsNone(candidate["verification_observation"])
+        self.assertTrue((archive / candidate["verification"]["path"]).is_file())
+        self.assertEqual((archive / candidate["inputs"][0]["path"]).read_text(encoding="utf-8"), GOOD)
+        self.assertFalse((archive / "experience/candidates.json").exists())
+
+    def test_interruption_record_failure_cannot_replace_primary_error(self):
+        emit = Events.emit
+
+        for break_event in (False, True):
+            with self.subTest(break_event=break_event):
+                def emit_or_fail(events, tool, event, **fields):
+                    if break_event and event == "error":
+                        raise OSError("synthetic trace write failure")
+                    return emit(events, tool, event, **fields)
+
+                with patch("agent.solver.runtime.verification_observation",
+                           side_effect=ValueError("primary verification contract failure")), \
+                        patch.object(RunArtifacts, "record_solve_history",
+                                     side_effect=OSError("secondary history write failure")), \
+                        patch.object(Events, "emit", emit_or_fail):
+                    result, output, model, calls, _ = self.run_solve(
+                        [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+                self.assertEqual(result["stop_reason"], "error")
+                self.assertEqual(result["exception_type"], "ValueError")
+                self.assertEqual(result["failure"]["history_error_type"], "OSError")
+                if break_event:
+                    self.assertEqual(result["failure"]["event_error_type"], "OSError")
+                self.assertIsNone(result["history_record"])
+                self.assertEqual(output.read("solution.v"), "")
+                self.assertEqual(len(model.contexts), 1)
+
+    def test_late_error_preserves_completed_history_and_published_code(self):
+        write = Workspace.write
+        saved = []
+
+        def fail_first_result(output, name, text):
+            if name == "solve-result.json" and not saved:
+                history = next((output.root / "runs").glob("*/final/solve-history.json"))
+                saved.append((history, history.read_bytes()))
+                raise OSError("synthetic final result write failure")
+            return write(output, name, text)
+
+        with patch.object(Workspace, "write", fail_first_result):
+            result, output, model, calls, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(result["stop_reason"], "post_publication_error")
+        self.assertTrue(result["publication_preserved"])
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertEqual(saved[0][0].read_bytes(), saved[0][1])
+        self.assertEqual(result["history_record"], "final/interrupted-history.json")
+        partial = json.loads((Path(result["archive"]) / result["history_record"]).read_text(
+            encoding="utf-8"))
+        self.assertEqual(partial["solve_stop_reason"], "post_publication_error")
 
     def test_cancelled_extraction_reaches_entry_cancellation_handler(self):
         from agent.main import Cancelled
@@ -611,6 +1066,26 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(result["publication_preserved"])
         self.assertFalse(any((output.root / "runs").glob("*/final/selection-record.json")))
         self.assertEqual(trace[-1]["event"], "cancelled")
+        history = json.loads((Path(result["archive"]) / result["history_record"]).read_text(
+            encoding="utf-8"))
+        self.assertEqual(history["solve_stop_reason"], "cancelled")
+        self.assertEqual(history["completion"], "interrupted")
+        self.assertEqual(history["unscoped_events"][-1]["event"], "cancelled")
+
+    def test_cancelled_model_call_keeps_started_turn_without_inventing_response(self):
+        from agent.main import Cancelled
+        result, output, model, calls, trace = self.run_solve([Cancelled()], [], through_entry=True)
+        # SequenceModel deliberately propagates BaseException from complete.
+        self.assertEqual(result["stop_reason"], "cancelled")
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertEqual(len(model.contexts), 1)
+        self.assertFalse(calls)
+        history = json.loads((Path(result["archive"]) / result["history_record"]).read_text(
+            encoding="utf-8"))
+        row, = history["rounds"]
+        self.assertIsNone(row["candidate"])
+        self.assertIsNone(row["call_ref"])
+        self.assertTrue(any(e["tool"] == "llm" and e["event"] == "started" for e in row["events"]))
 
     def test_elapsed_entry_budget_blocks_new_model_calls(self):
         with patch("agent.solver.runtime.time.monotonic", return_value=356.0):
@@ -696,6 +1171,30 @@ class RuntimeTests(unittest.TestCase):
 
 
 class EntryTests(unittest.TestCase):
+    def test_input_error_before_archive_retains_reason_and_clears_stale_publication(self):
+        from agent.main import main
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, output = root / "input", root / "output"
+            source.mkdir()
+            output.mkdir()
+            (source / "prompt.txt").write_text("", encoding="utf-8")
+            (output / "solution.v").write_text(GOOD, encoding="utf-8")
+            with patch("agent.main.config.limits_from_env", return_value=Limits()), \
+                    patch("agent.main.bootstrap.build_runtime") as build:
+                self.assertEqual(main(["--input", str(source), "--output", str(output)]), 0)
+            build.assert_not_called()
+            result = json.loads((output / "solve-result.json").read_text(encoding="utf-8"))
+            self.assertEqual(result["stop_reason"], "error")
+            self.assertIsNone(result["archive"])
+            self.assertIsNone(result["history_record"])
+            self.assertEqual((output / "solution.v").read_text(encoding="utf-8"), "")
+            trace = [json.loads(line) for line in (output / "trace.jsonl").read_text(
+                encoding="utf-8").splitlines()]
+            error = next(e for e in trace if e["seq"] == result["failure"]["event_seq"])
+            self.assertEqual(error["error"], "prompt.txt is empty")
+            self.assertTrue(error["stack"])
+
     @unittest.skipIf(os.name == "nt", "POSIX SIGTERM contract")
     def test_sigterm_during_model_request_exits_with_trace(self):
         requested, release = threading.Event(), threading.Event()
