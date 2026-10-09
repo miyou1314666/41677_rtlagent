@@ -13,12 +13,27 @@ a new snapshot for later solves. This is a separate curation operation after
 [experience extraction](../rtl-experience-extraction/SKILL.md), with authority to
 update the shared catalog. Active solves retain the snapshot captured at startup.
 
+## Current Automation Boundary
+
+This Skill describes work an authorized curator must perform; the runtime and
+publication script do not automatically execute the evidence review, causal
+judgment, duplicate/conflict analysis or held-out evaluation below.
+
+The current `scripts.experience_catalog` boundary can inspect catalogs, publish
+one entry that has already been reviewed, idempotently synchronize typed
+repository-reviewed seed manifests, or narrow an existing design entry's
+preconditions. It validates the supplied entry and metadata, checks the expected
+parent hash under a lock, retains snapshots, atomically replaces affected catalog
+files and rolls them back on failure. It does not convert an ordinary run-local
+candidate into a catalog entry or decide that it deserves promotion.
+
 ## Inputs and Result
 
 Read the hashed `ExperienceCandidates` collections, their immutable source and
 verification evidence, the current catalog identity, the curation/evaluation
-policy, and the reviewer identity and authority. The publication process also
-needs a staging destination, atomic publication boundary and rollback target.
+policy, and the reviewer identity and authority. The current publication process
+also needs an expected parent hash, catalog-pair lock, history root and distinct
+result path so it can retain snapshots and roll back partial multi-file updates.
 
 Candidates may be selected from the project-local flat review catalog (or an
 explicitly configured persistent directory) updated after each solve and
@@ -28,10 +43,12 @@ optionally rechecked after a batch. Treat that file as an index only: require
 link back to the immutable run collection and evidence before deciding. A
 `review_status` of `pending` is not verification or promotion evidence.
 
-Return one `PromotionResult` with a decision for each candidate and the final
-publication outcome. Use the existing [handoff fields](references/handoff.md).
-Review text explains decisions; the publication process computes hashes and
-records the actual committed snapshot.
+The curator should retain review decisions outside the active solve. When an
+already approved entry is handed to the current publisher, it returns the actual
+committed snapshot and one `promoted` decision. Seed synchronization can return
+multiple `promoted`/`existing` decisions. Use the current implementation notes in
+the [handoff](references/handoff.md); do not infer automated review states from a
+successful catalog write.
 
 ## Procedure
 
@@ -146,18 +163,21 @@ entry identities, kinds, fields and references; preserve the catalog's meaningfu
 ordering. Compute the new version/hash and a manifest linking its parent, review
 decisions, evaluation and rollback target.
 
-The publication process writes and validates this version in staging, checks
-the published parent hash again, and atomically makes the new version available.
-If the parent changed during review, reload it and reconsider affected decisions.
-Active runs continue with their existing snapshot. Rollback selects a prior
-immutable version while preserving the newer version's review record.
+The current publication process acquires one catalog-pair lock, compares the
+expected parent hash, saves the parent snapshot, prevalidates the update, replaces
+each affected typed catalog file atomically, validates the combined snapshot and
+then atomically replaces the current-snapshot pointer. A two-catalog seed update
+is rollback-capable but is not one filesystem-atomic replacement across both
+catalog files. On failure it attempts to restore every changed catalog and the
+pointer; an incomplete rollback is reported as an error. Active runs continue
+with their previously captured snapshot.
 
 | Status | Meaning |
 | --- | --- |
 | `published` | The catalog, manifest and future-snapshot pointer are durable and consistent |
-| `no_change` | Review completed without an approved catalog update |
-| `blocked` | A required input, authority or review condition prevents publication |
-| `publication_failed` | Publication failed; retain the stage reached and whether the pointer changed |
+| `no_change` | Typed seed synchronization found every reviewed entry already present |
+| `blocked` | The CLI rejected input or publication and returned a small error object; it is not a full review result |
+| `publication_failed` | Target vocabulary only; the current CLI raises/returns `blocked` after rollback instead of retaining this full record |
 
 Report the new snapshot as available to future runs only. The existing active
 solve's output and knowledge view remain those recorded in its archive.

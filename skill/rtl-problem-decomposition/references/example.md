@@ -1,6 +1,8 @@
-# Complete Decomposition Example
+# Target Decomposition Example (Not Current Host Output)
 
-This invented task illustrates the output format. It contains no RTL solution.
+This invented task illustrates a desired richer decomposition and contains no RTL
+solution. The current deterministic host emits one requirement and obligation
+per nonempty prompt line and does not currently produce this semantic split.
 
 ## Input
 

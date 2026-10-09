@@ -1,138 +1,120 @@
 ---
 name: rtl-problem-decomposition
-description: Read an RTL problem and its supplied interface, tables and waveforms before code generation. Produce a ProblemDefinition containing the required interface, behavior, timing, constraints and unresolved questions.
+description: Apply the current deterministic RTL problem parser to infer a simple top/interface, line-based requirements, conservative retrieval features, ambiguities, and verification obligations.
 ---
 
 # RTL Problem Decomposition
 
-Audience: the competition RTL agent during the problem-decomposition stage.
+Audience: the competition RTL agent after initialization. The host executes this
+stage with deterministic Python rules; it does not call a decomposition model.
 
-Read the supplied RTL problem and produce a concise, complete ProblemDefinition
-for code generation. Extract the requested behavior, exact interface, timing,
-constraints and relevant boundaries. Use the same procedure for every input task.
+## Inputs
 
-## Inputs and Output
+Read the complete problem string and optional explicit interface string retained
+for this run. The explicit interface, when nonempty, is the preferred source for
+module and port extraction. The complete original strings remain available to
+candidate generation even though the structured decomposition is intentionally
+limited.
 
-Read the complete prompt, any explicit interface, and supplied tables, waveforms
-or diagrams. A prompt may contain the entire interface in prose. Use the current
-run's environment constraints when interpreting tool or target requirements.
+## Current Parsing Behavior
 
-Return the existing ProblemDefinition below. Describe what the RTL must do and
-any structure explicitly required by the task. Leave other implementation choices
-open. Derive task requirements from the supplied sources rather than task IDs or
-remembered benchmark solutions.
+### Top and simple ports
 
-## Reading Procedure
+The parser obtains a top name from the explicit interface, or from the problem
+when no interface is supplied. It certifies only a declaration shaped like
+`module <name>(...) ;`. Comments, strings and escaped identifiers are masked for
+lexical recognition. The supported
+comma-separated simple ANSI-style list has:
 
-### 1. Establish the Requested Circuit
+- `input`, `output` or `inout`, including the SystemVerilog inheritance of
+  direction, type, packed range and signedness on following bare names;
+- optional `wire`, `reg`, `logic`, `signed` or `unsigned` tokens;
+- an optional numeric packed range such as `[7:0]`;
+- one plain identifier per list item.
 
-Identify which module or part of a larger circuit the task asks to implement.
-Identify which signals belong to this module and which belong to other modules.
-Read examples and final paragraphs before resolving the meaning of earlier rules.
+It preserves the extracted item order, range direction and declared signedness,
+and rejects duplicate names or partially supported declarations.
+It labels only `clk`/`clock` as clock, names containing `reset` or beginning
+with `rst` as reset, and all other ports as data. A fully consumed simple ANSI
+header records `port_list.completeness=complete`; all fallback paths record
+`unconfirmed`. Only a complete parse may be repeated in the compact model view.
 
-Classify the requested circuit as combinational, sequential, mixed or ambiguous.
-A transition-equation task with current state as an input can be combinational;
-a latch has state even without an edge-triggered clock.
+If that declaration is not found, the parser can still infer a top from simple
+phrases such as `module named X`, `implement module X`, `design module X` or
+`write module X`; the name may be bare, backtick-delimited, or enclosed in
+matching single or double quotes. With a nonempty explicit interface it also accepts a bare
+`module X` as the top. Unsupported or parameterized declarations may therefore
+produce a top with an empty `ports` list; this stage does not claim a complete
+interface parse.
 
-### 2. Extract the Interface and Constraints
+### Classification and retrieval features
 
-Preserve the exact top name and port declaration order, directions, widths,
-range direction and signedness. Apply explicit scalar defaults and width
-exceptions in prose lists. Retain parameter names, defaults and allowed values.
-Use the supplied interface for port declarations and the prompt for behavior.
-If they disagree, record where and how the disagreement affects the design.
+The host scans only the problem text with fixed lexical regular expressions. It
+recognizes affirmative occurrences of these features:
 
-Extract stated clock, device, language and structural requirements. Keep physical
-clock periods separate from cycle latency. Interpret language restrictions using
-the configured SystemVerilog tool capabilities. Exact reset semantics and timing
-come from the task, not from a preferred coding template.
+`sequential`, `combinational`, `reset`, `counter`, `pipeline`, `handshake`,
+`vector_bitwise_logic`, `scalar_logical_logic`, `vector_packing`, and
+`level_sensitive_storage`. It also recognizes generation-rule selectors:
+`arithmetic_signedness`, `saturating_arithmetic`, `modulo_arithmetic`, `twos_complement_absolute`,
+`counter_rollover`, `memory_parameter`, `finite_state_machine`, and `parameter_edge_cases`.
+The broader `counter` and `memory` labels remain retrieval features and do not by
+themselves select a conditional rule pack.
 
-Use [interface normalization](references/interface.md) for prose declarations,
-local names and mapping facts into the existing schema.
+Bounded negation handling avoids treating phrases such as `no reset` or
+`do not infer a latch` as positive evidence. This is lexical matching, not full
+natural-language interpretation. Conditional selectors require stronger lexical
+evidence than a related signal name: a bare reset does not establish sequential
+logic, a valid flag alone does not establish a handshake, and `count` plus a
+clock does not establish counter rollover. A direct request to implement,
+design, create, make, or build a counter; increment/decrement/terminal/rollover
+behavior; a numeric count range; or counting
+for a stated number of cycles selects `counter_rollover`. A RAM, ROM, FIFO,
+register file, dimensioned memory, or memory with addressing, read/write, depth,
+port, or collision behavior selects `memory_parameter`; a flip-flop described
+only as one bit of memory does not. Valid and ready in the same clause,
+handshake, or backpressure selects
+`handshake`. The maintained Chinese demo terms `计数器` and `回卷` provide the
+same explicit counter evidence. Population count may retain the coarse retrieval
+feature `counter` without receiving the conditional counter pack. Classification is `mixed` when
+both sequential and combinational features match; conditional rule selection
+maps that class to both generic packs. Other tasks use the matching class, or
+`ambiguous`.
 
-### 3. Extract Functional and Numeric Behavior
+### Requirements and obligations
 
-For each output, record how its value depends on inputs or stored state, and
-when that value must be correct. List the operating modes, allowed inputs,
-special cases and any required response to invalid inputs. Preserve the stated
-number format, sign, encoding, range, truncation, rounding and overflow behavior.
+The parser takes at most the first 100 nonempty physical problem lines. Each
+line becomes one requirement in source order:
 
-Distinguish byte order from bit order, population count from parity, and output
-validity from a value required at all times. Preserve explicit support for
-simultaneously active state bits even when the encoding is described as one-hot.
+- IDs are `R1`, `R2`, and so on;
+- the physical one-based prompt line is retained in `source_line`;
+- category is `interface` when the line contains `input`, `output`, `inout` or
+  `module`, otherwise `behavior`;
+- the stripped line is retained verbatim as the requirement;
+- conditions and dependencies are empty and status is `specified`.
 
-### 4. Extract Events, Priority and Duration
+Each requirement receives one verification obligation whose observable text is
+that same line. This mapping provides traceability; it does not establish that a
+compound sentence, table, equation, timing relationship or waveform was
+semantically decomposed.
 
-Record clock edges, reset polarity/synchrony/value, initial state, enable, clear,
-load and hold behavior. Keep initial-state requirements distinct from reset ports.
-Resolve simultaneous controls using the stated priority. Attach words such as
-"only", "until", "unless" and "otherwise" to the conditions they qualify.
+The current implementation always emits empty `behavioral_evidence` arrays. It
+does not normalize supplied tables, diagrams or waveforms into structured
+observations, split compound obligations, join wrapped lines, extract parameters,
+or resolve behavior conflicts.
 
-For each phase of a transaction, record entry, accepted or ignored inputs,
-duration, output validity, completion and restart. Preserve exact duration
-expressions and units. Relate updates to the specified clock or acceptance event.
-Check consecutive operations, transitions and relevant terminal values.
+## Status and Ambiguities
 
-### 5. Interpret Supplied Evidence
+- Missing top: `status = blocked` and one blocking ambiguity.
+- Top found with no separate interface: `status = ready_with_assumptions` and
+  one nonblocking assumption that declarations come from the problem text.
+- Top found with a separate interface: `status = ready`.
 
-Associate each table, waveform or equation with the correct module and output.
-For truth tables and Karnaugh maps, preserve printed axis labels, order and cell
-meanings. Resolve local symbols from their legend: a don't-care marker and a
-same-named input can have different meanings. Distinguish present-state columns
-from next-state columns, and complete tables from illustrative samples.
-
-For waveforms, inspect input changes, relevant edges and level-sensitive windows.
-Identify output changes and holds, compare current and previous values, and check
-each inferred rule against every supplied observation. Retain startup unknowns
-as observations and separate them from permitted don't-care values. Where the
-trace supports several internal implementations, capture their common observable
-behavior and any remaining uncertainty about required behavior.
-
-Use [behavior cases](references/behavior.md) for conditional detail on maps,
-framing, counters, spatial updates and timing.
-
-### 6. Resolve Meaning and Record Real Gaps
-
-Use the whole statement, examples and evidence to resolve local terminology and
-clear typographical inconsistencies. Distinguish implementation freedom from
-missing behavior. The implementation can choose an internal encoding when the
-task leaves it open. An output marked don't-care outside a valid window needs
-no extra rule there. A circuit without a requested reset needs no new reset port.
-
-For each unresolved issue, record what is missing or conflicting, the affected
-behavior, a minimal consistent assumption if available, and confidence. Mark an
-issue blocking when writing a compatible module requires guessing its interface
-or choosing between conflicting required behaviors. Continue recording the parts
-of the task that are clear.
-
-### 7. Build and Review the Handoff
-
-Assign stable requirement IDs in source order. Join wrapped sentences and retain
-table context. Give independently checkable behavior separate IDs; combine
-repeated statements of the same obligation. Use conditions and dependencies for
-shared control relationships rather than repeating paragraphs.
-
-Check that every required part of the prompt appears in the result, and that
-each recorded requirement has a source or a stated assumption. For each output, check
-its value, validity and update event; for each control, verify active, inactive
-and simultaneous behavior. Reconcile formulas with examples and table rows.
-
-Summarize the task features used to find relevant experience. List what later
-verification must check, using requirement IDs that exist in this result.
-Keep the result proportional to the task while retaining every mandatory detail.
-Use stable semantic feature names shared with retrieval. Current host-recognized
-examples include `combinational`, `sequential`, `counter`, `pipeline`, `handshake`,
-`level_sensitive_storage`, `vector_bitwise_logic`, `scalar_logical_logic` and
-`vector_packing`; add one only when the problem text affirmatively establishes
-that condition. A statement that forbids or removes a clock, reset, latency,
-latch or other structure is a constraint against that feature, not positive
-evidence for retrieving it. Preserve coordinated negation such as "no clock,
-reset, state, or latency" across every listed term.
+The current status rule does not prove that a prose-only interface is complete.
+Later static and Vivado checks retain responsibility for the syntax they cover.
 
 ## ProblemDefinition Handoff
 
-See [a complete example](references/example.md) for the expected level of detail
-on a small problem. Scale the requirements to the task while keeping this format.
+The host writes `state/problem-definition.json` with the existing fields:
 
 ```json
 {
@@ -141,81 +123,25 @@ on a small problem. Scale the requirements to the task while keeping this format
   "sources": {
     "problem": "present",
     "interface": "present | absent",
-    "behavioral_evidence": ["waveform | truth_table | state_table | example"]
+    "behavioral_evidence": []
   },
-  "design_top": {
-    "name": "module_name_or_null",
-    "basis": "explicit | inferred | ambiguous | missing",
-    "source": "problem | interface | null"
+  "design_top": {"name": null, "basis": "explicit | inferred | missing", "source": null},
+  "ports": [],
+  "port_list": {
+    "completeness": "complete | unconfirmed",
+    "source": "interface | problem",
+    "basis": "ansi_header_parser | not_established"
   },
-  "ports": [
-    {
-      "name": "port_name",
-      "direction": "input | output | inout",
-      "width": "width_expression",
-      "signed": false,
-      "role": "clock | reset | control | data | status | other",
-      "basis": "explicit | inferred | ambiguous"
-    }
-  ],
   "classification": "combinational | sequential | mixed | ambiguous",
-  "behavioral_evidence": [
-    {
-      "id": "E1",
-      "kind": "waveform | truth_table | state_table | example",
-      "observations": ["directly observed input/output relationship"],
-      "inferences": ["behavior supported by all supplied observations"],
-      "alternatives": ["observationally equivalent behavior or implementation"],
-      "confidence": "direct | derived | ambiguous"
-    }
-  ],
-  "requirements": [
-    {
-      "id": "R1",
-      "source_line": 1,
-      "category": "interface | behavior | timing | control | data | boundary | evidence",
-      "requirement": "one implementation-neutral obligation",
-      "source": "problem | interface | evidence:E1",
-      "conditions": [],
-      "dependencies": [],
-      "status": "specified | assumed | ambiguous | conflicting"
-    }
-  ],
-  "ambiguities": [
-    {
-      "id": "A1",
-      "severity": "blocking | nonblocking",
-      "issue": "missing or conflicting fact",
-      "impact": "observable consequence",
-      "assumption": "minimum assumption or null",
-      "confidence": "high | medium | low"
-    }
-  ],
+  "behavioral_evidence": [],
+  "requirements": [],
+  "ambiguities": [],
   "retrieval_features": [],
-  "verification_obligations": [
-    {
-      "requirement_ids": ["R1"],
-      "observable": "property that later verification must establish",
-      "basis": ["problem | interface | evidence:E1"],
-      "scope": "interface | behavioral | structural"
-    }
-  ]
+  "verification_obligations": []
 }
 ```
 
-`source_line` is the one-based physical line in the original problem that supports
-the requirement; several requirements may reference the same line. Use the existing
-fields and enum values. Record parameter domains and structural
-restrictions in requirements; record unresolved facts in ambiguities. Keep source
-references concise and consistent with the source vocabulary. All dependency and
-verification requirement IDs must resolve within this object.
-
-## Completion
-
-- `ready`: the required public contract is complete and consistent.
-- `ready_with_assumptions`: recorded assumptions allow progress while preserving
-  every stated obligation.
-- `blocked`: missing or conflicting public requirements prevent compatible
-  generation without an unsupported choice.
-
-Deliver the ProblemDefinition together with its original input sources.
+`ready` and `ready_with_assumptions` route to design-memory retrieval. `blocked`
+routes to candidate selection without generation. Richer interface and behavior
+reading guidance in this Skill's references is design material for a future
+parser; it is not a promise made by the current host stage.

@@ -2,6 +2,9 @@
 
 Each item communicates one useful implementation decision with its conditions.
 Use the existing fields; the original problem remains available to generation.
+The current host copies these fields from matched promoted entries and applies
+the deterministic merge/budget rules in the parent `SKILL.md`; this reference
+does not imply a separate semantic rewrite pass.
 
 | Field | Content |
 | --- | --- |

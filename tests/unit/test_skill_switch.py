@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from agent import bootstrap, config
-from agent.context.prompts import REPAIR_SYSTEM, SKILL_SYSTEM, SYSTEM
+from agent.context.prompts import SYSTEM
 from agent.solver.runtime import Limits, Runtime
 from agent.verification.base import ToolResult
 from tests.unit import test_runtime as fixtures
@@ -70,8 +70,7 @@ class SkillSwitchTests(unittest.TestCase):
                         testbench_call = 0 if mode == "generate" else 1
                         rtl_messages = model.calls[rtl_call][0]
                         self.assertEqual("Active competition runtime Skill" in rtl_messages[0]["content"], enabled)
-                        expected_policy = SKILL_SYSTEM if enabled else SYSTEM
-                        self.assertTrue(rtl_messages[0]["content"].startswith(expected_policy))
+                        self.assertTrue(rtl_messages[0]["content"].startswith(SYSTEM))
                         if generates:
                             self.assertNotIn("Active competition runtime Skill",
                                              model.calls[testbench_call][0][0]["content"])
@@ -178,9 +177,7 @@ class SkillSwitchTests(unittest.TestCase):
                 self.assertEqual(bool(result["invoked_skills"]), enabled)
                 self.assertIn("syntax error", model.contexts[1][-1]["content"])
                 self.assertEqual("Active competition runtime Skill" in model.contexts[0][0]["content"], enabled)
-                expected_repair_policy = SKILL_SYSTEM if enabled else REPAIR_SYSTEM
-                self.assertTrue(model.contexts[1][0]["content"].startswith(
-                    expected_repair_policy))
+                self.assertTrue(model.contexts[1][0]["content"].startswith(SYSTEM))
 
     def test_disabled_keeps_attempt_limit_and_publication_policy(self):
         result, output, model, _, _ = self.run_solve(

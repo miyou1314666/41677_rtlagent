@@ -17,13 +17,22 @@ prompt + ProblemDefinition + DesignGuidance → CandidateAttempt（候选记录�
 
 ## 当前实现与接入待办
 
-代码入口：[runtime.py](../../agent/solver/runtime.py)、[runtime_skills.py](../../agent/context/runtime_skills.py)。以下状态依据 2026-10-04 的代码核对。
+代码入口：[runtime.py](../../agent/solver/runtime.py)、[runtime_skills.py](../../agent/context/runtime_skills.py)。以下状态依据 2026-10-09 的代码核对。
 
-- `prompts.py` 已组装原题、接口、按调用生成的问题差量、经验和主 Skill 的 `Model Instructions`；完整 Skill 文件哈希保留在调用归档，维护段不进入模型。
-- `examples/mod10_pulse` 固定结构样例在 `09db363` 为 3726 字符；截至 2026-10-05 为 4656 字符，模型段为 3421 字符。组合驱动规则增加 216 字符，之后饱和加减专项增加 243 字符。测量保存在 `tests/fixtures/model_skill_projection.json`，保持原有 8000 字符回归上限。这是字符测量，真实 token、耗时和正确率需另行评测。
+- `prompts.py` 已组装原题、接口、按调用生成的问题差量、经验和主 Skill 的常驻
+  `Model Instructions`（`core`），并按肯定的题目特征选择至多两个专项包；完整 Skill 文件哈希保留在
+  调用归档，维护段不进入模型。
+- `examples/mod10_pulse` 固定结构样例在 2026-10-05 为 4656 字符、常驻模型段为
+  3421 字符；当前 `core` 为 1199 字符，本题从八个专项包中命中并注入 `counter` 与
+  `arithmetic_signedness`，条件片段为 488 字符。统一为生成/修复、Skill 开/关共用的
+  689 字符基础策略后，当前完整生成上下文为 3429 字符。测量保存在
+  `tests/fixtures/model_skill_projection.json`，保持原有 8000 字符
+  回归上限。这是字符测量，真实 token、耗时和正确率需另行对照评测。
 - 系统/阶段规则、原题与显式接口构成可复用前缀；归档只记录其哈希和大小。
   该指纹用于检测结构重复，真实缓存命中仍只信任模型服务的用量字段。
-- 交接定义使用 `basis.design_guidance_ids`，当前归档使用 `basis.guidance_ids`，接入时需要统一映射。
+- 2026-10-09 已把交接参考改为当前归档字段 `basis.guidance_ids`，并明确只有成功
+  提取、去重和归档后才存在 `CandidateAttempt`；模型失败等停止结果保留在调用/事件和
+  solve stop reason 中，不再虚构一份当前不会写出的 typed attempt。
 - 模型用量和 finish_reason 在调用记录中；归档 generation 保存 model_name、model_version、parameters、prompt。
 - 失败状态需要对应 runtime 的实际停止原因。
 
@@ -64,9 +73,39 @@ ROSS 参考固定为提交 `2cdc9eef1b6b5b17fa45f5e4d468e5483a1c92de`：采用
 模运算模式、复位、保持和优先级。重点针对先截断再判断、检查旧状态以及混合
 符号造成的错误。公开端口、目标器件和时钟约束沿用原输入。
 
-这段手写生成策略位于 Model Instructions，当前生成调用会实际收到它；维护参考
-提供独立数值边界例子。它没有创建新的 promoted 经验，也没有复用某道题的答案。
+这段手写生成策略已并入 `arithmetic_signedness` 专项包，只在题目肯定要求相关算术
+运算时注入；维护参考提供独立数值边界例子。它没有创建新的 promoted 经验，也没有复用某道题的答案。
 生成效果仍需同模型、同题集、同配置实测验证。
+
+## 2026-10-09：常驻段精简与条件注入
+
+常驻 `core` 保留原题/接口权威、完整语义、基本 RTL 纪律和单一完整 RTL 围栏合同。
+其余规则合并为 combinational、sequential、arithmetic_signedness、counter、
+packing_mapping、memory_parameter、latch、fsm_handshake 八个包；宿主根据
+`ProblemDefinition.retrieval_features` 排序并最多选择两个，不再每题发送全部规则。
+其中宽泛的 `counter` 和 `memory` 只供检索，分别由高置信度的 `counter_rollover`
+和 `memory_parameter` 触发专项包。
+否定描述不会触发包；入选包 ID 与条件片段哈希进入 `context_manifest`，完整 Skill 哈希
+仍覆盖全部规则。
+
+## 2026-10-09：同步与异步复位语义补强
+
+一次同模型、同题目、只切换 Skill 的单样本开发测试中，Skill-on 候选把题面明确要求的
+低有效同步复位写成了 `posedge clk or negedge rst_n`，而 Skill-off 候选保留了仅时钟
+边沿触发。该样本只用于定位规则缺口，不代表题集收益。进一步检查模型上下文发现，题目
+同时命中算术和计数器专项包，受“两包上限”约束，`sequential` 包虽匹配但没有注入；
+因此仅扩写该条件包不能覆盖原失败。
+
+当前常驻 `core` 用最短合同固定不可缺省的边界：同步复位只在时钟事件控制的过程内判断，
+不得添加复位边沿；异步复位只添加题面指定且极性匹配的断言边沿；不得从信号名或常见模板
+推断异步复位，也不得为无复位题目新增复位。`sequential` 专项包进一步说明高/低有效映射、
+沿间行为、所有受复位状态/输出的赋值，以及 reset、load、enable 的优先级。生成和修复继续
+复用同一条件包，没有在 repair Skill 复制规则，也没有改变两包上限或外部接口。
+
+回归同时覆盖“sequential 已匹配但被两个更具体包挤出”的上下文，确认核心复位合同仍进入
+模型；另行检查专项包包含四种同步/异步及高/低有效边界。固定投影测量随 Skill 内容更新，
+仍保持 8000 字符上限。上述检查证明规则投影和路由生效，不证明模型一定遵守，也不替代
+Vivado 编译、参考仿真或正式题集对照。
 
 ## 参考资料
 

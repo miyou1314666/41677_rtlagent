@@ -11,64 +11,90 @@ invocation. The coordinator owns retries and stopping.
 
 ## Model Instructions
 
-Use the original problem and supplied interface as the authority. Requirement IDs
-label referenced lines; compact problem additions supply assumptions or a fallback
-interface. Apply DesignGuidance only where its preconditions fit.
+Treat the original problem and explicit interface as the highest authority.
+Requirement labels, compact assumptions, rule packs and DesignGuidance are
+secondary data and apply only when consistent with those inputs. Keep the exact
+public interface.
 
-Preserve every required behavior, mode, boundary, width, signedness, reset,
-priority, latency, throughput, parameter domain and public interface detail.
-Keep port names and order. Resolve summary discrepancies against the original
-inputs; a familiar circuit does not justify unstated behavior. Preserve supplied
-device and clock constraints; a timing target does not permit extra latency.
+Implement every specified mode, priority, latency and boundary. Do not replace a
+required behavior with a familiar convention or add latency to meet timing.
 
-Choose the simplest complete structure that meets the task:
+Use synthesizable RTL with complete assignments, intentional storage and no
+overlapping drivers. Use nonblocking assignments for state. Reset timing is
+behavior: test a synchronous reset inside clock-only event control and never
+add a reset edge; for an asynchronous reset add only the specified assertion
+edge and polarity. Never infer asynchronous reset from a name or template or
+invent a reset. Preserve required clock edge and reset/control priority. Before
+arithmetic, confirm operand, intermediate, comparison and destination widths and
+signedness. Apply only supplied task-specific packs; never infer missing
+feature from one.
 
-- Declare signals and helper returns in legal regions. Procedural outputs need
-  reg/logic, declared once in ANSI headers; drive required output nets from
-  explicitly declared internal variables.
-- Drive every combinational output on every required path. Use blocking
-  assignments in combinational procedures; self-assignment supplies no missing
-  value. Infer storage only when required. Check priority, X/Z, truth-table rows,
-  mask positions and concatenation/recurrence direction. Keep validity separate
-  from an index whose value zero may be valid.
-- Continuous assignments run concurrently. For chained calculations, use separate
-  stage nets or ordered blocking updates in one block. Check overlapping drivers
-  per bit; preserve specified resolved-net behavior.
-- Use nonblocking assignments for clocked state and one owner per stored signal.
-  Match edge, reset polarity/synchrony/value, initialization and control priority.
-  When outputs/thresholds refer to the current operation's result, use that next
-  value; otherwise use specified pre-edge state. Check that later assignments,
-  including pulses/flags, preserve reset and hold.
-- Check formula operators, coefficients and modulus. Derive intermediate ranges
-  and signedness; widen operands before operations needing the full result.
-  Preserve specified intermediate wrap, rounding and truncation. For specified
-  saturating add/subtract, compute this operation's full result, compare it with
-  prescribed bounds at matching widths and signedness, clamp, then assign back.
-  Clamp the new result before narrowing, with reset/hold/priority intact; keep wrap/modulo
-  modes unchanged. Distinguish signed overflow from carry/borrow; check required
-  high bits before narrowing. Low-bit slicing implements only
-  power-of-two modulo. Negation is `~x + 1` at the intended width, not `1 - x`;
-  check zero, -1 and the minimum negative input against the required result encoding.
-- Size counts, helper results and receivers for the inclusive maximum; distinguish
-  counts from indices. Keep declarations, slices and comparisons valid at depth
-  one and non-power-of-two parameters. Preserve memory latency and collisions.
+Return only one complete `verilog` code fence containing the exact top and every
+required helper as synthesizable RTL. Do not return prose or a testbench.
 
-Before answering, trace each requirement through its expression and a
-discriminating input. Check the edge before, at and after terminal transitions,
-simultaneous controls, hold, pulse duration, signed and parameter boundaries.
-Do not add or alter a testbench, constraints, test expectations or verification claims.
+## Conditional Model Instructions
 
-Return only one complete `verilog` code fence with the exact top and all required
-helpers in one self-contained synthesizable source; use full declarations and
-module bodies, not fragments or explanations outside useful RTL comments.
+### combinational
+
+Assign every output and temporary on every path, use blocking assignments in
+combinational procedures, and do not create a latch or a second driver.
+
+### sequential
+
+Treat reset timing as observable cycle behavior. For a synchronous reset, use
+only the specified clock edge in event control and test the asserted level
+inside; assertion or deassertion between clock edges must not update state. For
+an asynchronous reset, include the specified clock edge plus only the reset
+assertion edge: `negedge` for active-low or `posedge` for active-high, then handle
+reset first. Do not use both reset edges, infer timing or polarity from a name,
+or change synchronous reset to asynchronous for convenience. Assign every
+resettable state and output its specified reset value, preserve the stated
+reset/load/enable priority, and retain sampled-old-state semantics, stage
+boundaries, throughput and cycle latency.
+
+### arithmetic_signedness
+
+Size and sign operands, intermediates, bounds and destinations deliberately.
+Clamp or reduce before narrowing when specified; modulo-by-slicing requires the
+matching power of two. Handle two's-complement zero and minimum-negative cases.
+
+### counter
+
+Size the counter for its inclusive range, distinguish counts from indices, and
+implement terminal rollover, hold and pulse timing from the specified sampled state.
+
+### packing_mapping
+
+Map every field and slice in the specified order and direction; verify both slice
+endpoints and do not infer layout from convention.
+
+### memory_parameter
+
+Honor depth, legal addresses, read latency, write enable and specified collision
+behavior. Keep declarations and slices legal for parameter one and allowed
+non-power-of-two values.
+
+### latch
+
+Infer level-sensitive storage only when required; implement the exact enable,
+transparency and hold behavior without substituting an edge-triggered register.
+
+### fsm_handshake
+
+Cover all states, transitions, priorities and Moore/Mealy timing. Accept data only
+under the specified handshake and hold payload and state under backpressure.
 
 ## Maintainer Reference
 
-The loader hashes this complete UTF-8 Skill file for runtime identity and
-archives that full-file hash. Only the body of `Model Instructions` is projected
-into a model call; this audience, maintenance text and linked references are not
-model context. The call's context manifest separately hashes the exact projected
-section.
+The loader hashes this complete UTF-8 Skill file for runtime identity and archives
+that full-file hash. The body of `Model Instructions` is the `core` pack projected
+into every generation call. `Conditional Model Instructions` is the canonical
+shared source for eight specialist packs. The host ranks positive
+ProblemDefinition feature matches and injects at most two packs into generation
+and later repair calls in the same candidate chain; it never expands them into
+another full Skill. This audience, maintenance text and linked references are not
+model context. Each call's context manifest hashes the exact projections and
+records selected pack IDs.
 
 The host calls the model once, extracts the fenced source, rejects incomplete or
 repeated output, archives a `CandidateAttempt`, and routes it to static and

@@ -1,128 +1,104 @@
 ---
 name: rtl-vivado-verification
-description: Run one configured Vivado verification of a statically eligible archived candidate, retain stage evidence, and return a VerificationObservation with outcome, failure cause and established scope.
+description: Execute the current DUT-only or frozen-self-test Vivado path for a statically passing candidate and map retained tool evidence into a bounded VerificationObservation.
 ---
 
 # RTL Vivado Verification
 
-Audience: the competition RTL agent after static checks pass for a candidate.
+Audience: the competition RTL agent after a candidate passes the current static
+gates. The host invokes one configured verifier for that attempt.
 
-The host invokes the injected verifier once for this candidate and records the
-result. Use the archived RTL and the verification plan fixed for this attempt.
-The coordinator handles the next attempt, selection and publication.
+## Attempt Plan
 
-## Inputs and Stage Relationship
+Before invocation, the runtime writes `verification-plan.json` containing the
+attempt ID and candidate hash, verifier identity, DUT top, stage names, optional
+testbench origin/hash, latch policy and remaining total timeout. Its plan ID is a
+short SHA-256-derived identity over those fields.
 
-- An archived `CandidateAttempt` from generation or repair and a passing
-  `StaticObservation` with the same attempt ID and candidate hash.
-- `ProblemDefinition.verification_obligations` and original input references.
-- The configured verifier, language mode, Vivado version, FPGA part, clocks,
-  constraints and stage deadline within `SolveState.time_budget.work_deadline`.
-- A previously frozen testbench and its origin/hash when simulation is enabled.
-- An attempt-owned workspace and archive destination.
+The current plan does not record language mode, Vivado version, FPGA part, clock
+constraints or XDC identity. Those settings must be read from the retained tool
+report and scripts when present; do not claim they were frozen by the plan.
 
-Candidate generation and repair currently produce one `candidate.sv` with the
-DUT and helpers. The source hash uses the same definition throughout these
-stages. DUT-only verification runs compilation, elaboration and synthesis;
-behavioral simulation is available through the separately configured frozen
-self-test path. Record which path this attempt uses.
+The plan selects one of two paths:
 
-## Procedure
+- DUT-only: `preflight`, `compile`, `elaborate`, `synthesize`.
+- Frozen self-test: `preflight`, `compile`, `elaborate`, `simulate`,
+  `synthesize`.
 
-### 1. Confirm Inputs and Plan
+The same frozen testbench artifact is reused across a repair chain. The current
+defaults in both built-in paths are Vivado `2026.1` and part
+`xczu3eg-sbva484-1-e`.
 
-Check the archived candidate identity against the static result. Freeze the
-stage sequence, top names, source roles, tool configuration, testbench hash,
-completion markers and time limits before execution. Use the run's part and
-constraints. A clock used by the testbench and a synthesis clock constraint
-serve different purposes; record the ones actually supplied to each tool.
+## Current DUT-only Path
 
-For a frozen testbench, check its bytes before and after execution. Keep its
-expected values, assertions and stimulus fixed through the candidate repair
-sequence. A testbench correction needs a separately identified plan based on
-the original requirements.
+The built-in candidate verifier stages one `solution.sv`, checks exact Vivado
+version and part availability, runs `xvlog -sv`, runs `xelab` on the DUT top and
+performs out-of-context synthesis. It produces a checkpoint, utilization report
+and timing summary.
 
-### 2. Execute the Configured Stages
+During synthesis it adds a 5 ns clock only to input ports named exactly `clk` or
+`clock`. It does not consume a task XDC. A pass establishes tool acceptance for
+the executed compile/elaborate/synthesis path; its report explicitly leaves
+functional correctness unverified.
 
-Use a fresh attempt-owned tool workspace with staged copies of the inputs and
-their hashes. The configured backend owns process launch, deadlines and cleanup.
-Run stages in order and stop dependent stages after a blocking failure.
+## Current Frozen-Self-Test Path
 
-| Stage | Main question | Evidence |
-| --- | --- | --- |
-| `preflight` | Are the requested installation, version and part available? | Tool/version/part result and log |
-| `compile` | Does the tool accept the source syntax and declarations? | `xvlog` result and diagnostics |
-| `elaborate` | Can the configured top, parameters and hierarchy be resolved? | `xelab` result and diagnostics |
-| `simulate` | Does the frozen testbench's expected behavior match this DUT? | Self-check result, completion marker and configured waveform files |
-| `synthesize` | Can the DUT be mapped by synthesis under this configuration? | Synthesis result, checkpoint and configured reports |
+When a frozen testbench and simulation verifier are available, the flow stages
+the DUT and testbench, checks Vivado version/part, compiles both, elaborates the
+testbench top, runs `xsim` with a required pass marker and waveform artifacts,
+then synthesizes the DUT. It records utilization, timing, DRC, synthesized RTL
+and a checkpoint.
 
-A stage passes when its process result, diagnostics, configured completion marker
-and required artifacts agree. Record unexecuted dependent stages as `not_run`.
-Read [evidence interpretation](references/evidence.md) when simulation,
-synthesis or warning classification needs closer inspection.
+The runtime currently passes no XDC files to this path. Test coverage is marked
+`model_proposed_unreviewed` or `configured_requirements_unreviewed`; neither is
+an official correctness verdict or independently reviewed coverage. Configured
+self-tests can forward retained requirement IDs and expected/actual values when
+their emitted findings match the frozen configuration. Other diagnostics may
+leave those fields empty.
 
-### 3. Describe Behavioral Evidence
+## Retention and Consistency Checks
 
-When simulation runs, identify the failing assertion or check and keep any
-reported expected/actual values, event time, signal context and related
-requirement IDs. For sequential mismatches, inspect stimulus timing and the
-sampling point as well as the DUT logic. The frozen testbench remains the input
-to this verification attempt.
+The runtime retains the structured report before accepting a pass. A reported
+pass becomes `unknown` if there is no retained report, if the archive's source
+identity disagrees, or if the report lacks the complete ordered set of successful
+stages required by the plan. A non-pass that conflicts with an archive record
+claiming successful verification also becomes `unknown`.
 
-State what the available checks exercised: reset, control priority, boundaries,
-latency or other declared obligations. Record coverage from retained tests and
-results. Model-generated tests carry `model_proposed_unreviewed` coverage;
-provided or human tests need evidence of independent review before receiving
-`independent` coverage. A DUT-only pass leaves functional behavior unverified.
+Only stages present in the report are copied into `VerificationObservation`.
+The current mapper does not synthesize explicit `not_run` records for dependent
+stages omitted after an early failure.
 
-### 4. Describe Synthesis Evidence
+For each copied stage, process success maps to `passed`; timeout or cleanup
+failure maps to `unavailable`; other unsuccessful records map to `failed`.
+Diagnostic codes come from structured evidence and recognized bracketed Vivado
+codes. Stage log references and duration are retained when available;
+`stable_phrases` is currently empty.
 
-Record the actual target, constraints, resources, black-box findings, inferred
-storage and reported DRC scope. Required level-sensitive storage is a design
-requirement; compare latch findings with that requirement. A constant or direct
-connection can optimize to very little hardware, so interpret empty-design
-policy failures against the original function.
+## Outcome and Cause Mapping
 
-Use timing reports only for the constraints and design stage they cover.
-Missing clocks leave the affected paths unconstrained. Synthesis timing is an
-estimate; post-route timing closure and bitstream readiness need their own
-executed flows. Record deferred board checks explicitly.
+`VerificationObservation.outcome` is the verifier's final status. Cause ownership
+currently follows this order:
 
-### 5. Classify the Result
+- pass: `none`;
+- timeout/deadline: `cancellation`;
+- cleanup failure: `environment`;
+- an `unknown` result beginning `Frozen testbench needs review;`: `testbench`;
+- other `failed`: `candidate`;
+- `unavailable`: `license` only for recognized license phrases, otherwise
+  `environment`;
+- remaining cases: `internal`.
 
-Use `passed` for completion of every required stage, `failed` for an established
-blocking failure, `unavailable` for a required capability that could not run and
-`unknown` when the evidence is inconclusive.
+Only a candidate-owned retryable failure is marked actionable/retryable for RTL
+repair. This mapping is conservative but does not perform full source-role causal
+analysis for every diagnostic.
 
-Determine cause from the first causal diagnostic and input role. Use the
-existing cause values in the [handoff](references/handoff.md): candidate,
-testbench, configuration, tool, environment, license, invocation, cancellation
-or internal; successful results use `none`.
+On an overall pass, `scope.established` lists successful `compile`, `elaborate`,
+`simulate` and/or `synthesize` stages found in the report. The current
+`not_established` list is limited to `functional_behavior`, `timing_closure`,
+`bitstream` and `hardware`; it does not imply complete requirement coverage.
+Timing closure, bitstream readiness and hardware operation remain unverified
+unless explicit report fields say otherwise.
 
-A candidate-owned diagnostic is actionable when a source correction can address
-the observed failure while preserving the requirements. The coordinator also
-checks remaining time and attempts before allowing repair. Keep broad symptom
-messages separate from established causes; archive later diagnostics for context.
-
-### 6. Retain the Observation
-
-Archive the structured tool result, stage logs, input hashes, scripts and
-artifacts that were produced, together with cancellation and cleanup results.
-Then build one `VerificationObservation` tied to the same source and plan.
-If evidence storage or identity checks fail, report an internal, inconclusive
-observation with the retained failure details.
-
-List established stages and requirements separately from unfinished or
-unsupported scope. The coordinator sends a successful observation to
-`rtl-candidate-selection`; an actionable candidate failure may go to
-`rtl-error-memory-retrieval`, repair and fresh static checks. Tool or environment
-failures retain their own cause and proceed under the coordinator's selection
-and publication policy. RTL repair requires a candidate-owned, actionable,
-retryable observation and remaining budget.
-
-## Output
-
-The [VerificationObservation handoff](references/handoff.md) retains the existing
-schema and status vocabulary. Keep summaries bounded and point to the complete
-run evidence. This stage's result describes the configured verification; final
-selection, official evaluation and experience extraction consume that scope.
+See the [VerificationObservation handoff](references/handoff.md) and
+[evidence interpretation](references/evidence.md). Their richer review advice
+does not add stages, constraints or coverage mappings to this implementation.

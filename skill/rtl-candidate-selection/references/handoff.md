@@ -52,9 +52,9 @@ Record the explicit policy and missing scope. This path still requires passing
 static gates and no retained failed verification verdict.
 
 For a plan-passing candidate, `passed_recorded_scope` refers only to the stages
-and checks actually established. `requirement_coverage` lists requirements with
-supporting evidence, while `unverified_scope` preserves remaining limits,
-including functional behavior when only DUT compile/synthesis ran.
+and checks actually established. The current host always writes
+`requirement_coverage: []`; it does not yet map requirements to supporting
+evidence. `unverified_scope` is copied from the selected verification observation.
 
 ## Publication and Failure
 
@@ -63,9 +63,10 @@ hash. Keep the archive's candidate identity, selected source and external output
 consistent. A hash confirms byte identity, not behavior.
 
 Output and SelectionRecord are separate files in the current implementation.
-A successful write of one does not imply both completed. The logical
-`publication_failed` state identifies a failure at either boundary; its failure
-detail should preserve which part was retained and which was not.
+A successful write of one does not imply both completed. Although
+`publication_failed` remains in the schema vocabulary, the current publication
+function does not construct that record: an exception propagates to the outer
+entry point, which preserves an already published selection when possible.
 
 Experience extraction starts only after `published`. For `published_empty`, the
 coordinator records extraction as skipped and completes because there is no
@@ -75,7 +76,8 @@ its selection record.
 ## Implementation Mapping
 
 The current solver selects the first passing configured plan and can fall back
-to an eligible static-passing attempt under an explicit host flag. The richer
-comparison policy above describes the stage contract. The
+to the first creation-order static-passing attempt with no failed verification
+outcome under an explicit host flag. It does not perform a richer cross-candidate
+comparison. The
 [project notes](../../../docs/skill-references/rtl-candidate-selection.md)
 explain the current implementation and remaining integration work.

@@ -9,13 +9,29 @@ _PORT_FIELDS = ("name", "direction", "width", "signed")
 _REQUIREMENT_ID = re.compile(r"R[1-9][0-9]*")
 
 
-def requirement_line_map(problem: dict) -> dict[str, int]:
-    """Validate and return the archived requirement-to-source-line index."""
+def problem_requirement_ids(problem: dict) -> tuple[str, ...]:
+    """Validate and return the ordered current requirement identifiers."""
     if not isinstance(problem, dict):
         raise ValueError("problem definition must be an object")
     requirements = problem.get("requirements")
     if not isinstance(requirements, list):
         raise ValueError("problem definition has malformed requirements")
+    identifiers = []
+    for requirement in requirements:
+        identifier = requirement.get("id") if isinstance(requirement, dict) else None
+        if (not isinstance(identifier, str) or not _REQUIREMENT_ID.fullmatch(identifier)
+                or identifier in identifiers):
+            raise ValueError("requirements need unique IDs")
+        identifiers.append(identifier)
+    return tuple(identifiers)
+
+
+def requirement_line_map(problem: dict) -> dict[str, int]:
+    """Validate and return the archived requirement-to-source-line index."""
+    if not isinstance(problem, dict):
+        raise ValueError("problem definition must be an object")
+    requirements = problem.get("requirements")
+    problem_requirement_ids(problem)
     requirement_lines = {}
     for requirement in requirements:
         if not isinstance(requirement, dict):
@@ -49,6 +65,31 @@ def referenced_requirement_lines(
             if identifier in selected}
 
 
+def focused_requirement_ids(
+        problem: dict, requirement_ids: list[str], *, discard_unknown: bool = False) -> list[str]:
+    """Keep ordered, unique requirement IDs that belong to the current problem."""
+    if (not isinstance(requirement_ids, list)
+            or any(not isinstance(identifier, str)
+                   or not _REQUIREMENT_ID.fullmatch(identifier)
+                   for identifier in requirement_ids)):
+        raise ValueError("referenced requirement IDs are malformed")
+    known = set(problem_requirement_ids(problem))
+    unknown = set(requirement_ids) - set(known)
+    if unknown and not discard_unknown:
+        raise ValueError("referenced requirement ID is absent from the problem")
+    return list(dict.fromkeys(
+        identifier for identifier in requirement_ids if identifier in known))
+
+
+def requirement_annotation_ids(problem: dict, requirement_ids: list[str]) -> list[str]:
+    """Avoid decorating every source line while preserving the actual ID mapping."""
+    selected = focused_requirement_ids(problem, requirement_ids)
+    known = set(problem_requirement_ids(problem))
+    if len(known) > 1 and set(selected) == known:
+        return []
+    return selected
+
+
 def model_problem_view(problem: dict, *, explicit_interface: bool = False) -> dict:
     """Keep only call-specific data not recoverable from the supplied inputs."""
     if not isinstance(problem, dict):
@@ -57,23 +98,28 @@ def model_problem_view(problem: dict, *, explicit_interface: bool = False) -> di
         raise ValueError("explicit_interface must be a boolean")
     design_top = problem.get("design_top")
     ports = problem.get("ports")
+    port_list = problem.get("port_list", {
+        "completeness": "unconfirmed", "source": None, "basis": "not_established"})
     ambiguities = problem.get("ambiguities", [])
     if (not isinstance(design_top, dict) or not isinstance(ports, list)
-            or not isinstance(ambiguities, list)):
+            or not isinstance(port_list, dict) or not isinstance(ambiguities, list)):
         raise ValueError("problem definition has malformed model-facing fields")
+    if port_list.get("completeness") not in ("complete", "unconfirmed"):
+        raise ValueError("problem definition has malformed port-list completeness")
 
     view = {}
     if not explicit_interface:
         top = design_top.get("name")
         if isinstance(top, str) and top:
             view["top"] = top
-        compact_ports = []
-        for port in ports:
-            if not isinstance(port, dict) or any(field not in port for field in _PORT_FIELDS):
-                raise ValueError("problem definition contains a malformed port")
-            compact_ports.append({field: port[field] for field in _PORT_FIELDS})
-        if compact_ports:
-            view["ports"] = compact_ports
+        if port_list.get("completeness") == "complete":
+            compact_ports = []
+            for port in ports:
+                if not isinstance(port, dict) or any(field not in port for field in _PORT_FIELDS):
+                    raise ValueError("problem definition contains a malformed port")
+                compact_ports.append({field: port[field] for field in _PORT_FIELDS})
+            if compact_ports:
+                view["ports"] = compact_ports
 
     assumptions = []
     for ambiguity in ambiguities:

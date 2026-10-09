@@ -27,7 +27,7 @@ hashes, tool outcomes or artifact references.
   },
   "gates": [
     {
-      "name": "integrity | source_support | module_structure | interface",
+      "name": "source_support | interface",
       "status": "passed | failed | unavailable | unknown",
       "diagnostic_code": "stable_code_or_null",
       "summary": "bounded factual observation",
@@ -55,10 +55,11 @@ outside those gate names stays in referenced evidence.
 normalized facts conservatively recognized in the exact candidate source or a
 failed gate; absence means unknown, not a match.
 
-`scope.established` states the precise support achieved. A text-only port check
-can establish names, directions and numeric widths it understood; it cannot
-establish parameters or signedness that its parser omitted. Keep behavior and
-later tool stages in `not_established`.
+`scope.established` names only completed gates. The current host emits only
+`source_support` and `interface`, and labels a pass as `source_support` plus
+`public_interface`. For prompt-only lists, that interface label covers only
+name/direction/bit-count comparison. It cannot establish behavior, complete
+syntax or tool acceptance. Keep later tool stages in `not_established`.
 
 `cause.retryable` and `cause.actionable` describe the repair disposition. The
 coordinator checks its remaining budget before making the next call. Static

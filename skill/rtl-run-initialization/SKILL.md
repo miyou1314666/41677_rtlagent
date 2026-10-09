@@ -1,108 +1,73 @@
 ---
 name: rtl-run-initialization
-description: Prepare one RTL solve by capturing its original inputs, execution limits, model and verifier configuration, storage and fixed experience snapshot. Return SolveState for problem decomposition.
+description: Create the current solver's initial SolveState, freeze the configured experience snapshot, and block invalid problem, verifier, knowledge, or time inputs before decomposition.
 ---
 
 # RTL Run Initialization
 
-Audience: the competition RTL agent at the first stage of one solve.
-The host performs this stage before interpreting the problem or calling a model.
+Audience: the competition RTL agent at the first stage of one solve. The host
+executes this stage; it is not a model prompt.
 
-## Inputs and Result
+## Current Inputs and Checks
 
-Use the supplied problem, optional interface and evidence, execution policy,
-model and verifier configuration, run storage and experience catalog selection.
-Return a ready SolveState when these inputs support a bounded run, or a blocked
-state identifying the missing or invalid input.
+The runtime receives the problem text, optional explicit interface, an already
+created run archive, `Limits`, model and verifier objects, the verifier identity,
+the Skill switch, the unverified-publication flag and configured knowledge
+catalog paths.
 
-The stage establishes the conditions shared by later stages. Decomposition reads
-the problem; the two retrieval stages select applicable experience.
+Before decomposition, the host:
 
-## Initialization Procedure
+1. validates `Limits` when the runtime is constructed: one to four total rounds,
+   a positive bounded deadline, a smaller nonnegative publication reserve and
+   bounded output/context budgets;
+2. validates the self-test mode and the Skill switch when the runtime is
+   constructed;
+3. checks at solve time that the problem is a nonempty string, the verifier
+   identity is nonempty, the captured knowledge snapshot did not fail and the
+   work deadline still has positive time;
+4. freezes one catalog snapshot when Skills are enabled, or records a disabled
+   empty snapshot when they are not.
 
-### 1. Check the Supplied Configuration
+Tool availability is not probed here. It is established by the configured
+self-test or verification path later in the solve.
 
-Check that the problem is nonempty, model identity is configured, storage is
-available, and the execution policy defines a deadline and finite attempt limits.
-An interface supplied entirely in the problem is valid input; record a missing
-separate interface as absent.
+## Current SolveState
 
-Read declared verifier capabilities: supported source packaging, language, target,
-clock constraints and planned stages where supplied. Retain their configuration
-identity for later checks. Actual tool availability is established when the host
-probes or invokes that tool.
+The host writes `state/solve-state.json` and updates it at later stage
+boundaries. Initialization records:
 
-Capture non-secret settings through the injected configuration. Record identities
-and relevant options in run evidence; authentication stays with the model or tool
-client. The configuration remains fixed across candidate and repair attempts.
+- SHA-256 identities for the complete problem and optional interface, referring
+  to their fields in `task.json`;
+- monotonic hard/work deadlines, publication reserve and an audit timestamp;
+- `rounds` mapped to `max_generation_attempts`, `rounds - 1` mapped to
+  `max_repair_attempts`, and `rounds` mapped to `max_total_candidates`;
+- guidance/context limits, `allow_unverified`, model identity/profile and the
+  configured verifier identity;
+- the declared superset of verifier stages
+  `preflight/compile/elaborate/simulate/synthesize`;
+- archive root, knowledge snapshot, empty attempt/observation histories,
+  invoked Skills, retrieval IDs and initialization failures.
 
-### 2. Create the Run and Retain Original Inputs
+These fields describe current configuration and bookkeeping. They do not claim
+that every declared verifier stage will run. The attempt-specific verification
+plan chooses either the DUT-only path or the self-test path later.
 
-Obtain an internal run identity and create a fresh storage location through the
-host's storage boundary. Store external task identifiers as metadata. Generated
-source and logs belong to run storage outside repository source directories.
+The current state does not archive separate behavioral-evidence attachments and
+does not record device, clock, XDC or language configuration in SolveState.
+Those values must not be inferred from this stage.
 
-Retain the original problem, optional interface and supplied evidence with their
-presence, kind, content hash and archive reference. Compute hashes before any
-reading-stage normalization. Later stages receive these original inputs alongside
-derived requirements, so formatting, table rows and evidence remain available.
+## Result and Routing
 
-Use the given task inputs to prepare the solve. Evaluation reference designs and
-testbenches used by developers stay in the separate evaluation process.
+Return `status = ready` when all solve-time checks pass. A knowledge failure,
+empty problem, missing verifier identity or exhausted work budget produces
+`status = blocked` with an `initialization_failures` entry. The current failure
+kinds are `knowledge`, `input`, `configuration` and `deadline`.
 
-### 3. Establish Deadlines and Attempt Limits
+`ready` routes to problem decomposition. Any other status follows the routing
+fallback to candidate selection, which publishes the required empty result when
+no eligible candidate exists.
 
-Use the host monotonic clock and one time unit. Calculate:
-
-- hard deadline from the supplied absolute deadline or start plus duration;
-- work deadline as hard deadline minus publication reserve;
-- remaining work time as the nonnegative time until the work deadline.
-
-Wall-clock timestamps are for display and audit. A later retry uses the same
-deadlines. Each model or tool timeout is capped by remaining work time. The
-reserve covers selection, required output, archival and process cleanup.
-
-Keep generation, repair and total-candidate allowances explicit. A runnable solve
-allows at least one generation and a positive work budget; repair may be disabled.
-Incomplete model responses still consume their call allowance. Archive history
-counts complete candidates. This distinction keeps repeated incomplete responses
-within the execution limit.
-
-Capture the configured unverified-publication policy. It affects selection when
-verification is incomplete; the recorded evidence status remains unchanged.
-
-### 4. Capture One Experience Snapshot
-
-Read the configured design and error catalogs once and obtain one fixed view for
-the solve. Catalog identity includes all configured sources in a fixed order.
-Check that entry IDs are unique across them and keep eligible promoted entries
-available to retrieval. The snapshot ID and content hash identify this view.
-
-A valid catalog with no promoted entries is a usable empty snapshot. Intentionally
-disabled memory follows the configured empty-snapshot policy. A configured catalog
-that is unreadable or malformed produces a knowledge failure with its cause.
-
-Record snapshot identity in SolveState. Retrieval receives the captured contents
-through the host; the state holds references rather than duplicating lesson text.
-New experience becomes available after separate promotion and a new snapshot
-in a later solve.
-
-### 5. Check the Initial State
-
-Set the phase to initialized and start with empty attempt, observation and
-retrieval histories and no selection. Record the skill identity and initialization
-observations. Check original-source references, storage ownership, deadlines,
-limits and snapshot identity before returning ready.
-
-Classify a blocked result as input, configuration, storage, knowledge, deadline
-or internal. Record the actual cause and retained evidence. If storage could not
-be created, return the failure through the host response with no archive claim.
-
-## Handoff
-
-The [SolveState contract](references/handoff.md) retains the existing fields and
-status values. Ready proceeds to problem decomposition. Blocked proceeds to the
-coordinator's empty-result publication path with no candidate attempts.
-
-The host enforces these rules. Current implementation coverage and remaining
-mapping checks are recorded in the skill's project documentation.
+The exact logical shape is shown in the
+[SolveState handoff](references/handoff.md). Later stages refresh histories and
+remaining budget; saved monotonic values are meaningful only in the process that
+created them.

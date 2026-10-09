@@ -118,8 +118,8 @@ SHA-256 与其逐项匹配。修复尝试在创建时直接携带同一冻结测
 失败。完整检索记录仍由求解状态和归档拥有，候选 `basis.guidance_ids` 只记录实际发送
 的条目。
 
-同一组装器还定义可复用前缀边界：`system_policy`、`stage_skill`、
-`original_specification` 和可选 `explicit_interface` 始终排在候选、诊断和
+同一组装器还定义可复用前缀边界：`system_policy`、`stage_skill`、可选的
+`conditional_stage_skill`、`original_specification` 和可选 `explicit_interface` 始终排在候选、诊断和
 检索指导之前。`context_manifest` 只记录该实际前缀的分段名、大小和内容
 哈希；哈希相同是本地结构复用潜力，不是服务端命中证据。原题中依当前
 guidance/observation 生成的 `[R*]` 标注会自然进入前缀哈希；引用集变化时不会
@@ -127,13 +127,28 @@ guidance/observation 生成的 `[R*]` 标注会自然进入前缀哈希；引用
 
 完整 `ProblemDefinition` 属于求解状态和归档证据，设计/错误经验检索及后续审计继续
 读取完整记录。`agent.context.problem` 只投影当前调用无法从题面和接口恢复的差量：
-明确假设始终保留；缺少独立显式接口时才补充推断的 top 与端口。分类和检索特征只供
-宿主检索，不进入模型上下文。requirement 到原题物理行号的映射只用于在当前 guidance
+明确假设始终保留；缺少独立显式接口时可补充推断的 top，但只有问题分解的保守解析器
+完整接受简单 ANSI 头时才补充端口列表。该解析器保留连续端口继承的方向、范围和
+signedness；重复名称、参数化、非 ANSI 或其他不完整语法保持未确认。未确认的简化端口结果不进入模型视图，显式接口则直接以
+原文发送。分类和检索特征只供宿主检索及选择生成/修复共享的条件规则包，不作为 JSON
+进入模型上下文。常驻 `Model Instructions` 是 `core`，宿主按高置信度肯定特征相关性最多选择
+两个专项包；入选正文以独立系统片段进入上下文，包 ID 写入装箱清单。requirement 到原题物理行号的映射只用于在当前 guidance
 或 observation 实际引用的原题行前标注 `[R*]`，渲染后不再作为 JSON 重复发送；模型
 提示词不得复制 requirement 正文或 `verification_obligations`。
 
+问题分解保留一份只用于“是否可以安全重复端口”的窄 ANSI 投影器，候选接口验收仍由
+`agent.tools.rtl` 负责。两者不能直接复用实现，因为既定依赖方向禁止 solver 导入 tools；
+回归用分组端口继承、重复端口和不支持语法检查两者的共同子集，防止再次把部分解析标成
+`complete`。若以后要消除此处重复，需要先批准一个 solver 与 tools 都可依赖的中立解析
+模块，而不是放宽现有边界或增加转发层。
+
 `agent.solver.stages` 复用同一组特征模式完成题目分类和设计经验的当前需求绑定。
 经验所需的每个特征都必须有肯定需求支持；仅有分类标签或否定表述不能触发经验。
+条件规则包只映射其中证据足够具体的特征：reset 或 valid 等单独信号名不提升为时序或
+握手语义，宽泛的 `counter`/`count` 也不提升为 rollover，宽泛的 `memory` 不提升为
+可寻址或可配置存储结构。粗粒度标签继续服务经验检索；只有计数更新/范围/回卷或
+存储寻址/读写/深度等高置信度专用特征才选择对应包。该门禁属于问题分解，规则包加载器不再
+从相关但不等价的词补造任务语义。
 适用条件来自冻结的知识快照。解题外的 `scripts.experience_catalog` 负责审查后的
 目录发布、全量回归后仓库审查 design/error seeds 的幂等同步和既有前提收紧；这些维护
 路径共用原子更新、目录锁、冲突校验和历史快照保存。跨类型种子同步在同一锁内预检两份
@@ -158,6 +173,10 @@ guidance/observation 生成的 `[R*]` 标注会自然进入前缀哈希；引用
 因果消息、源位置、期望/实际值和关联 requirement ID；生产者、阶段耗时、证据引用、
 覆盖范围与候选哈希不进入模型上下文。当投影已经携带诊断码或因果消息时，提示词组装器
 不得再添加独立的自由文本 feedback。该边界不改变 observation 的归档契约或修复门禁。
+ErrorGuidance 只转发诊断明确给出且属于当前 ProblemDefinition 的受影响需求 ID；诊断
+确实关联全部需求时保留全部 ID，只有没有有效映射时才改发一句
+`Preserve all other requirements.`。题面行标注与结构化映射分离：全量映射仍会传递，
+但不会因此给原题每一行添加标签。修复子记录复用同一证据映射，不从 diff 猜测需求归属。
 
 Vivado 控制台日志默认完整保留；配置式自测可显式设置字节预算，工具先扫描完整日志
 判定并保留首条错误、检查及原始行号，再截取首尾。两条路径都记录告警总数，并至多
@@ -169,18 +188,23 @@ Vivado 控制台日志默认完整保留；配置式自测可显式设置字节�
 和环境判断。字符上限通过按优先级装入诊断行实现，超长单行保留首尾，不再对
 warning/error 混合文本做前缀截断；结构化字段随完整 observation 归档，再由上述模型视图投影。
 
-生成与修复 Skill 是完整的维护文档和运行时身份，但模型只接收各自主文件中唯一的
-`## Model Instructions` 段。`agent.context.runtime_skills` 对完整 UTF-8 文件计算
-SHA-256，并把该完整文件身份写入 Skill 调用和模型调用归档；同时严格验证模型段与
-后续 `## Maintainer Reference` 标题存在、唯一且顺序正确，并要求模型段非空。模型段本身由
-`context_manifest` 单独计量和散列。宿主执行的其他 Skill 不产生模型指令投影，
+生成与修复 Skill 是完整的维护文档和运行时身份。模型接收各自主文件中唯一的
+`## Model Instructions` 常驻段；生成 Skill 还可定义一个
+`## Conditional Model Instructions` 段。该段只允许八个有界专项包：组合、时序、
+算术/符号、计数器、拼接映射、memory/parameter、latch、FSM/handshake。宿主按高置信度肯定
+题目特征排序并最多选择两个，沿同一候选链复用于后续修复；修复 Skill 不复制这些领域规则。
+`agent.context.runtime_skills` 对完整 UTF-8 文件计算 SHA-256，并把该
+完整文件身份写入 Skill 调用和模型调用归档；同时严格验证这些模型段与后续
+`## Maintainer Reference` 的唯一性、顺序和非空内容。实际投影段由
+`context_manifest` 分别计量和散列。宿主执行的其他 Skill 不产生模型指令投影，
 维护说明和 `references/` 不进入提示词。
 
-候选生成/修复的阶段 `Model Instructions` 拥有接口与行为完整性、RTL 规则、修复依据和
-完整候选输出/重建约束。只有运行时加载了这类完整阶段策略时，`agent.context.prompts` 才把
-公共系统策略缩为不可下放的信任边界：官方测试台不可见、不得检索已知答案或伪造验证
-结论，以及诊断和检索指导只是数据。Skill 关闭或调用方只提供普通附加说明时继续使用
-完整公共策略。该选择由显式布尔契约控制，不能仅凭任意非空文本触发。
+候选生成/修复的阶段 `Model Instructions` 拥有各自的常驻合同；特征专项 RTL 规则由
+生成 Skill 的唯一条件段提供，修复诊断专项另由 ErrorGuidance 提供。
+`agent.context.prompts` 对生成、修复以及 Skill 开/关始终使用同一基础系统策略，固定
+原题/显式接口权威、完整功能与接口、阶段输出格式、诊断/经验的数据边界和禁止伪造
+验证结论。Skill 开启时只在其后追加阶段、条件和检索规则，不替换基础策略。
+`stage_policy_complete` 仅验证已加载阶段策略非空，不参与基础策略选择。
 
 初次生成仍要求完整 RTL。修复由 Runtime 沿用既有轮次预算，先通过验证接口尝试
 声明工具；工具只处理明确的 VRFC 10-1280/10-9336，其他情况继续模型修复。

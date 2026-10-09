@@ -20,8 +20,8 @@ from agent.run.events import Events
 from agent.run.workspace import Workspace
 from agent.solver.candidates import CandidateExtraction, CandidateResponseError, extract_candidate
 from agent.solver import routing
-from agent.solver.stages import (decompose_problem, design_guidance, error_guidance,
-                                 extract_experience,
+from agent.solver.stages import (affected_requirement_ids, decompose_problem,
+                                 design_guidance, error_guidance, extract_experience,
                                  static_observation, verification_observation)
 from agent.verification.base import ToolResult
 from agent.verification.rtl import review_text
@@ -408,6 +408,7 @@ class Runtime:
         parent_attempt = None
         current_guidance: dict = {}
         repair_observation = None
+        domain_rule_packs: tuple[tuple[str, str], ...] = ()
 
         def remaining(hard=False):
             return (hard_deadline if hard else work_deadline) - time.monotonic()
@@ -606,6 +607,8 @@ class Runtime:
             tool_used = tool_repair is not None and tool_repair.source is not None
             stage_skill = use_stage(code_stage, execution="host" if tool_used else None)
             stage_name = stage_skill.name if stage_skill else code_stage
+            if stage_skill is not None and stage_skill.name == "rtl-candidate-generation":
+                domain_rule_packs = stage_skill.conditional_rule_packs
             persist_state(state)
             active_guidance = guidance if parent_attempt is None else current_guidance
             lesson_ids = [memory_id for item in (active_guidance or {}).get("guidance", [])
@@ -632,6 +635,8 @@ class Runtime:
                         self.limits.context_chars,
                         stage_instructions=(stage_skill.model_instructions
                                             if stage_skill is not None else ""),
+                        conditional_rule_packs=(domain_rule_packs
+                                                if stage_skill is not None else ()),
                         stage_policy_complete=stage_skill is not None,
                         repair_response=parent_attempt is not None,
                         repair_full_source=(parent_attempt is not None and (
@@ -763,7 +768,8 @@ class Runtime:
                     "method": "declaration_tool" if tool_used else "model",
                     "response_format": extracted.response_format,
                     "patch_hunks": extracted.patch_hunks,
-                    "affected_requirement_ids": [],
+                    "affected_requirement_ids": affected_requirement_ids(
+                        repair_observation, problem),
                     "change_summary": source_diff[:8000],
                     "change_summary_truncated": len(source_diff) > 8000,
                 }

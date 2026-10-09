@@ -32,6 +32,10 @@
   与 observation 引用，使用内容哈希跨运行去重，并在仓库候选审查目录保留原子版本；
   求解状态机不导入它，`agent.main` 只在求解完成并解除 deadline 后调用。
 
+2026-10-09 已把主 Skill 收窄为这两个现有提取器及其精确门禁：只有验证通过的
+选择可产出候选，设计模式最多两条且仅限五类识别器，错误经验限一个直接父子修复链；
+未验证发布会得到 empty，不再承诺通用语义抽取或因果证明。
+
 详细规则：[evidence.md](../../skill/rtl-experience-extraction/references/evidence.md)、[handoff.md](../../skill/rtl-experience-extraction/references/handoff.md)。
 
 ## 参考资料

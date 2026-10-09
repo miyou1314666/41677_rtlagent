@@ -25,6 +25,10 @@
 - 空结果保存 `final/selection-record.json`；选中候选才有 `final/selection.json`，archive_record_ref 应对应实际文件。
 - `published_empty` 直接结束并记录经验提取为 skipped，不加载没有输入源码的提取 Skill。
 
+2026-10-09 已删除主 Skill 中尚未实现的六级候选比较承诺。当前合同明确为：
+首个完整计划通过即选中；否则仅在显式策略下按创建顺序选第一个静态通过且
+没有 failed 验证的候选。`requirement_coverage` 为空，跨文件发布也不再声称原子。
+
 详细规则：[handoff.md](../../skill/rtl-candidate-selection/references/handoff.md)。
 
 ## 参考资料

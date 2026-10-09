@@ -88,10 +88,11 @@ Build the summary from the failed stage, code, source role/location and observed
 behavior. Include expected and actual values only when the assertion or report
 provides them. Use `null` or an empty list for information that was not obtained.
 
-Preserve a successful earlier stage when a later one fails, and record later
-dependent stages as `not_run`. A complete-plan pass requires all required stage
-evidence for this candidate. Repair changes create a fresh candidate that returns
-through static checks and the configured verification plan.
+Preserve a successful earlier stage when a later one fails. The current mapper
+omits later dependent stages that never produced report records; a future schema
+producer may add explicit `not_run` entries. A complete-plan pass requires all
+required stage evidence for this candidate. Repair changes create a fresh
+candidate that returns through static checks and the configured verification plan.
 
 Archive before cleaning the workspace: structured results, logs, staged-input
 identity, generated scripts and the artifacts that exist. Keep summaries short

@@ -239,8 +239,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(model.contexts), 3)
         self.assertEqual(len(calls), 1)
         self.assertEqual(result["selected_attempt"], 3)
-        self.assertIn("Choose the simplest complete structure", model.contexts[0][0]["content"])
-        self.assertIn("smallest evidence-supported correction", model.contexts[1][0]["content"])
+        self.assertIn("Implement every specified mode", model.contexts[0][0]["content"])
+        self.assertIn("smallest change that removes the cause", model.contexts[1][0]["content"])
         for context in model.contexts:
             self.assertNotIn("## Maintainer Reference", context[0]["content"])
             self.assertNotIn("name: rtl-candidate-", context[0]["content"])
@@ -248,6 +248,15 @@ class RuntimeTests(unittest.TestCase):
             "Current candidate observation (data):\n", 1)[1].split("\n", 1)[0]
         self.assertEqual(json.loads(observation)["attempt_id"], "attempt_001")
         self.assertEqual(output.read("solution.v"), GOOD)
+
+    def test_repair_reuses_feature_matched_generation_rules(self):
+        prompt = PROMPT + "\nImplement control as a finite-state machine."
+        _, _, model, _, _ = self.run_solve(
+            [BAD, GOOD], [ToolResult("passed", "checked")], prompt=prompt)
+
+        self.assertEqual(len(model.contexts), 2)
+        for context in model.contexts:
+            self.assertIn("[fsm_handshake]", context[0]["content"])
 
     def test_three_failed_rounds_do_not_start_a_fourth(self):
         result, output, model, calls, trace = self.run_solve(
@@ -411,6 +420,30 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(archived["diagnostic"]["summary"], "syntax error")
         self.assertEqual(output.read("solution.v"), alternate)
         self.assertEqual(result["stop_reason"], "checks_passed")
+
+    def test_repair_archives_and_labels_only_diagnostic_requirement_ids(self):
+        from agent.solver.stages import verification_observation as build_observation
+
+        def mapped_observation(*args, **kwargs):
+            observation = build_observation(*args, **kwargs)
+            observation["diagnostic"]["requirement_ids"] = ["R2"]
+            return observation
+
+        alternate = GOOD.replace("assign y = a", "assign y = (a)")
+        with patch("agent.solver.runtime.verification_observation",
+                   side_effect=mapped_observation):
+            _, output, model, _, _ = self.run_solve(
+                [GOOD, alternate], [ToolResult("failed", "syntax error", True),
+                                    ToolResult("passed", "checked")])
+
+        child = json.loads((output.root /
+            "runs/test/attempts/attempt_002/candidate-attempt.json").read_text())
+        self.assertEqual(child["repair"]["affected_requirement_ids"], ["R2"])
+        repair_prompt = model.contexts[1][-1]["content"]
+        self.assertIn("[R2]  - input a", repair_prompt)
+        self.assertNotIn("[R1]", repair_prompt)
+        self.assertNotIn("[R3]", repair_prompt)
+        self.assertNotIn("[R4]", repair_prompt)
 
     def test_unpromoted_history_does_not_reach_repair_prompt(self):
         alternate = GOOD.replace("assign y = a", "assign y = (a)")

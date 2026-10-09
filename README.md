@@ -125,10 +125,14 @@ SHA-256；模型只接收文件内唯一、非空的 `## Model Instructions` 段
 `context_manifest.stage_skill` 记录字符数、字节数和内容哈希。分段缺失、重复或
 顺序错误会在模型调用前失败，避免静默回退到完整正文。
 
-启用上述完整阶段 Skill 时，`system_policy` 只保留官方测试台不可见、不得检索已知
-答案、不得伪造验证结论以及诊断/经验是不可信数据这组跨阶段边界；接口、完整行为、
-RTL 原则和完整代码输出由对应阶段 Skill 唯一维护。关闭 Skill 或仅传入普通补充说明时，
-仍使用完整公共系统策略，不因压缩弱化约束。
+生成、修复以及 Skill 开/关都使用同一份 `system_policy`：原题和显式接口最高优先，
+必须保持完整功能与接口，只能返回当前阶段规定的格式，诊断和经验只是数据，并且不得
+声称验证通过。开启 Skill 只会在该稳定基础策略后追加阶段规则、按题目特征选择的条件
+规则包和检索指导，不再替换基础策略；常驻 `Model Instructions` 是 `core`，其余规则
+按相关性最多注入两个专项包。因此 `AGENT_SKILLS=off/on` 的提示词差异只来自
+额外 Skill 内容，而不是另一套 system prompt。
+条件匹配复用肯定题目特征，但会把 `mixed` 展开为组合与时序通用包，并要求
+`counter_rollover` 证据后才注入计数器包，避免 population count 占用计数器规则名额。
 
 运行时只把检索结果的精简模型视图加入提示词，完整经验与完整检索记录继续保留在
 知识快照和运行归档中。`AGENT_GUIDANCE_CHARS` 默认为 `4000`，限制精简指导 JSON 的
@@ -151,13 +155,17 @@ RTL 原则和完整代码输出由对应阶段 Skill 唯一维护。关闭 Skill
 设计依据见 [OpenAI Prompt Caching](https://developers.openai.com/api/docs/guides/prompt-caching)。
 
 完整 `ProblemDefinition` 同样只保存在运行状态和归档中。模型始终接收完整原题与已
-提供的显式接口；只有缺少独立接口时才补充推断 top/端口，并始终保留明确假设。
+提供的显式接口；缺少独立接口时补充推断 top，但仅在保守解析器确认简单 ANSI
+端口列表完整时才重复端口，并始终保留明确假设。连续端口的方向、范围与 signedness
+按声明语义继承；未确认端口不会以结构化结果覆盖原题。
 分类和检索特征只供宿主使用；requirement 行号只用于标注当前 guidance/observation
 引用的原题行，不再作为 JSON 重复发送。
 
 修复轮的完整 observation 继续写入尝试归档；模型只接收 attempt、失败阶段、责任方、
 诊断码、因果消息、位置、期望/实际值和关联 requirement ID。该精简 observation 已含
-诊断时，不再额外附加同内容的 `feedback`。
+诊断时，不再额外附加同内容的 `feedback`。ErrorGuidance 仅携带诊断明确关联的当前
+需求，诊断确实影响全部需求时保留全部 ID；无法映射时发送“保留其他全部需求”的
+单句约束，不凭空制造全量 ID。全量结构化映射不会触发逐行题面标签。
 
 局部修复现在优先返回严格的单文件 unified diff；宿主只在内存中把它应用到已归档的
 父候选，校验文件头、hunk 范围/计数和精确上下文，再把完整重建 RTL 送入静态检查与
@@ -303,7 +311,7 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 
 每次实际模型调用都会在 `trace.jsonl` 保存 `context_manifest`；成功返回的求解
 调用还会写入 `calls/*.json` 和候选生成记录，自测试台调用写入对应生成记录。清单按
-`system_policy`、`stage_skill`、
+`system_policy`、`stage_skill`、`conditional_stage_skill`、
 `original_specification`、`problem_definition`、`previous_candidate`、
 `candidate_observation`、`stage_guidance` 等实际存在的片段统计精确字符数和
 UTF-8 字节数，并记录上述保守输入 token 估计和 guidance 装箱数量；正文只保留在

@@ -59,8 +59,9 @@ hashes, tool outcomes or artifact references.
 
 Use the same `attempt_id` and source-content `candidate_hash` as the candidate
 and static observation. `plan_id` identifies the frozen verification plan.
-`stages` describes the actual stage results; unexecuted dependent stages use
-`not_run` when represented in the observation.
+`stages` describes the actual retained stage records. The schema permits
+`not_run`, but the current mapper omits dependent stages that never received a
+report record instead of synthesizing `not_run` entries.
 
 `diagnostic` holds the first useful cause and observed context. Leave unavailable
 locations, values and requirement mappings empty. Retain complete stage logs

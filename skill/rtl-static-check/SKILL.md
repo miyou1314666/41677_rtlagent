@@ -1,112 +1,85 @@
 ---
 name: rtl-static-check
-description: Check an archived initial or repaired RTL candidate for source integrity, supported dependencies, module structure and interface compatibility before Vivado; return a StaticObservation for the same candidate.
+description: Run the current two conservative text gates on an archived RTL candidate for forbidden external dependencies and supported simple public-interface comparison.
 ---
 
 # RTL Static Check
 
-Audience: the competition RTL agent after candidate generation or repair.
+Audience: the competition RTL agent after initial generation or repair. The host
+executes this stage against the archived candidate; it is not a Verilog parser,
+lint run, elaborator or functional checker.
 
-Use the configured static checker to catch source and interface problems before
-Vivado. The host runs the checks and records their results. This stage produces
-one observation; RTL changes belong to `rtl-candidate-repair`.
+## Inputs
 
-## Inputs and Stage Relationship
+Use the archived UTF-8 candidate source, its attempt ID and SHA-256 identity, the
+original problem/interface and `ProblemDefinition.design_top.name`. A repaired
+source is a new attempt and receives fresh gates.
 
-- The archived candidate and its source hash. Accept the successful output of
-  initial generation (`generated`) or repair (`repaired`), with origin
-  `initial_generation` or `repair` respectively. These are the producers' logical
-  status values; read the host archive's corresponding attempt record.
-- The original interface and `ProblemDefinition`, including the required top,
-  explicit port declarations, parameters and relevant requirement IDs.
-- Configured checker capabilities and a deadline within `SolveState.time_budget.work_deadline`.
+The runtime validates the archive record and rereads the archived source before
+calling these checks. The `StaticObservation` itself contains only the two gates
+below; it does not contain a separate archive-integrity or module-hierarchy gate.
 
-The current source package is one UTF-8 `candidate.sv`, containing the DUT and
-its helpers. Its candidate hash is the SHA-256 of the extracted source, as
-defined by candidate generation. Every repaired source receives fresh checks
-under its own attempt identity.
+## Current Gates
 
-## Procedure
+### `source_support`
 
-### 1. Confirm the Archived Input
+The text checker masks comments, string literals and escaped identifiers while
+preserving offsets, then rejects active uses of:
 
-Resolve the candidate through the run archive and compare its source hash with
-the attempt record. Check the recorded source role and encoding. Missing or
-changed archived bytes produce an internal observation, with the archive
-reference retained for diagnosis.
+- `$system`, `$fopen`, `$fclose`, `$fwrite`, `$fread`;
+- `$readmemb`, `$readmemh`, `$writememb`, `$writememh`;
+- `` `include `` or `DPI`.
 
-### 2. Check Source Support
+This gate only establishes that those recognized host operations and external
+dependencies were not found. It does not prove that the source is standalone
+under macro expansion or that all helper modules are present.
 
-Apply the source capabilities selected for this run. The current single-source
-flow expects helper definitions in the same file. Report an external include,
-memory file, custom library or IP dependency when the configured verifier cannot
-resolve it. Keep the source location or matched construct in the observation.
+When this gate fails, the interface gate is not run.
 
-Check source tokens with the configured parser or text checker. Comments and
-quoted text need their language meaning preserved; a word in a comment is not a
-declaration. A checker that cannot parse a valid form returns `unknown` for that
-check and identifies the unsupported form.
+### `interface`
 
-### 3. Check Modules and the Public Interface
+The checker first requires a textual `module <required-top>` occurrence. For an
+explicit interface it parses the required top and candidate using the supported
+simple ANSI grammar, then compares the resulting dictionaries by port name,
+direction, numeric packed-range endpoints and signedness. Port order is not
+compared; `wire`, `reg` and `logic` are not treated as public-interface
+differences.
 
-For supported syntax, compare the candidate with the authoritative interface:
+When no explicit interface string exists, a complete prompt list is recognized
+only when every port line has the form `- input|output|inout name` with an
+optional numeric `(N bits)`/`(N 位)` width. That advisory comparison checks name,
+direction and bit count only; it does not check signedness or range direction.
+A prompt mismatch returns `unknown`, not `failed`.
 
-- exact top name, complete module declarations and distinct helper names;
-- required helper definitions or configured primitive/library bindings;
-- port names, directions, declared ranges, signedness and parameters;
-- declaration order when the supplied contract uses ordered ports;
-- missing or extra public ports.
+Unsupported forms return `unknown` for the interface gate and are left for
+Vivado. Current unsupported or incomplete areas include symbolic/parameterized
+ranges, non-ANSI declarations, parameter contracts, declaration order, helper
+hierarchy and general syntax/semantic analysis.
 
-Keep declared range direction and numeric signedness separate from bus width.
-Evaluate parameter expressions only in the supplied parameter context. Report
-unresolved expressions and inferred interface fields with their limits; use
-explicit requirements to establish a mismatch. Design experience supplies no
-replacement interface.
+## StaticObservation
 
-When the configured checker covers only part of this list, name that part in
-the result. Use [check interpretation](references/checks.md) for parameterized
-interfaces, storage warnings and optional lint diagnostics.
+The host records the gates that actually ran. Gate diagnostics currently have a
+bounded summary and attempt reference; `diagnostic_code`, `location` and
+`requirement_ids` are empty.
 
-### 4. Produce a Useful Diagnostic
+Overall status is:
 
-For each attempted gate retain its status, checker diagnostic code, bounded
-summary, archived source reference and trustworthy location. Attach current
-requirement IDs when the observation directly concerns them. Include the
-expected and observed interface difference in the summary when available.
+- `failed` when either recorded gate fails;
+- otherwise `unavailable` or `unknown` when a gate has that status;
+- `passed` only when all recorded gates pass.
 
-Keep warnings as findings unless the configured gate treats them as errors.
-Relate a storage or width warning to the required behavior before classifying
-it as a candidate defect. Naming, formatting and other style preferences remain
-advisory.
+A failed result is candidate-owned. `retryable` and `actionable` follow the
+underlying gate's retryable flag. Unknown/unavailable results are tool-owned and
+not repairable by the current route. Only overall `passed` sets
+`eligible_for_vivado = true`.
 
-Use these cause owners:
+For compatibility, a pass currently records `scope.established` as
+`source_support` and `public_interface`. Interpret `public_interface` only as the
+supported comparison described above, especially for prompt-only advisory lists.
+Functional behavior, Vivado compilation, simulation and synthesis remain
+unestablished.
 
-| Owner | Meaning |
-| --- | --- |
-| `candidate` | Supported check establishes a source or interface violation |
-| `input` | Required top or interface inputs are missing or contradictory |
-| `tool` | Checker is unavailable or cannot handle the supplied syntax |
-| `internal` | Archive identity, result format or orchestration failed |
-| `none` | Required checks passed |
-
-### 5. Return Eligibility
-
-Return `passed` when all required configured gates completed successfully, and
-list exactly the checks established. A known violation is `failed`; a missing
-checker is `unavailable`; an inconclusive check is `unknown`.
-
-Set `eligible_for_vivado` for a passing observation. Other results require a
-separately recorded coordinator policy to proceed; the current runtime stops on
-an unknown interface check. Static passage establishes eligibility for Vivado;
-behavior, compilation, simulation and synthesis remain for their later stages.
-
-The coordinator can route a candidate-owned, actionable failure through
-`rtl-error-memory-retrieval` and `rtl-candidate-repair` when time and attempts
-remain. The failed attempt stays archived, and the repaired attempt returns here.
-
-## Output
-
-The host retains one `StaticObservation` with the same attempt ID and candidate
-hash. The [handoff definition](references/handoff.md) preserves the existing
-fields, statuses and cause values. Detailed diagnostics stay in run-owned
-evidence; the next stage receives the bounded observation.
+See the exact [StaticObservation handoff](references/handoff.md). The broader
+lint and parameterized-interface discussion in
+[check interpretation](references/checks.md) describes future-capability or
+review guidance; it does not add gates to the current runtime.

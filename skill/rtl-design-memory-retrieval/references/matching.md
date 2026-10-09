@@ -2,6 +2,9 @@
 
 Use the current ProblemDefinition to establish applicability. This table gives
 selection questions, not experience entries or default RTL implementations.
+It is curator/model review guidance: the current host matcher enforces only the
+feature, lexical requirement-binding and literal exclusion rules in the parent
+`SKILL.md`; it does not answer all semantic questions in this table.
 
 | Required behavior | Conditions to compare with a pattern |
 | --- | --- |

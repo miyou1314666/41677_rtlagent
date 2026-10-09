@@ -4,15 +4,15 @@
 
 ## 做什么
 
-在运行 Vivado 前，检查源码是否完整、工具能否接收、顶层接口是否符合题目。
+在运行 Vivado 前执行两个保守文本门禁：禁止的外部依赖和受支持的简单顶层接口比较。
 
 ## 前后怎么接
 
 已归档的初版或修复代码 → StaticObservation（静态结果）→ Vivado 或错误检索。
 
 - 初版 `generated` 和修复版 `repaired` 都进入这一步。
-- 结果保留候选哈希、失败检查项、预期与实际差异，便于定位和修复。
-- 接口检查关注名称、方向、位宽、下标方向、signed 和参数。
+- 结果保留候选哈希、失败检查项和文本摘要，便于定位和修复。
+- 显式简单 ANSI 接口比较名称、方向、数字范围两端和 signed；题面列表只比较名称、方向和位宽。
 - 无法解析的形式用 unknown 说明实际检查范围。
 
 ## 当前实现与接入待办
@@ -24,6 +24,10 @@
 - `stages.py` 输出 source_support、interface 两个 gate；诊断位置和需求编号尚未完整填写。
 - passed 时的 established=public_interface 范围偏宽，需要按检查能力收窄或补齐实现。
 - `runtime.py` 当前直接检查归档源码；非 passed 结果不会进入 Vivado。
+
+2026-10-09 已把主 Skill 和 handoff 收窄为实际的 `source_support`、`interface`
+两个文本门禁，并明确 prompt-only 接口只比较名称、方向和位宽。层次、参数、
+声明顺序、lint、位置和需求映射保留为未来能力，不再写成当前门禁。
 
 详细规则：[checks.md](../../skill/rtl-static-check/references/checks.md)、[handoff.md](../../skill/rtl-static-check/references/handoff.md)。
 
