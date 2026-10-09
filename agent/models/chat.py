@@ -20,6 +20,18 @@ def _usage_count(value, name: str) -> int | None:
     return value
 
 
+def _optional_boolean_from_env(name: str) -> bool | None:
+    value = os.environ.get(name)
+    if value is None or not value.strip():
+        return None
+    normalized = value.strip().lower()
+    if normalized in ("1", "true", "yes", "on"):
+        return True
+    if normalized in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"{name} must be a boolean")
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # Never forward credentials to a different endpoint implicitly.
@@ -33,6 +45,7 @@ class ChatClient:
     name: str
     api_key: str = field(default="", repr=False)
     enable_thinking: bool | None = None
+    thinking_format: str = "chat_template_kwargs"
 
     def __post_init__(self):
         parsed = urllib.parse.urlsplit(self.base_url)
@@ -43,20 +56,32 @@ class ChatClient:
             raise ValueError("MODEL_NAME or LLM_MODEL is required")
         if self.enable_thinking is not None and not isinstance(self.enable_thinking, bool):
             raise ValueError("enable_thinking must be a boolean or None")
+        if self.thinking_format not in ("chat_template_kwargs", "top_level"):
+            raise ValueError(
+                "LLM_THINKING_FORMAT must be chat_template_kwargs or top_level")
 
     # 从系统环境变量中读取服务地址、模型名称与 API Key
     @classmethod
     def from_env(cls):
         return cls(os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8000/v1"),
                    os.environ.get("MODEL_NAME") or os.environ.get("LLM_MODEL", ""),
-                   os.environ.get("LLM_API_KEY") or os.environ.get("AMD_API_KEY", ""))
+                   os.environ.get("LLM_API_KEY")
+                   or os.environ.get("DASHSCOPE_API_KEY")
+                   or os.environ.get("AMD_API_KEY", ""),
+                   _optional_boolean_from_env("LLM_ENABLE_THINKING"),
+                   os.environ.get(
+                       "LLM_THINKING_FORMAT", "chat_template_kwargs").strip().lower())
 
     # 发送 HTTP POST 请求执行推理并解析返回结果
     def complete(self, messages, *, timeout, max_tokens):
         payload = {"model": self.name, "messages": messages, "temperature": 0.0,
                    "top_p": 1.0, "max_tokens": max_tokens, "stream": False}
         if self.enable_thinking is not None:
-            payload["chat_template_kwargs"] = {"enable_thinking": self.enable_thinking}
+            if self.thinking_format == "top_level":
+                payload["enable_thinking"] = self.enable_thinking
+            else:
+                payload["chat_template_kwargs"] = {
+                    "enable_thinking": self.enable_thinking}
         headers = {"Content-Type": "application/json", "User-Agent": "FodexAgent/1.0"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"

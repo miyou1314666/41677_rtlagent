@@ -102,6 +102,7 @@ class ServiceHTTPTests(unittest.TestCase):
             work_root=self.root / "work", model=MODEL, token=TOKEN,
             environment={"LLM_API_KEY": "model-key-test", "FPGACHINA_TOKEN": "worker-token-test",
                          "AMD_API_KEY": ESCAPED_SECRET,
+                         "DASHSCOPE_API_KEY": "dashscope-credential-test",
                          "LLM_BASE_URL": "http://127.0.0.1:8000/v1"},
             max_deadline_s=60)
         self.service = SolveService(self.config, runner=runner,
@@ -191,7 +192,8 @@ class ServiceHTTPTests(unittest.TestCase):
                 "path": str(kwargs["task_dir"].parent),
                 "repo": str(Path(__file__).resolve().parents[2]),
                 "token": TOKEN, "api": "model-key-test",
-                "nested": {"credential": escaped_secret},
+                "nested": {"credential": escaped_secret,
+                           "dashscope": "dashscope-credential-test"},
             }) + "\n"
             out.joinpath("solution.v").write_text(SOLUTION, encoding="utf-8", newline="\n")
             out.joinpath("trace.jsonl").write_text(trace, encoding="utf-8")
@@ -202,11 +204,13 @@ class ServiceHTTPTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertNotIn(TOKEN, result["trace"])
         self.assertNotIn("model-key-test", result["trace"])
+        self.assertNotIn("dashscope-credential-test", result["trace"])
         self.assertNotIn(str(self.config.work_root), result["trace"])
         self.assertNotIn(str(Path(__file__).resolve().parents[2]), result["trace"])
         self.assertIn("[run]", result["trace"])
         self.assertIn("[repository]", result["trace"])
         self.assertEqual(json.loads(result["trace"])["nested"]["credential"], "[redacted]")
+        self.assertEqual(json.loads(result["trace"])["nested"]["dashscope"], "[redacted]")
 
     def test_each_request_has_separate_workspace_and_reused_nonce_is_rejected(self):
         first_status, first = self.http("POST", "/v1/solve", payload=request_body(nonce="unique"))

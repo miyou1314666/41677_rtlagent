@@ -112,6 +112,15 @@ DUT compilation, model-generated tests, and synthesis do not prove official L2/L
 
 ## Rules and Collaboration
 
+When the user asks to call the competition agent for a test without naming a
+model, use `qwen3-14b` through the existing OpenAI-compatible model client and
+the DashScope Beijing endpoint. Use non-streaming, non-thinking mode
+(`LLM_ENABLE_THINKING=off`) unless the user explicitly requests another tested
+combination. Collect `DASHSCOPE_API_KEY` only through a secure local prompt;
+never persist it in the repository, logs, reports, or chat. This is a
+coding-agent test preference and does not change the official baseline, the
+competition runtime contract, or deployment model selection.
+
 Propose a rule change only for a demonstrated contradiction, obsolete assumption,
 or concrete correctness/maintenance problem. Cite the exact rule and evidence,
 explain the consequence, and propose the smallest correction. Difficulty, personal
