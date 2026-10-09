@@ -132,6 +132,7 @@ HTTP / CLI
 
 - `agent.models.base.Model` 定义模型边界，`ChatClient` 调用 OpenAI 兼容 `/chat/completions`；端点、模型名和凭据由环境变量注入。
 - 请求固定 `temperature=0.0`、`top_p=1.0`，默认单次输出上限 8192 token；客户端不做隐式重试，也不把凭据随重定向发送到其他端点。
+- 普通生成可在启动时冻结 `LLM_ENABLE_THINKING`；兼容客户端按配置把开关放入 `chat_template_kwargs` 或顶层 `enable_thinking`，并仅在明确启用思考时接受正整数 `LLM_THINKING_BUDGET`。服务返回的 `reasoning_tokens` 作为可选用量证据归档，缺失或格式错误保持未知，不据此丢弃已返回的 RTL。
 - 模型响应限制为 2 MiB，网络/协议错误转换为可安全写入轨迹的 `ModelError`，不保留响应正文或凭据。
 - 服务健康检查要求本机无鉴权模型端点实际响应，并同时取得 30 秒内、与模型名匹配的外部 GPU 显存测量；仅配置环境变量不算 ready。
 
@@ -186,6 +187,12 @@ HTTP / CLI
 - 工具诊断作为不可信数据处理；修复轮只投影当前因果字段，结构化 observation 已含诊断时不再复制自由文本 feedback。检索指导最多两条，并受独立的精简视图总字符预算约束，避免历史审计字段和长经验挤占需求上下文。
 - `Events` 对凭据字段、Bearer token 和常见密钥表达式做脱敏，并对诊断字段按 UTF-8 字节限制；调用用量未知时保留 `null`，不按 0 计算。
 
+#### 2026-10-10 精确需求片段绑定与上下文失败证据
+
+- **状态：项目公共能力已接入，合并交叉回归已验证，真实题集收益待验证。** `agent/solver/requirements.py` 遍历完整题面，以零起点、右侧开区间的 `source_span` 保留可原样回切的需求片段；长散文按句界切分，条件从句、公式、表格行和代码围栏保留上下文，表格依赖只绑定显式表头，不从同名信号猜测行为关系。旧 `source_line` 继续兼容。
+- `bind_observation_requirements()` 只接受验证器明确给出的现有需求 ID，或在公开接口门禁失败时绑定接口范围；未知 ID 作为 unresolved 证据保留，环境归因不会被转换为候选需求。模型上下文只在当前 observation/guidance 引用的精确片段前写 `[R*]`，引用全部需求时不装饰每一行，完整原题仍只发送一次。
+- 上下文超预算继续归为 `context_limit`；装箱数据合同错误单独归为 `context_contract_error`，记录阶段、轮次、父候选和脱敏事件引用，并在模型调用前停止。2026-10-10 在锁定依赖环境先运行模型传输、需求绑定、Skill 选择/投影、上下文、运行时和批评测交叉测试，244 项通过、5 项条件跳过；随后完整软件回归 1000 项通过、28 项条件跳过，137 个模块边界/循环检查、30 份指南链接和 10 项 coding-agent Skill 同步检查均无错。未调用付费模型或 Vivado，因此只证明软件合同和合并兼容性。
+
 #### 2026-10-04 精简经验模型视图
 
 - **状态：已通过离线回归，模型收益待题集验证。** 共享经验目录和运行归档继续保留完整 `DesignGuidance` / `ErrorGuidance`，包括快照、查询、匹配依据、限制和拒绝统计；`agent/context/guidance.py` 单独生成模型视图，只保留当前需求 ID、设计决策或错误原因、不变量或修复动作、关键前提、禁用条件和局限。
@@ -203,7 +210,7 @@ HTTP / CLI
 
 #### 2026-10-04 P1：ProblemDefinition 模型视图压缩
 
-- **状态：结构压缩和离线回归已通过，真实题集质量待验证。** 完整 `ProblemDefinition` 继续写入运行归档，保留原始 requirement 文本、verification obligations 和新增的物理 `source_line`；模型侧改为接收带 `[R*]` 行标注的完整原题，以及仅含 top、端口、分类、requirement ID→原题行号、明确假设和检索特征的精简视图。
+- **状态：结构压缩和离线回归已通过，真实题集质量待验证。** 完整 `ProblemDefinition` 继续写入运行归档；本节当时以物理 `source_line` 建立 requirement 追溯，2026-10-10 已扩展为精确 `source_span`，见上方补充。模型侧仍接收完整原题与仅包含无法从输入恢复之差量的精简视图。
 - `agent/context/problem.py` 集中负责模型视图投影和原题行标注，`agent/context/prompts.py` 只消费该接口；题目拆解仍由 `agent/solver/stages.py` 拥有，避免提示词层重新解释需求。运行时 Skill 同步声明新的追溯合同，归档结构不因压缩丢失审计信息。
 - 固定结构样例中，“原题 + 完整 ProblemDefinition”由 1671 字符降为“带标签原题 + 精简视图”的 532 字符，减少 1139 字符（68.2%）。该数字只比较相关提示词片段，不代表真实题集平均 token、正确率或官方得分。
 - 2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行完整软件回归，287 项通过、9 项环境相关测试跳过；边界检查 0 个错误、28 份指南本地链接检查 0 个错误、coding-agent Skill 同步检查通过。未调用真实模型或 Vivado，不能据此声称正确率提升。
@@ -219,7 +226,7 @@ HTTP / CLI
 #### 2026-10-04 P1 补充：ProblemDefinition 按调用差量投影
 
 - **状态：结构压缩和离线回归已通过，真实题集质量待验证。** 完整 `ProblemDefinition` 仍供宿主检索、验证、归档和审计；模型始终接收完整原题与已提供的显式接口。仅在缺少独立接口时补充推断 top/端口，明确假设始终保留，分类与检索特征不再回灌模型。
-- requirement 行号映射只用于标注当前 DesignGuidance、ErrorGuidance 或 observation 实际引用的 `[R*]`；渲染后不再作为 JSON 重复发送。没有当前引用时不添加标签，原题正文不截断。
+- requirement 源位置只用于标注当前 DesignGuidance、ErrorGuidance 或 observation 实际引用的 `[R*]`；当前实现优先使用精确片段 `source_span`，旧记录回退物理行。渲染后不再作为 JSON 重复发送；没有当前引用或引用覆盖全部需求时不添加标签，原题正文不截断。
 - `examples/mod10_pulse` 固定结构夹具中，生成上下文由 4816 降至 4086 字符（再减少 730、15.2%），含结构化 observation 的修复上下文由 6155 降至 5411 字符（再减少 744、12.1%）。完整 observation 加重复 feedback 在新问题视图下为 5977 字符，精简 observation 仍节省 566 字符。
 - 2026-10-04 运行完整软件回归，298 项通过、9 项环境相关测试跳过；94 个模块的依赖/循环检查、28 份指南的本地链接检查和 10 项 coding-agent Skill 同步检查均通过。未调用真实模型或 Vivado，不能据此声称正确率提升。
 - 证据位置：`agent/context/problem.py`、`agent/context/prompts.py`、`tests/unit/test_context.py`、`tests/unit/test_runtime.py`、`tests/fixtures/model_skill_projection.json`、`docs/architecture.md`。
@@ -597,7 +604,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `agent/solver/stages.py`：题目拆解、设计/错误经验检索、失败归属和经验候选提取。
 - `agent/context/experience.py`：共享设计/错误经验目录的严格模式校验、组合哈希和只读快照。
 - `agent/context/guidance.py`：完整检索记录到精简模型视图的字段投影、字符计量和排名前缀预算。
-- `agent/context/problem.py`：完整题目归档到精简模型视图的字段投影，以及原题 requirement 行标签注入。
+- `agent/solver/requirements.py`、`agent/context/problem.py`：完整题面的精确 requirement 片段索引、验证观测绑定、精简模型视图和引用标签注入。
 - `agent/context/observation.py`：完整失败 observation 到修复模型因果字段的投影。
 - `agent/context/runtime_skills.py`：12 项运行时 Skill 固定白名单、完整文件身份和生成/修复模型段投影。
 - `agent/context/prompts.py`：原始需求、阶段 Skill、候选、观测和有界指导的提示词组装。
@@ -628,7 +635,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 
 - 当前离线回归：2026-10-04，159 项，156 通过、3 跳过；覆盖经验闭环、精简经验上下文与独立 Skill/自测开关组合，命令见第 5.3 节。
 - 上下文压缩前结构基线：`tests/fixtures/context_prompt_baseline.json`；P1 固定结构样例相关片段由 1671 字符降至 532 字符（减少 68.2%），本次完整回归为 287 项通过、9 项环境相关测试跳过，边界、文档与 coding-agent Skill 同步检查通过，真实固定题集对照仍待运行。
-- Skill/修复上下文结构夹具：`tests/fixtures/model_skill_projection.json`；P1 Skill 投影的同输入历史测量为生成 9545→4816、修复 9931→6005；问题差量投影后为生成 4086、结构化修复 5411，阶段策略去重后生成降至 3726，加入严格补丁输出合同后当前修复夹具为 5374。当前规则下完整 observation 加重复 feedback 为 5940，精简 observation 为 5374（减少 566）。最新完整软件回归为 324 项通过、9 项环境相关测试跳过，真实模型与题集对照仍待运行。
+- Skill/修复上下文结构夹具：`tests/fixtures/model_skill_projection.json`；P1 Skill 投影的同输入历史测量为生成 9545→4816、修复 9931→6005，后续问题差量投影和阶段策略去重结果保留在前文。2026-10-10 合并后的固定样例为生成 3682、修复 4567 字符；修复的完整 observation 加重复 feedback 为 5133，精简投影仍节省 566 字符。本次完整软件回归 1000 项通过、28 项条件跳过，真实模型与题集对照仍待运行。
 - P3 Vivado 诊断选择：`agent/tools/vivado/candidate.py` 与 `tests/unit/test_agent_tools.py`；300 条 warning 洪泛、结构化位置/expected/actual、候选报告和 self-test 失败阶段隔离均有离线测试，本次完整软件回归为 297 项通过、9 项环境相关测试跳过，真实 Vivado 失败样本和题集修复率仍待验证。
 - 经验 seed bootstrap：`scripts/runtime_design_experience_seeds.json`、`scripts/runtime_error_experience_seeds.json`、`scripts/experience_catalog.py`、`scripts/closeout.py` 及两类 `tests/fixtures/runtime_*_experience/`；Windows 历史验证从空错误目录发布后幂等，最新 Linux 完整 closeout 为 385 项 OK、9 项条件跳过、0 个事故审计问题且同步返回 `no_change`。双类型发布、冲突零写入和跨目录回滚另有聚焦测试；当前 design manifest 为空，同步历史保存在源码树外，真实题集收益仍待验证。
 - 运行时 Skill 初稿与阶段验证范围：`docs/skill-draft.md`。
