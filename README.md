@@ -336,10 +336,80 @@ token 用量完整时，才用总量比较压缩幅度；正确率、停止原�
 同时比较，不能把上下文变短单独视为质量提升。已有输出可用 `--collect-only` 重新
 汇总，不重新调用模型。
 
-`tests/fixtures/context_prompt_baseline.json` 冻结了一组固定输入在压缩前的分段
-字符数、字节数和哈希，供单元回归保留可复现的历史参照。它只是结构测量参照，不是
-题集正确率或官方 baseline 成绩；P1 后该历史快照保持不变，单元测试另行验证完整
-ProblemDefinition 到精简模型视图的净字符节省。真实压缩结论仍以上述固定题集对照为准。
+### Skill 严格对照实验
+
+Skill 效果对照使用 `scripts.batch_eval --strict-experiment`。该模式在模型调用前要求
+显式给出模型及服务版本、端点、thinking 开关与载荷格式、token/时间/轮次预算、
+自测模式、Vivado 后端/版本/器件和 Skill 开关，并把题目 `prompt.txt`、可选
+`interface.txt`、Agent 实现、runner
+和 `skill/` 内容分别散列到 `experiment_contract`。`FODEX_MODEL_SERVICE_VERSION` 是
+操作者声明的服务部署版本标识；应填写可追溯的镜像、服务构建或部署版本，不能用
+日期猜测。温度和 `top_p` 由当前模型客户端固定为 `0.0` 和 `1.0`，同样写入合同。
+合同会在第一道题启动前保存为 `experiment-contract.json`，已有同名文件时拒绝覆盖。
+
+先运行关闭 Skill 的对照组，再让开启组用 `--compare-summary` 指向前一组；第二组在
+启动题集前就会检查合同。题集、模型、服务、预算、自测、Vivado、器件、Agent 实现
+或 runner 任一漂移都会拒绝比较。合法比较只有两种：Skill 内容完全相同时切换
+`AGENT_SKILLS=off/on`，或保持 `on` 只改变 `skill/` 内容版本。
+
+```bash
+export MODEL_NAME='exact-model-id'
+export FODEX_MODEL_SERVICE_VERSION='deployment-or-image-id'
+export LLM_BASE_URL='https://model.example/v1'
+export LLM_BACKEND='openai'
+export LLM_ENABLE_THINKING='on'
+export LLM_THINKING_FORMAT='top_level'
+export AGENT_SELFTEST='off'
+export AGENT_MAX_ROUNDS='3'
+export AGENT_DEADLINE_S='360'
+export AGENT_RESERVE_S='5'
+export AGENT_MAX_TOKENS='8192'
+export AGENT_CONTEXT_CHARS='60000'
+export AGENT_CONTEXT_TOKENS='60000'
+export AGENT_GUIDANCE_CHARS='4000'
+export FODEX_VIVADO_BACKEND='native'
+export FODEX_VIVADO_ROOT='/opt/Xilinx/Vivado/2026.1'
+export FODEX_REQUIRED_VIVADO_VERSION='2026.1'
+export FODEX_TARGET_PART='xczu3eg-sbva484-1-e'
+
+AGENT_SKILLS=off python3 -B -m scripts.batch_eval \
+  --strict-experiment --tasks-dir /path/to/fixed/tasks \
+  --runner ./run.sh --timeout-per-task 420 \
+  --experience-review-root /tmp/fodex-ablation-review \
+  --output-dir /tmp/fodex-skill-off
+
+AGENT_SKILLS=on python3 -B -m scripts.batch_eval \
+  --strict-experiment --tasks-dir /path/to/fixed/tasks \
+  --runner ./run.sh --timeout-per-task 420 \
+  --compare-summary /tmp/fodex-skill-off/summary.json \
+  --experience-review-root /tmp/fodex-ablation-review \
+  --output-dir /tmp/fodex-skill-on
+```
+
+报告分别统计首版编译、修复触发/成功、无效候选格式、重复候选、空输出、输入 token、
+模型耗时，以及 API、候选、工具、环境、license、取消和内部失败归属。首版与最终 L3
+只能来自官方或等价判题器，不能用本地编译、自测或综合代替。
+这里的首版编译率来自归档 Vivado `compile` 阶段；修复成功表示首版未通过而后续修复
+候选通过本次冻结验证计划，两者都不是官方功能等级。每组运行会生成
+`grading-manifest.json`，其中绑定题面、首版候选和最终输出哈希；判题器或人工导入程序
+在副本中补充每题 `initial_level` 与 `final_level` 后，用下面的命令重新汇总：
+
+```bash
+python3 -B -m scripts.batch_eval --collect-only \
+  --output-dir /tmp/fodex-skill-off \
+  --experience-review-root /tmp/fodex-ablation-review \
+  --judge-results /path/to/skill-off-judge-results.json
+```
+
+只有所有题目的哈希匹配时，`initial_l3` 与 `final_l3` 才会成为完整统计；缺失判题或
+哈希不匹配时保持 `null`。首版 L3用于评估生成 Skill，最终 L3用于评估生成与修复的
+组合效果。两组都导入判题结果后，再对开启组执行一次 `--collect-only` 并带上
+`--compare-summary`，可刷新 `skill-comparison.json` 的成对差值。
+
+`tests/fixtures/context_prompt_baseline.json` 冻结一组固定输入的当前基础策略和分段
+字符数、字节数及哈希，供单元回归检测提示词合同变化；历史数值保留在带日期的报告中。
+它只是结构测量参照，不是题集正确率或官方 baseline 成绩。单元测试另行验证完整
+ProblemDefinition 到精简模型视图的净字符节省，真实压缩结论仍以上述固定题集对照为准。
 
 `tests/fixtures/model_skill_projection.json` 进一步冻结 `examples/mod10_pulse` 在生成和
 修复调用中的投影与总字符数。P1 的同输入历史测量中，完整 Skill 注入改为核心投影后，
@@ -348,9 +418,11 @@ ProblemDefinition 到精简模型视图的净字符节省。真实压缩结论�
 同输入的完整 observation 加重复 feedback 为 6721 字符，精简投影后为 6155 字符，
 减少 566 字符（8.4%）。进一步把问题视图改成按调用差量后，当前夹具的生成上下文为
 4086 字符，比 4816 再减少 730（15.2%）；含结构化 observation 的修复上下文为 5411
-字符，比 6155 再减少 744（12.1%）。阶段 Skill 与公共系统策略去重后，同一夹具进一步
-降至生成 3726 字符、修复 5051 字符，分别再减少 360（8.8%）和 360（6.7%）。不同历史
-夹具不能直接互比；这些结果只证明结构投影生效，不代表真实题集 token 或正确率。
+字符，比 6155 再减少 744（12.1%）。后续阶段 Skill 去重与条件注入显著缩短了常驻段；
+统一基础 system policy 并启用最多两个专项包后，同步/异步复位合同补强后的当前固定
+夹具为生成 3429 字符、修复 4270 字符，其中两种
+阶段和 Skill 开/关共用 689 字符的同一基础策略。不同历史夹具不能直接互比；这些结果
+只证明结构投影和对照边界生效，不代表真实题集 token 或正确率。
 
 开发 RTL 遇到具体故障后，按
 [Verilog 错误经验 Skill](.agents/skills/verilog-error-memory/SKILL.md)查询历史

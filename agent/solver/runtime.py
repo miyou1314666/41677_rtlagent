@@ -682,6 +682,7 @@ class Runtime:
                 except ModelError as exc:
                     events.emit("llm", "result", round=round_number, rc=1,
                                 excerpt=str(exc), stage=stage_name,
+                                elapsed_s=time.monotonic() - call_started,
                                 context_manifest=prompt_manifest)
                     stop = "model_error"
                     break

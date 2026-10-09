@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import time
 
 from agent.models.base import Model, ModelError
 from agent.run.context_metrics import context_manifest, with_reported_usage
@@ -285,10 +286,12 @@ def generate_configuration(model: Model, *, prompt: str, interface: str, design_
     user = "".join(text for role, _, text in sections if role == "user")
     messages = [{"role": "system", "content": policy}, {"role": "user", "content": user}]
     events.emit("llm", "started", purpose=CONFIG_PURPOSE, context_manifest=manifest)
+    call_started = time.monotonic()
     try:
         reply = model.complete(messages, timeout=timeout, max_tokens=max_tokens)
     except ModelError as exc:
         events.emit("llm", "result", purpose=CONFIG_PURPOSE, rc=1, reason=str(exc),
+                    elapsed_s=time.monotonic() - call_started,
                     context_manifest=manifest)
         raise
     measured_context = with_reported_usage(
@@ -299,7 +302,8 @@ def generate_configuration(model: Model, *, prompt: str, interface: str, design_
                 tokens_out=reply.tokens_out, finish_reason=reply.finish_reason,
                 cached_tokens_in=reply.cached_tokens_in,
                 cache_write_tokens_in=reply.cache_write_tokens_in,
-                model=reply.model, context_manifest=measured_context)
+                model=reply.model, elapsed_s=time.monotonic() - call_started,
+                context_manifest=measured_context)
     workspace.write("selftest/config-generation.json", json.dumps(
         {"messages": messages, "response": reply.content,
          "finish_reason": reply.finish_reason,

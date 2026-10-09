@@ -1,4 +1,5 @@
 """Offline regression for batch evidence and accounting; no model requests."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -6,9 +7,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.batch_eval import (aggregate, classify, collect_task, evaluate_task,
-                               fresh_dir, main as batch_main, parse_trace,
-                               render_markdown, tail_lines)
+from scripts.batch_eval import (aggregate, apply_judge_result,
+                               build_experiment_contract, classify,
+                               collect_attempt_metrics, collect_task,
+                               compare_experiment_contracts, compare_summaries,
+                               evaluate_task, fresh_dir, main as batch_main,
+                               parse_trace, render_markdown, tail_lines)
 
 
 class BatchEvaluationTests(unittest.TestCase):
@@ -47,6 +51,20 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertEqual(parsed['cancellations'], 1)
         self.assertEqual(parsed['malformed_lines'], 2)
 
+    def test_model_error_result_is_counted_separately(self):
+        trace = self.root / "trace.jsonl"
+        trace.write_text("\n".join(json.dumps(event) for event in [
+            {"tool": "llm", "event": "started"},
+            {"tool": "llm", "event": "result", "rc": 1,
+             "stage": "rtl-candidate-generation"},
+        ]), encoding="utf-8")
+
+        parsed = parse_trace(trace)
+
+        self.assertEqual(parsed["api_failures"], 1)
+        self.assertEqual(len(parsed["llm_calls"]), 1)
+        self.assertEqual(parsed["llm_unfinished"], 0)
+
     def test_patch_repair_metrics_use_reconstructed_candidate_event(self):
         trace = self.root / 'trace.jsonl'
         trace.write_text('\n'.join(json.dumps(event) for event in [
@@ -74,6 +92,211 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertEqual(totals['patch_response_chars'], 80)
         self.assertEqual(totals['patch_reconstructed_candidate_chars'], 300)
         self.assertEqual(totals['patch_reconstructed_chars_avoided'], 220)
+
+    def test_attempt_metrics_separate_initial_compile_and_repair_success(self):
+        out = self.root / "out"
+        run = out / "runs" / "run-one"
+        first = run / "attempts" / "attempt_001"
+        second = run / "attempts" / "attempt_002"
+        (first / "verification").mkdir(parents=True)
+        (second / "verification").mkdir(parents=True)
+        (first / "observations").mkdir()
+        (second / "observations").mkdir()
+        (run / "result.json").write_text(json.dumps({
+            "attempts": [
+                {"number": 1, "directory": "attempts/attempt_001",
+                 "candidate_hash": "a" * 64, "origin": "initial_generation",
+                 "parent_attempt_id": None},
+                {"number": 2, "directory": "attempts/attempt_002",
+                 "candidate_hash": "b" * 64, "origin": "repair",
+                 "parent_attempt_id": "attempt_001"},
+            ],
+            "selected_attempt": 2,
+        }), encoding="utf-8")
+        (first / "verification/vivado-result.json").write_text(json.dumps({
+            "success": False,
+            "stages": [{"name": "compile", "success": False}],
+        }), encoding="utf-8")
+        (second / "verification/vivado-result.json").write_text(json.dumps({
+            "success": True,
+            "stages": [{"name": "compile", "success": True}],
+        }), encoding="utf-8")
+        (first / "observations/vivado.json").write_text(json.dumps({
+            "cause": {"owner": "candidate"},
+        }), encoding="utf-8")
+        (second / "observations/vivado.json").write_text(json.dumps({
+            "cause": {"owner": "none"},
+        }), encoding="utf-8")
+
+        metrics = collect_attempt_metrics(out)
+
+        self.assertFalse(metrics["initial_compile_passed"])
+        self.assertTrue(metrics["repair_triggered"])
+        self.assertTrue(metrics["repair_succeeded"])
+        self.assertEqual(metrics["selected_candidate_sha256"], "b" * 64)
+        self.assertEqual(metrics["failure_counts"], {"candidate": 1})
+
+    def test_judge_levels_are_bound_to_prompt_and_candidate_hashes(self):
+        task = self.root / "task"
+        task.mkdir()
+        (task / "prompt.txt").write_text("exact prompt", encoding="utf-8")
+        record = {
+            "initial_candidate_sha256": "a" * 64,
+            "solution_sha256": "b" * 64,
+            "official_level": None,
+        }
+        prompt_hash = hashlib.sha256(b"exact prompt").hexdigest()
+        judge = {
+            "prompt_sha256": prompt_hash,
+            "initial_candidate_sha256": "a" * 64,
+            "final_solution_sha256": "b" * 64,
+            "initial_level": "L2", "final_level": "L3",
+        }
+
+        apply_judge_result(record, task, judge)
+
+        self.assertEqual(record["initial_official_level"], "L2")
+        self.assertEqual(record["official_level"], "L3")
+        judge["initial_candidate_sha256"] = "c" * 64
+        apply_judge_result(record, task, judge)
+        self.assertIsNone(record["official_level"])
+        self.assertIn("initial_candidate_sha256", record["judge_result_error"])
+
+    def test_skill_comparison_rejects_non_skill_drift(self):
+        base = {
+            "schema_version": 1,
+            "tasks": {"set_sha256": "tasks"},
+            "model": {"name": "m", "temperature": 0.0},
+            "budgets": {"max_rounds": 3},
+            "selftest": "off",
+            "vivado": {"required_version": "2026.1", "part": "p"},
+            "runtime": {"runner_sha256": "runner"},
+            "skill": {"mode": "off", "content_sha256": "skill", "file_count": 2},
+            "contract_sha256": "left",
+        }
+        toggled = json.loads(json.dumps(base))
+        toggled["skill"]["mode"] = "on"
+        toggled["contract_sha256"] = "right"
+        result = compare_experiment_contracts(base, toggled)
+        self.assertEqual(result["change"], "skill_toggle")
+
+        drifted = json.loads(json.dumps(toggled))
+        drifted["model"]["name"] = "different"
+        with self.assertRaisesRegex(ValueError, "outside Skill: model"):
+            compare_experiment_contracts(base, drifted)
+
+        mixed = json.loads(json.dumps(toggled))
+        mixed["skill"]["content_sha256"] = "other"
+        with self.assertRaisesRegex(ValueError, "also changed Skill content"):
+            compare_experiment_contracts(base, mixed)
+
+    def test_strict_contract_freezes_tasks_model_budgets_and_tools(self):
+        task = self.root / "tasks" / "one"
+        task.mkdir(parents=True)
+        (task / "prompt.txt").write_text("problem", encoding="utf-8")
+        (task / "interface.txt").write_text("module top;", encoding="utf-8")
+        runner = self.root / "run.sh"
+        runner.write_text("#!/bin/sh\n", encoding="utf-8")
+        environment = {
+            "MODEL_NAME": "model-v1", "FODEX_MODEL_SERVICE_VERSION": "svc-v1",
+            "LLM_BASE_URL": "https://model.example/v1", "LLM_BACKEND": "openai",
+            "LLM_ENABLE_THINKING": "on", "LLM_THINKING_FORMAT": "top_level",
+            "AGENT_SKILLS": "off", "AGENT_SELFTEST": "off",
+            "AGENT_MAX_ROUNDS": "3", "AGENT_DEADLINE_S": "360",
+            "AGENT_RESERVE_S": "5", "AGENT_MAX_TOKENS": "8192",
+            "AGENT_CONTEXT_CHARS": "60000", "AGENT_CONTEXT_TOKENS": "60000",
+            "AGENT_GUIDANCE_CHARS": "4000", "FODEX_VIVADO_BACKEND": "native",
+            "FODEX_VIVADO_ROOT": "/vivado/2026.1",
+            "FODEX_REQUIRED_VIVADO_VERSION": "2026.1",
+            "FODEX_TARGET_PART": "part-one",
+        }
+
+        contract = build_experiment_contract(
+            [task], runner, 420.0, environment, strict=True)
+
+        self.assertEqual(contract["tasks"]["count"], 1)
+        self.assertEqual(contract["model"]["temperature"], 0.0)
+        self.assertIs(contract["model"]["enable_thinking"], True)
+        self.assertEqual(contract["model"]["thinking_format"], "top_level")
+        self.assertEqual(contract["budgets"]["max_rounds"], 3)
+        self.assertEqual(contract["vivado"]["part"], "part-one")
+        self.assertEqual(contract["skill"]["mode"], "off")
+        self.assertEqual(len(contract["contract_sha256"]), 64)
+
+        del environment["FODEX_MODEL_SERVICE_VERSION"]
+        with self.assertRaisesRegex(ValueError, "FODEX_MODEL_SERVICE_VERSION"):
+            build_experiment_contract([task], runner, 420.0, environment, strict=True)
+
+    def test_strict_batch_persists_contract_before_evaluation(self):
+        task = self.root / "tasks" / "one"
+        task.mkdir(parents=True)
+        (task / "prompt.txt").write_text("problem", encoding="utf-8")
+        runner = self.root / "run.sh"
+        runner.write_text("#!/bin/sh\n", encoding="utf-8")
+        output = self.root / "output"
+        review = self.root / "review"
+        environment = {
+            "MODEL_NAME": "model-v1", "FODEX_MODEL_SERVICE_VERSION": "svc-v1",
+            "LLM_BASE_URL": "https://model.example/v1", "LLM_BACKEND": "openai",
+            "LLM_ENABLE_THINKING": "on", "LLM_THINKING_FORMAT": "top_level",
+            "AGENT_SKILLS": "off", "AGENT_SELFTEST": "off",
+            "AGENT_MAX_ROUNDS": "3", "AGENT_DEADLINE_S": "360",
+            "AGENT_RESERVE_S": "5", "AGENT_MAX_TOKENS": "8192",
+            "AGENT_CONTEXT_CHARS": "60000", "AGENT_CONTEXT_TOKENS": "60000",
+            "AGENT_GUIDANCE_CHARS": "4000", "FODEX_VIVADO_BACKEND": "native",
+            "FODEX_VIVADO_ROOT": "/vivado/2026.1",
+            "FODEX_REQUIRED_VIVADO_VERSION": "2026.1",
+            "FODEX_TARGET_PART": "part-one",
+        }
+        record = {
+            "task_id": "one", "task_dir": str(task), "status": "GENERATED",
+            "wall_s": 1.0, "llm_calls": [], "llm_unfinished": 0,
+            "solution_nonempty": True, "solution_sha256": "a" * 64,
+        }
+        collection = {
+            "status": "unchanged", "candidate_catalog_ref": str(review / "candidates.json"),
+            "counts": {"candidates_added": 0},
+        }
+
+        with patch.dict(os.environ, environment, clear=True), \
+                patch("scripts.batch_eval.evaluate_task", return_value=record), \
+                patch("scripts.batch_eval.collect_batch_candidates", return_value=collection):
+            code = batch_main([
+                "--strict-experiment", "--tasks-dir", str(task.parent),
+                "--runner", str(runner), "--output-dir", str(output),
+                "--experience-review-root", str(review),
+            ])
+
+        self.assertEqual(code, 0)
+        contract = json.loads(
+            (output / "experiment-contract.json").read_text(encoding="utf-8"))
+        summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(contract, summary["experiment_contract"])
+
+    def test_summary_comparison_keeps_initial_and_final_l3_separate(self):
+        contract = {
+            "schema_version": 1, "tasks": {"set_sha256": "tasks"},
+            "model": {"name": "m"}, "budgets": {}, "selftest": "off",
+            "vivado": {}, "runtime": {},
+            "skill": {"mode": "off", "content_sha256": "same"},
+            "contract_sha256": "left",
+        }
+        other_contract = json.loads(json.dumps(contract))
+        other_contract["skill"]["mode"] = "on"
+        other_contract["contract_sha256"] = "right"
+        left = {"experiment_contract": contract,
+                "totals": {"initial_l3": 1, "final_l3": 2},
+                "tasks": [{"task_id": "one", "initial_official_level": "L2",
+                           "official_level": "L3"}]}
+        right = {"experiment_contract": other_contract,
+                 "totals": {"initial_l3": 2, "final_l3": 2},
+                 "tasks": [{"task_id": "one", "initial_official_level": "L3",
+                            "official_level": "L3"}]}
+
+        comparison = compare_summaries(left, right)
+
+        self.assertEqual(comparison["metrics"]["initial_l3"]["delta"], 1)
+        self.assertEqual(comparison["metrics"]["final_l3"]["delta"], 0)
 
     def test_context_manifests_aggregate_by_exact_section(self):
         manifest = {
@@ -214,6 +437,7 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertIsNone(result['totals']['tokens_out'])
         self.assertEqual(result['totals']['known_tokens_out'], 4)
         self.assertEqual(result['totals']['usage_missing_calls'], 1)
+        self.assertIsNone(result['totals']['initial_compile_rate'])
         self.assertIsNone(result['score_hint']['capability_points'])
         self.assertNotIn('Pass@1', render_markdown(result))
 
