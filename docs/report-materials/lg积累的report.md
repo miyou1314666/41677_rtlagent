@@ -309,6 +309,13 @@ HTTP / CLI
 - 仿真必须退出码正常、没有 ERROR/FATAL/CRITICAL WARNING、存在 WDB/VCD，并且测试台最终输出精确的 `FODEX_TB_PASS`。综合还拒绝空设计、黑盒和未经题目明确允许的锁存器。
 - `NSTD-1`、`UCIO-1`、`CFGBVS-1` 在缺少板级约束的示例中保留为延期检查；其他严重 DRC 会阻止成功。流程不执行布局布线、位流生成或上板验证，时序只标记为 `not_verified`。
 
+#### 2026-10-10 饱和加法与倒计数终值脉冲静态门禁
+
+- **状态：窄模式识别、修复路由和真实模型单轮对照已验证，完整功能与官方等级待 Vivado/参考判题器验证。** `agent.tools.rtl` 新增两个仅在题目特征和原文要求同时支持时运行的保守门禁：`FODEX-STATIC-ARITH-WIDTH-001` 拒绝无符号 N 位操作数直接相加后再与同宽全一上界比较的进位丢失模式；`FODEX-STATIC-COUNTER-PULSE-001` 拒绝原题明确要求只在 1→0 置位、但候选在整个正数递减分支无条件置位脉冲的模式。
+- 两个门禁只读取去除注释/字符串后的源码，算术检查限于简单无符号顶层端口，计数检查限于公开信号及具有直接端口赋值的常见 `next_*`/`*_next`/`*_reg` 别名；复杂表达式、参数化/signed 算术、嵌套边界判断和其他计数编码继续交给后续验证。命中记录稳定诊断码与源码行并沿既有候选修复路线回流，未命中不构成功能正确证明。
+- 候选生成 Skill 同步给出 N+1 位显式零扩展、`done_pulse <= (count == 1)` 和旧计数 2/1/0 的返回前反例检查；运行时只在 `saturating_arithmetic` 或明确计数更新特征命中时投影相应条件包。聚焦回归覆盖特征选择、误报边界、归档诊断、Skill 开关共用静态门禁以及失败后修复再验证。
+- 2026-10-10 在 Windows Python 3.11.9 下通过一次性目录加载 `requirements.txt` 锁定依赖后执行完整软件回归，1013 项通过、27 项条件跳过；另检查 139 个模块无边界/循环错误、30 份指南无本地断链。软件回归未调用真实 Vivado 或付费模型，真实 Qwen3-14B 证据来自下述独立对照实验。
+
 #### 2026-10-07 主干同步：配置式测试台工具
 
 - **状态：项目公共能力已接入，历史真实 Vivado 证据已归档，真实模型与官方题集收益待验证。** `AGENT_SELFTEST=config` 允许模型返回结构化 assembly request，由主机端展开、校验、参考评估并生成 SystemVerilog 测试台。候选 RTL 不参与参考值计算，不能把 DUT 当作 oracle。
@@ -459,6 +466,12 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 - 冻结的本地源码审计 rubric 每题 100 分：Skill off 为 372.5/400（均分 93.125），Skill on 为 390/400（均分 97.5），差值 17.5 分（均分 +4.375 个百分点）。但复位事件与复位值两项双方均为 140/140，说明本样本没有观测到复位正确率增益；总分差来自 Skill on 在同步饱和累加器中使用 9 位和保留进位，而 off 的 8 位加法在比较前截断。两组还共同把异步低有效倒计数器的 `done_pulse` 错写为每次递减都置位，而非只在 1→0 时置位。
 - 两组各 4 份候选都被模型正常返回并通过保守静态接口门禁，无 API、格式或超时失败。Skill off/on 分别使用输入 token 2428/3962、输出 token 1140/1254，模型耗时 31.782/33.859 秒，墙钟 32.86/34.93 秒。由于机器没有可用的 Vivado 2026.1，8 份候选均在 `verification_unavailable` 后安全发布空结果，官方 L1/L2/L3 保持 `null`；上述分数不能写入 6.2 的官方分级表，也不能与原样 `baseline.py` 计算比赛增益。
 - 可复现入口为 `scripts/run_qwen3_skill_ablation.ps1`，冻结题面、接口、rubric、实验合同和候选归档均写入源码树外的唯一临时目录；本次脱敏证据目录标识为 `Fodex-Reset-Ablation-eb223d650a334ed09f5dcfbb669d4043`。脚本通过 `scripts/configure_dashscope_qwen3.ps1` 的本地安全输入获取 Key，凭据未写入运行归档或报告。
+
+#### 2026-10-10 Qwen3-14B 算术与终值脉冲优化复测
+
+- **状态：真实模型调用、严格对照合同与源码审计已验证，官方等级待验证。** 沿用同一四题冻结题集、`qwen3-14b`、非思考、`temperature=0`、单轮生成和关闭自测。优化后的 Skill off/on 源码审计分别为 372.5/400 与 400/400，差值 27.5 分（均分 +6.875 个百分点）；同步饱和累加器为 82.5→100，异步低有效倒计数器为 90→100，另外两题均保持 100。上一轮 Skill-on 倒计数器仍为 90，本轮候选已改为按旧值 `count == 1` 置位，说明具体规则补强在这个单样本上消除了已观测错误。
+- 静态门禁对 Skill off 的同宽饱和加法和每次递减置位各拒绝一次，Skill on 四题全部静态通过；两类命中分别保留 `FODEX-STATIC-ARITH-WIDTH-001` 和 `FODEX-STATIC-COUNTER-PULSE-001`。Skill off/on 的输入 token 为 2428/5368、输出 token 为 1134/1280、模型耗时为 33.704/33.377 秒、墙钟为 34.81/34.64 秒。本次单样本没有观测到耗时增加，但输入上下文增加 2940 token，不能外推为普遍时延收益。
+- 脚本仍固定 `AGENT_ALLOW_UNVERIFIED=off` 并指向不可用的 Vivado 2026.1 路径，因此 8 个运行均为 `published_empty`，编译、仿真、综合及官方 L1/L2/L3 未建立；人工源码审计 100 分不会替代 `selected_verified=true`。Skill off 明确禁用经验阶段，Skill on 也因空发布直接跳过提取；隔离审查目录最终发现 0 条经验候选。这证明候选 RTL 与候选经验的证据门槛不同，也说明本实验不能自动沉淀经验。脱敏证据目录标识为 `Fodex-Skill-Ablation-Counter-64a2ae62c6c549fd807ca2ff69484a95`。
 
 **稳定性：** *pass@5 与 pass@1 的差值说明了什么？*
 
@@ -615,6 +628,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `agent/context/observation.py`：完整失败 observation 到修复模型因果字段的投影。
 - `agent/context/runtime_skills.py`：12 项运行时 Skill 固定白名单、完整文件身份和生成/修复模型段投影。
 - `agent/context/prompts.py`：原始需求、阶段 Skill、候选、观测和有界指导的提示词组装。
+- `agent/tools/rtl.py`、`agent/verification/rtl.py`：保守源码/接口门禁，以及按明确题目特征启用的饱和加法宽度和倒计数终值脉冲反模式检查。
 - `agent/run/context_metrics.py`：实际提示词分段的字符、UTF-8 字节、哈希及服务端 token 用量清单。
 - `agent/run/artifacts.py`：不可变候选及验证证据、哈希复核和最终选择。
 - `agent/run/experience_review.py`：所有比赛 Agent 入口共用的 post-solve 候选复核、跨运行去重、版本化审查目录和失败回滚。
@@ -643,6 +657,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - 当前离线回归：2026-10-04，159 项，156 通过、3 跳过；覆盖经验闭环、精简经验上下文与独立 Skill/自测开关组合，命令见第 5.3 节。
 - 上下文压缩前结构基线：`tests/fixtures/context_prompt_baseline.json`；P1 固定结构样例相关片段由 1671 字符降至 532 字符（减少 68.2%），本次完整回归为 287 项通过、9 项环境相关测试跳过，边界、文档与 coding-agent Skill 同步检查通过，真实固定题集对照仍待运行。
 - Skill/修复上下文结构夹具：`tests/fixtures/model_skill_projection.json`；P1 Skill 投影的同输入历史测量为生成 9545→4816、修复 9931→6005，后续问题差量投影和阶段策略去重结果保留在前文。2026-10-10 修复合并回退后的固定样例为生成 4308、修复 5312 字符；修复的完整 observation 重复视图为 5878 字符，精简投影仍节省 566 字符。本次完整软件回归 1000 项通过、27 项条件跳过，真实模型与题集对照仍待运行。
+- 饱和加法/倒计数脉冲优化对照：源码树外目录标识 `Fodex-Skill-Ablation-Counter-64a2ae62c6c549fd807ca2ff69484a95`；`completion.json`、两组 `summary.json`、逐运行静态 observation、模型调用归档及 `coding-agent-score.json` 共同保留冻结合同、规则注入、候选源码、门禁结果和本地评分。目录不含 API Key 模式；由于不可用 Vivado 和严格发布策略，官方等级及候选经验均为空。
 - P3 Vivado 诊断选择：`agent/tools/vivado/candidate.py` 与 `tests/unit/test_agent_tools.py`；300 条 warning 洪泛、结构化位置/expected/actual、候选报告和 self-test 失败阶段隔离均有离线测试，本次完整软件回归为 297 项通过、9 项环境相关测试跳过，真实 Vivado 失败样本和题集修复率仍待验证。
 - 经验 seed bootstrap：`scripts/runtime_design_experience_seeds.json`、`scripts/runtime_error_experience_seeds.json`、`scripts/experience_catalog.py`、`scripts/closeout.py` 及两类 `tests/fixtures/runtime_*_experience/`；Windows 历史验证从空错误目录发布后幂等，最新 Linux 完整 closeout 为 385 项 OK、9 项条件跳过、0 个事故审计问题且同步返回 `no_change`。双类型发布、冲突零写入和跨目录回滚另有聚焦测试；当前 design manifest 为空，同步历史保存在源码树外，真实题集收益仍待验证。
 - 运行时 Skill 初稿与阶段验证范围：`docs/skill-draft.md`。
