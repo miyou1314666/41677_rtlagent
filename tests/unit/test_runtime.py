@@ -204,6 +204,44 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(failed[0]["diagnostic_code"],
                                  "FODEX-STATIC-ARITH-WIDTH-001")
 
+    def test_counter_transition_pulse_error_is_repaired_before_verification(self):
+        prompt = (
+            "Implement TopModule as an asynchronous active-low down-counter. "
+            "If en is 1 and count is greater than 0, decrement count by 1. "
+            "Assert done_pulse for exactly one cycle only when the transition "
+            "is 1 to 0; otherwise done_pulse is 0.")
+        interface = (
+            "module TopModule(input logic clk, input logic rst_n, input logic en, "
+            "output logic [7:0] count, output logic done_pulse);")
+        bad = (interface + "\nalways_ff @(posedge clk or negedge rst_n) begin\n"
+               "  if (!rst_n) begin count <= 0; done_pulse <= 0; end\n"
+               "  else if (en && count > 0) begin\n"
+               "    count <= count - 1; done_pulse <= 1'b1;\n"
+               "  end else done_pulse <= 1'b0;\nend\nendmodule\n")
+        corrected = bad.replace(
+            "done_pulse <= 1'b1;", "done_pulse <= (count == 1);")
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                result, output, model, calls, trace = self.run_solve(
+                    [bad, corrected], [ToolResult("passed", "DUT checks passed")],
+                    prompt=prompt, interface=interface,
+                    skills_enabled=skills_enabled)
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(calls, [corrected])
+                self.assertEqual(output.read("solution.v"), corrected)
+                self.assertIn("sampled pre-update count being exactly 1",
+                              model.contexts[1][-1]["content"])
+                checks = [row for row in trace
+                          if row.get("tool") == "check_counter_transition_pulse"]
+                self.assertEqual([row["status"] for row in checks],
+                                 ["failed", "passed"])
+                static = json.loads((output.root / "runs/test/attempts/attempt_001/"
+                                     "observations/static.json").read_text(encoding="utf-8"))
+                failed = [gate for gate in static["gates"]
+                          if gate["status"] == "failed"]
+                self.assertEqual(failed[0]["diagnostic_code"],
+                                 "FODEX-STATIC-COUNTER-PULSE-001")
+
     def test_missing_tool_publishes_only_with_explicit_unverified_policy(self):
         result, output, _, _, _ = self.run_solve(
             [GOOD], [ToolResult("unavailable", "no native toolchain")],

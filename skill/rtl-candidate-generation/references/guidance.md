@@ -57,7 +57,7 @@ not complete answers to benchmark tasks.
 | Several combinational steps depend on the previous step's result | Use distinct stage nets or ordered blocking updates in one combinational process | Continuous assigns execute concurrently; check overlapping written bits, intermediate widths and intended resolved-net behavior |
 | Capture a count and advance it at the same edge | Derive both updates from the specified sampled value | Check whether the captured result is the old or advanced count |
 | Reset overrides load, which overrides enable | Express that priority in the updates to each affected register | Trace all three active together and reset while disabled |
-| A pulse follows an accepted terminal update | Relate the pulse to that update event | Check the preceding edge, terminal edge and following edge |
+| A pulse follows an accepted terminal update | Derive it from the sampled pre-update value at the exact boundary, not from every update; for a 1-to-0 down-count pulse use the old `count == 1` predicate | Check old counts 2, 1 and 0, then the following held-zero edge |
 | Several input state bits can be active | Combine all specified contributions | Check overlapping active bits rather than only individual states |
 | Count ranges from zero through N | Represent N as well as zero | Check the width at N=1 and at powers of two |
 | Pointer covers N entries | Wrap at the required terminal index | Check depth one and non-power-of-two depths |

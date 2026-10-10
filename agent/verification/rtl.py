@@ -19,7 +19,8 @@ def complete_module_text(code: str) -> bool:
 def review_text(code: str, prompt: str, interface: str, top: str, *, features=()):
     standalone = rtl.check_standalone(code)
     if standalone.status == "failed":
-        return standalone, None, None
+        return standalone, None, None, None
     return (standalone,
             rtl.check_interface(code, prompt, interface, top),
-            rtl.check_saturating_add_width(code, top, features))
+            rtl.check_saturating_add_width(code, top, features),
+            rtl.check_counter_transition_pulse(code, prompt, top, features))

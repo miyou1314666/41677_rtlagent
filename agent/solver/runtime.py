@@ -867,12 +867,14 @@ class Runtime:
                 raise ValueError(f"Unsupported transition from {code_stage} to {candidate_next}")
             use_stage(candidate_next)
             archived_code = archived_source.read_text(encoding="utf-8")
-            (standalone, interface_result, arithmetic_result) = review_text(
+            (standalone, interface_result, arithmetic_result,
+             counter_result) = review_text(
                 archived_code, prompt, interface, top,
                 features=problem.get("retrieval_features", []))
             observation = static_observation(attempt_record["attempt_id"], digest,
                                              standalone, interface_result,
                                               arithmetic_result=arithmetic_result,
+                                             counter_result=counter_result,
                                               source=archived_code)
             bind_observation_requirements(observation, problem)
             observation["archive_ref"] = archive.add_static_observation(attempt, observation)
@@ -883,6 +885,9 @@ class Runtime:
                 events.result("check_interface", interface_result, round=round_number)
             if arithmetic_result is not None:
                 events.result("check_saturating_add_width", arithmetic_result,
+                              round=round_number)
+            if counter_result is not None:
+                events.result("check_counter_transition_pulse", counter_result,
                               round=round_number)
             static_next = advance("static_check", observation, round_number)
             if static_next not in ("vivado_verification", "error_memory_retrieval", "candidate_repair", "candidate_selection"):

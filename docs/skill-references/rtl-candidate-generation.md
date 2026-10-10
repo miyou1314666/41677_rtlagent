@@ -23,8 +23,8 @@ prompt + ProblemDefinition + DesignGuidance → CandidateAttempt（候选记录�
   `Model Instructions`（`core`），并按肯定的题目特征选择至多两个专项包；完整 Skill 文件哈希保留在
   调用归档，维护段不进入模型。
 - `examples/mod10_pulse` 固定结构样例的当前 `core` 为 1791 字符；本题命中并注入
-  `counter` 与 `arithmetic_signedness`，条件片段为 1365 字符。统一为生成/修复、
-  Skill 开/关共用的 689 字符基础策略后，当前完整生成上下文为 4898 字符。测量保存在
+  `counter` 与 `arithmetic_signedness`，条件片段为 2041 字符。统一为生成/修复、
+  Skill 开/关共用的 689 字符基础策略后，当前完整生成上下文为 5574 字符。测量保存在
   `tests/fixtures/model_skill_projection.json`，保持原有 8000 字符
   回归上限。这是字符测量，真实 token、耗时和正确率需另行对照评测。
 - 常驻段重新保留实测定位的电平/边沿事件、`1+R` 重试边界和序列负例；只在明确
@@ -107,6 +107,14 @@ packing_mapping、memory_parameter、latch、fsm_handshake 八个包；宿主根
 模型；另行检查专项包包含四种同步/异步及高/低有效边界。固定投影测量随 Skill 内容更新，
 仍保持 8000 字符上限。上述检查证明规则投影和路由生效，不证明模型一定遵守，也不替代
 Vivado 编译、参考仿真或正式题集对照。
+
+## 2026-10-10：1 到 0 终值脉冲补强
+
+同模型、同题目、单轮 Skill 对照的倒计数器候选在 Skill off/on 两组都把每次正数
+递减写成 `done_pulse = 1`；Skill-on 调用记录证明 counter 包已经注入，因此问题是
+模型未把抽象边界说明落实到赋值条件。counter 包现在给出更新前值模板
+`done_pulse <= (count == 1)`，并要求返回前检查旧计数 2、1、0 分别得到 0、1、0。
+该规则仍须按题面调整名称和控制优先级，不把所有计数器强制成此行为。
 
 ## 参考资料
 

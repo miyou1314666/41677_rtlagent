@@ -151,6 +151,110 @@ def check_saturating_add_width(code: str, top: str,
         "No proven same-width add-versus-maximum saturation comparison detected")
 
 
+def _internal_aliases_port(signal: str, port: str) -> bool:
+    """Recognize only common internal names derived from a port."""
+    return signal in {
+        port, f"next_{port}", f"{port}_next", f"{port}_reg", f"reg_{port}"}
+
+
+def _signal_drives_port(clean: str, signal: str, port: str) -> bool:
+    """Require an internal alias to have a simple direct assignment to the port."""
+    if signal == port:
+        return True
+    if not _internal_aliases_port(signal, port):
+        return False
+    return bool(re.search(
+        r"\b(?:assign\s+)?" + re.escape(port) + r"\s*(?:<=|=)\s*"
+        + re.escape(signal) + r"\s*;", clean))
+
+
+def _matched_literal_value(match: re.Match) -> int | None:
+    if match["plain"] is not None:
+        return int(match["plain"])
+    return _sized_literal_value(match["base"], match["digits"])
+
+
+def check_counter_transition_pulse(code: str, prompt: str, top: str,
+                                   features=()) -> ToolResult | None:
+    """Reject an unconditional pulse on every positive decrement for a 1-to-0 pulse.
+
+    Applicability comes from both the affirmed counter feature and explicit prompt
+    language requiring one named one-bit output only on the 1-to-0 transition.
+    The source pattern is intentionally limited to a flat begin/end branch.
+    """
+    if "counter_rollover" not in set(features or ()):
+        return None
+    ports = module_ports(code, top)
+    if ports is None:
+        return None
+    pulse_ports = []
+    transition = re.compile(r"\b1\s*(?:-|=)?\s*(?:to|->)\s*0\b", re.I)
+    for name, port in ports.items():
+        if port.direction != "output" or port.width != 1:
+            continue
+        for sentence in re.split(r"(?<=[.;])|[\r\n]+", prompt):
+            if (re.search(r"(?<![A-Za-z0-9_$])" + re.escape(name)
+                          + r"(?![A-Za-z0-9_$])", sentence)
+                    and re.search(r"\bonly\b", sentence, re.I)
+                    and transition.search(sentence)):
+                pulse_ports.append(name)
+                break
+    if not pulse_ports:
+        return None
+
+    clean = code_tokens(code)
+    literal = (r"(?:(?P<width>\d+)\s*'\s*(?P<base>[bBdDhHoO])\s*"
+               r"(?P<digits>[0-9a-fA-F_xXzZ?]+)|(?P<plain>\d+))")
+    branch = re.compile(r"(?:\belse\s+)?\bif\s*\((?P<condition>[^()]*)\)\s*begin\b")
+    positive = re.compile(r"(?P<counter>" + IDENT + r")\s*>\s*" + literal)
+    true_assignment = re.compile(
+        r"\b(?P<signal>" + IDENT + r")\s*(?:<=|=)\s*" + literal + r"\s*;")
+    for branch_match in branch.finditer(clean):
+        condition_match = positive.search(branch_match["condition"])
+        if condition_match is None or _matched_literal_value(condition_match) != 0:
+            continue
+        counter = condition_match["counter"]
+        counter_ports = [name for name, port in ports.items()
+                         if port.direction == "output" and port.width > 1
+                         and _signal_drives_port(clean, counter, name)]
+        if not counter_ports:
+            continue
+        end_match = re.search(r"\bend\b", clean[branch_match.end():])
+        if end_match is None:
+            continue
+        body_start = branch_match.end()
+        body = clean[body_start:body_start + end_match.start()]
+        # A nested branch may correctly qualify the pulse; leave it to later tools.
+        if re.search(r"\b(?:begin|if|case|fork)\b", body):
+            continue
+        decrement = re.search(
+            r"\b(?P<target>" + IDENT + r")\s*(?:<=|=)\s*"
+            + re.escape(counter) + r"\s*-\s*" + literal + r"\s*;", body)
+        if (decrement is None or _matched_literal_value(decrement) != 1
+                or not any(_signal_drives_port(clean, decrement["target"], name)
+                           for name in counter_ports)):
+            continue
+        for pulse in true_assignment.finditer(body):
+            if (_matched_literal_value(pulse) != 1
+                    or not any(_signal_drives_port(clean, pulse["signal"], name)
+                               for name in pulse_ports)):
+                continue
+            line = clean.count("\n", 0, body_start + pulse.start()) + 1
+            return ToolResult(
+                "failed",
+                f"Transition pulse assignment at line {line} unconditionally sets "
+                f"`{pulse['signal']}` for every positive decrement of `{counter}`. "
+                "For a pulse required only on 1-to-0, derive the pulse from the "
+                "sampled pre-update count being exactly 1; clear it for larger "
+                "decrements, load, hold, reset, and while already at zero",
+                True,
+                {"diagnostic_code": "FODEX-STATIC-COUNTER-PULSE-001",
+                 "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult(
+        "passed",
+        "No proven unconditional pulse-on-every-positive-decrement pattern detected")
+
+
 def _complex_module_scope(clean: str) -> bool:
     return bool(re.search(r"`(?!timescale\b|default_nettype\b)", clean) or re.search(
         r"\b(?:extern|package|interface|program|checker|class)\b", clean))

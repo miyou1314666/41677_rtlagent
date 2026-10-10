@@ -5,7 +5,7 @@
 ## 做什么
 
 在运行 Vivado 前执行保守文本门禁：禁止的外部依赖、受支持的简单顶层接口比较，
-以及明确任务中的已证实同宽饱和加法反模式。
+以及明确任务中的已证实同宽饱和加法、倒计数终值脉冲反模式。
 
 ## 前后怎么接
 
@@ -23,7 +23,7 @@
 - `agent/tools/rtl.py` 对显式简单 ANSI 接口按名称比较方向、数字范围的两端和 signed 属性，处理连续端口的声明继承；`wire/reg/logic` 不作为公开接口差异。
 - 仅有题面端口列表时，只核对实际抽取的名称、方向和位宽，不推测 signed 属性或下标方向。声明顺序、参数语义和完整辅助模块层次尚未覆盖；复杂声明保留 unknown。
 - `stages.py` 始终输出 source_support、interface，并按窄适用条件输出
-  saturating_add_width；条件门禁记录稳定诊断码与源码行，
+  saturating_add_width、counter_transition_pulse；条件门禁记录稳定诊断码与源码行，
   需求编号仍未完整填写。
 - passed 时的 established=public_interface 范围偏宽，需要按检查能力收窄或补齐实现。
 - `runtime.py` 当前直接检查归档源码；非 passed 结果不会进入 Vivado。
@@ -38,6 +38,12 @@
 顶层端口直接相加并与同宽全一常量比较的情形；命中时沿原有静态失败修复路线，
 未命中不表示算术正确。生成 Skill 同时给出显式零扩展的可执行例子，降低首次生成
 复用错误模板的概率。
+
+同日的 Qwen3-14B 对照中，倒计数器 Skill-on 提示已收到“按更新前边界产生脉冲”，
+但候选仍在 `count_reg > 0` 的整个递减分支无条件置位 `done_pulse_reg`。新增
+counter_transition_pulse 只在原题明确规定命名脉冲“仅在 1 到 0”时，识别平坦的
+正数递减分支及公开信号的常见内部别名；嵌套判断和其他编码不拒绝。生成 Skill
+同时加入 `done_pulse <= (count == 1)` 示例以及旧计数 2/1/0 的返回前检查。
 
 详细规则：[checks.md](../../skill/rtl-static-check/references/checks.md)、[handoff.md](../../skill/rtl-static-check/references/handoff.md)。
 

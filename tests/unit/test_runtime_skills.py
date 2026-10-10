@@ -976,6 +976,28 @@ class StructuredStageTests(unittest.TestCase):
                                         select_conditional_rule_packs(
                                             packs, handshake["retrieval_features"])[1]])
 
+    def test_decrement_count_transition_pulse_selects_counter_rules(self):
+        problem = decompose_problem(
+            "Implement module DownCounter(input logic clk, input logic en, "
+            "output logic [7:0] count, output logic done_pulse). If en is 1 and "
+            "count is greater than 0, decrement count by 1. Assert done_pulse for "
+            "exactly one cycle only for the transition from 1 to 0. Do not add "
+            "ports, parameters, latches, initial blocks, delays, assertions, "
+            "testbench code, or additional modules.", "")
+        self.assertIn("counter_rollover", problem["retrieval_features"])
+        self.assertNotIn("parameter_edge_cases", problem["retrieval_features"])
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        selected = select_conditional_rule_packs(
+            packs, problem["retrieval_features"])[1]
+        self.assertEqual([pack_id for pack_id, _ in selected],
+                         ["counter", "sequential"])
+        counter_rules = dict(selected)["counter"]
+        self.assertIn("pre-update count and exact boundary", counter_rules)
+        self.assertIn("Do not equate every decrement or increment", counter_rules)
+        self.assertIn("done_pulse <= (count == 1)", counter_rules)
+        self.assertIn("old counts 2, 1, and 0", counter_rules)
+
     def test_unsigned_saturation_rules_preserve_carry_before_narrowing(self):
         problem = decompose_problem(
             "Implement module SaturatingAccumulator(input logic clk, input logic "

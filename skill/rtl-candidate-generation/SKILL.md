@@ -87,7 +87,16 @@ relevant.
 
 Size the counter for its inclusive range, distinguish counts from indices, and
 implement terminal rollover, hold and pulse timing from the specified sampled
-state. Count retries, gaps or attempts exactly once at their stated boundary.
+state. Derive a transition pulse from the pre-update count and exact boundary;
+clear it on reset, load, hold, non-target updates and while already held at the
+terminal value. Do not equate every decrement or increment with the specified
+terminal transition. For a non-wrapping down-counter whose pulse is required only
+on 1-to-0, a positive-count update decrements the counter but assigns the pulse
+from the old value, for example `done_pulse <= (count == 1);`; do not assign
+`done_pulse <= 1'b1` throughout a `count > 0` branch. Adapt names and priority to
+the task. Before returning RTL, trace at least old counts 2, 1, and 0: their pulse
+results must be 0, 1, and 0 respectively. Count retries, gaps or attempts exactly
+once at their stated boundary.
 
 ### packing_mapping
 

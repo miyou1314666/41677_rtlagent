@@ -4,9 +4,9 @@ Use this reference when interface details or lint findings need more context.
 The configured checker's capabilities determine which checks can run. The gate
 result records that scope; a richer checklist does not add a parser to the host.
 The current runtime has the `source_support`, `interface`, and conditional narrow
-`saturating_add_width` text gate described in the parent `SKILL.md`; hierarchy,
-parameters and general lint below are review guidance for a future or separately
-configured checker.
+`saturating_add_width` and `counter_transition_pulse` text gates described in the
+parent `SKILL.md`; hierarchy, parameters and general lint below are review
+guidance for a future or separately configured checker.
 
 ## Source and Module Checks
 
@@ -85,7 +85,7 @@ context. Preserve related driver or connection locations when both are needed
 to understand the failure. The full report remains in the run archive.
 
 The current handoff has `source_support`, `interface`, and the conditional
-`saturating_add_width` gate. A future richer
+`saturating_add_width` and `counter_transition_pulse` gates. A future richer
 checker must extend the runtime and handoff deliberately before emitting separate
 `integrity`, `module_structure` or general lint gates; do not record those names
 as if they ran today. The checker reports facts, and the coordinator decides the

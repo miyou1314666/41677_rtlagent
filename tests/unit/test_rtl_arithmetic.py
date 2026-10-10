@@ -51,12 +51,12 @@ class SaturatingArithmeticStaticTests(unittest.TestCase):
                     "passed")
 
     def test_failed_gate_records_code_and_enters_existing_repair_route(self):
-        standalone, interface_result, arithmetic = review_text(
+        standalone, interface_result, arithmetic, counter = review_text(
             BAD, "Implement unsigned saturating addition.", INTERFACE,
             "TopModule", features=FEATURES)
         observation = static_observation(
             "attempt_001", "a" * 64, standalone, interface_result,
-            arithmetic_result=arithmetic, source=BAD)
+            arithmetic_result=arithmetic, counter_result=counter, source=BAD)
         failed = [gate for gate in observation["gates"]
                   if gate["status"] == "failed"]
         self.assertEqual([gate["name"] for gate in failed],

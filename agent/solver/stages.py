@@ -231,6 +231,8 @@ _FEATURE_PATTERNS = {
         r"\b(?:up|down)\s+counters?\b",
         r"\bterminal\s+count\b",
         r"\broll(?:s|ed|ing)?(?:\s+over|over)\b",
+        r"\b(?:increment|decrement)(?:s|ed|ing)?\s+(?:the\s+)?count\b",
+        r"\bcount\s+(?:is\s+)?(?:incremented|decremented)\b",
         r"\bcount(?:s|ed|ing)?\s+(?:up|down)\b",
         r"\bcount(?:s|ed|ing)?\s+(?:from|through|to)\s+"
         r"(?:\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|"
@@ -482,10 +484,11 @@ def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2
 
 
 def static_observation(attempt_id: str, candidate_hash: str, standalone, interface_result,
-                       *, arithmetic_result=None,
+                       *, arithmetic_result=None, counter_result=None,
                        source: str = "") -> dict:
     results = (("source_support", standalone), ("interface", interface_result),
-               ("saturating_add_width", arithmetic_result))
+               ("saturating_add_width", arithmetic_result),
+               ("counter_transition_pulse", counter_result))
     gates = []
     statuses = []
     for name, result in results:
