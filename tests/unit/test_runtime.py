@@ -802,6 +802,7 @@ class RuntimeTests(unittest.TestCase):
                         if row.get("tool") == "llm_context")
         self.assertTrue(rejected["context_manifest"]["over_token_budget"])
         self.assertFalse(rejected["context_manifest"]["over_char_budget"])
+        self.assertFalse(any(row.get("tool") == "skill_projection" for row in trace))
 
     def test_invalid_configuration_rejected(self):
         for kwargs in ({"rounds": 0}, {"rounds": 5}, {"deadline_s": 4},
@@ -857,6 +858,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["failure"]["parent_attempt_id"], "attempt_001")
         self.assertEqual(result["failure"]["stage"], "candidate_repair")
         self.assertEqual(result["failure"]["round"], 2)
+        projections = [row for row in trace if row.get("tool") == "skill_projection"]
+        self.assertEqual([row["stage"] for row in projections], ["candidate_generation"])
         archive = Path(result["archive"])
         observation = json.loads((archive / result["failure"]["observation_ref"]).read_text(
             encoding="utf-8"))
@@ -1197,10 +1200,11 @@ class RuntimeTests(unittest.TestCase):
 
         with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \
                 patch("agent.solver.runtime.build_messages", side_effect=slow_messages):
-            result, _, model, calls, _ = self.run_solve([], [])
+            result, _, model, calls, trace = self.run_solve([], [])
         self.assertEqual(result["stop_reason"], "deadline")
         self.assertFalse(model.contexts)
         self.assertFalse(calls)
+        self.assertFalse(any(row.get("tool") == "skill_projection" for row in trace))
 
 
 class EntryTests(unittest.TestCase):

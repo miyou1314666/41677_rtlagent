@@ -17,17 +17,18 @@ prompt + ProblemDefinition + DesignGuidance → CandidateAttempt（候选记录�
 
 ## 当前实现与接入待办
 
-代码入口：[runtime.py](../../agent/solver/runtime.py)、[runtime_skills.py](../../agent/context/runtime_skills.py)。以下状态依据 2026-10-09 的代码核对。
+代码入口：[runtime.py](../../agent/solver/runtime.py)、[runtime_skills.py](../../agent/context/runtime_skills.py)。以下状态依据 2026-10-10 的代码核对。
 
 - `prompts.py` 已组装原题、接口、按调用生成的问题差量、经验和主 Skill 的常驻
   `Model Instructions`（`core`），并按肯定的题目特征选择至多两个专项包；完整 Skill 文件哈希保留在
   调用归档，维护段不进入模型。
-- `examples/mod10_pulse` 固定结构样例在 2026-10-05 为 4656 字符、常驻模型段为
-  3421 字符；当前 `core` 为 1199 字符，本题从八个专项包中命中并注入 `counter` 与
-  `arithmetic_signedness`，条件片段为 488 字符。统一为生成/修复、Skill 开/关共用的
-  689 字符基础策略后，当前完整生成上下文为 3429 字符。测量保存在
+- `examples/mod10_pulse` 固定结构样例的当前 `core` 为 1791 字符；本题命中并注入
+  `counter` 与 `arithmetic_signedness`，条件片段为 775 字符。统一为生成/修复、
+  Skill 开/关共用的 689 字符基础策略后，当前完整生成上下文为 4308 字符。测量保存在
   `tests/fixtures/model_skill_projection.json`，保持原有 8000 字符
   回归上限。这是字符测量，真实 token、耗时和正确率需另行对照评测。
+- 常驻段重新保留实测定位的电平/边沿事件、`1+R` 重试边界和序列负例；只在明确
+  纯组合题中由保守投影器整段省略。组合专项包另保留“修改临时量不会追溯重算早先表达式”的顺序约束。
 - 系统/阶段规则、原题与显式接口构成可复用前缀；归档只记录其哈希和大小。
   该指纹用于检测结构重复，真实缓存命中仍只信任模型服务的用量字段。
 - 2026-10-09 已把交接参考改为当前归档字段 `basis.guidance_ids`，并明确只有成功

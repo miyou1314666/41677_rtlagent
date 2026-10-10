@@ -16,9 +16,18 @@ Implement every specified mode. Preserve every required behavior, boundary, timi
 signedness and exact public interface. Declare signals legally and once; use
 complete synthesizable RTL with no overlapping drivers.
 
-- Derive the event predicate from the specification, preserving edge/level meaning.
-- Give each retry counter one meaning; count only the specified event.
-- For a required consecutive-token sequence, preserve mismatch/overlap policy.
+- Derive the event predicate from the specification, not stored history alone.
+  Level acceptance permits `old=1,input=1`; rising-edge acceptance does not.
+  Preserve sample enable; update history only on its stated edge.
+- Give each retry counter one meaning: for `R` retries after the initial attempt,
+  either start `used=0` and retry
+  while `used<R`, or start `remaining=R` and retry while `remaining>0`.
+  Update once on the consumption edge. Without success/cancel, allow exactly
+  `1+R` attempts, including `R=0`; count gaps from the stated boundary.
+- For a required consecutive-token sequence, map states to reachable accepted prefixes and
+  preserve mismatch, overlap and post-match policy. No skipped token may cause
+  success; check missing, reordered and repeated tokens, stalls, completion
+  reset/abort and required effects of the final token.
 
 Use nonblocking assignments for state. Reset timing is
 behavior: test a synchronous reset inside clock-only event control and never
@@ -41,7 +50,8 @@ Assign every output and temporary on every path, use blocking assignments in
 combinational procedures, and do not create a latch or a second driver. Continuous
 assignments are concurrent: use stage nets or ordered blocking updates for
 dependent calculations. Select transformed versus raw input before its consumers
-and preserve any consumer that explicitly requires the raw value.
+and preserve any consumer that explicitly requires the raw value. Changing a
+temporary does not recompute an expression that was already evaluated.
 
 ### sequential
 

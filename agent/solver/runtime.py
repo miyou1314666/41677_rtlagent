@@ -637,13 +637,6 @@ class Runtime:
             stage_name = stage_skill.name if stage_skill else code_stage
             if stage_skill is not None and stage_skill.name == "rtl-candidate-generation":
                 domain_rule_packs = stage_skill.conditional_rule_packs
-            stage_instructions, skill_projection = (select_model_instructions(
-                stage_skill, problem, prompt=prompt, interface=interface,
-                observation=repair_observation)
-                if stage_skill is not None else ("", None))
-            if skill_projection is not None:
-                events.emit("skill_projection", "selected", round=round_number,
-                            stage=code_stage, **skill_projection)
             persist_state(state)
             active_guidance = guidance if parent_attempt is None else current_guidance
             lesson_ids = [memory_id for item in (active_guidance or {}).get("guidance", [])
@@ -664,6 +657,10 @@ class Runtime:
                     "prompt_ref": repair_observation["archive_ref"],
                     "repair_evidence_ref": probe_ref}
             else:
+                stage_instructions, skill_projection = (select_model_instructions(
+                    stage_skill, problem, prompt=prompt, interface=interface,
+                    observation=repair_observation)
+                    if stage_skill is not None else ("", None))
                 try:
                     prompt_bundle = build_messages(
                         prompt, interface, candidate, feedback,
@@ -726,6 +723,9 @@ class Runtime:
                     cap = (REPAIR_COMPILE_TIMEOUT_CAP_S if failed_stage in ("compile", "static")
                            else REPAIR_FUNCTION_TIMEOUT_CAP_S)
                     call_timeout = min(call_budget, cap)
+                if skill_projection is not None:
+                    events.emit("skill_projection", "selected", round=round_number,
+                                stage=code_stage, **skill_projection)
                 events.emit("llm", "started", round=round_number, stage=stage_name,
                             timeout_s=call_timeout,
                             verification_reserve_s=self.limits.verification_reserve_s,

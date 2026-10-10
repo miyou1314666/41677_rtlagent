@@ -21,18 +21,20 @@
 
 ## 当前实现与接入待办
 
-代码入口：[runtime.py](../../agent/solver/runtime.py)、[runtime_skills.py](../../agent/context/runtime_skills.py)。以下状态依据 2026-10-09 的代码核对。
+代码入口：[runtime.py](../../agent/solver/runtime.py)、[runtime_skills.py](../../agent/context/runtime_skills.py)。以下状态依据 2026-10-10 的代码核对。
 
 - `prompts.py` 已提供原题、接口、完整上一版、按调用生成的问题差量、精简 observation、
   ErrorGuidance 和修复 Skill 的常驻 `Model Instructions`；同一候选链还复用生成 Skill
   按题目特征选中的至多两个条件 RTL 包，修复 Skill 不再复制领域规则。
 - `agent.context.observation` 仅投影 attempt、失败阶段、责任方、诊断码、因果消息、位置、期望/实际值和 requirement ID；已有诊断时不再重复附加 `feedback`。
-- `examples/mod10_pulse` 的结构化修复样例截至本次精简前为 5985 字符、常驻模型段
-  3697 字符；精简后常驻模型段为 987 字符。复用本题命中的 `counter` 与
+- `examples/mod10_pulse` 的当前常驻修复模型段为 1742 字符，复用本题命中的 `counter` 与
   `arithmetic_signedness` 两个包，并统一为生成/修复、Skill 开/关共用的 689 字符基础
-  策略后，完整修复上下文为 4270 字符；精简 observation 相对完整重复输入仍减少
+  策略后，完整修复上下文为 5312 字符；精简 observation 相对完整重复输入仍减少
   566 字符。夹具保留
   原有 8000 字符上限；字符数不能代替真实 token、耗时或正确率。
+- 常驻修复段重新保留环境/许可/板卡失败不得驱动 RTL 修复、电平/边沿区分、`1+R`
+  重试边界、序列负例和组合评价顺序。宿主声明工具命中时不组装模型上下文，也不再记录
+  `skill_projection.selected`；只有实际模型调用保留该事件和调用记录。
 - 稳定的修复规则、原题与显式接口排在完整上一候选、当前诊断和错误指导之前。
   运行记录保存该前缀的无正文指纹；多轮前缀相同只表示缓存潜力，不代替服务端 cached token 证据。
 - 修复门禁和错误经验检索仍接收完整结构化观察，完整记录及归档引用不因模型投影而删减；期望/实际值等字段由上游实际填写。

@@ -77,12 +77,18 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 "highest authority",
                 "Implement every specified mode",
                 "overlapping drivers",
+                "old=1,input=1",
+                "exactly\n  `1+R` attempts",
+                "missing, reordered and repeated tokens",
                 "Return only one complete `verilog` code fence",
             ),
             "rtl-candidate-repair": (
                 "candidate's first",
                 "smallest change that removes the cause",
-                "Preserve the exact public",
+                "Environment, license\nand board-configuration failures",
+                "changing a\n  temporary does not recompute",
+                "exactly `1+R` attempts",
+                "missing, reordered and repeated tokens",
                 "Never alter constraints",
                 "one `diff` fence with exact headers",
             ),
@@ -100,7 +106,7 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 self.assertLess(len(skill.model_instructions), len(full_bytes.decode("utf-8")))
                 if name == "rtl-candidate-generation":
                     self.assertGreaterEqual(len(skill.model_instructions), 800)
-                    self.assertLessEqual(len(skill.model_instructions), 1200)
+                    self.assertLessEqual(len(skill.model_instructions), 1800)
                     self.assertEqual(
                         [pack_id for pack_id, _ in skill.conditional_rule_packs],
                         list(CONDITIONAL_RULE_PACK_IDS),
@@ -110,7 +116,7 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 else:
                     self.assertEqual(skill.conditional_rule_packs, ())
                     self.assertGreaterEqual(len(skill.model_instructions), 700)
-                    self.assertLessEqual(len(skill.model_instructions), 1000)
+                    self.assertLessEqual(len(skill.model_instructions), 1800)
                     for duplicated_domain_rule in (
                             "saturat", "modulo", "memory latency", "counter rollover",
                             "non-power-of-two"):
