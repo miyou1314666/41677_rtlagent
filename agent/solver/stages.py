@@ -118,7 +118,8 @@ _NEGATION_SCOPE_WORDS = {
     "clock", "clocked", "clocks", "reset", "resets", "state", "states", "cycle",
     "cycles", "latency", "latencies", "pipeline", "pipelined", "pipelining",
     "latch", "latches", "storage", "logic", "sequential", "combinational",
-    "use", "uses", "using", "used", "infer", "infers", "inferred", "include",
+    "use", "uses", "using", "used", "add", "adds", "adding", "port", "ports",
+    "infer", "infers", "inferred", "include",
     "includes", "included", "require", "requires", "required", "need", "needs",
     "needed", "have", "has", "having", "is", "are",
     "registered", "register", "registers", "rising", "falling", "edge", "edges",
@@ -481,17 +482,21 @@ def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2
 
 
 def static_observation(attempt_id: str, candidate_hash: str, standalone, interface_result,
-                       *, source: str = "") -> dict:
-    results = (("source_support", standalone), ("interface", interface_result))
+                       *, arithmetic_result=None,
+                       source: str = "") -> dict:
+    results = (("source_support", standalone), ("interface", interface_result),
+               ("saturating_add_width", arithmetic_result))
     gates = []
     statuses = []
     for name, result in results:
         if result is None:
             continue
         statuses.append(result.status)
+        evidence = result.evidence if isinstance(result.evidence, dict) else {}
         gates.append({"name": name, "status": result.status,
-                      "diagnostic_code": None, "summary": result.summary,
-                      "source_ref": attempt_id, "location": None,
+                      "diagnostic_code": evidence.get("diagnostic_code"),
+                      "summary": result.summary,
+                      "source_ref": attempt_id, "location": evidence.get("location"),
                       "requirement_ids": []})
     status = "failed" if "failed" in statuses else "unavailable" if "unavailable" in statuses else "unknown" if "unknown" in statuses else "passed"
     owner = "candidate" if status == "failed" else "tool" if status in ("unknown", "unavailable") else "none"

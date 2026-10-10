@@ -23,8 +23,8 @@ prompt + ProblemDefinition + DesignGuidance → CandidateAttempt（候选记录�
   `Model Instructions`（`core`），并按肯定的题目特征选择至多两个专项包；完整 Skill 文件哈希保留在
   调用归档，维护段不进入模型。
 - `examples/mod10_pulse` 固定结构样例的当前 `core` 为 1791 字符；本题命中并注入
-  `counter` 与 `arithmetic_signedness`，条件片段为 775 字符。统一为生成/修复、
-  Skill 开/关共用的 689 字符基础策略后，当前完整生成上下文为 4308 字符。测量保存在
+  `counter` 与 `arithmetic_signedness`，条件片段为 1365 字符。统一为生成/修复、
+  Skill 开/关共用的 689 字符基础策略后，当前完整生成上下文为 4898 字符。测量保存在
   `tests/fixtures/model_skill_projection.json`，保持原有 8000 字符
   回归上限。这是字符测量，真实 token、耗时和正确率需另行对照评测。
 - 常驻段重新保留实测定位的电平/边沿事件、`1+R` 重试边界和序列负例；只在明确

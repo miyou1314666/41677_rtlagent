@@ -27,7 +27,7 @@ hashes, tool outcomes or artifact references.
   },
   "gates": [
     {
-      "name": "source_support | interface",
+      "name": "source_support | interface | saturating_add_width",
       "status": "passed | failed | unavailable | unknown",
       "diagnostic_code": "stable_code_or_null",
       "summary": "bounded factual observation",
@@ -55,9 +55,12 @@ outside those gate names stays in referenced evidence.
 normalized facts conservatively recognized in the exact candidate source or a
 failed gate; absence means unknown, not a match.
 
-`scope.established` names only completed gates. The current host emits only
-`source_support` and `interface`, and labels a pass as `source_support` plus
-`public_interface`. For prompt-only lists, that interface label covers only
+`scope.established` names only completed gates. The current host always emits
+`source_support` and `interface`, and conditionally emits `saturating_add_width`
+when its affirmed feature and narrow applicability requirements hold. A pass
+remains labelled as `source_support` plus
+`public_interface`; optional gates prove only that their exact anti-pattern was
+not found. For prompt-only lists, the interface label covers only
 name/direction/bit-count comparison. It cannot establish behavior, complete
 syntax or tool acceptance. Keep later tool stages in `not_established`.
 

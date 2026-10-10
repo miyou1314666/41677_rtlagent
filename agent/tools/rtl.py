@@ -95,6 +95,62 @@ def module_ports(code: str, top: str) -> dict[str, _Port] | None:
     return ports
 
 
+def _sized_literal_value(base: str, digits: str) -> int | None:
+    """Parse one known sized-literal payload; X/Z values remain unsupported."""
+    normalized = digits.replace("_", "")
+    if not normalized or re.search(r"[xz?]", normalized, re.I):
+        return None
+    radix = {"b": 2, "o": 8, "d": 10, "h": 16}[base.lower()]
+    try:
+        return int(normalized, radix)
+    except ValueError:
+        return None
+
+
+def check_saturating_add_width(code: str, top: str,
+                               features=()) -> ToolResult | None:
+    """Reject one proven carry-losing idiom in explicit unsigned saturation.
+
+    This deliberately recognizes only direct addition of two simple unsigned
+    top-level ports compared with an all-ones literal of that same width. More
+    complex expressions are left to elaboration/simulation rather than guessed.
+    """
+    if "saturating_arithmetic" not in set(features or ()):
+        return None
+    ports = module_ports(code, top)
+    clean = code_tokens(code)
+    pattern = re.compile(
+        r"(?:\(\s*)?(?P<left>" + IDENT + r")\s*\+\s*(?P<right>" + IDENT + r")"
+        r"\s*(?:\))?\s*(?P<operator>>=?)\s*(?P<width>\d+)\s*'\s*"
+        r"(?P<base>[bBdDhHoO])\s*(?P<digits>[0-9a-fA-F_xXzZ?]+)")
+    if ports is not None:
+        for match in pattern.finditer(clean):
+            width = int(match["width"])
+            value = _sized_literal_value(match["base"], match["digits"])
+            operands = (ports.get(match["left"]), ports.get(match["right"]))
+            if (width <= 0 or value != (1 << width) - 1
+                    or any(port is None or port.signed or port.width != width
+                           for port in operands)):
+                continue
+            line = clean.count("\n", 0, match.start()) + 1
+            expression = (f"{match['left']} + {match['right']} "
+                          f"{match['operator']} {match['width']}'"
+                          f"{match['base']}{match['digits']}")
+            return ToolResult(
+                "failed",
+                f"Unsigned saturating-add comparison at line {line} uses the "
+                f"same-width expression `{expression}`; its carry can be discarded "
+                f"before the comparison. Zero-extend both {width}-bit operands, add "
+                f"them into an explicit {width + 1}-bit intermediate, compare that "
+                "full value with the widened maximum, then narrow only the selected result",
+                True,
+                {"diagnostic_code": "FODEX-STATIC-ARITH-WIDTH-001",
+                 "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult(
+        "passed",
+        "No proven same-width add-versus-maximum saturation comparison detected")
+
+
 def _complex_module_scope(clean: str) -> bool:
     return bool(re.search(r"`(?!timescale\b|default_nettype\b)", clean) or re.search(
         r"\b(?:extern|package|interface|program|checker|class)\b", clean))

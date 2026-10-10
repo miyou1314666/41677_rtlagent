@@ -146,6 +146,13 @@ specified lower and upper limits, select a bound when exceeded, then assign back
 at the public width. Checking the previous state or an already truncated result
 loses the overflow/underflow evidence.
 
+For unsigned N-bit addition, form the sum from explicitly zero-extended operands
+in an N+1-bit temporary. Compare that full temporary with the N-bit maximum (at a
+compatible width), or use its carry, before assigning the narrow destination.
+An expression such as `(acc + operand) > N'hFF` does not preserve evidence merely
+because it appears in a comparison: when both operands are N bits, the addition
+can be self-determined at N bits and discard the carry first.
+
 For two unsigned N-bit operands, the combined add/subtract range is
 `-(2**N-1)` through `2**(N+1)-2`; a signed temporary covering both needs N+2 bits.
 Do not cast an N-bit unsigned operand directly to signed before extending it.

@@ -162,6 +162,48 @@ class RuntimeTests(unittest.TestCase):
                               if row.get("tool") == "runtime_skill"]
                     self.assertEqual("rtl-error-memory-retrieval" in routes, skills_enabled)
 
+    def test_saturating_add_width_error_is_repaired_before_verification(self):
+        prompt = (
+            "Implement TopModule as an unsigned 8-bit saturating accumulator. "
+            "On each rising edge of clk, if en is high, add operand to acc. "
+            "If the mathematical sum exceeds 255, clamp acc to 255.")
+        interface = (
+            "module TopModule(input logic clk, input logic en, "
+            "input logic [7:0] operand, output logic [7:0] acc);")
+        bad = (interface + "\nalways_ff @(posedge clk) begin\n"
+               "  if (en) begin\n"
+               "    if ((acc + operand) > 8'hFF) acc <= 8'hFF;\n"
+               "    else acc <= acc + operand;\n"
+               "  end\nend\nendmodule\n")
+        corrected = (interface + "\nlogic [8:0] sum_wide;\n"
+                     "always_comb sum_wide = {1'b0, acc} + {1'b0, operand};\n"
+                     "always_ff @(posedge clk) begin\n"
+                     "  if (en) begin\n"
+                     "    if (sum_wide > 9'h0FF) acc <= 8'hFF;\n"
+                     "    else acc <= sum_wide[7:0];\n"
+                     "  end\nend\nendmodule\n")
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                result, output, model, calls, trace = self.run_solve(
+                    [bad, corrected], [ToolResult("passed", "DUT checks passed")],
+                    prompt=prompt, interface=interface,
+                    skills_enabled=skills_enabled)
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(calls, [corrected])
+                self.assertEqual(output.read("solution.v"), corrected)
+                self.assertIn("explicit 9-bit intermediate",
+                              model.contexts[1][-1]["content"])
+                checks = [row for row in trace
+                          if row.get("tool") == "check_saturating_add_width"]
+                self.assertEqual([row["status"] for row in checks],
+                                 ["failed", "passed"])
+                static = json.loads((output.root / "runs/test/attempts/attempt_001/"
+                                     "observations/static.json").read_text(encoding="utf-8"))
+                failed = [gate for gate in static["gates"]
+                          if gate["status"] == "failed"]
+                self.assertEqual(failed[0]["diagnostic_code"],
+                                 "FODEX-STATIC-ARITH-WIDTH-001")
+
     def test_missing_tool_publishes_only_with_explicit_unverified_policy(self):
         result, output, _, _, _ = self.run_solve(
             [GOOD], [ToolResult("unavailable", "no native toolchain")],

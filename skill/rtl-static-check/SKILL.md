@@ -1,6 +1,6 @@
 ---
 name: rtl-static-check
-description: Run the current two conservative text gates on an archived RTL candidate for forbidden external dependencies and supported simple public-interface comparison.
+description: Run conservative text gates on an archived RTL candidate for forbidden external dependencies, supported simple public-interface comparison, and a proven narrow saturation-width hazard.
 ---
 
 # RTL Static Check
@@ -16,8 +16,8 @@ original problem/interface and `ProblemDefinition.design_top.name`. A repaired
 source is a new attempt and receives fresh gates.
 
 The runtime validates the archive record and rereads the archived source before
-calling these checks. The `StaticObservation` itself contains only the two gates
-below; it does not contain a separate archive-integrity or module-hierarchy gate.
+calling these checks. The `StaticObservation` contains the applicable gates below;
+it does not contain a separate archive-integrity or module-hierarchy gate.
 
 ## Current Gates
 
@@ -56,11 +56,27 @@ Vivado. Current unsupported or incomplete areas include symbolic/parameterized
 ranges, non-ANSI declarations, parameter contracts, declaration order, helper
 hierarchy and general syntax/semantic analysis.
 
+### `saturating_add_width`
+
+This gate runs only when problem decomposition has an affirmed
+`saturating_arithmetic` feature. It rejects a deliberately narrow, proven hazard:
+two simple unsigned N-bit top-level ports are added directly and that expression
+is compared with an all-ones N-bit sized literal. The addition can discard carry
+before the comparison, so the diagnostic requests explicit zero extension into
+N+1 bits before comparison and narrowing.
+
+The gate masks comments and strings and records a stable diagnostic code and
+source line. It does not claim that other saturation implementations are correct.
+Signed arithmetic, internal/parameterized operands, casts, concatenations,
+temporaries and algebraically different overflow tests remain outside this text
+pattern and require later verification.
+
 ## StaticObservation
 
-The host records the gates that actually ran. Gate diagnostics currently have a
-bounded summary and attempt reference; `diagnostic_code`, `location` and
-`requirement_ids` are empty.
+The host records the gates that actually ran. Gate diagnostics have a bounded
+summary and attempt reference. The conditional saturation gate also records a
+stable `diagnostic_code` and source `location`; `requirement_ids` remain
+empty.
 
 Overall status is:
 
@@ -76,8 +92,9 @@ not repairable by the current route. Only overall `passed` sets
 For compatibility, a pass currently records `scope.established` as
 `source_support` and `public_interface`. Interpret `public_interface` only as the
 supported comparison described above, especially for prompt-only advisory lists.
-Functional behavior, Vivado compilation, simulation and synthesis remain
-unestablished.
+The optional saturation gate establishes only absence of its exact rejected
+pattern; functional behavior, Vivado compilation, simulation and
+synthesis remain unestablished.
 
 See the exact [StaticObservation handoff](references/handoff.md). The broader
 lint and parameterized-interface discussion in

@@ -976,6 +976,24 @@ class StructuredStageTests(unittest.TestCase):
                                         select_conditional_rule_packs(
                                             packs, handshake["retrieval_features"])[1]])
 
+    def test_unsigned_saturation_rules_preserve_carry_before_narrowing(self):
+        problem = decompose_problem(
+            "Implement module SaturatingAccumulator(input logic clk, input logic "
+            "[7:0] operand, output logic [7:0] acc). On each enabled clock, add "
+            "operand to acc and saturate at 8'hFF. Do not add ports or parameters.",
+            "")
+        self.assertIn("saturating_arithmetic", problem["retrieval_features"])
+        self.assertNotIn("parameter_edge_cases", problem["retrieval_features"])
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        selected = select_conditional_rule_packs(
+            packs, problem["retrieval_features"])[1]
+        self.assertEqual([pack_id for pack_id, _ in selected],
+                         ["arithmetic_signedness", "sequential"])
+        arithmetic_rules = dict(selected)["arithmetic_signedness"]
+        self.assertIn("explicit N+1-bit intermediate", arithmetic_rules)
+        self.assertIn("self-determined", arithmetic_rules)
+
     def test_layer_numbering_does_not_select_counter_rules(self):
         problem = decompose_problem(
             "Implement the following circuit. The circuit is composed of two layers. "

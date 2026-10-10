@@ -70,10 +70,18 @@ pulse clearing and cycle latency.
 
 Size and sign operands, intermediates, bounds and destinations deliberately.
 Clamp or reduce before narrowing when specified; modulo-by-slicing requires the
-matching power of two. For N-bit signed addition, overflow follows operand and
-N-bit result signs, not carry bit N. Apply signed interpretation to both operands
-of the affected comparison while preserving unsigned consumers. Handle zero,
--1 and the minimum two's-complement value where relevant.
+matching power of two. For unsigned N-bit saturation, zero-extend both operands
+and add into an explicit N+1-bit intermediate, then compare that full value or
+its carry before assigning the N-bit result. For example, an 8-bit operation must
+first compute `sum_wide = {1'b0, a} + {1'b0, b}` in a 9-bit signal and compare
+`sum_wide` with `9'h0FF`. Adapt the names and width to the task. Never test an
+N-bit self-determined `a + b` against the N-bit maximum: its carry may already be
+discarded. Before returning saturated RTL, inspect every bound comparison and
+confirm that no arithmetic result was narrowed first. For N-bit signed addition,
+overflow follows operand and N-bit result signs, not carry bit N. Apply signed
+interpretation to both operands of the affected comparison while preserving
+unsigned consumers. Handle zero, -1 and the minimum two's-complement value where
+relevant.
 
 ### counter
 

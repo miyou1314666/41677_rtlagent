@@ -4,7 +4,8 @@
 
 ## 做什么
 
-在运行 Vivado 前执行两个保守文本门禁：禁止的外部依赖和受支持的简单顶层接口比较。
+在运行 Vivado 前执行保守文本门禁：禁止的外部依赖、受支持的简单顶层接口比较，
+以及明确任务中的已证实同宽饱和加法反模式。
 
 ## 前后怎么接
 
@@ -21,13 +22,22 @@
 
 - `agent/tools/rtl.py` 对显式简单 ANSI 接口按名称比较方向、数字范围的两端和 signed 属性，处理连续端口的声明继承；`wire/reg/logic` 不作为公开接口差异。
 - 仅有题面端口列表时，只核对实际抽取的名称、方向和位宽，不推测 signed 属性或下标方向。声明顺序、参数语义和完整辅助模块层次尚未覆盖；复杂声明保留 unknown。
-- `stages.py` 输出 source_support、interface 两个 gate；诊断位置和需求编号尚未完整填写。
+- `stages.py` 始终输出 source_support、interface，并按窄适用条件输出
+  saturating_add_width；条件门禁记录稳定诊断码与源码行，
+  需求编号仍未完整填写。
 - passed 时的 established=public_interface 范围偏宽，需要按检查能力收窄或补齐实现。
 - `runtime.py` 当前直接检查归档源码；非 passed 结果不会进入 Vivado。
 
 2026-10-09 已把主 Skill 和 handoff 收窄为实际的 `source_support`、`interface`
 两个文本门禁，并明确 prompt-only 接口只比较名称、方向和位宽。层次、参数、
 声明顺序、lint、位置和需求映射保留为未来能力，不再写成当前门禁。
+
+2026-10-10 在归档 Qwen3-14B 饱和累加器候选中连续观察到
+`(acc + operand) > 8'hFF`：两操作数和比较上界均为 8 位，比较前已经失去进位，
+但原有两个门禁仍判 passed。新增 saturating_add_width 只识别两个简单无符号 N 位
+顶层端口直接相加并与同宽全一常量比较的情形；命中时沿原有静态失败修复路线，
+未命中不表示算术正确。生成 Skill 同时给出显式零扩展的可执行例子，降低首次生成
+复用错误模板的概率。
 
 详细规则：[checks.md](../../skill/rtl-static-check/references/checks.md)、[handoff.md](../../skill/rtl-static-check/references/handoff.md)。
 
