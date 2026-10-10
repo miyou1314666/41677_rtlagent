@@ -293,6 +293,13 @@ HTTP / CLI
 - 设计经验检索要求每个必要特征都有当前题目的肯定需求支持；否定表述、单独分类标签或空需求绑定不能触发经验。已发布的设计条目可在解题外通过 `scripts.experience_catalog narrow-preconditions` 只追加审核后的硬前提，继续使用父快照校验、原子更新、失败回滚和历史快照，不重写旧证据或冒充一次新晋升。
 - 候选生成/修复的 `Model Instructions` 同步补强数值范围、符号、位映射、旧值/本次计算结果和声明保留规则；仍保留原题接口、复位/延迟语义、单文件候选和严格补丁合同，未新增求解阶段或模型调用。这些是同步后的项目公共能力，本条不声称由当前记录人独立完成。
 
+#### 2026-10-10 合并回退修复：关键 RTL 语义与投影事件真实性
+
+- **状态：模型上下文与审计事件的软件合同已验证，真实模型正确率及比赛得分影响待对照。** 合并后，主干根据实测错误补强的事件电平/上升沿区分、精确 `1+R` 尝试边界、序列缺失/乱序反例以及环境故障不得触发 RTL 修复等规则，一度只保留在不进入模型上下文的参考文档中。本次将它们恢复到候选生成/修复的有界 `Model Instructions` 及条件组合包，同时保留纯组合题省略时序规则的既有投影结构。
+- `skill_projection.selected` 不再在选择 Skill 后立即写入，而是仅在上下文组装与预算门禁通过、即将真实调用模型时记录。因此，宿主声明修复、上下文组装失败/超限和 deadline/预算停止不再产生虚假的模型 Skill 投影证据。固定夹具当前生成/修复上下文分别为 4308/5312 字符，核心模型指令分别为 1791/1742 字符；修复的完整 observation 重复视图为 5878 字符，精简投影仍节省 566 字符。
+- 聚焦回归 141 项通过、3 项条件跳过；完整软件回归 1000 项通过、27 项条件跳过；137 个模块的边界/循环检查为 0 错误，30 份指南的本地链接检查为 0 错误，10 个 coding-agent Skill 同步检查通过。本次未调用真实模型或 Vivado，因此不把软件回归写成题集质量或得分提升证据。
+- 证据位置：`skill/rtl-candidate-generation/SKILL.md`、`skill/rtl-candidate-repair/SKILL.md`、`agent/solver/runtime.py`、`tests/fixtures/model_skill_projection.json`、`tests/unit/test_runtime_skills.py`、`tests/unit/test_runtime.py` 和 `tests/integration/test_rtl_repair.py`。
+
 ### 4.4 自我验证
 
 *参考测试台不予下发，参赛智能体通过何种方式判断生成结果的正确性？自行编写测试台、时序断言、行为级参考模型对拍，还是只靠详细描述与综合通过与否？这个选择的代价是什么？L1 到 L2 的系数差是 0.5，全表最大的一跳，这一节的答案基本决定了成绩。*
@@ -635,7 +642,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 
 - 当前离线回归：2026-10-04，159 项，156 通过、3 跳过；覆盖经验闭环、精简经验上下文与独立 Skill/自测开关组合，命令见第 5.3 节。
 - 上下文压缩前结构基线：`tests/fixtures/context_prompt_baseline.json`；P1 固定结构样例相关片段由 1671 字符降至 532 字符（减少 68.2%），本次完整回归为 287 项通过、9 项环境相关测试跳过，边界、文档与 coding-agent Skill 同步检查通过，真实固定题集对照仍待运行。
-- Skill/修复上下文结构夹具：`tests/fixtures/model_skill_projection.json`；P1 Skill 投影的同输入历史测量为生成 9545→4816、修复 9931→6005，后续问题差量投影和阶段策略去重结果保留在前文。2026-10-10 合并后的固定样例为生成 3682、修复 4567 字符；修复的完整 observation 加重复 feedback 为 5133，精简投影仍节省 566 字符。本次完整软件回归 1000 项通过、28 项条件跳过，真实模型与题集对照仍待运行。
+- Skill/修复上下文结构夹具：`tests/fixtures/model_skill_projection.json`；P1 Skill 投影的同输入历史测量为生成 9545→4816、修复 9931→6005，后续问题差量投影和阶段策略去重结果保留在前文。2026-10-10 修复合并回退后的固定样例为生成 4308、修复 5312 字符；修复的完整 observation 重复视图为 5878 字符，精简投影仍节省 566 字符。本次完整软件回归 1000 项通过、27 项条件跳过，真实模型与题集对照仍待运行。
 - P3 Vivado 诊断选择：`agent/tools/vivado/candidate.py` 与 `tests/unit/test_agent_tools.py`；300 条 warning 洪泛、结构化位置/expected/actual、候选报告和 self-test 失败阶段隔离均有离线测试，本次完整软件回归为 297 项通过、9 项环境相关测试跳过，真实 Vivado 失败样本和题集修复率仍待验证。
 - 经验 seed bootstrap：`scripts/runtime_design_experience_seeds.json`、`scripts/runtime_error_experience_seeds.json`、`scripts/experience_catalog.py`、`scripts/closeout.py` 及两类 `tests/fixtures/runtime_*_experience/`；Windows 历史验证从空错误目录发布后幂等，最新 Linux 完整 closeout 为 385 项 OK、9 项条件跳过、0 个事故审计问题且同步返回 `no_change`。双类型发布、冲突零写入和跨目录回滚另有聚焦测试；当前 design manifest 为空，同步历史保存在源码树外，真实题集收益仍待验证。
 - 运行时 Skill 初稿与阶段验证范围：`docs/skill-draft.md`。
