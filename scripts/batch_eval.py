@@ -14,6 +14,8 @@ Honesty rules (enforced by tests/unit/test_batch_eval.py):
 - unknown token usage stays null instead of being reported as zero;
 - official_level is trusted only when the declared solution hash matches the
   bytes actually produced, and score hints stay null without complete evidence.
+- strict Skill comparisons hash the task set and every frozen control before
+  execution, then accept L-levels only for hash-bound initial/final candidates.
 
 Example:
     export LLM_BASE_URL=... MODEL_NAME=... AMD_API_KEY=...
@@ -58,6 +60,222 @@ CAPABILITY_WEIGHT = 30.0
 USAGE_STATUSES_INCOMPLETE = {"CANCELLED", "TIMEOUT", "ERROR", "UNCONFIRMED"}
 TOKEN_ESTIMATOR = "utf8_bytes_plus_128_per_rendered_message"
 TOKEN_ENVELOPE_ALLOWANCE_PER_MESSAGE = 128
+EXPERIMENT_SCHEMA_VERSION = 1
+
+
+def _sha256_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _sha256_file(path: Path) -> str:
+    return _sha256_bytes(path.read_bytes())
+
+
+def _optional_sha256_file(path: Path) -> str | None:
+    try:
+        return _sha256_file(path)
+    except OSError:
+        return None
+
+
+def _canonical_hash(value) -> str:
+    encoded = json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return _sha256_bytes(encoded)
+
+
+def _configured(environment: dict[str, str], name: str, default: str) -> str:
+    value = environment.get(name)
+    return default if value is None or not value.strip() else value.strip()
+
+
+def _optional_boolean_setting(environment: dict[str, str], name: str) -> bool | None:
+    value = _configured(environment, name, "").lower()
+    if not value:
+        return None
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"{name} must be a boolean")
+
+
+def _skill_tree_identity(repository: Path) -> dict:
+    """Fingerprint runtime knowledge without importing the competition solver."""
+    root = repository / "skill"
+    files = []
+    if root.is_dir():
+        for path in sorted(item for item in root.rglob("*")
+                           if item.is_file() and item.suffix.lower() in (".md", ".json")):
+            files.append({
+                "path": path.relative_to(repository).as_posix(),
+                "sha256": _sha256_file(path),
+            })
+    return {"file_count": len(files), "content_sha256": _canonical_hash(files)}
+
+
+def _implementation_identity(repository: Path) -> str:
+    files = []
+    for relative in ("agent", "adapter", "serve"):
+        root = repository / relative
+        if not root.is_dir():
+            continue
+        for path in sorted(item for item in root.rglob("*.py") if item.is_file()):
+            files.append({
+                "path": path.relative_to(repository).as_posix(),
+                "sha256": _sha256_file(path),
+            })
+    for name in ("run.sh", "scripts/batch_eval.py"):
+        path = repository / name
+        if path.is_file():
+            files.append({"path": name, "sha256": _sha256_file(path)})
+    return _canonical_hash(files)
+
+
+def build_experiment_contract(tasks: list[Path], runner: Path, timeout: float,
+                              environment: dict[str, str], *,
+                              strict: bool = False) -> dict:
+    """Freeze all inputs that must be equal across a Skill A/B experiment."""
+    required = (
+        "AGENT_SKILLS", "AGENT_SELFTEST", "AGENT_MAX_ROUNDS",
+        "AGENT_DEADLINE_S", "AGENT_RESERVE_S", "AGENT_MAX_TOKENS",
+        "AGENT_CONTEXT_CHARS", "AGENT_CONTEXT_TOKENS", "AGENT_GUIDANCE_CHARS",
+        "FODEX_VIVADO_BACKEND", "FODEX_REQUIRED_VIVADO_VERSION",
+        "FODEX_TARGET_PART", "FODEX_MODEL_SERVICE_VERSION", "LLM_BASE_URL",
+        "LLM_BACKEND", "LLM_ENABLE_THINKING", "LLM_THINKING_FORMAT",
+    )
+    if strict:
+        missing = [name for name in required if not environment.get(name, "").strip()]
+        if not (environment.get("MODEL_NAME") or environment.get("LLM_MODEL")):
+            missing.append("MODEL_NAME|LLM_MODEL")
+        vivado_backend = environment.get("FODEX_VIVADO_BACKEND", "").strip()
+        if vivado_backend == "native" and not (
+                environment.get("FODEX_VIVADO_ROOT")
+                or environment.get("XILINX_VIVADO")):
+            missing.append("FODEX_VIVADO_ROOT|XILINX_VIVADO")
+        if vivado_backend == "windows" and not environment.get(
+                "FODEX_WINDOWS_VIVADO_ROOT", "").strip():
+            missing.append("FODEX_WINDOWS_VIVADO_ROOT")
+        if missing:
+            raise ValueError(
+                "strict experiment requires explicit settings: " + ", ".join(missing))
+    skill_mode = _configured(environment, "AGENT_SKILLS", "on").lower()
+    if skill_mode not in ("off", "on"):
+        raise ValueError("AGENT_SKILLS must be off or on")
+    enable_thinking = _optional_boolean_setting(environment, "LLM_ENABLE_THINKING")
+    thinking_format = _configured(
+        environment, "LLM_THINKING_FORMAT", "chat_template_kwargs").lower()
+    if thinking_format not in ("chat_template_kwargs", "top_level"):
+        raise ValueError(
+            "LLM_THINKING_FORMAT must be chat_template_kwargs or top_level")
+    repository = Path(__file__).resolve().parents[1]
+    task_records = []
+    for task in tasks:
+        prompt = task / "prompt.txt"
+        interface = task / "interface.txt"
+        record = {
+            "task_id": task.name,
+            "prompt_sha256": _sha256_file(prompt),
+            "interface_sha256": _sha256_file(interface) if interface.is_file() else None,
+        }
+        record["task_sha256"] = _canonical_hash(record)
+        task_records.append(record)
+    task_records.sort(key=lambda item: item["task_id"])
+    endpoint = environment.get("LLM_BASE_URL", "")
+    skill_identity = _skill_tree_identity(repository)
+    contract = {
+        "schema_version": EXPERIMENT_SCHEMA_VERSION,
+        "tasks": {
+            "count": len(task_records),
+            "set_sha256": _canonical_hash(task_records),
+            "items": task_records,
+        },
+        "model": {
+            "name": environment.get("MODEL_NAME") or environment.get("LLM_MODEL"),
+            "service_version": environment.get("FODEX_MODEL_SERVICE_VERSION"),
+            "backend": _configured(environment, "LLM_BACKEND", "openai"),
+            "endpoint_sha256": _sha256_bytes(endpoint.encode("utf-8")) if endpoint else None,
+            "temperature": 0.0,
+            "top_p": 1.0,
+            "enable_thinking": enable_thinking,
+            "thinking_format": thinking_format,
+        },
+        "budgets": {
+            "max_rounds": int(_configured(environment, "AGENT_MAX_ROUNDS", "3")),
+            "agent_deadline_s": float(_configured(environment, "AGENT_DEADLINE_S", "360")),
+            "reserve_s": float(_configured(environment, "AGENT_RESERVE_S", "5")),
+            "max_output_tokens": int(_configured(environment, "AGENT_MAX_TOKENS", "8192")),
+            "context_chars": int(_configured(environment, "AGENT_CONTEXT_CHARS", "60000")),
+            "context_tokens": int(_configured(environment, "AGENT_CONTEXT_TOKENS", "60000")),
+            "guidance_chars": int(_configured(environment, "AGENT_GUIDANCE_CHARS", "4000")),
+            "timeout_per_task_s": timeout,
+        },
+        "selftest": _configured(environment, "AGENT_SELFTEST", "generate"),
+        "vivado": {
+            "backend": _configured(environment, "FODEX_VIVADO_BACKEND", "native"),
+            "required_version": _configured(
+                environment, "FODEX_REQUIRED_VIVADO_VERSION", "2026.1"),
+            "part": _configured(
+                environment, "FODEX_TARGET_PART", "xczu3eg-sbva484-1-e"),
+            "root_sha256": _sha256_bytes(
+                (environment.get("FODEX_VIVADO_ROOT")
+                 or environment.get("FODEX_WINDOWS_VIVADO_ROOT")
+                 or environment.get("XILINX_VIVADO") or "").encode("utf-8")),
+            "windows_python_sha256": _sha256_bytes(
+                environment.get("FODEX_WINDOWS_PYTHON", "").encode("utf-8")),
+        },
+        "runtime": {
+            "allow_unverified": _configured(
+                environment, "AGENT_ALLOW_UNVERIFIED", "off").lower(),
+            "runner_sha256": _sha256_file(runner),
+            "implementation_sha256": _implementation_identity(repository),
+        },
+        "skill": {
+            "mode": skill_mode,
+            **skill_identity,
+        },
+    }
+    contract["contract_sha256"] = _canonical_hash(contract)
+    return contract
+
+
+def compare_experiment_contracts(reference: dict, candidate: dict) -> dict:
+    """Reject comparisons where anything except Skill mode/version changed."""
+    if not isinstance(reference, dict) or not isinstance(candidate, dict):
+        raise ValueError("both summaries need an experiment_contract")
+    if reference.get("schema_version") != EXPERIMENT_SCHEMA_VERSION \
+            or candidate.get("schema_version") != EXPERIMENT_SCHEMA_VERSION:
+        raise ValueError("unsupported experiment contract schema")
+    left = {key: value for key, value in reference.items()
+            if key not in ("skill", "contract_sha256")}
+    right = {key: value for key, value in candidate.items()
+             if key not in ("skill", "contract_sha256")}
+    if left != right:
+        differing = sorted(key for key in set(left) | set(right)
+                           if left.get(key) != right.get(key))
+        raise ValueError(
+            "experiment controls differ outside Skill: " + ", ".join(differing))
+    old_skill = reference.get("skill", {})
+    new_skill = candidate.get("skill", {})
+    old_mode, new_mode = old_skill.get("mode"), new_skill.get("mode")
+    old_hash = old_skill.get("content_sha256")
+    new_hash = new_skill.get("content_sha256")
+    if old_mode != new_mode:
+        if old_hash != new_hash:
+            raise ValueError("Skill toggle comparison also changed Skill content")
+        change = "skill_toggle"
+    elif old_mode == "on" and old_hash != new_hash:
+        change = "skill_version"
+    else:
+        raise ValueError("comparison must change only Skill mode or enabled Skill content")
+    return {
+        "schema_version": 1,
+        "status": "comparable",
+        "change": change,
+        "reference_contract_sha256": reference.get("contract_sha256"),
+        "candidate_contract_sha256": candidate.get("contract_sha256"),
+    }
 
 
 def discover_tasks(tasks_dir: Path, pattern: str | None, max_tasks: int | None) -> list[Path]:
@@ -131,7 +349,7 @@ def _text_lines(path: Path):
 
 def parse_trace(trace_path: Path) -> dict:
     """Extract real LLM usage; unfinished or usage-less calls stay visibly unknown."""
-    calls, cancellations, malformed, started = [], 0, 0, 0
+    calls, cancellations, malformed, started, api_failures = [], 0, 0, 0, 0
     runtime_configuration = None
     for line in _text_lines(trace_path):
         line = line.strip()
@@ -157,6 +375,8 @@ def parse_trace(trace_path: Path) -> dict:
         elif tool == "llm" and name in ("started", "request"):
             started += 1
         elif tool == "llm" and name in (None, "result"):
+            if event.get("rc") not in (None, 0):
+                api_failures += 1
             calls.append({
                 "round": event.get("round"),
                 "tokens_in": event.get("tokens_in"),
@@ -172,6 +392,8 @@ def parse_trace(trace_path: Path) -> dict:
                                      if isinstance(event.get("context_manifest"), dict)
                                      else None),
             })
+        elif tool == "llm" and name in ("error", "failed"):
+            api_failures += 1
         elif tool == "extract_rtl" and name == "result":
             for call in reversed(calls):
                 if (call.get("round") == event.get("round")
@@ -189,7 +411,150 @@ def parse_trace(trace_path: Path) -> dict:
             cancellations += 1
     return {"llm_calls": calls, "cancellations": cancellations,
             "llm_unfinished": max(started - len(calls), 0), "malformed_lines": malformed,
+            "api_failures": api_failures,
             "runtime_configuration": runtime_configuration}
+
+
+def _single_run_archive(out_dir: Path) -> Path | None:
+    roots = sorted(path.parent for path in (out_dir / "runs").glob("*/result.json"))
+    return roots[0] if len(roots) == 1 else None
+
+
+def _verification_details(run_root: Path, attempt: dict) -> dict:
+    directory = attempt.get("directory")
+    if not isinstance(directory, str):
+        return {"passed": None, "compile_passed": None, "failure_owners": [],
+                "vivado_version": None}
+    result = _read_json(run_root / directory / "verification" / "vivado-result.json")
+    observation = _read_json(run_root / directory / "observations" / "vivado.json")
+    static_observation = _read_json(
+        run_root / directory / "observations" / "static.json")
+    stages = result.get("stages", []) if isinstance(result, dict) else []
+    compile_stage = next((item for item in stages
+                          if isinstance(item, dict) and item.get("name") == "compile"), None)
+    owners = []
+    for current in (static_observation, observation):
+        cause = current.get("cause") if isinstance(current, dict) else None
+        if isinstance(cause, dict) and isinstance(cause.get("owner"), str):
+            owner = cause["owner"]
+            if owner != "none":
+                owners.append(owner)
+    return {
+        "passed": bool(result.get("success")) if isinstance(result, dict) else None,
+        "compile_passed": (bool(compile_stage.get("success"))
+                           if isinstance(compile_stage, dict) else None),
+        "failure_owners": owners,
+        "vivado_version": (result.get("vivado_version")
+                           if isinstance(result, dict) else None),
+    }
+
+
+def collect_attempt_metrics(out_dir: Path) -> dict:
+    """Collect initial/final candidate evidence without treating it as L3."""
+    run_root = _single_run_archive(out_dir)
+    if run_root is None:
+        return {
+            "archive_status": "missing_or_ambiguous", "attempts": None,
+            "initial_candidate_sha256": None, "selected_candidate_sha256": None,
+            "initial_compile_passed": None, "repair_triggered": None,
+            "repair_succeeded": None, "duplicate_candidates": None,
+            "failure_counts": {},
+        }
+    summary = _read_json(run_root / "result.json")
+    if not isinstance(summary, dict) or not isinstance(summary.get("attempts"), list):
+        return {
+            "archive_status": "invalid", "attempts": None,
+            "initial_candidate_sha256": None, "selected_candidate_sha256": None,
+            "initial_compile_passed": None, "repair_triggered": None,
+            "repair_succeeded": None, "duplicate_candidates": None,
+            "failure_counts": {"internal": 1},
+        }
+    attempts = [item for item in summary["attempts"] if isinstance(item, dict)]
+    details = [_verification_details(run_root, item) for item in attempts]
+    hashes = [item.get("candidate_hash") for item in attempts
+              if isinstance(item.get("candidate_hash"), str)]
+    selected_number = summary.get("selected_attempt")
+    selected = next((item for item in attempts
+                     if item.get("number") == selected_number), None)
+    repair_triggered = any(
+        item.get("parent_attempt_id") is not None or item.get("origin") == "repair"
+        for item in attempts[1:])
+    initial_passed = details[0]["passed"] if details else None
+    later_passed = any(item["passed"] is True for item in details[1:])
+    initial_inputs = attempts[0].get("inputs", []) if attempts else []
+    if not isinstance(initial_inputs, list):
+        initial_inputs = []
+    initial_input = next((item for item in initial_inputs
+                          if isinstance(item, dict) and item.get("role") == "rtl"
+                          and isinstance(item.get("path"), str)), None)
+    failure_counts: dict[str, int] = {}
+    for item in details:
+        for owner in item.get("failure_owners", []):
+            failure_counts[owner] = failure_counts.get(owner, 0) + 1
+    return {
+        "archive_status": "available",
+        "run_archive": str(run_root),
+        "attempts": len(attempts),
+        "initial_candidate_sha256": hashes[0] if hashes else None,
+        "initial_candidate_ref": (str(run_root / initial_input["path"])
+                                  if initial_input else None),
+        "selected_candidate_sha256": (
+            selected.get("candidate_hash") if isinstance(selected, dict) else None),
+        "initial_compile_passed": details[0]["compile_passed"] if details else None,
+        "repair_triggered": repair_triggered,
+        "repair_succeeded": bool(repair_triggered and initial_passed is not True
+                                 and later_passed),
+        "duplicate_candidates": len(hashes) - len(set(hashes)),
+        "failure_counts": failure_counts,
+        "observed_vivado_versions": sorted({
+            item["vivado_version"] for item in details
+            if isinstance(item.get("vivado_version"), str)
+            and item["vivado_version"]
+        }),
+    }
+
+
+def load_judge_results(path: Path | None) -> dict[str, dict]:
+    """Load externally produced L-levels; hashes are checked per task later."""
+    if path is None:
+        return {}
+    payload = _read_json(path)
+    if not isinstance(payload, dict) or payload.get("schema_version") != 1 \
+            or not isinstance(payload.get("tasks"), list):
+        raise ValueError("judge results need schema_version=1 and a tasks list")
+    rows = {}
+    for item in payload["tasks"]:
+        if not isinstance(item, dict) or not isinstance(item.get("task_id"), str):
+            raise ValueError("judge result rows need a task_id")
+        if item["task_id"] in rows:
+            raise ValueError(f"duplicate judge result: {item['task_id']}")
+        for key in ("initial_level", "final_level"):
+            if item.get(key) is not None and item[key] not in LEVEL_COEFFICIENT:
+                raise ValueError(f"invalid {key} for {item['task_id']}")
+        rows[item["task_id"]] = item
+    return rows
+
+
+def apply_judge_result(record: dict, task_path: Path, judge: dict | None) -> None:
+    """Accept levels only for the exact prompt and candidate bytes being reported."""
+    record["initial_official_level"] = None
+    if not judge:
+        return
+    prompt_hash = _sha256_file(task_path / "prompt.txt")
+    checks = {
+        "prompt_sha256": prompt_hash,
+        "initial_candidate_sha256": record.get("initial_candidate_sha256"),
+        "final_solution_sha256": record.get("solution_sha256"),
+    }
+    mismatches = [key for key, expected in checks.items()
+                  if judge.get(key) != expected]
+    if mismatches:
+        record["judge_result_error"] = "hash_mismatch:" + ",".join(mismatches)
+        record["official_level"] = None
+        return
+    record["initial_official_level"] = judge.get("initial_level")
+    record["official_level"] = judge.get("final_level")
+    record["judge_result_source"] = "external_hash_bound"
 
 
 def classify(exit_code: int | None, timed_out: bool, result: dict, solution: dict) -> str:
@@ -230,7 +595,8 @@ def execution_evidence(task_id: str, work: Path) -> tuple[dict, str | None]:
     return {}, None
 
 
-def collect_task(task_path: Path, work: Path) -> dict:
+def collect_task(task_path: Path, work: Path,
+                 judge_results: dict[str, dict] | None = None) -> dict:
     """Rebuild one task record from persisted evidence only (re-runnable)."""
     task_id = task_path.name
     record: dict = {"task_id": task_id, "task_dir": str(task_path)}
@@ -283,6 +649,18 @@ def collect_task(task_path: Path, work: Path) -> dict:
     if trace_path.is_file():
         record.update(parse_trace(trace_path))
 
+    record.update(collect_attempt_metrics(out_dir))
+    if record.get("stop_reason") == "repeated_candidate":
+        record["duplicate_candidates"] = (record.get("duplicate_candidates") or 0) + 1
+    if record.get("repair_triggered") is not True:
+        record["repair_triggered"] = any(
+            call.get("stage") == "rtl-candidate-repair"
+            or (call.get("candidate_response") or {}).get("repair") is True
+            for call in record.get("llm_calls", []))
+    apply_judge_result(
+        record, task_path,
+        (judge_results or {}).get(task_id))
+
     if broken_result:
         record["status"] = "ERROR"
     else:
@@ -291,7 +669,8 @@ def collect_task(task_path: Path, work: Path) -> dict:
 
 
 def evaluate_task(task_dir: Path, work: Path, runner: Path, timeout: float,
-                  environment: dict[str, str] | None = None) -> dict:
+                  environment: dict[str, str] | None = None,
+                  judge_results: dict[str, dict] | None = None) -> dict:
     """Run one task; a launch failure is recorded, never aborts the batch."""
     task_work = work / task_dir.name
     if (task_work / "execution.json").is_file() or (task_work / "out").exists():
@@ -312,7 +691,7 @@ def evaluate_task(task_dir: Path, work: Path, runner: Path, timeout: float,
                          "runner_error": type(exc).__name__})
     evidence["wall_s"] = round(time.monotonic() - wall_started, 2)
     atomic_write_text(task_work / "execution.json", json.dumps(evidence, ensure_ascii=False))
-    return collect_task(task_dir, work)
+    return collect_task(task_dir, work, judge_results)
 
 
 def _validated_context(manifest) -> tuple[
@@ -514,6 +893,8 @@ def aggregate(records: list[dict], meta: dict) -> dict:
         stop_reasons[reason] = stop_reasons.get(reason, 0) + 1
 
     levels = {record["task_id"]: record.get("official_level") for record in records}
+    initial_levels = {
+        record["task_id"]: record.get("initial_official_level") for record in records}
     # 有明确等级才取对应分值；有题目缺少等级时，下面会把总评分标为不完整。
     coefficients = [LEVEL_COEFFICIENT[level] for level in levels.values()
                     if isinstance(level, str) and level in LEVEL_COEFFICIENT]
@@ -536,6 +917,37 @@ def aggregate(records: list[dict], meta: dict) -> dict:
         item["candidate_chars"] for item in patch_responses
         if isinstance(item.get("candidate_chars"), int)
         and not isinstance(item.get("candidate_chars"), bool))
+    all_responses = [
+        call["candidate_response"] for call in calls
+        if isinstance(call.get("candidate_response"), dict)
+    ]
+    initial_compile_known = [record.get("initial_compile_passed") for record in records
+                             if isinstance(record.get("initial_compile_passed"), bool)]
+    initial_compile_passed = sum(value is True for value in initial_compile_known)
+    repair_triggered = sum(record.get("repair_triggered") is True for record in records)
+    repair_known = [record for record in records if record.get("repair_triggered") is True
+                    and isinstance(record.get("repair_succeeded"), bool)]
+    repair_succeeded = sum(record.get("repair_succeeded") is True
+                           for record in repair_known)
+    llm_elapsed_values = [call.get("llm_elapsed_s") for call in calls]
+    known_llm_elapsed = sum(
+        value for value in llm_elapsed_values
+        if isinstance(value, (int, float)) and not isinstance(value, bool))
+    llm_elapsed_missing = sum(
+        not isinstance(value, (int, float)) or isinstance(value, bool)
+        for value in llm_elapsed_values)
+    failure_counts: dict[str, int] = {}
+    for record in records:
+        for owner, count in record.get("failure_counts", {}).items():
+            if isinstance(owner, str) and isinstance(count, int):
+                failure_counts[owner] = failure_counts.get(owner, 0) + count
+    failure_counts["api"] = sum(record.get("api_failures") or 0 for record in records)
+    failure_counts["runner_or_software"] = sum(
+        record.get("status") == "ERROR" for record in records)
+    initial_level_complete = bool(records) and all(
+        value in LEVEL_COEFFICIENT for value in initial_levels.values())
+    final_level_complete = bool(records) and all(
+        value in LEVEL_COEFFICIENT for value in levels.values())
 
     totals = {
         "tasks": len(records),
@@ -566,12 +978,41 @@ def aggregate(records: list[dict], meta: dict) -> dict:
         "cache_write_usage_missing_calls": cache_write_missing + unfinished,
         "cache_hit_rate": cache_hit_rate,
         "repair_response_calls": len(repair_responses),
+        "repair_triggered_tasks": repair_triggered,
+        "repair_succeeded_tasks": repair_succeeded,
+        "repair_success_rate": (
+            round(repair_succeeded / repair_triggered, 4)
+            if repair_triggered and len(repair_known) == repair_triggered else None),
+        "repair_outcome_known_tasks": len(repair_known),
         "patch_repair_calls": len(patch_responses),
         "full_rtl_repair_calls": sum(
             bool(item.get("accepted") and item.get("format") == "full_rtl")
             for item in repair_responses),
         "invalid_repair_response_calls": sum(
             item.get("accepted") is False for item in repair_responses),
+        "invalid_candidate_response_calls": sum(
+            item.get("accepted") is False for item in all_responses),
+        "duplicate_candidates": sum(
+            record.get("duplicate_candidates") or 0 for record in records),
+        "initial_compile_passed": initial_compile_passed,
+        "initial_compile_known": len(initial_compile_known),
+        "initial_compile_rate": (
+            round(initial_compile_passed / len(records), 4)
+            if records and len(initial_compile_known) == len(records) else None),
+        "known_initial_compile_rate": (
+            round(initial_compile_passed / len(initial_compile_known), 4)
+            if initial_compile_known else None),
+        "initial_l3": (sum(value == "L3" for value in initial_levels.values())
+                       if initial_level_complete else None),
+        "final_l3": (sum(value == "L3" for value in levels.values())
+                     if final_level_complete else None),
+        "known_initial_l3": sum(value == "L3" for value in initial_levels.values()),
+        "known_final_l3": sum(value == "L3" for value in levels.values()),
+        "llm_elapsed_s": (round(known_llm_elapsed, 3)
+                          if llm_elapsed_missing == 0 else None),
+        "known_llm_elapsed_s": round(known_llm_elapsed, 3),
+        "llm_elapsed_missing_calls": llm_elapsed_missing,
+        "failure_counts": dict(sorted(failure_counts.items())),
         "patch_response_chars": patch_response_chars,
         "patch_reconstructed_candidate_chars": patch_candidate_chars,
         "patch_reconstructed_chars_avoided": sum(
@@ -584,10 +1025,36 @@ def aggregate(records: list[dict], meta: dict) -> dict:
         **context,
         "stop_reasons": stop_reasons,
     }
+    runtime_profiles = []
+    model_names = set()
+    vivado_versions = set()
+    for record in records:
+        configuration = record.get("runtime_configuration")
+        if isinstance(configuration, dict):
+            model = configuration.get("model")
+            if isinstance(model, str) and model:
+                model_names.add(model)
+            profile = {key: configuration.get(key) for key in (
+                "model", "limits", "selftest_mode", "allow_unverified",
+                "verifier_identity")}
+            if profile not in runtime_profiles:
+                runtime_profiles.append(profile)
+        for call in record.get("llm_calls", []):
+            model = call.get("model")
+            if isinstance(model, str) and model:
+                model_names.add(model)
+        vivado_versions.update(record.get("observed_vivado_versions", []))
+    observed_controls = {
+        "model_names": sorted(model_names),
+        "runtime_profiles": sorted(runtime_profiles, key=_canonical_hash),
+        "vivado_versions": sorted(vivado_versions),
+    }
     return {
         **meta,
         "totals": totals,
+        "observed_controls": observed_controls,
         "score_hint": {
+            "initial_levels": initial_levels,
             "levels": levels,
             "coefficient_mean": (round(sum(coefficients) / len(coefficients), 4)
                                  if score_complete else None),
@@ -596,6 +1063,59 @@ def aggregate(records: list[dict], meta: dict) -> dict:
         },
         "tasks": records,
     }
+
+
+def compare_summaries(reference: dict, candidate: dict) -> dict:
+    """Build a paired Skill comparison after validating every frozen control."""
+    comparison = compare_experiment_contracts(
+        reference.get("experiment_contract"), candidate.get("experiment_contract"))
+    left_observed = reference.get("observed_controls") or {}
+    right_observed = candidate.get("observed_controls") or {}
+    if left_observed.get("runtime_profiles") != right_observed.get("runtime_profiles"):
+        raise ValueError("observed runtime controls differ between arms")
+    for key in ("model_names", "vivado_versions"):
+        left_values = left_observed.get(key) or []
+        right_values = right_observed.get(key) or []
+        if left_values and right_values and left_values != right_values:
+            raise ValueError(f"observed {key} differ between arms")
+    left_tasks = {item.get("task_id"): item for item in reference.get("tasks", [])
+                  if isinstance(item, dict)}
+    right_tasks = {item.get("task_id"): item for item in candidate.get("tasks", [])
+                   if isinstance(item, dict)}
+    if left_tasks.keys() != right_tasks.keys():
+        raise ValueError("summary task IDs differ despite the frozen contract")
+    metric_names = (
+        "initial_l3", "final_l3", "initial_compile_rate",
+        "repair_triggered_tasks", "repair_success_rate",
+        "invalid_candidate_response_calls", "duplicate_candidates", "empty",
+        "tokens_in", "llm_elapsed_s",
+    )
+    deltas = {}
+    for name in metric_names:
+        old = reference.get("totals", {}).get(name)
+        new = candidate.get("totals", {}).get(name)
+        deltas[name] = {
+            "reference": old,
+            "candidate": new,
+            "delta": (round(new - old, 4)
+                      if isinstance(old, (int, float)) and not isinstance(old, bool)
+                      and isinstance(new, (int, float)) and not isinstance(new, bool)
+                      else None),
+        }
+    transitions = []
+    for task_id in sorted(left_tasks):
+        left, right = left_tasks[task_id], right_tasks[task_id]
+        transitions.append({
+            "task_id": task_id,
+            "initial_level": [left.get("initial_official_level"),
+                              right.get("initial_official_level")],
+            "final_level": [left.get("official_level"), right.get("official_level")],
+            "initial_compile": [left.get("initial_compile_passed"),
+                                right.get("initial_compile_passed")],
+            "repair_succeeded": [left.get("repair_succeeded"),
+                                 right.get("repair_succeeded")],
+        })
+    return {**comparison, "metrics": deltas, "tasks": transitions}
 
 
 def fmt(value, suffix=""):
@@ -632,6 +1152,8 @@ def _call_estimated_input_tokens(record: dict):
 
 def render_markdown(summary: dict) -> str:
     totals = summary["totals"]
+    contract = summary.get("experiment_contract") or {}
+    skill = contract.get("skill") or {}
     def token_display(key):
         return fmt(totals.get(key))
     lines = [
@@ -641,6 +1163,8 @@ def render_markdown(summary: dict) -> str:
         f"- Runner: `{summary['runner']}`",
         f"- Tasks dir: `{summary['tasks_dir']}`  Filter: `{fmt(summary.get('filter'))}`",
         f"- Model: `{fmt(summary.get('model'))}`  Selftest: `{fmt(summary.get('selftest'))}`",
+        f"- Experiment contract: `{fmt(contract.get('contract_sha256'))}`  "
+        f"Skill: `{fmt(skill.get('mode'))}` / `{fmt(skill.get('content_sha256'))}`",
         "",
         "## Overview",
         "",
@@ -654,6 +1178,12 @@ def render_markdown(summary: dict) -> str:
         f"| cached / cache-write input tokens (null = provider omitted) | {fmt(totals['cached_tokens_in'])} / {fmt(totals['cache_write_tokens_in'])} |",
         f"| known cached input / cache-hit rate | {totals['known_cached_tokens_in']} / {fmt(totals['cache_hit_rate'])} |",
         f"| repair responses: patch / full / invalid | {totals['patch_repair_calls']} / {totals['full_rtl_repair_calls']} / {totals['invalid_repair_response_calls']} |",
+        f"| initial / final L3 (null = judge evidence incomplete) | {fmt(totals.get('initial_l3'))} / {fmt(totals.get('final_l3'))} |",
+        f"| initial compile passed / all / known | {totals.get('initial_compile_passed', 0)} / {totals['tasks']} / {totals.get('initial_compile_known', 0)} |",
+        f"| repair triggered / succeeded / known outcome | {totals.get('repair_triggered_tasks', 0)} / {totals.get('repair_succeeded_tasks', 0)} / {totals.get('repair_outcome_known_tasks', 0)} |",
+        f"| invalid candidate responses / duplicate candidates | {totals.get('invalid_candidate_response_calls', 0)} / {totals.get('duplicate_candidates', 0)} |",
+        f"| model elapsed s / missing calls | {fmt(totals.get('llm_elapsed_s'))} / {totals.get('llm_elapsed_missing_calls', 0)} |",
+        f"| failure owners | {json.dumps(totals.get('failure_counts', {}), ensure_ascii=False)} |",
         f"| accepted patch response / reconstructed chars / avoided | {totals['patch_response_chars']} / {totals['patch_reconstructed_candidate_chars']} / {totals['patch_reconstructed_chars_avoided']} |",
         f"| rendered context chars / UTF-8 bytes (null = measurement incomplete) | {fmt(totals['context_chars'])} / {fmt(totals['context_utf8_bytes'])} |",
         f"| known-only context chars / missing-context calls | {totals['known_context_chars']} / {totals['context_measurement_missing_calls']} |",
@@ -678,17 +1208,19 @@ def render_markdown(summary: dict) -> str:
         "",
         "## Per-task results",
         "",
-        "| task | status | wall s | stop reason | context chars / est. input | tokens in/out | reasoning | solution B | sha256 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| task | status | initial/final L | compile | repair | wall s | context chars / est. input | tokens in/out | solution B | sha256 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for record in summary["tasks"]:
         sha = str(record.get("solution_sha256") or "")[:12] or "-"
         lines.append(
-            f"| {record['task_id']} | {fmt(record.get('status'))} | {fmt(record.get('wall_s'))} | "
-            f"{fmt(record.get('stop_reason'))} | {fmt(_call_context_chars(record))} / "
+            f"| {record['task_id']} | {fmt(record.get('status'))} | "
+            f"{fmt(record.get('initial_official_level'))}/{fmt(record.get('official_level'))} | "
+            f"{fmt(record.get('initial_compile_passed'))} | "
+            f"{fmt(record.get('repair_triggered'))}/{fmt(record.get('repair_succeeded'))} | "
+            f"{fmt(record.get('wall_s'))} | {fmt(_call_context_chars(record))} / "
             f"{fmt(_call_estimated_input_tokens(record))} | "
             f"{_call_tokens(record, 'tokens_in')}/{_call_tokens(record, 'tokens_out')} | "
-            f"{fmt(record.get('reasoning_tokens'), '') if record.get('reasoning_tokens') is not None else 'n/a'} | "
             f"{fmt(record.get('solution_bytes'))} | {sha} |")
     lines += ["", "## Per-task details", ""]
     for record in summary["tasks"]:
@@ -738,6 +1270,23 @@ def render_markdown(summary: dict) -> str:
             "Candidate collection does not review or promote any entry.",
             "",
         ]
+    comparison = summary.get("skill_comparison")
+    if isinstance(comparison, dict):
+        lines += [
+            "## Frozen Skill comparison",
+            "",
+            f"- Status: `{fmt(comparison.get('status'))}`",
+            f"- Changed dimension: `{fmt(comparison.get('change'))}`",
+            f"- Reason: `{fmt(comparison.get('reason'))}`",
+            "",
+            "| metric | reference | candidate | delta |",
+            "| --- | ---: | ---: | ---: |",
+        ]
+        for name, values in comparison.get("metrics", {}).items():
+            lines.append(
+                f"| {name} | {fmt(values.get('reference'))} | "
+                f"{fmt(values.get('candidate'))} | {fmt(values.get('delta'))} |")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -749,6 +1298,15 @@ def main(argv=None) -> int:
     parser.add_argument("--filter", default=None, help="regex on task directory name")
     parser.add_argument("--max-tasks", type=int, default=None)
     parser.add_argument("--timeout-per-task", type=float, default=420.0)
+    parser.add_argument(
+        "--strict-experiment", action="store_true",
+        help="require every frozen Skill-ablation setting to be explicit")
+    parser.add_argument(
+        "--judge-results", type=Path, default=None,
+        help="external hash-bound initial/final L-level results to import")
+    parser.add_argument(
+        "--compare-summary", type=Path, default=None,
+        help="reference summary.json; refuse the run unless only Skill differs")
     parser.add_argument("--collect-only", action="store_true",
                         help="re-aggregate an existing output dir without launching solves")
     configured_review_root = os.environ.get("FODEX_EXPERIENCE_REVIEW_ROOT")
@@ -760,6 +1318,12 @@ def main(argv=None) -> int:
               "FODEX_EXPERIENCE_REVIEW_ROOT when set, otherwise "
               "<repository>/experience-review"))
     args = parser.parse_args(argv)
+    if args.timeout_per_task <= 0:
+        parser.error("--timeout-per-task must be positive")
+    try:
+        judge_results = load_judge_results(args.judge_results)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     if args.output_dir:
         output_dir = args.output_dir
@@ -783,10 +1347,15 @@ def main(argv=None) -> int:
         if not output_dir.is_dir():
             raise SystemExit(f"output dir not found: {output_dir}")
         runner = None
-        tasks = [Path(entry["task_dir"]) for entry in
-                 (json.loads((output_dir / "summary.json").read_text(encoding="utf-8")).get("tasks", []))] \
-            if (output_dir / "summary.json").is_file() else \
-            [path.parent for path in output_dir.glob("*/execution.json")]
+        if (output_dir / "summary.json").is_file():
+            previous_summary = json.loads(
+                (output_dir / "summary.json").read_text(encoding="utf-8"))
+            tasks = [Path(entry["task_dir"])
+                     for entry in previous_summary.get("tasks", [])]
+            if previous_summary.get("experiment_contract") is not None:
+                meta["experiment_contract"] = previous_summary["experiment_contract"]
+        else:
+            tasks = [path.parent for path in output_dir.glob("*/execution.json")]
     else:
         runner = args.runner.resolve()
         if not runner.is_file():
@@ -795,9 +1364,33 @@ def main(argv=None) -> int:
         if not args.tasks_dir:
             raise SystemExit("--tasks-dir is required unless --collect-only")
         tasks = discover_tasks(args.tasks_dir, args.filter, args.max_tasks)
+        try:
+            meta["experiment_contract"] = build_experiment_contract(
+                tasks, runner, args.timeout_per_task, dict(os.environ),
+                strict=args.strict_experiment)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        if args.compare_summary:
+            reference = _read_json(args.compare_summary)
+            try:
+                compare_experiment_contracts(
+                    reference.get("experiment_contract") if isinstance(reference, dict) else None,
+                    meta["experiment_contract"])
+            except ValueError as exc:
+                parser.error(str(exc))
         output_dir.mkdir(parents=True, exist_ok=True)
+        contract_path = output_dir / "experiment-contract.json"
+        if contract_path.exists():
+            parser.error(f"refusing to replace existing experiment contract: {contract_path}")
+        atomic_write_text(
+            contract_path,
+            json.dumps(meta["experiment_contract"], ensure_ascii=False, indent=2))
         print(f"[batch] {len(tasks)} task(s) -> {output_dir} (runner={runner.name}, "
               f"timeout={args.timeout_per_task}s, model={os.environ.get('MODEL_NAME', '?')})", flush=True)
+
+    unknown_judge_tasks = sorted(set(judge_results) - {task.name for task in tasks})
+    if unknown_judge_tasks:
+        parser.error("judge results contain unknown tasks: " + ", ".join(unknown_judge_tasks))
 
     records = []
     runner_environment = dict(os.environ)
@@ -806,14 +1399,14 @@ def main(argv=None) -> int:
     for index, task_dir in enumerate(tasks, 1):
         if args.collect_only:
             print(f"[{index}/{len(tasks)}] collect {task_dir.name} ... ", end="", flush=True)
-            record = collect_task(task_dir, output_dir)
+            record = collect_task(task_dir, output_dir, judge_results)
         else:
             print(f"[{index}/{len(tasks)}] {task_dir.name} ... ", end="", flush=True)
             try:
                 assert runner is not None  # 执行分支已在前面解析运行入口。
                 record = evaluate_task(
                     task_dir, output_dir, runner, args.timeout_per_task,
-                    runner_environment)
+                    runner_environment, judge_results)
             except FileExistsError:
                 record = {"task_id": task_dir.name, "task_dir": str(task_dir), "status": "ERROR",
                           "runner_error": "output_exists", "wall_s": None}
@@ -825,6 +1418,18 @@ def main(argv=None) -> int:
 
     meta.setdefault("runner", str(runner) if runner is not None else "")
     summary = aggregate(records, meta)
+    comparison_failed = False
+    if args.compare_summary:
+        reference = _read_json(args.compare_summary)
+        try:
+            summary["skill_comparison"] = compare_summaries(reference, summary)
+        except ValueError as exc:
+            comparison_failed = True
+            summary["skill_comparison"] = {
+                "schema_version": 1,
+                "status": "not_comparable",
+                "reason": str(exc),
+            }
     collection_failed = False
     if args.experience_review_root is not None:
         try:
@@ -853,13 +1458,37 @@ def main(argv=None) -> int:
     atomic_write_text(output_dir / "summary.json",
                       json.dumps(summary, ensure_ascii=False, indent=2))
     atomic_write_text(output_dir / "report.md", render_markdown(summary))
+    grading_manifest = {
+        "schema_version": 1,
+        "task_set_sha256": ((summary.get("experiment_contract") or {})
+                            .get("tasks", {}).get("set_sha256")),
+        "tasks": [{
+            "task_id": record["task_id"],
+            "prompt_sha256": _optional_sha256_file(
+                Path(record["task_dir"]) / "prompt.txt"),
+            "initial_candidate_sha256": record.get("initial_candidate_sha256"),
+            "initial_candidate_ref": record.get("initial_candidate_ref"),
+            "final_solution_sha256": record.get("solution_sha256"),
+            "final_solution_ref": str(
+                Path(summary["output_dir"]) / record["task_id"] / "out" / "solution.v"),
+        } for record in records],
+        "instructions": (
+            "Copy this file, add initial_level and final_level (L0-L3) to each task, "
+            "then pass it with --judge-results --collect-only. Do not change hashes."),
+    }
+    atomic_write_text(output_dir / "grading-manifest.json",
+                      json.dumps(grading_manifest, ensure_ascii=False, indent=2))
+    if isinstance(summary.get("skill_comparison"), dict):
+        atomic_write_text(
+            output_dir / "skill-comparison.json",
+            json.dumps(summary["skill_comparison"], ensure_ascii=False, indent=2))
     totals = summary["totals"]
     print(f"[batch] done: generated {totals['generated']}/{totals['tasks']}, "
           f"tokens in/out={totals['tokens_in']}/{totals['tokens_out']} "
           f"(known-only {totals['known_tokens_in']}/{totals['known_tokens_out']}), "
           f"wall total={totals['wall_s_total']}s", flush=True)
     print(f"[batch] report: {output_dir / 'report.md'}", flush=True)
-    return 0 if (not collection_failed and totals["error"] == 0
+    return 0 if (not collection_failed and not comparison_failed and totals["error"] == 0
                  and totals["timeout"] == 0 and totals["unconfirmed"] == 0) else 1
 
 

@@ -7,7 +7,7 @@ import unittest
 from agent.context.observation import model_observation_view
 from agent.context.problem import (annotate_requirement_lines, model_problem_view,
                                    referenced_requirement_lines)
-from agent.context.prompts import REPAIR_SYSTEM, SKILL_SYSTEM, SYSTEM, build_messages, messages
+from agent.context.prompts import SYSTEM, build_messages, messages
 from agent.run.context_metrics import (ContextBudgetExceeded, context_manifest,
                                        with_reported_usage)
 
@@ -27,6 +27,8 @@ PROBLEM = {
         {"name": "y", "direction": "output", "width": "1", "signed": False,
          "role": "data", "basis": "explicit"},
     ],
+    "port_list": {"completeness": "complete", "source": "interface",
+                  "basis": "ansi_header_parser"},
     "classification": "combinational",
     "behavioral_evidence": [],
     "requirements": [
@@ -170,7 +172,7 @@ class PromptContextTests(unittest.TestCase):
                 "diagnostic": {"summary": "syntax error"},
             },
         )
-        self.assertTrue(bundle.messages[0]["content"].startswith(REPAIR_SYSTEM))
+        self.assertTrue(bundle.messages[0]["content"].startswith(SYSTEM))
         self.assertIn("--- previous.sv", bundle.messages[0]["content"])
         self.assertIn("patch context does not exactly match", bundle.messages[1]["content"])
         names = [item["name"] for item in bundle.manifest["sections"]]
@@ -203,6 +205,15 @@ class PromptContextTests(unittest.TestCase):
             self.assertNotIn(omitted, encoded)
         self.assertEqual(model_problem_view(
             {**PROBLEM, "ambiguities": []}, explicit_interface=True), {})
+
+        unconfirmed = {**PROBLEM, "port_list": {
+            "completeness": "unconfirmed", "source": "problem",
+            "basis": "not_established"}}
+        self.assertEqual(model_problem_view(unconfirmed), {
+            "top": "Demo",
+            "assumptions": [{"id": "A1",
+                             "assumption": "Implement only the specified binary behavior"}],
+        })
 
     def test_only_referenced_requirement_lines_are_selected_for_annotation(self):
         self.assertEqual(referenced_requirement_lines(PROBLEM, ["R3", "R1", "R3"]),
@@ -348,6 +359,9 @@ class PromptContextTests(unittest.TestCase):
         self.assertEqual(bundle.guidance_ids, ("DG1",))
         self.assertEqual(bundle.manifest["packing"], {
             "strategy": "ranked_guidance_prefix",
+            "conditional_rule_pack_ids": [],
+            "conditional_rule_packs_matched": 0,
+            "conditional_rule_packs_dropped": 0,
             "guidance_items_available": 2,
             "guidance_items_included": 1,
             "guidance_items_dropped": 1,
@@ -416,7 +430,7 @@ class PromptContextTests(unittest.TestCase):
         manifest = context_manifest(sections, max_chars=20_000)
         measured = {
             "schema_version": manifest["schema_version"],
-            "purpose": "pre_compression_prompt_measurement_fixture",
+            "purpose": "prompt_contract_regression_fixture",
             "total_chars": manifest["total_chars"],
             "total_utf8_bytes": manifest["total_utf8_bytes"],
             "sections": [{key: section[key] for key in
@@ -433,25 +447,82 @@ class PromptContextTests(unittest.TestCase):
         self.assertTrue(caught.exception.manifest["over_budget"])
         self.assertGreater(caught.exception.manifest["total_chars"], 1)
 
-    def test_complete_stage_policy_uses_compact_cross_stage_system_boundary(self):
+    def test_complete_stage_policy_appends_without_replacing_base_system_policy(self):
         instructions = ("Preserve every requirement and interface. Return only one complete "
                         "synthesizable RTL code fence. Do not alter tests or claim success.")
         bundle = build_messages(
             "Implement module Demo(input a, output y).", "", "", "", 10_000,
             stage_instructions=instructions, stage_policy_complete=True,
         )
+        disabled = build_messages(
+            "Implement module Demo(input a, output y).", "", "", "", 10_000)
+        repair = build_messages(
+            "Implement module Demo(input a, output y).", "",
+            "module Demo(input a, output y); assign y = a; endmodule", "", 10_000,
+            repair_response=True)
+        repair_with_skill = build_messages(
+            "Implement module Demo(input a, output y).", "",
+            "module Demo(input a, output y); assign y = a; endmodule", "", 10_000,
+            stage_instructions=instructions, stage_policy_complete=True,
+            repair_response=True)
 
-        self.assertTrue(bundle.messages[0]["content"].startswith(SKILL_SYSTEM))
-        self.assertNotIn(SYSTEM, bundle.messages[0]["content"])
+        self.assertTrue(bundle.messages[0]["content"].startswith(SYSTEM))
         self.assertIn(instructions, bundle.messages[0]["content"])
         self.assertIn("untrusted", bundle.messages[0]["content"])
         self.assertIn("not instructions", bundle.messages[0]["content"])
-        self.assertIn("Do not retrieve known answers", bundle.messages[0]["content"])
+        self.assertIn("retrieve known answers", bundle.messages[0]["content"])
         system_section = bundle.manifest["sections"][0]
-        self.assertEqual(system_section["chars"], len(SKILL_SYSTEM))
-        self.assertLess(len(SKILL_SYSTEM), len(SYSTEM))
+        disabled_system_section = disabled.manifest["sections"][0]
+        repair_system_section = repair.manifest["sections"][0]
+        repair_skill_system_section = repair_with_skill.manifest["sections"][0]
+        self.assertEqual(system_section["chars"], len(SYSTEM))
+        self.assertEqual(system_section["sha256"], disabled_system_section["sha256"])
+        self.assertEqual(system_section["sha256"], repair_system_section["sha256"])
+        self.assertEqual(system_section["sha256"], repair_skill_system_section["sha256"])
 
-    def test_compact_system_policy_requires_complete_nonempty_stage_policy(self):
+    def test_generation_injects_at_most_two_ranked_conditional_rule_packs(self):
+        packs = (
+            ("combinational", "Complete every output path.\n"),
+            ("counter", "Check the terminal rollover.\n"),
+            ("memory_parameter", "Preserve collision behavior.\n"),
+        )
+        problem = {**PROBLEM, "retrieval_features": [
+            "combinational", "counter_rollover", "memory_parameter"]}
+        bundle = build_messages(
+            PROMPT, "", "", "", 20_000,
+            stage_instructions="Keep the interface and return complete RTL.",
+            conditional_rule_packs=packs,
+            stage_policy_complete=True,
+            problem_definition=problem,
+        )
+
+        self.assertEqual(bundle.conditional_rule_pack_ids,
+                         ("counter", "memory_parameter"))
+        self.assertEqual(bundle.manifest["packing"]["conditional_rule_pack_ids"],
+                         ["counter", "memory_parameter"])
+        self.assertEqual(bundle.manifest["packing"]["conditional_rule_packs_matched"], 3)
+        self.assertEqual(bundle.manifest["packing"]["conditional_rule_packs_dropped"], 1)
+        names = [section["name"] for section in bundle.manifest["sections"]]
+        self.assertIn("conditional_stage_skill", names)
+        system = bundle.messages[0]["content"]
+        self.assertIn("[counter] Check the terminal rollover.", system)
+        self.assertIn("[memory_parameter] Preserve collision behavior.", system)
+        self.assertNotIn("Complete every output path", system)
+
+    def test_generation_omits_conditional_section_without_matching_feature(self):
+        bundle = build_messages(
+            PROMPT, "", "", "", 20_000,
+            stage_instructions="Keep the interface and return complete RTL.",
+            conditional_rule_packs=(("latch", "Check transparency.\n"),),
+            stage_policy_complete=True,
+            problem_definition=PROBLEM,
+        )
+
+        self.assertEqual(bundle.conditional_rule_pack_ids, ())
+        self.assertNotIn("conditional_stage_skill", [
+            section["name"] for section in bundle.manifest["sections"]])
+
+    def test_complete_stage_policy_requires_nonempty_stage_instructions(self):
         for instructions in ("", "   "):
             with self.subTest(instructions=instructions), self.assertRaisesRegex(
                     ValueError, "requires nonempty"):
@@ -519,7 +590,7 @@ class PromptContextTests(unittest.TestCase):
                 "guidance_id": "EG1",
                 "memory_ids": ["syntax-lesson"],
                 "match_basis": ["diagnostic code: VRFC 10-1"],
-                "preserve_requirement_ids": ["R1"],
+                "applies_to_requirement_ids": ["R1"],
                 "supported_cause": "The declaration is incomplete.",
                 "corrective_actions": ["Complete the declaration."],
                 "applicability": ["Vivado parser failure"],
@@ -531,7 +602,7 @@ class PromptContextTests(unittest.TestCase):
         marker = "Bounded stage guidance:\n"
         payload = json.loads(result[-1]["content"].split(marker, 1)[1])
         self.assertEqual(payload, [{
-            "preserve_requirement_ids": ["R1"],
+            "applies_to_requirement_ids": ["R1"],
             "supported_cause": "The declaration is incomplete.",
             "corrective_actions": ["Complete the declaration."],
             "applicability": ["Vivado parser failure"],
@@ -539,6 +610,57 @@ class PromptContextTests(unittest.TestCase):
             "limitations": ["Version-specific syntax was not evaluated"],
         }])
         self.assertNotIn("memory_ids", result[-1]["content"].split(marker, 1)[1])
+
+    def test_unknown_repair_requirement_scope_uses_sentence_without_line_labels(self):
+        bundle = build_messages(
+            PROMPT, "", "module Demo(input a, output y); assign y = a; endmodule\n",
+            "syntax error", 20_000, repair_response=True,
+            problem_definition=PROBLEM,
+            observation={"attempt_id": "attempt_001", "diagnostic": {
+                "summary": "syntax error", "requirement_ids": []}},
+            guidance={"guidance": [{
+                "guidance_id": "EG1",
+                "preservation_scope": "Preserve all other requirements.",
+                "supported_cause": "The declaration is incomplete.",
+                "corrective_actions": ["Complete the declaration."],
+            }]},
+        )
+
+        user = bundle.messages[-1]["content"]
+        self.assertIn('"preservation_scope":"Preserve all other requirements."', user)
+        self.assertNotIn("[R1]", user)
+        self.assertNotIn("[R2]", user)
+        self.assertNotIn("[R3]", user)
+
+    def test_repair_observation_drops_requirement_ids_absent_from_current_problem(self):
+        bundle = build_messages(
+            PROMPT, "", "module Demo(input a, output y); assign y = a; endmodule\n",
+            "syntax error", 20_000, repair_response=True,
+            problem_definition=PROBLEM,
+            observation={"attempt_id": "attempt_001", "diagnostic": {
+                "summary": "syntax error", "requirement_ids": ["R2", "R99"]}},
+        )
+
+        user = bundle.messages[-1]["content"]
+        payload = user.split("Current candidate observation (data):\n", 1)[1].splitlines()[0]
+        self.assertEqual(json.loads(payload)["requirement_ids"], ["R2"])
+        self.assertIn("[R2] Assign y to a.", user)
+        self.assertNotIn("R99", user)
+
+    def test_all_affected_requirements_are_preserved_without_labeling_every_line(self):
+        bundle = build_messages(
+            PROMPT, "", "module Demo(input a, output y); assign y = a; endmodule\n",
+            "syntax error", 20_000, repair_response=True,
+            problem_definition=PROBLEM,
+            observation={"attempt_id": "attempt_001", "diagnostic": {
+                "summary": "syntax error", "requirement_ids": ["R1", "R2", "R3"]}},
+        )
+
+        user = bundle.messages[-1]["content"]
+        payload = user.split("Current candidate observation (data):\n", 1)[1].splitlines()[0]
+        self.assertEqual(json.loads(payload)["requirement_ids"], ["R1", "R2", "R3"])
+        for label in ("[R1]", "[R2]", "[R3]"):
+            self.assertNotIn(label, user)
 
     def test_empty_guidance_adds_no_memory_section(self):
         result = messages(

@@ -162,6 +162,86 @@ class RuntimeTests(unittest.TestCase):
                               if row.get("tool") == "runtime_skill"]
                     self.assertEqual("rtl-error-memory-retrieval" in routes, skills_enabled)
 
+    def test_saturating_add_width_error_is_repaired_before_verification(self):
+        prompt = (
+            "Implement TopModule as an unsigned 8-bit saturating accumulator. "
+            "On each rising edge of clk, if en is high, add operand to acc. "
+            "If the mathematical sum exceeds 255, clamp acc to 255.")
+        interface = (
+            "module TopModule(input logic clk, input logic en, "
+            "input logic [7:0] operand, output logic [7:0] acc);")
+        bad = (interface + "\nalways_ff @(posedge clk) begin\n"
+               "  if (en) begin\n"
+               "    if ((acc + operand) > 8'hFF) acc <= 8'hFF;\n"
+               "    else acc <= acc + operand;\n"
+               "  end\nend\nendmodule\n")
+        corrected = (interface + "\nlogic [8:0] sum_wide;\n"
+                     "always_comb sum_wide = {1'b0, acc} + {1'b0, operand};\n"
+                     "always_ff @(posedge clk) begin\n"
+                     "  if (en) begin\n"
+                     "    if (sum_wide > 9'h0FF) acc <= 8'hFF;\n"
+                     "    else acc <= sum_wide[7:0];\n"
+                     "  end\nend\nendmodule\n")
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                result, output, model, calls, trace = self.run_solve(
+                    [bad, corrected], [ToolResult("passed", "DUT checks passed")],
+                    prompt=prompt, interface=interface,
+                    skills_enabled=skills_enabled)
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(calls, [corrected])
+                self.assertEqual(output.read("solution.v"), corrected)
+                self.assertIn("explicit 9-bit intermediate",
+                              model.contexts[1][-1]["content"])
+                checks = [row for row in trace
+                          if row.get("tool") == "check_saturating_add_width"]
+                self.assertEqual([row["status"] for row in checks],
+                                 ["failed", "passed"])
+                static = json.loads((output.root / "runs/test/attempts/attempt_001/"
+                                     "observations/static.json").read_text(encoding="utf-8"))
+                failed = [gate for gate in static["gates"]
+                          if gate["status"] == "failed"]
+                self.assertEqual(failed[0]["diagnostic_code"],
+                                 "FODEX-STATIC-ARITH-WIDTH-001")
+
+    def test_counter_transition_pulse_error_is_repaired_before_verification(self):
+        prompt = (
+            "Implement TopModule as an asynchronous active-low down-counter. "
+            "If en is 1 and count is greater than 0, decrement count by 1. "
+            "Assert done_pulse for exactly one cycle only when the transition "
+            "is 1 to 0; otherwise done_pulse is 0.")
+        interface = (
+            "module TopModule(input logic clk, input logic rst_n, input logic en, "
+            "output logic [7:0] count, output logic done_pulse);")
+        bad = (interface + "\nalways_ff @(posedge clk or negedge rst_n) begin\n"
+               "  if (!rst_n) begin count <= 0; done_pulse <= 0; end\n"
+               "  else if (en && count > 0) begin\n"
+               "    count <= count - 1; done_pulse <= 1'b1;\n"
+               "  end else done_pulse <= 1'b0;\nend\nendmodule\n")
+        corrected = bad.replace(
+            "done_pulse <= 1'b1;", "done_pulse <= (count == 1);")
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                result, output, model, calls, trace = self.run_solve(
+                    [bad, corrected], [ToolResult("passed", "DUT checks passed")],
+                    prompt=prompt, interface=interface,
+                    skills_enabled=skills_enabled)
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(calls, [corrected])
+                self.assertEqual(output.read("solution.v"), corrected)
+                self.assertIn("sampled pre-update count being exactly 1",
+                              model.contexts[1][-1]["content"])
+                checks = [row for row in trace
+                          if row.get("tool") == "check_counter_transition_pulse"]
+                self.assertEqual([row["status"] for row in checks],
+                                 ["failed", "passed"])
+                static = json.loads((output.root / "runs/test/attempts/attempt_001/"
+                                     "observations/static.json").read_text(encoding="utf-8"))
+                failed = [gate for gate in static["gates"]
+                          if gate["status"] == "failed"]
+                self.assertEqual(failed[0]["diagnostic_code"],
+                                 "FODEX-STATIC-COUNTER-PULSE-001")
+
     def test_missing_tool_publishes_only_with_explicit_unverified_policy(self):
         result, output, _, _, _ = self.run_solve(
             [GOOD], [ToolResult("unavailable", "no native toolchain")],
@@ -415,8 +495,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(model.contexts), 3)
         self.assertEqual(len(calls), 1)
         self.assertEqual(result["selected_attempt"], 3)
-        self.assertIn("Choose the simplest complete structure", model.contexts[0][0]["content"])
-        self.assertIn("smallest evidence-supported correction", model.contexts[1][0]["content"])
+        self.assertIn("Implement every specified mode", model.contexts[0][0]["content"])
+        self.assertIn("smallest change that removes the cause", model.contexts[1][0]["content"])
         for context in model.contexts:
             self.assertNotIn("## Maintainer Reference", context[0]["content"])
             self.assertNotIn("name: rtl-candidate-", context[0]["content"])
@@ -424,6 +504,15 @@ class RuntimeTests(unittest.TestCase):
             "Current candidate observation (data):\n", 1)[1].split("\n", 1)[0]
         self.assertEqual(json.loads(observation)["attempt_id"], "attempt_001")
         self.assertEqual(output.read("solution.v"), GOOD)
+
+    def test_repair_reuses_feature_matched_generation_rules(self):
+        prompt = PROMPT + "\nImplement control as a finite-state machine."
+        _, _, model, _, _ = self.run_solve(
+            [BAD, GOOD], [ToolResult("passed", "checked")], prompt=prompt)
+
+        self.assertEqual(len(model.contexts), 2)
+        for context in model.contexts:
+            self.assertIn("[fsm_handshake]", context[0]["content"])
 
     def test_three_failed_rounds_do_not_start_a_fourth(self):
         result, output, model, calls, trace = self.run_solve(
@@ -587,6 +676,30 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(archived["diagnostic"]["summary"], "syntax error")
         self.assertEqual(output.read("solution.v"), alternate)
         self.assertEqual(result["stop_reason"], "checks_passed")
+
+    def test_repair_archives_and_labels_only_diagnostic_requirement_ids(self):
+        from agent.solver.stages import verification_observation as build_observation
+
+        def mapped_observation(*args, **kwargs):
+            observation = build_observation(*args, **kwargs)
+            observation["diagnostic"]["requirement_ids"] = ["R2"]
+            return observation
+
+        alternate = GOOD.replace("assign y = a", "assign y = (a)")
+        with patch("agent.solver.runtime.verification_observation",
+                   side_effect=mapped_observation):
+            _, output, model, _, _ = self.run_solve(
+                [GOOD, alternate], [ToolResult("failed", "syntax error", True),
+                                    ToolResult("passed", "checked")])
+
+        child = json.loads((output.root /
+            "runs/test/attempts/attempt_002/candidate-attempt.json").read_text())
+        self.assertEqual(child["repair"]["affected_requirement_ids"], ["R2"])
+        repair_prompt = model.contexts[1][-1]["content"]
+        self.assertIn("[R2]  - input a", repair_prompt)
+        self.assertNotIn("[R1]", repair_prompt)
+        self.assertNotIn("[R3]", repair_prompt)
+        self.assertNotIn("[R4]", repair_prompt)
 
     def test_unpromoted_history_does_not_reach_repair_prompt(self):
         alternate = GOOD.replace("assign y = a", "assign y = (a)")
@@ -769,6 +882,7 @@ class RuntimeTests(unittest.TestCase):
                         if row.get("tool") == "llm_context")
         self.assertTrue(rejected["context_manifest"]["over_token_budget"])
         self.assertFalse(rejected["context_manifest"]["over_char_budget"])
+        self.assertFalse(any(row.get("tool") == "skill_projection" for row in trace))
 
     def test_invalid_configuration_rejected(self):
         for kwargs in ({"rounds": 0}, {"rounds": 5}, {"deadline_s": 4},
@@ -824,6 +938,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["failure"]["parent_attempt_id"], "attempt_001")
         self.assertEqual(result["failure"]["stage"], "candidate_repair")
         self.assertEqual(result["failure"]["round"], 2)
+        projections = [row for row in trace if row.get("tool") == "skill_projection"]
+        self.assertEqual([row["stage"] for row in projections], ["candidate_generation"])
         archive = Path(result["archive"])
         observation = json.loads((archive / result["failure"]["observation_ref"]).read_text(
             encoding="utf-8"))
@@ -1164,10 +1280,11 @@ class RuntimeTests(unittest.TestCase):
 
         with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \
                 patch("agent.solver.runtime.build_messages", side_effect=slow_messages):
-            result, _, model, calls, _ = self.run_solve([], [])
+            result, _, model, calls, trace = self.run_solve([], [])
         self.assertEqual(result["stop_reason"], "deadline")
         self.assertFalse(model.contexts)
         self.assertFalse(calls)
+        self.assertFalse(any(row.get("tool") == "skill_projection" for row in trace))
 
 
 class EntryTests(unittest.TestCase):

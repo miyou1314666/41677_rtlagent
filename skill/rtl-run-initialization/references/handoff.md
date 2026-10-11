@@ -15,7 +15,7 @@ continue to identify the same run.
   },
   "sources": [
     {
-      "kind": "problem | interface | behavioral_evidence",
+      "kind": "problem | interface",
       "present": true,
       "content_hash": "sha256:...",
       "archive_ref": "run_owned_reference"
@@ -32,7 +32,9 @@ continue to identify the same run.
   "limits": {
     "max_generation_attempts": 1,
     "max_repair_attempts": 0,
-    "max_total_candidates": 1
+    "max_total_candidates": 1,
+    "max_guidance_context_chars": 1,
+    "max_estimated_context_tokens": 1000
   },
   "publication_policy": {
     "allow_unverified": false
@@ -43,9 +45,9 @@ continue to identify the same run.
       "profile": "configured_generation_profile"
     },
     "verifier": {
-      "identity": "configured_non_secret_identity_or_null",
-      "availability": "configured | unavailable_by_policy",
-      "stages": []
+      "identity": "configured_non_secret_identity",
+      "availability": "configured",
+      "stages": ["preflight", "compile", "elaborate", "simulate", "synthesize"]
     }
   },
   "storage": {
@@ -70,9 +72,13 @@ process clock and are not portable wall-clock timestamps. Refresh remaining work
 time from the deadline at stage boundaries; a saved remaining-time value records
 that instant.
 
-Capabilities describe the supplied configuration. Actual probe and tool outcomes
-belong to later observations. A source marked absent has no usable archive
-reference. Attempt and observation references resolve within this run.
+Capabilities describe the supplied configuration. The stage list is a superset,
+not a promise that every stage will run; the attempt-specific verification plan
+chooses the actual path later. Actual probe and tool outcomes belong to later
+observations. A source marked absent has no usable archive reference. The current
+host records only problem and optional interface sources here, not separate
+behavioral-evidence attachments. Attempt and observation references resolve
+within this run.
 
 Current Python mapping is documented in
 [the integration notes](../../../docs/skill-references/rtl-run-initialization.md).

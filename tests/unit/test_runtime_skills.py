@@ -9,11 +9,14 @@ import unittest
 from agent.context.experience import DEFAULT_CATALOGS, ExperienceCatalogError, catalog_snapshot
 from agent.context.guidance import model_guidance_chars
 from agent.context.prompts import build_messages
-from agent.context.runtime_skills import (MODEL_EXECUTION_SKILL_IDS, RUNTIME_SKILL_IDS,
-                                          RuntimeSkillCatalog)
-from agent.solver.stages import (decompose_problem, design_guidance, error_guidance,
-                                 extract_experience, static_observation,
-                                 verification_observation)
+from agent.context.runtime_skills import (CONDITIONAL_RULE_PACK_IDS,
+                                          MODEL_EXECUTION_SKILL_IDS,
+                                          RUNTIME_SKILL_IDS, RuntimeSkillCatalog,
+                                          select_conditional_rule_packs)
+from agent.solver.stages import (affected_requirement_ids, decompose_problem,
+                                 design_guidance, error_guidance, extract_experience,
+                                 static_observation, verification_observation)
+from agent.tools.rtl import module_ports
 from agent.verification.base import ToolResult
 
 
@@ -71,17 +74,23 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
         catalog = RuntimeSkillCatalog()
         expected_markers = {
             "rtl-candidate-generation": (
-                "Choose the simplest complete structure",
-                "Preserve every required behavior",
-                "Do not add or alter a testbench",
+                "highest authority",
+                "Implement every specified mode",
+                "overlapping drivers",
+                "old=1,input=1",
+                "exactly\n  `1+R` attempts",
+                "missing, reordered and repeated tokens",
                 "Return only one complete `verilog` code fence",
             ),
             "rtl-candidate-repair": (
-                "smallest evidence-supported correction",
-                "Preserve unrelated logic and every required behavior",
-                "Do not change constraints or frozen test expectations",
-                "prefer one `diff` fence with exact headers",
-                "return only one complete",
+                "candidate's first",
+                "smallest change that removes the cause",
+                "Environment, license\nand board-configuration failures",
+                "changing a\n  temporary does not recompute",
+                "exactly `1+R` attempts",
+                "missing, reordered and repeated tokens",
+                "Never alter constraints",
+                "one `diff` fence with exact headers",
             ),
         }
         for name in MODEL_EXECUTION_SKILL_IDS:
@@ -95,7 +104,26 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 self.assertNotIn("## Maintainer Reference", skill.model_instructions)
                 self.assertNotIn("The loader hashes this complete", skill.model_instructions)
                 self.assertLess(len(skill.model_instructions), len(full_bytes.decode("utf-8")))
+                if name == "rtl-candidate-generation":
+                    self.assertGreaterEqual(len(skill.model_instructions), 800)
+                    self.assertLessEqual(len(skill.model_instructions), 1800)
+                    self.assertEqual(
+                        [pack_id for pack_id, _ in skill.conditional_rule_packs],
+                        list(CONDITIONAL_RULE_PACK_IDS),
+                    )
+                    self.assertTrue(all(text.strip()
+                                        for _, text in skill.conditional_rule_packs))
+                else:
+                    self.assertEqual(skill.conditional_rule_packs, ())
+                    self.assertGreaterEqual(len(skill.model_instructions), 700)
+                    self.assertLessEqual(len(skill.model_instructions), 1800)
+                    for duplicated_domain_rule in (
+                            "saturat", "modulo", "memory latency", "counter rollover",
+                            "non-power-of-two"):
+                        self.assertNotIn(duplicated_domain_rule,
+                                         skill.model_instructions.lower())
         self.assertEqual(catalog.load("rtl-solving-workflow").model_instructions, "")
+        self.assertEqual(catalog.load("rtl-solving-workflow").conditional_rule_packs, ())
 
     def test_model_execution_skill_requires_one_ordered_nonempty_projection(self):
         front = ("---\nname: rtl-candidate-generation\n---\n"
@@ -112,6 +140,26 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                             "## Maintainer Reference\nNotes\n"),
             "empty": (front + "## Model Instructions\n\n"
                       "## Maintainer Reference\nNotes\n"),
+            "duplicate conditional feature": (
+                front + "## Model Instructions\nExecute\n"
+                "## Conditional Model Instructions\n"
+                "### counter\nFirst\n### counter\nSecond\n"
+                "## Maintainer Reference\nNotes\n"),
+            "malformed conditional feature": (
+                front + "## Model Instructions\nExecute\n"
+                "## Conditional Model Instructions\n"
+                "### counter-rule\nExecute only for counters.\n"
+                "## Maintainer Reference\nNotes\n"),
+            "core cannot be conditional": (
+                front + "## Model Instructions\nExecute\n"
+                "## Conditional Model Instructions\n"
+                "### core\nDuplicate the always-on policy.\n"
+                "## Maintainer Reference\nNotes\n"),
+            "unsupported conditional pack": (
+                front + "## Model Instructions\nExecute\n"
+                "## Conditional Model Instructions\n"
+                "### universal_rules\nInject everything.\n"
+                "## Maintainer Reference\nNotes\n"),
         }
         for label, content in cases.items():
             with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
@@ -121,13 +169,110 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     RuntimeSkillCatalog(Path(directory)).load("rtl-candidate-generation")
 
+    def test_reset_event_contract_remains_in_core_when_sequential_pack_is_capped(self):
+        prompt = """Design a synthesizable SystemVerilog module named TopModule.
+The state is updated only on the rising edge of clk. rst_n is an active-low
+synchronous reset. Load values 10 through 15 as zero. Otherwise count upward
+or downward modulo 10, including terminal rollover and a wrap pulse.
+"""
+        interface = (
+            "module TopModule(input logic clk, input logic rst_n, "
+            "input logic [3:0] load_value, output logic [3:0] count);"
+        )
+        problem = decompose_problem(prompt, interface)
+        skill = RuntimeSkillCatalog().load("rtl-candidate-generation")
+        matched, selected = select_conditional_rule_packs(
+            skill.conditional_rule_packs, problem["retrieval_features"])
+
+        self.assertIn("sequential", [pack_id for pack_id, _ in matched])
+        self.assertNotIn("sequential", [pack_id for pack_id, _ in selected])
+        self.assertEqual([pack_id for pack_id, _ in selected],
+                         ["arithmetic_signedness", "counter"])
+        for required in (
+                "Reset timing is\nbehavior",
+                "test a synchronous reset inside clock-only event control",
+                "never\nadd a reset edge",
+                "for an asynchronous reset add only the specified assertion\nedge",
+                "Never infer asynchronous reset from a name or template",
+                "invent a reset"):
+            self.assertIn(required, skill.model_instructions)
+
+        bundle = build_messages(
+            prompt, interface, "", "", 20_000,
+            stage_instructions=skill.model_instructions,
+            conditional_rule_packs=skill.conditional_rule_packs,
+            stage_policy_complete=True,
+            problem_definition=problem,
+        )
+        self.assertNotIn("[sequential]", bundle.messages[0]["content"])
+        self.assertIn("synchronous reset inside clock-only event control",
+                      bundle.messages[0]["content"])
+
+    def test_sequential_pack_distinguishes_reset_event_controls(self):
+        skill = RuntimeSkillCatalog().load("rtl-candidate-generation")
+        sequential = dict(skill.conditional_rule_packs)["sequential"]
+
+        for required in (
+                "synchronous reset",
+                "only the specified clock edge",
+                "assertion or deassertion between clock edges must not update state",
+                "asynchronous reset",
+                "only the reset\nassertion edge",
+                "`negedge` for active-low",
+                "`posedge` for active-high",
+                "Do not use both reset edges",
+                "preserve the stated\nreset/load/enable priority"):
+            self.assertIn(required, sequential)
+
+    def test_reset_variants_and_reset_free_sequence_receive_the_contract(self):
+        cases = {
+            "sync_active_low": (
+                "State updates on posedge clk. rst_n is an active-low synchronous reset.",
+                True),
+            "sync_active_high": (
+                "State updates on posedge clk. rst is an active-high synchronous reset.",
+                True),
+            "async_active_low": (
+                "State updates on posedge clk. rst_n is an active-low asynchronous reset.",
+                True),
+            "async_active_high": (
+                "State updates on posedge clk. rst is an active-high asynchronous reset.",
+                True),
+            "reset_free": (
+                "State updates on posedge clk. There is no reset.",
+                False),
+        }
+        skill = RuntimeSkillCatalog().load("rtl-candidate-generation")
+        interface = "module Demo(input logic clk, output logic q);"
+        for label, (prompt, has_reset) in cases.items():
+            with self.subTest(label=label):
+                problem = decompose_problem("Design module Demo. " + prompt, interface)
+                self.assertEqual("reset" in problem["retrieval_features"], has_reset)
+                bundle = build_messages(
+                    prompt, interface, "", "", 20_000,
+                    stage_instructions=skill.model_instructions,
+                    conditional_rule_packs=skill.conditional_rule_packs,
+                    stage_policy_complete=True,
+                    problem_definition=problem,
+                )
+                self.assertIn("sequential", bundle.conditional_rule_pack_ids)
+                system = bundle.messages[0]["content"]
+                self.assertIn("clock-only event control", system)
+                self.assertIn("[sequential]", system)
+                self.assertIn("`negedge` for active-low", system)
+                self.assertIn("`posedge` for active-high", system)
+                self.assertIn("invent a reset", system)
+
     def test_mod10_fixed_sample_uses_projected_skill_context(self):
         prompt = (ROOT / "examples/mod10_pulse/task.md").read_text(encoding="utf-8")
         source = (ROOT / "examples/mod10_pulse/mod10_pulse.v").read_text(encoding="utf-8")
         interface = source.split(");", 1)[0] + ");"
         problem = decompose_problem(prompt, interface)
         self.assertEqual(problem["status"], "ready")
+        self.assertIn("counter_rollover", problem["retrieval_features"])
         catalog = RuntimeSkillCatalog()
+        domain_rule_packs = catalog.load(
+            "rtl-candidate-generation").conditional_rule_packs
         measured = {}
         for name in sorted(MODEL_EXECUTION_SKILL_IDS):
             skill = catalog.load(name)
@@ -162,6 +307,7 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 prompt, interface, source if repairing else "",
                 repair_feedback,
                 100_000, stage_instructions=skill.model_instructions,
+                conditional_rule_packs=domain_rule_packs,
                 stage_policy_complete=True,
                 repair_response=repairing,
                 problem_definition=problem,
@@ -340,6 +486,80 @@ class StructuredStageTests(unittest.TestCase):
         self.assertEqual(result["guidance"][0]["memory_ids"], ["exact"])
         self.assertEqual(len(result["guidance"]), 1)
         self.assertEqual(result["rejection_summary"]["outside_budget"], 1)
+
+    def test_error_guidance_maps_only_diagnostic_owned_requirements(self):
+        observation = {
+            "attempt_id": "attempt_001",
+            "cause": {"owner": "candidate", "actionable": True},
+            "producer": {"tool": "vivado", "version": "2026.1",
+                         "language": "systemverilog"},
+            "rtl_constructs": ["declaration_or_syntax"],
+            "stages": [{"name": "compile", "outcome": "failed",
+                        "diagnostic_codes": ["[VRFC 10-4982]"]}],
+            "diagnostic": {"summary": "ERROR: [VRFC 10-4982] syntax error",
+                           "requirement_ids": ["R2", "R99", "R2"]},
+        }
+        problem = {"retrieval_features": ["counter"], "requirements": [
+            {"id": "R1", "requirement": "Keep the interface."},
+            {"id": "R2", "requirement": "Advance the counter."},
+            {"id": "R3", "requirement": "Pulse on rollover."},
+        ]}
+
+        result = error_guidance(
+            observation, problem, {"lessons": [_promoted_error()]}, {})
+
+        self.assertEqual(affected_requirement_ids(observation, problem), ["R2"])
+        self.assertEqual(result["guidance"][0]["applies_to_requirement_ids"], ["R2"])
+        self.assertIsNone(result["guidance"][0]["preservation_scope"])
+
+    def test_error_guidance_preserves_explicit_mapping_even_when_all_are_affected(self):
+        observation = {
+            "attempt_id": "attempt_001",
+            "cause": {"owner": "candidate", "actionable": True},
+            "producer": {"tool": "vivado", "version": "2026.1",
+                         "language": "systemverilog"},
+            "rtl_constructs": ["declaration_or_syntax"],
+            "stages": [{"name": "compile", "outcome": "failed",
+                        "diagnostic_codes": ["[VRFC 10-4982]"]}],
+            "diagnostic": {"summary": "ERROR: [VRFC 10-4982] syntax error",
+                           "requirement_ids": ["R1", "R2"]},
+        }
+        problem = {"retrieval_features": [], "requirements": [
+            {"id": "R1", "requirement": "Keep the interface."},
+            {"id": "R2", "requirement": "Produce the required output."},
+        ]}
+
+        result = error_guidance(
+            observation, problem, {"lessons": [_promoted_error()]}, {})
+
+        self.assertEqual(affected_requirement_ids(observation, problem), ["R1", "R2"])
+        self.assertEqual(result["guidance"][0]["applies_to_requirement_ids"],
+                         ["R1", "R2"])
+        self.assertIsNone(result["guidance"][0]["preservation_scope"])
+
+    def test_error_guidance_uses_preservation_sentence_without_a_mapping(self):
+        observation = {
+            "attempt_id": "attempt_001",
+            "cause": {"owner": "candidate", "actionable": True},
+            "producer": {"tool": "vivado", "version": "2026.1",
+                         "language": "systemverilog"},
+            "rtl_constructs": ["declaration_or_syntax"],
+            "stages": [{"name": "compile", "outcome": "failed",
+                        "diagnostic_codes": ["[VRFC 10-4982]"]}],
+            "diagnostic": {"summary": "ERROR: [VRFC 10-4982] syntax error",
+                           "requirement_ids": []},
+        }
+        problem = {"retrieval_features": [], "requirements": [
+            {"id": "R1", "requirement": "Keep the interface."},
+            {"id": "R2", "requirement": "Produce the required output."},
+        ]}
+
+        result = error_guidance(
+            observation, problem, {"lessons": [_promoted_error()]}, {})
+
+        self.assertEqual(result["guidance"][0]["applies_to_requirement_ids"], [])
+        self.assertEqual(result["guidance"][0]["preservation_scope"],
+                         "Preserve all other requirements.")
 
     def test_error_guidance_hard_filters_scope_before_diagnostic_matching(self):
         observation = {
@@ -555,10 +775,74 @@ class StructuredStageTests(unittest.TestCase):
 
     def test_explicit_inline_signature_is_traceable(self):
         problem = decompose_problem(
-            "Implement module Demo(input logic a, output logic y). Assign y to a.", "")
+            "Implement module Demo(input logic a, output logic y); Assign y to a.", "")
         self.assertEqual(problem["status"], "ready_with_assumptions")
         self.assertEqual(problem["design_top"]["name"], "Demo")
         self.assertEqual([port["name"] for port in problem["ports"]], ["a", "y"])
+        self.assertEqual(problem["port_list"], {
+            "completeness": "complete", "source": "problem",
+            "basis": "ansi_header_parser",
+        })
+
+    def test_complete_inline_grouped_ports_inherit_width_and_signedness(self):
+        source = ("Implement module Demo(input wire signed [0:7] a,b, "
+                  "output logic [3:0] y,z);")
+        problem = decompose_problem(source, "")
+        self.assertEqual(problem["port_list"]["completeness"], "complete")
+        self.assertEqual([
+            (port["name"], port["width"], port["signed"])
+            for port in problem["ports"]
+        ], [
+            ("a", "[0:7]", True), ("b", "[0:7]", True),
+            ("y", "[3:0]", False), ("z", "[3:0]", False),
+        ])
+        tool_ports = module_ports(source, "Demo")
+        self.assertIsNotNone(tool_ports)
+        self.assertEqual([
+            (name,
+             "1" if port.packed_range is None
+             else f"[{port.packed_range[0]}:{port.packed_range[1]}]",
+             port.signed)
+            for name, port in tool_ports.items()
+        ], [
+            (port["name"], port["width"], port["signed"])
+            for port in problem["ports"]
+        ])
+
+    def test_complete_header_wins_over_earlier_prose_using_module_word(self):
+        problem = decompose_problem(
+            "The module must preserve this interface. "
+            "module Demo(input a, output y);", "")
+        self.assertEqual(problem["design_top"]["name"], "Demo")
+        self.assertEqual(problem["port_list"]["completeness"], "complete")
+
+    def test_quoted_prose_top_is_not_replaced_by_following_word(self):
+        for spelling in ('"QuotedTop"', "'QuotedTop'", "`QuotedTop`"):
+            with self.subTest(spelling=spelling):
+                problem = decompose_problem(
+                    f"Implement a module named {spelling} that copies a to y.", "")
+                self.assertEqual(problem["design_top"]["name"], "QuotedTop")
+        malformed = decompose_problem(
+            'Implement a module named "two words" that copies a to y.', "")
+        self.assertIsNone(malformed["design_top"]["name"])
+        self.assertEqual(malformed["status"], "blocked")
+
+    def test_duplicate_inline_port_does_not_receive_complete_confidence(self):
+        problem = decompose_problem(
+            "Implement module Demo(input a, output a);", "")
+        self.assertEqual(problem["ports"], [])
+        self.assertEqual(problem["port_list"]["completeness"], "unconfirmed")
+
+    def test_unconfirmed_inline_port_parse_keeps_only_the_inferred_top(self):
+        problem = decompose_problem(
+            "Implement module Demo(a, y). Input a drives output y.", "")
+        self.assertEqual(problem["design_top"]["name"], "Demo")
+        self.assertEqual(problem["ports"], [])
+        self.assertEqual(problem["port_list"]["completeness"], "unconfirmed")
+        from agent.context.problem import model_problem_view
+        view = model_problem_view(problem)
+        self.assertEqual(view["top"], "Demo")
+        self.assertNotIn("ports", view)
 
     def test_requirement_ids_retain_original_physical_line_numbers(self):
         problem = decompose_problem(
@@ -597,6 +881,205 @@ class StructuredStageTests(unittest.TestCase):
         self.assertEqual(problem["classification"], "sequential")
         self.assertTrue({"sequential", "reset", "pipeline", "level_sensitive_storage"}
                         .issubset(problem["retrieval_features"]))
+
+    def test_conditional_generation_features_are_detected_from_affirmed_requirements(self):
+        problem = decompose_problem(
+            "Design parameterized module Engine with an FSM and valid/ready handshake. "
+            "It reads a RAM, packs fields, computes a saturated absolute value modulo 10, "
+            "and advances a counter through a two-stage pipeline.",
+            "module Engine(input logic clk, output logic y);")
+        self.assertTrue({
+            "saturating_arithmetic", "modulo_arithmetic",
+            "twos_complement_absolute", "counter", "counter_rollover", "memory",
+            "memory_parameter", "vector_packing", "parameter_edge_cases",
+            "finite_state_machine", "pipeline", "handshake",
+        }.issubset(problem["retrieval_features"]))
+
+    def test_negated_conditional_features_do_not_trigger_rules(self):
+        problem = decompose_problem(
+            "Implement module Logic(input a, output y). Use combinational logic with no "
+            "memory, FSM, counter, pipeline, handshake, modulo, saturation, or latch.", "")
+        excluded = {
+            "memory", "memory_parameter", "finite_state_machine", "counter",
+            "counter_rollover", "pipeline", "handshake", "modulo_arithmetic",
+            "saturating_arithmetic", "level_sensitive_storage",
+        }
+        self.assertTrue(excluded.isdisjoint(problem["retrieval_features"]))
+
+    def test_population_count_and_valid_values_do_not_imply_protocol_rules(self):
+        problem = decompose_problem(
+            "Implement module Pop(input [7:0] a, output [3:0] y). Count the valid binary "
+            "one bits in a using combinational logic.", "")
+        self.assertIn("counter", problem["retrieval_features"])
+        self.assertNotIn("counter_rollover", problem["retrieval_features"])
+        self.assertNotIn("handshake", problem["retrieval_features"])
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        selected = select_conditional_rule_packs(
+            packs, problem["retrieval_features"])[1]
+        self.assertEqual([pack_id for pack_id, _ in selected], ["combinational"])
+
+    def test_registered_population_count_does_not_imply_counter_rollover(self):
+        problem = decompose_problem(
+            "Implement module Pop(input logic clk, input logic [7:0] a, "
+            "output logic [3:0] y); Count the one bits and register y on each clock.", "")
+        self.assertEqual(problem["classification"], "sequential")
+        self.assertIn("counter", problem["retrieval_features"])
+        self.assertNotIn("counter_rollover", problem["retrieval_features"])
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        selected = select_conditional_rule_packs(
+            packs, problem["retrieval_features"])[1]
+        self.assertEqual([pack_id for pack_id, _ in selected], ["sequential"])
+
+    def test_combinational_reset_input_does_not_imply_sequential_logic(self):
+        problem = decompose_problem(
+            "Implement combinational module Gate(input logic reset, input logic a, "
+            "output logic y); Compute y as a & ~reset.", "")
+        self.assertEqual(problem["classification"], "combinational")
+        self.assertIn("reset", problem["retrieval_features"])
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        selected = select_conditional_rule_packs(
+            packs, problem["retrieval_features"])[1]
+        self.assertEqual([pack_id for pack_id, _ in selected], ["combinational"])
+
+    def test_valid_flag_alone_does_not_imply_handshake(self):
+        problem = decompose_problem(
+            "Implement combinational module Flag(input logic a, output logic valid); "
+            "The valid signal is the inverse of a.", "")
+        self.assertNotIn("handshake", problem["retrieval_features"])
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        selected = select_conditional_rule_packs(
+            packs, problem["retrieval_features"])[1]
+        self.assertEqual([pack_id for pack_id, _ in selected], ["combinational"])
+
+    def test_explicit_counter_and_handshake_evidence_still_selects_rules(self):
+        counter = decompose_problem(
+            "Implement module Count10(input logic clk, output logic [3:0] q); "
+            "Count from 0 to 9 on every clock.", "")
+        built_counter = decompose_problem(
+            "Make a decade counter that counts 1 through 10, inclusive.", "")
+        handshake = decompose_problem(
+            "Implement module Stream(input logic valid, output logic ready); "
+            "Keep valid asserted until ready accepts the transfer.", "")
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        self.assertIn("counter_rollover", counter["retrieval_features"])
+        self.assertIn("counter_rollover", built_counter["retrieval_features"])
+        self.assertIn("handshake", handshake["retrieval_features"])
+        self.assertIn("counter", [pack_id for pack_id, _ in
+                                  select_conditional_rule_packs(
+                                      packs, counter["retrieval_features"])[1]])
+        self.assertIn("fsm_handshake", [pack_id for pack_id, _ in
+                                        select_conditional_rule_packs(
+                                            packs, handshake["retrieval_features"])[1]])
+
+    def test_decrement_count_transition_pulse_selects_counter_rules(self):
+        problem = decompose_problem(
+            "Implement module DownCounter(input logic clk, input logic en, "
+            "output logic [7:0] count, output logic done_pulse). If en is 1 and "
+            "count is greater than 0, decrement count by 1. Assert done_pulse for "
+            "exactly one cycle only for the transition from 1 to 0. Do not add "
+            "ports, parameters, latches, initial blocks, delays, assertions, "
+            "testbench code, or additional modules.", "")
+        self.assertIn("counter_rollover", problem["retrieval_features"])
+        self.assertNotIn("parameter_edge_cases", problem["retrieval_features"])
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        selected = select_conditional_rule_packs(
+            packs, problem["retrieval_features"])[1]
+        self.assertEqual([pack_id for pack_id, _ in selected],
+                         ["counter", "sequential"])
+        counter_rules = dict(selected)["counter"]
+        self.assertIn("pre-update count and exact boundary", counter_rules)
+        self.assertIn("Do not equate every decrement or increment", counter_rules)
+        self.assertIn("done_pulse <= (count == 1)", counter_rules)
+        self.assertIn("old counts 2, 1, and 0", counter_rules)
+
+    def test_unsigned_saturation_rules_preserve_carry_before_narrowing(self):
+        problem = decompose_problem(
+            "Implement module SaturatingAccumulator(input logic clk, input logic "
+            "[7:0] operand, output logic [7:0] acc). On each enabled clock, add "
+            "operand to acc and saturate at 8'hFF. Do not add ports or parameters.",
+            "")
+        self.assertIn("saturating_arithmetic", problem["retrieval_features"])
+        self.assertNotIn("parameter_edge_cases", problem["retrieval_features"])
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        selected = select_conditional_rule_packs(
+            packs, problem["retrieval_features"])[1]
+        self.assertEqual([pack_id for pack_id, _ in selected],
+                         ["arithmetic_signedness", "sequential"])
+        arithmetic_rules = dict(selected)["arithmetic_signedness"]
+        self.assertIn("explicit N+1-bit intermediate", arithmetic_rules)
+        self.assertIn("self-determined", arithmetic_rules)
+
+    def test_layer_numbering_does_not_select_counter_rules(self):
+        problem = decompose_problem(
+            "Implement the following circuit. The circuit is composed of two layers. "
+            "The first layer, counting from the input, is two AND gates. The second "
+            "layer is an OR gate.", "")
+        self.assertNotIn("counter_rollover", problem["retrieval_features"])
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        selected = select_conditional_rule_packs(
+            packs, problem["retrieval_features"])[1]
+        self.assertNotIn("counter", [pack_id for pack_id, _ in selected])
+
+    def test_history_counter_phrase_does_not_displace_shift_register_rules(self):
+        problem = decompose_problem(
+            "Build a 32-bit global history shift register. On a branch misprediction, "
+            "load train_history concatenated with train_taken. predict_history is the "
+            "value of the branch history register. areset is a positive edge triggered "
+            "asynchronous reset that resets the history counter to zero. The module has clk.", "")
+        self.assertIn("counter", problem["retrieval_features"])
+        self.assertNotIn("counter_rollover", problem["retrieval_features"])
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        selected = select_conditional_rule_packs(
+            packs, problem["retrieval_features"])[1]
+        self.assertEqual([pack_id for pack_id, _ in selected],
+                         ["packing_mapping", "sequential"])
+
+    def test_one_bit_flip_flop_memory_does_not_select_memory_parameter_rules(self):
+        problem = decompose_problem(
+            "This is a sequential circuit. The circuit consists of combinational logic "
+            "and one bit of memory (i.e., one flip-flop). The output of the flip-flop "
+            "has been made observable through the output state. The module has clk.", "")
+        self.assertIn("memory", problem["retrieval_features"])
+        self.assertNotIn("memory_parameter", problem["retrieval_features"])
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        selected = select_conditional_rule_packs(
+            packs, problem["retrieval_features"])[1]
+        self.assertEqual([pack_id for pack_id, _ in selected],
+                         ["combinational", "sequential"])
+
+    def test_addressed_memory_still_selects_memory_parameter_rules(self):
+        problem = decompose_problem(
+            "Build an 8x1 memory with synchronous writing and random-access reading. "
+            "Use clk for writes and an address input for both ports.", "")
+        self.assertTrue({"memory", "memory_parameter"}.issubset(
+            problem["retrieval_features"]))
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        selected = select_conditional_rule_packs(
+            packs, problem["retrieval_features"])[1]
+        self.assertIn("memory_parameter", [pack_id for pack_id, _ in selected])
+
+    def test_mixed_problem_receives_both_generic_rule_packs(self):
+        problem = decompose_problem(
+            "Implement module Mix(input clk, input a, output logic y); "
+            "On the posedge clock store a, then compute y with combinational logic.", "")
+        self.assertEqual(problem["retrieval_features"], ["mixed"])
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        selected = select_conditional_rule_packs(
+            packs, problem["retrieval_features"])[1]
+        self.assertEqual([pack_id for pack_id, _ in selected],
+                         ["combinational", "sequential"])
 
     def test_snapshot_rejects_legacy_or_unpromoted_entries(self):
         with tempfile.TemporaryDirectory() as directory:

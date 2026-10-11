@@ -57,7 +57,7 @@ not complete answers to benchmark tasks.
 | Several combinational steps depend on the previous step's result | Use distinct stage nets or ordered blocking updates in one combinational process | Continuous assigns execute concurrently; check overlapping written bits, intermediate widths and intended resolved-net behavior |
 | Capture a count and advance it at the same edge | Derive both updates from the specified sampled value | Check whether the captured result is the old or advanced count |
 | Reset overrides load, which overrides enable | Express that priority in the updates to each affected register | Trace all three active together and reset while disabled |
-| A pulse follows an accepted terminal update | Relate the pulse to that update event | Check the preceding edge, terminal edge and following edge |
+| A pulse follows an accepted terminal update | Derive it from the sampled pre-update value at the exact boundary, not from every update; for a 1-to-0 down-count pulse use the old `count == 1` predicate | Check old counts 2, 1 and 0, then the following held-zero edge |
 | Several input state bits can be active | Combine all specified contributions | Check overlapping active bits rather than only individual states |
 | Count ranges from zero through N | Represent N as well as zero | Check the width at N=1 and at powers of two |
 | Pointer covers N entries | Wrap at the required terminal index | Check depth one and non-power-of-two depths |
@@ -68,6 +68,43 @@ For sequential logic, write down a short event sequence when the cycle relation
 is easy to confuse. Start from a stated reset or known state, apply an accepted
 operation, and follow the required outputs until completion. Use the sequence
 to choose register updates; keep the model response in the existing RTL format.
+
+## Reset Event Semantics
+
+Reset synchrony is observable behavior, not an interchangeable coding style.
+Classify it only from the original specification. A signal name such as `rst_n`
+does not by itself establish reset polarity or synchrony. Do not add reset
+behavior when the task specifies none. The following positive-edge examples
+show the event-control distinction; use a different clock edge when the task
+explicitly requires one.
+
+| Required reset | Clocked event control | First branch | Between clock edges |
+| --- | --- | --- | --- |
+| active-high synchronous | `@(posedge clk)` | `if (rst)` | reset changes do not update state |
+| active-low synchronous | `@(posedge clk)` | `if (!rst_n)` | reset changes do not update state |
+| active-high asynchronous | `@(posedge clk or posedge rst)` | `if (rst)` | assertion updates resettable state immediately |
+| active-low asynchronous | `@(posedge clk or negedge rst_n)` | `if (!rst_n)` | assertion updates resettable state immediately |
+| no reset | the specified clock edge only | no invented reset branch | no reset behavior |
+
+For a synchronous reset, putting the reset edge in the sensitivity list changes
+the circuit and is incorrect even if values observed only at clock edges appear
+the same. For an asynchronous reset, omitting its specified assertion edge delays
+the reset until a clock and is likewise incorrect. Do not include both assertion
+and deassertion edges merely to react to every level change; use only the event
+control required by the task and supported by the intended sequential element.
+
+Within the clocked procedure, make the stated priority explicit for every
+affected register and output. A requirement such as reset over load over enable
+must not reset the state correctly while leaving a pulse or valid flag stale.
+Check at least these distinctions from the specification before accepting a
+candidate:
+
+1. Assert reset between clock edges: synchronous state holds; asynchronous
+   resettable state changes on the specified assertion edge.
+2. Sample reset at the active clock edge and confirm every specified reset value.
+3. Apply reset together with load or enable and confirm the stated priority.
+4. Deassert reset between edges and confirm that no unrequested state transition
+   occurs before the next accepted clock event.
 
 For parameterized logic, reason over the allowed parameter domain. A width or
 slice valid at the default can fail at the smallest value. Separate address
@@ -109,6 +146,13 @@ specified lower and upper limits, select a bound when exceeded, then assign back
 at the public width. Checking the previous state or an already truncated result
 loses the overflow/underflow evidence.
 
+For unsigned N-bit addition, form the sum from explicitly zero-extended operands
+in an N+1-bit temporary. Compare that full temporary with the N-bit maximum (at a
+compatible width), or use its carry, before assigning the narrow destination.
+An expression such as `(acc + operand) > N'hFF` does not preserve evidence merely
+because it appears in a comparison: when both operands are N bits, the addition
+can be self-determined at N bits and discard the carry first.
+
 For two unsigned N-bit operands, the combined add/subtract range is
 `-(2**N-1)` through `2**(N+1)-2`; a signed temporary covering both needs N+2 bits.
 Do not cast an N-bit unsigned operand directly to signed before extending it.
@@ -126,9 +170,11 @@ Small independent review cases, with six-bit outputs:
 | Saturate signed subtraction to -32 through 31 | -32 - 1 = -33 | -32 |
 | Wrap an unsigned result modulo 64 | 62 + 3 = 65 | 1 |
 
-The conditional rule lives in generation's `Model Instructions`, so the existing
-stage projection sends it in the same model call. This reference is maintenance
-material and is not loaded into model context. The edit adds no retrieved entry:
+The rule lives in generation's `arithmetic_signedness` pack under
+`Conditional Model Instructions` and is eligible only when the host detects a
+matching affirmed problem feature. The host sends at most two specialist packs
+per candidate chain. This reference
+is maintenance material and is not loaded into model context. The edit adds no retrieved entry:
 catalog promotion still requires the separate evidence review and held-out
 evaluation in the [experience policy](../../../docs/runtime-experience-policy.md).
 

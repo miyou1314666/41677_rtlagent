@@ -1,6 +1,8 @@
-# Interface Normalization
+# Interface Normalization (Future Parser Guidance)
 
-Use for prose port lists, parameter expressions and circuit boundaries.
+This is design guidance for a richer parser. The current deterministic host does
+not implement the full normalization below; its supported grammar and limits are
+defined in the parent `SKILL.md`.
 
 ## Extract the Public Contract
 

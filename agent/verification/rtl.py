@@ -16,8 +16,11 @@ def complete_module_text(code: str) -> bool:
 
 
 # 候选代码分级初审：先执行独立性检查（禁主机操作），通过后再比对端口一致性
-def review_text(code: str, prompt: str, interface: str, top: str):
+def review_text(code: str, prompt: str, interface: str, top: str, *, features=()):
     standalone = rtl.check_standalone(code)
     if standalone.status == "failed":
-        return standalone, None
-    return standalone, rtl.check_interface(code, prompt, interface, top)
+        return standalone, None, None, None
+    return (standalone,
+            rtl.check_interface(code, prompt, interface, top),
+            rtl.check_saturating_add_width(code, top, features),
+            rtl.check_counter_transition_pulse(code, prompt, top, features))

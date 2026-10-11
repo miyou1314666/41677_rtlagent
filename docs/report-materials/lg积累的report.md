@@ -132,6 +132,7 @@ HTTP / CLI
 
 - `agent.models.base.Model` 定义模型边界，`ChatClient` 调用 OpenAI 兼容 `/chat/completions`；端点、模型名和凭据由环境变量注入。
 - 请求固定 `temperature=0.0`、`top_p=1.0`，默认单次输出上限 8192 token；客户端不做隐式重试，也不把凭据随重定向发送到其他端点。
+- 普通生成可在启动时冻结 `LLM_ENABLE_THINKING`；兼容客户端按配置把开关放入 `chat_template_kwargs` 或顶层 `enable_thinking`，并仅在明确启用思考时接受正整数 `LLM_THINKING_BUDGET`。服务返回的 `reasoning_tokens` 作为可选用量证据归档，缺失或格式错误保持未知，不据此丢弃已返回的 RTL。
 - 模型响应限制为 2 MiB，网络/协议错误转换为可安全写入轨迹的 `ModelError`，不保留响应正文或凭据。
 - 服务健康检查要求本机无鉴权模型端点实际响应，并同时取得 30 秒内、与模型名匹配的外部 GPU 显存测量；仅配置环境变量不算 ready。
 
@@ -170,6 +171,12 @@ HTTP / CLI
 - 单调硬截止时间在入口启动准备前建立，工作截止时间预留默认 5 秒用于选择、原子发布和清理。后续模型/工具调用的 timeout 不能超过剩余预算。
 - 默认无合格候选时发布空 `solution.v`。若答案已安全发布，后续经验提取异常不会擦除已发布答案；入口会核对选择记录和输出哈希后保留结果。
 
+#### 2026-10-09 主干拉取补漏：确定性声明修复与复验预算
+
+- **状态：项目公共能力已接入，局部真实编译复放已有历史证据，端到端题集收益待验证。** `agent/tools/repair/declarations.py` 以纯计算方式处理两类绑定到候选的 Vivado 编译诊断：VRFC 10-1280 的过程赋值输出 net，以及 VRFC 10-9336 的 ANSI 输出体内重复声明。它只接受简单 ANSI 输出和明确诊断，保留公开接口、逻辑、其他模块与注释；共享声明、冲突类型、宏、task/function/generate 或混合驱动均安全回退到原有模型修复。
+- `agent/verification/repair.py` 先核对失败阶段、候选归因、可行动/可重试状态与源码哈希；工具命中后建立普通子候选，归档 `method=declaration_tool` 和编辑证据，明确记录模型未调用，并重新执行静态门禁与同一冻结验证计划。工具提案本身不构成通过证据，也不额外放宽发布资格。
+- 模型回退对不超过 8000 UTF-8 字节的父源码或格式纠错优先请求完整 RTL；静态/编译修复调用上限为 45 秒，其他失败为 90 秒，同时保留 30 秒复验预算，预算不足时不发起调用。主干提交 `da2bfe0` 记录 22 项聚焦测试通过、122 个模块边界检查与 30 份文档链接检查无错，并在源码树外以 3 例真实 `xvlog` 编译失败候选复放得到修复后 rc=0；该复放没有重跑完整题集，不能换算为官方等级或整体通过率提升。这些为项目事实，不声称由当前记录人独立完成。
+
 ### 4.3 上下文管理
 
 *工具输出（综合日志动辄上万行）如何压缩后回灌给模型。截断策略、摘要方式、多轮之间
@@ -179,6 +186,12 @@ HTTP / CLI
 - 提示词按当前阶段加入一个运行时 Skill 的 `Model Instructions` 核心。完整 Skill 用于身份散列和归档，维护说明与 `skill/*/references/` 不会自动进入提示词。生成阶段使用题目定义和设计指导；修复阶段另外加入上一候选、当前失败观测和错误指导。
 - 工具诊断作为不可信数据处理；修复轮只投影当前因果字段，结构化 observation 已含诊断时不再复制自由文本 feedback。检索指导最多两条，并受独立的精简视图总字符预算约束，避免历史审计字段和长经验挤占需求上下文。
 - `Events` 对凭据字段、Bearer token 和常见密钥表达式做脱敏，并对诊断字段按 UTF-8 字节限制；调用用量未知时保留 `null`，不按 0 计算。
+
+#### 2026-10-10 精确需求片段绑定与上下文失败证据
+
+- **状态：项目公共能力已接入，合并交叉回归已验证，真实题集收益待验证。** `agent/solver/requirements.py` 遍历完整题面，以零起点、右侧开区间的 `source_span` 保留可原样回切的需求片段；长散文按句界切分，条件从句、公式、表格行和代码围栏保留上下文，表格依赖只绑定显式表头，不从同名信号猜测行为关系。旧 `source_line` 继续兼容。
+- `bind_observation_requirements()` 只接受验证器明确给出的现有需求 ID，或在公开接口门禁失败时绑定接口范围；未知 ID 作为 unresolved 证据保留，环境归因不会被转换为候选需求。模型上下文只在当前 observation/guidance 引用的精确片段前写 `[R*]`，引用全部需求时不装饰每一行，完整原题仍只发送一次。
+- 上下文超预算继续归为 `context_limit`；装箱数据合同错误单独归为 `context_contract_error`，记录阶段、轮次、父候选和脱敏事件引用，并在模型调用前停止。2026-10-10 在锁定依赖环境先运行模型传输、需求绑定、Skill 选择/投影、上下文、运行时和批评测交叉测试，244 项通过、5 项条件跳过；随后完整软件回归 1000 项通过、28 项条件跳过，137 个模块边界/循环检查、30 份指南链接和 10 项 coding-agent Skill 同步检查均无错。未调用付费模型或 Vivado，因此只证明软件合同和合并兼容性。
 
 #### 2026-10-04 精简经验模型视图
 
@@ -197,7 +210,7 @@ HTTP / CLI
 
 #### 2026-10-04 P1：ProblemDefinition 模型视图压缩
 
-- **状态：结构压缩和离线回归已通过，真实题集质量待验证。** 完整 `ProblemDefinition` 继续写入运行归档，保留原始 requirement 文本、verification obligations 和新增的物理 `source_line`；模型侧改为接收带 `[R*]` 行标注的完整原题，以及仅含 top、端口、分类、requirement ID→原题行号、明确假设和检索特征的精简视图。
+- **状态：结构压缩和离线回归已通过，真实题集质量待验证。** 完整 `ProblemDefinition` 继续写入运行归档；本节当时以物理 `source_line` 建立 requirement 追溯，2026-10-10 已扩展为精确 `source_span`，见上方补充。模型侧仍接收完整原题与仅包含无法从输入恢复之差量的精简视图。
 - `agent/context/problem.py` 集中负责模型视图投影和原题行标注，`agent/context/prompts.py` 只消费该接口；题目拆解仍由 `agent/solver/stages.py` 拥有，避免提示词层重新解释需求。运行时 Skill 同步声明新的追溯合同，归档结构不因压缩丢失审计信息。
 - 固定结构样例中，“原题 + 完整 ProblemDefinition”由 1671 字符降为“带标签原题 + 精简视图”的 532 字符，减少 1139 字符（68.2%）。该数字只比较相关提示词片段，不代表真实题集平均 token、正确率或官方得分。
 - 2026-10-04 在 WSL2 Linux 6.6.87.2、Python 3.10.12 上运行完整软件回归，287 项通过、9 项环境相关测试跳过；边界检查 0 个错误、28 份指南本地链接检查 0 个错误、coding-agent Skill 同步检查通过。未调用真实模型或 Vivado，不能据此声称正确率提升。
@@ -213,7 +226,7 @@ HTTP / CLI
 #### 2026-10-04 P1 补充：ProblemDefinition 按调用差量投影
 
 - **状态：结构压缩和离线回归已通过，真实题集质量待验证。** 完整 `ProblemDefinition` 仍供宿主检索、验证、归档和审计；模型始终接收完整原题与已提供的显式接口。仅在缺少独立接口时补充推断 top/端口，明确假设始终保留，分类与检索特征不再回灌模型。
-- requirement 行号映射只用于标注当前 DesignGuidance、ErrorGuidance 或 observation 实际引用的 `[R*]`；渲染后不再作为 JSON 重复发送。没有当前引用时不添加标签，原题正文不截断。
+- requirement 源位置只用于标注当前 DesignGuidance、ErrorGuidance 或 observation 实际引用的 `[R*]`；当前实现优先使用精确片段 `source_span`，旧记录回退物理行。渲染后不再作为 JSON 重复发送；没有当前引用或引用覆盖全部需求时不添加标签，原题正文不截断。
 - `examples/mod10_pulse` 固定结构夹具中，生成上下文由 4816 降至 4086 字符（再减少 730、15.2%），含结构化 observation 的修复上下文由 6155 降至 5411 字符（再减少 744、12.1%）。完整 observation 加重复 feedback 在新问题视图下为 5977 字符，精简 observation 仍节省 566 字符。
 - 2026-10-04 运行完整软件回归，298 项通过、9 项环境相关测试跳过；94 个模块的依赖/循环检查、28 份指南的本地链接检查和 10 项 coding-agent Skill 同步检查均通过。未调用真实模型或 Vivado，不能据此声称正确率提升。
 - 证据位置：`agent/context/problem.py`、`agent/context/prompts.py`、`tests/unit/test_context.py`、`tests/unit/test_runtime.py`、`tests/fixtures/model_skill_projection.json`、`docs/architecture.md`。
@@ -280,6 +293,13 @@ HTTP / CLI
 - 设计经验检索要求每个必要特征都有当前题目的肯定需求支持；否定表述、单独分类标签或空需求绑定不能触发经验。已发布的设计条目可在解题外通过 `scripts.experience_catalog narrow-preconditions` 只追加审核后的硬前提，继续使用父快照校验、原子更新、失败回滚和历史快照，不重写旧证据或冒充一次新晋升。
 - 候选生成/修复的 `Model Instructions` 同步补强数值范围、符号、位映射、旧值/本次计算结果和声明保留规则；仍保留原题接口、复位/延迟语义、单文件候选和严格补丁合同，未新增求解阶段或模型调用。这些是同步后的项目公共能力，本条不声称由当前记录人独立完成。
 
+#### 2026-10-10 合并回退修复：关键 RTL 语义与投影事件真实性
+
+- **状态：模型上下文与审计事件的软件合同已验证，真实模型正确率及比赛得分影响待对照。** 合并后，主干根据实测错误补强的事件电平/上升沿区分、精确 `1+R` 尝试边界、序列缺失/乱序反例以及环境故障不得触发 RTL 修复等规则，一度只保留在不进入模型上下文的参考文档中。本次将它们恢复到候选生成/修复的有界 `Model Instructions` 及条件组合包，同时保留纯组合题省略时序规则的既有投影结构。
+- `skill_projection.selected` 不再在选择 Skill 后立即写入，而是仅在上下文组装与预算门禁通过、即将真实调用模型时记录。因此，宿主声明修复、上下文组装失败/超限和 deadline/预算停止不再产生虚假的模型 Skill 投影证据。固定夹具当前生成/修复上下文分别为 4308/5312 字符，核心模型指令分别为 1791/1742 字符；修复的完整 observation 重复视图为 5878 字符，精简投影仍节省 566 字符。
+- 聚焦回归 141 项通过、3 项条件跳过；完整软件回归 1000 项通过、27 项条件跳过；137 个模块的边界/循环检查为 0 错误，30 份指南的本地链接检查为 0 错误，10 个 coding-agent Skill 同步检查通过。本次未调用真实模型或 Vivado，因此不把软件回归写成题集质量或得分提升证据。
+- 证据位置：`skill/rtl-candidate-generation/SKILL.md`、`skill/rtl-candidate-repair/SKILL.md`、`agent/solver/runtime.py`、`tests/fixtures/model_skill_projection.json`、`tests/unit/test_runtime_skills.py`、`tests/unit/test_runtime.py` 和 `tests/integration/test_rtl_repair.py`。
+
 ### 4.4 自我验证
 
 *参考测试台不予下发，参赛智能体通过何种方式判断生成结果的正确性？自行编写测试台、时序断言、行为级参考模型对拍，还是只靠详细描述与综合通过与否？这个选择的代价是什么？L1 到 L2 的系数差是 0.5，全表最大的一跳，这一节的答案基本决定了成绩。*
@@ -289,6 +309,13 @@ HTTP / CLI
 - 仿真必须退出码正常、没有 ERROR/FATAL/CRITICAL WARNING、存在 WDB/VCD，并且测试台最终输出精确的 `FODEX_TB_PASS`。综合还拒绝空设计、黑盒和未经题目明确允许的锁存器。
 - `NSTD-1`、`UCIO-1`、`CFGBVS-1` 在缺少板级约束的示例中保留为延期检查；其他严重 DRC 会阻止成功。流程不执行布局布线、位流生成或上板验证，时序只标记为 `not_verified`。
 
+#### 2026-10-10 饱和加法与倒计数终值脉冲静态门禁
+
+- **状态：窄模式识别、修复路由和真实模型单轮对照已验证，完整功能与官方等级待 Vivado/参考判题器验证。** `agent.tools.rtl` 新增两个仅在题目特征和原文要求同时支持时运行的保守门禁：`FODEX-STATIC-ARITH-WIDTH-001` 拒绝无符号 N 位操作数直接相加后再与同宽全一上界比较的进位丢失模式；`FODEX-STATIC-COUNTER-PULSE-001` 拒绝原题明确要求只在 1→0 置位、但候选在整个正数递减分支无条件置位脉冲的模式。
+- 两个门禁只读取去除注释/字符串后的源码，算术检查限于简单无符号顶层端口，计数检查限于公开信号及具有直接端口赋值的常见 `next_*`/`*_next`/`*_reg` 别名；复杂表达式、参数化/signed 算术、嵌套边界判断和其他计数编码继续交给后续验证。命中记录稳定诊断码与源码行并沿既有候选修复路线回流，未命中不构成功能正确证明。
+- 候选生成 Skill 同步给出 N+1 位显式零扩展、`done_pulse <= (count == 1)` 和旧计数 2/1/0 的返回前反例检查；运行时只在 `saturating_arithmetic` 或明确计数更新特征命中时投影相应条件包。聚焦回归覆盖特征选择、误报边界、归档诊断、Skill 开关共用静态门禁以及失败后修复再验证。
+- 2026-10-10 在 Windows Python 3.11.9 下通过一次性目录加载 `requirements.txt` 锁定依赖后执行完整软件回归，1013 项通过、27 项条件跳过；另检查 139 个模块无边界/循环错误、30 份指南无本地断链。软件回归未调用真实 Vivado 或付费模型，真实 Qwen3-14B 证据来自下述独立对照实验。
+
 #### 2026-10-07 主干同步：配置式测试台工具
 
 - **状态：项目公共能力已接入，历史真实 Vivado 证据已归档，真实模型与官方题集收益待验证。** `AGENT_SELFTEST=config` 允许模型返回结构化 assembly request，由主机端展开、校验、参考评估并生成 SystemVerilog 测试台。候选 RTL 不参与参考值计算，不能把 DUT 当作 oracle。
@@ -296,6 +323,12 @@ HTTP / CLI
 - 候选归因只接受冻结配置中的已知 check ID 和 requirement 绑定；无法对齐的发现保留为不可修复的 `unknown`。Vivado 日志在有界保留前先扫描完整内容，避免因截断而漏掉关键错误。
 - `docs/testbench-tool.md` 记录了 Windows Vivado/XSim 2026.1 的历史验收：40 个独立验收用例中 22 个正常用例通过、18 个坏配置被拒绝，并且有正确链和单错误→修复链通过生产 `config` 路径的真实工具验证。这40个是验收用例而非40道题，不代表官方 L2/L3、真实模型收益或竞赛得分。
 - 2026-10-07 在 Linux、Python 3.10.12 上按 `requirements.txt` 的锁定依赖执行合并后全量软件回归：823 项通过、10 项条件跳过；120 个模块的边界/循环检查和 29 份指南的本地链接检查均无错。此轮未调用真实模型或 Vivado；系统预装的 `jsonschema 3.2.0` 不符合锁定的 `4.26.0`，因嵌套 schema 错误路径差异会使 6 个归因用例失败，本结果使用隔离的锁定依赖目录复核。
+
+#### 2026-10-09 主干拉取补漏：当题填空式配置接口
+
+- **状态：确定性接口和软件回归已验证，真实 14B 模型质量与官方题集收益待验证。** `agent/tools/testbench/form.py` 在不读取候选 RTL 的前提下，按题面接口方向、数量与标量约束筛出兼容的七类组装模板，并预填题面明确的角色、时钟/复位和字面参数。模型只填写仍未知的字段；唯一模板可省略 `type`，无法完整表达题意时返回 `unsupported`。
+- 填空回复先恢复为原有 assembly request，再经过既有展开、完整 schema/85 条语义门禁、独立参考求值、确定性测试台生成和冻结流程。宿主固定字段不能被模型覆盖，缺字段和未知字段会被拒绝；信号名不能代替复位语义，两路算术输入也始终显式填写，避免把端口名 `a/b` 或声明顺序误当作减法方向。旧组装请求与完整配置入口继续兼容。
+- 主干提交 `ccbeff5` 的确定性两级寄存器案例把固定策略与表结构由 6536 字符降至 732 字符（88.8%，不含题面），最小回复由 172 字节降至 12 字节；七类填空请求恢复后与旧请求及完整配置逐项相同。后续 `3d611c7` 用正反减法全输入域反例修复操作数顺序缺陷，提交记录的最终完整软件回归为 850 项通过、10 项环境依赖跳过，事故审计 `pending=0`。这些数字证明接口尺寸、等价恢复和已覆盖反例，不证明真实模型 token 成本、配置正确率或 Agent 净收益；能力同样作为项目事实记录。
 
 
 ---
@@ -427,6 +460,19 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 
 当前只能确认控制流和证据门禁按设计工作，不能把单元测试通过解释为比赛增益。需要用同一模型、同一题集和同一判定器分别运行 Agent 与未经修改的 `baseline.py`，再把修复轮次、工具成本和最终等级关联起来。
 
+#### 2026-10-09 Qwen3-14B 四题复位 Skill 消融
+
+- **状态：真实模型调用与严格对照合同已验证，源码审计为初步判断，官方等级待验证。** 使用 DashScope 北京通用端点的 `qwen3-14b`，固定非流式、非思考、`temperature=0`、`top_p=1`、一轮生成和关闭自测；四道冻结题分别覆盖同步低有效、同步高有效、异步低有效和异步高有效复位。`scripts.batch_eval --strict-experiment` 判定两组 `status=comparable`，题面、接口、模型、预算、Agent、runner 和验证配置均未漂移，唯一实验变量为 `AGENT_SKILLS=off/on`。
+- 冻结的本地源码审计 rubric 每题 100 分：Skill off 为 372.5/400（均分 93.125），Skill on 为 390/400（均分 97.5），差值 17.5 分（均分 +4.375 个百分点）。但复位事件与复位值两项双方均为 140/140，说明本样本没有观测到复位正确率增益；总分差来自 Skill on 在同步饱和累加器中使用 9 位和保留进位，而 off 的 8 位加法在比较前截断。两组还共同把异步低有效倒计数器的 `done_pulse` 错写为每次递减都置位，而非只在 1→0 时置位。
+- 两组各 4 份候选都被模型正常返回并通过保守静态接口门禁，无 API、格式或超时失败。Skill off/on 分别使用输入 token 2428/3962、输出 token 1140/1254，模型耗时 31.782/33.859 秒，墙钟 32.86/34.93 秒。由于机器没有可用的 Vivado 2026.1，8 份候选均在 `verification_unavailable` 后安全发布空结果，官方 L1/L2/L3 保持 `null`；上述分数不能写入 6.2 的官方分级表，也不能与原样 `baseline.py` 计算比赛增益。
+- 可复现入口为 `scripts/run_qwen3_skill_ablation.ps1`，冻结题面、接口、rubric、实验合同和候选归档均写入源码树外的唯一临时目录；本次脱敏证据目录标识为 `Fodex-Reset-Ablation-eb223d650a334ed09f5dcfbb669d4043`。脚本通过 `scripts/configure_dashscope_qwen3.ps1` 的本地安全输入获取 Key，凭据未写入运行归档或报告。
+
+#### 2026-10-10 Qwen3-14B 算术与终值脉冲优化复测
+
+- **状态：真实模型调用、严格对照合同与源码审计已验证，官方等级待验证。** 沿用同一四题冻结题集、`qwen3-14b`、非思考、`temperature=0`、单轮生成和关闭自测。优化后的 Skill off/on 源码审计分别为 372.5/400 与 400/400，差值 27.5 分（均分 +6.875 个百分点）；同步饱和累加器为 82.5→100，异步低有效倒计数器为 90→100，另外两题均保持 100。上一轮 Skill-on 倒计数器仍为 90，本轮候选已改为按旧值 `count == 1` 置位，说明具体规则补强在这个单样本上消除了已观测错误。
+- 静态门禁对 Skill off 的同宽饱和加法和每次递减置位各拒绝一次，Skill on 四题全部静态通过；两类命中分别保留 `FODEX-STATIC-ARITH-WIDTH-001` 和 `FODEX-STATIC-COUNTER-PULSE-001`。Skill off/on 的输入 token 为 2428/5368、输出 token 为 1134/1280、模型耗时为 33.704/33.377 秒、墙钟为 34.81/34.64 秒。本次单样本没有观测到耗时增加，但输入上下文增加 2940 token，不能外推为普遍时延收益。
+- 脚本仍固定 `AGENT_ALLOW_UNVERIFIED=off` 并指向不可用的 Vivado 2026.1 路径，因此 8 个运行均为 `published_empty`，编译、仿真、综合及官方 L1/L2/L3 未建立；人工源码审计 100 分不会替代 `selected_verified=true`。Skill off 明确禁用经验阶段，Skill on 也因空发布直接跳过提取；隔离审查目录最终发现 0 条经验候选。这证明候选 RTL 与候选经验的证据门槛不同，也说明本实验不能自动沉淀经验。脱敏证据目录标识为 `Fodex-Skill-Ablation-Counter-64a2ae62c6c549fd807ca2ff69484a95`。
+
 **稳定性：** *pass@5 与 pass@1 的差值说明了什么？*
 
 [填写]
@@ -520,7 +566,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - 当前题目拆解主要依靠确定性文本提取，复杂波形/表格语义的完整解析能力仍有限。
 - 设计正式经验库当前有两条经审核晋升的条目，错误正式经验库有一条仅匹配 Vivado 2026.1、SystemVerilog compile 和 `VRFC 10-4982` 声明/语句语法类的仓库审查种子。软件回归证明两类目录能被加载、匹配和门禁发布，但来源样本与相似题均非正式题集，尚无真实题集上的经验增益结论。
 - 自测接口尚未把题目 XDC/时钟约束完整传入候选验证；底层完整 Vivado 流程支持 XDC，但运行时接线仍需补齐。
-- 最终模型、量化、推理服务、离线镜像和官方评分均未完成。真实 API、GPU 和完整题集不在本轮验证范围。
+- 已用远端 `qwen3-14b` 完成一次四题、单样本复位 Skill 消融，但最终模型、量化、本地离线推理服务、完整题集和官方评分仍未完成；这次运行没有可用 Vivado，也不能代表最终 GPU/镜像环境。
 - Windows 桥接依赖 WSL 互操作、Windows Python 和本地 Vivado；原生 Linux Vivado 仅做过选择逻辑测试，未有实机记录。
 - 经验晋升已有独立存储发布入口；全量 closeout 能把源码库中分别登记、预先审查的受限 design/error seeds 作为一次可回滚事务同步，但尚无自动设计质量/因果审核、普通 candidate 晋升或重复经验语义合并。运行内候选仍不能自动改变后续知识库；跨目录事务也不宣称进程强制终止时具备文件系统级原子性。
 
@@ -578,14 +624,17 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `agent/solver/stages.py`：题目拆解、设计/错误经验检索、失败归属和经验候选提取。
 - `agent/context/experience.py`：共享设计/错误经验目录的严格模式校验、组合哈希和只读快照。
 - `agent/context/guidance.py`：完整检索记录到精简模型视图的字段投影、字符计量和排名前缀预算。
-- `agent/context/problem.py`：完整题目归档到精简模型视图的字段投影，以及原题 requirement 行标签注入。
+- `agent/solver/requirements.py`、`agent/context/problem.py`：完整题面的精确 requirement 片段索引、验证观测绑定、精简模型视图和引用标签注入。
 - `agent/context/observation.py`：完整失败 observation 到修复模型因果字段的投影。
 - `agent/context/runtime_skills.py`：12 项运行时 Skill 固定白名单、完整文件身份和生成/修复模型段投影。
 - `agent/context/prompts.py`：原始需求、阶段 Skill、候选、观测和有界指导的提示词组装。
+- `agent/tools/rtl.py`、`agent/verification/rtl.py`：保守源码/接口门禁，以及按明确题目特征启用的饱和加法宽度和倒计数终值脉冲反模式检查。
 - `agent/run/context_metrics.py`：实际提示词分段的字符、UTF-8 字节、哈希及服务端 token 用量清单。
 - `agent/run/artifacts.py`：不可变候选及验证证据、哈希复核和最终选择。
 - `agent/run/experience_review.py`：所有比赛 Agent 入口共用的 post-solve 候选复核、跨运行去重、版本化审查目录和失败回滚。
 - `agent/tools/testbench/`：配置式测试台的 assembly 展开、结构/语义校验、独立参考评估和 SystemVerilog 生成。
+- `agent/tools/testbench/form.py`：按当题接口裁剪模板、冻结明确事实并把模型填空恢复为既有 assembly request。
+- `agent/tools/repair/declarations.py`、`agent/verification/repair.py`：绑定编译证据的确定性声明修复提案及候选准入边界。
 - `agent/verification/selftest_config.py`：有界的单次配置生成、冻结身份与修复链复用交接。
 - `agent/tools/vivado/flow.py`：预检、编译、展开、仿真、综合和 DRC 判定。
 - `serve/service.py`、`serve/job.py`：请求隔离、基线/Agent 分发、deadline 和进程组清理。
@@ -593,6 +642,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `scripts/experience_catalog.py`：解题外审核结果的并发保护、原子发布、仓库审查 design/error seeds 的联合预检与可回滚同步，以及前后快照归档。
 - `scripts/experience_candidates.py`：人工重收集和检查统一候选审查库的薄命令入口。
 - `scripts/batch_eval.py`：固定题集任务调度、真实用量/上下文分段统计、诚实缺失值报告、审查目录传递和批次收尾复核。
+- `scripts/run_qwen3_skill_ablation.ps1`：安全配置真实 Qwen3-14B 调用，冻结复位专项题集并编排严格的 Skill off/on 对照。
 - `skill/*/SKILL.md`：协调器、10 个活动阶段以及解题外经验晋升规则。
 
 ### 12.2 完整分级结果
@@ -606,7 +656,8 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 
 - 当前离线回归：2026-10-04，159 项，156 通过、3 跳过；覆盖经验闭环、精简经验上下文与独立 Skill/自测开关组合，命令见第 5.3 节。
 - 上下文压缩前结构基线：`tests/fixtures/context_prompt_baseline.json`；P1 固定结构样例相关片段由 1671 字符降至 532 字符（减少 68.2%），本次完整回归为 287 项通过、9 项环境相关测试跳过，边界、文档与 coding-agent Skill 同步检查通过，真实固定题集对照仍待运行。
-- Skill/修复上下文结构夹具：`tests/fixtures/model_skill_projection.json`；P1 Skill 投影的同输入历史测量为生成 9545→4816、修复 9931→6005；问题差量投影后为生成 4086、结构化修复 5411，阶段策略去重后生成降至 3726，加入严格补丁输出合同后当前修复夹具为 5374。当前规则下完整 observation 加重复 feedback 为 5940，精简 observation 为 5374（减少 566）。最新完整软件回归为 324 项通过、9 项环境相关测试跳过，真实模型与题集对照仍待运行。
+- Skill/修复上下文结构夹具：`tests/fixtures/model_skill_projection.json`；P1 Skill 投影的同输入历史测量为生成 9545→4816、修复 9931→6005，后续问题差量投影和阶段策略去重结果保留在前文。2026-10-10 修复合并回退后的固定样例为生成 4308、修复 5312 字符；修复的完整 observation 重复视图为 5878 字符，精简投影仍节省 566 字符。本次完整软件回归 1000 项通过、27 项条件跳过，真实模型与题集对照仍待运行。
+- 饱和加法/倒计数脉冲优化对照：源码树外目录标识 `Fodex-Skill-Ablation-Counter-64a2ae62c6c549fd807ca2ff69484a95`；`completion.json`、两组 `summary.json`、逐运行静态 observation、模型调用归档及 `coding-agent-score.json` 共同保留冻结合同、规则注入、候选源码、门禁结果和本地评分。目录不含 API Key 模式；由于不可用 Vivado 和严格发布策略，官方等级及候选经验均为空。
 - P3 Vivado 诊断选择：`agent/tools/vivado/candidate.py` 与 `tests/unit/test_agent_tools.py`；300 条 warning 洪泛、结构化位置/expected/actual、候选报告和 self-test 失败阶段隔离均有离线测试，本次完整软件回归为 297 项通过、9 项环境相关测试跳过，真实 Vivado 失败样本和题集修复率仍待验证。
 - 经验 seed bootstrap：`scripts/runtime_design_experience_seeds.json`、`scripts/runtime_error_experience_seeds.json`、`scripts/experience_catalog.py`、`scripts/closeout.py` 及两类 `tests/fixtures/runtime_*_experience/`；Windows 历史验证从空错误目录发布后幂等，最新 Linux 完整 closeout 为 385 项 OK、9 项条件跳过、0 个事故审计问题且同步返回 `no_change`。双类型发布、冲突零写入和跨目录回滚另有聚焦测试；当前 design manifest 为空，同步历史保存在源码树外，真实题集收益仍待验证。
 - 运行时 Skill 初稿与阶段验证范围：`docs/skill-draft.md`。

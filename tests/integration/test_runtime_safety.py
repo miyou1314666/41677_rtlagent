@@ -131,13 +131,17 @@ class TraceSafetyTests(unittest.TestCase):
     def test_nested_credentials_are_redacted_before_encoding(self):
         secret = 'fixture-secret-"-雪-\\-end'
         with tempfile.TemporaryDirectory() as directory, \
-                patch.dict(os.environ, {"LLM_API_KEY": secret}):
+                patch.dict(os.environ, {
+                    "LLM_API_KEY": secret,
+                    "DASHSCOPE_API_KEY": "dashscope-event-secret",
+                }):
             path = Path(directory) / "trace.jsonl"
             events = Events(path, secrets=("explicit-secret",))
             try:
                 events.emit("check", "result", excerpt=secret,
                             evidence={"api_key": "unregistered-secret",
-                                      "items": ["explicit-secret", "Bearer unknown-secret"],
+                                      "items": ["explicit-secret", "Bearer unknown-secret",
+                                                "dashscope-event-secret"],
                                       "message": 'api_key="quoted-secret"'})
             finally:
                 events.close()
@@ -146,8 +150,9 @@ class TraceSafetyTests(unittest.TestCase):
             self.assertEqual(row["excerpt"], "[redacted]")
             self.assertEqual(row["evidence"]["api_key"], "[redacted]")
             self.assertEqual(row["evidence"]["items"],
-                             ["[redacted]", "Bearer [redacted]"])
-            for leaked in ("unregistered-secret", "explicit-secret", "unknown-secret", "quoted-secret"):
+                             ["[redacted]", "Bearer [redacted]", "[redacted]"])
+            for leaked in ("unregistered-secret", "explicit-secret", "unknown-secret",
+                           "quoted-secret", "dashscope-event-secret"):
                 self.assertNotIn(leaked, raw)
 
     def test_model_failure_trace_is_safe_without_http_response_filter(self):

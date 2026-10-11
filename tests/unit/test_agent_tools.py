@@ -529,6 +529,34 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(self.requests[0]["chat_template_kwargs"], {"enable_thinking": False})
         self.assertIsNone(self.client.enable_thinking, "ordinary generation/baseline must keep its original payload")
 
+    def test_dashscope_environment_uses_top_level_thinking_parameter(self):
+        environment = {
+            "LLM_BASE_URL": self.client.base_url,
+            "MODEL_NAME": "qwen3-14b",
+            "DASHSCOPE_API_KEY": "dashscope-test-secret",
+            "LLM_ENABLE_THINKING": "on",
+            "LLM_THINKING_FORMAT": "TOP_LEVEL",
+        }
+        with patch.dict(os.environ, environment, clear=True):
+            client = ChatClient.from_env()
+        client.complete([], timeout=3, max_tokens=100)
+        self.assertEqual(client.name, "qwen3-14b")
+        self.assertEqual(client.api_key, "dashscope-test-secret")
+        self.assertNotIn("dashscope-test-secret", repr(client))
+        self.assertIs(self.requests[0]["enable_thinking"], True)
+        self.assertNotIn("chat_template_kwargs", self.requests[0])
+
+    def test_invalid_thinking_environment_is_rejected(self):
+        base = {"MODEL_NAME": "qwen3-14b"}
+        with patch.dict(os.environ, {**base, "LLM_ENABLE_THINKING": "sometimes"},
+                        clear=True), self.assertRaisesRegex(
+                            ValueError, "LLM_ENABLE_THINKING"):
+            ChatClient.from_env()
+        with patch.dict(os.environ, {**base, "LLM_THINKING_FORMAT": "extra_body"},
+                        clear=True), self.assertRaisesRegex(
+                            ValueError, "LLM_THINKING_FORMAT"):
+            ChatClient.from_env()
+
     def test_explicit_thinking_controls_do_not_reduce_output_limit(self):
         for enabled, budget in ((False, None), (True, 2048)):
             client = ChatClient(self.client.base_url, "test", enable_thinking=enabled,

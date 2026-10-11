@@ -10,10 +10,10 @@
 
 静态通过的候选 + 验证计划 → VerificationObservation（工具结果）→ 选择或错误检索。
 
-- 按 preflight、compile、elaborate、simulate、synthesize 记录实际执行结果。
-- 诊断保留阶段、代码位置、原因及期望/实际值；区分候选、测试台和环境问题。
-- 仿真时钟与综合 XDC 分别记录；锁存器判断结合题目要求。
-- 开启自测时，测试台在生成候选前准备好，修复期间沿用同一份。
+- DUT-only 记录 preflight、compile、elaborate、synthesize；自测路径额外执行 simulate。
+- 诊断保留当前工具实际提供的阶段、代码、位置及期望/实际值；缺失字段保持为空。
+- 当前计划不记录 XDC/时钟：DUT-only 仅按端口名加 5 ns，自测路径不传 XDC。
+- `generate` 模式在 RTL 前准备测试台；`auto`/`config` 在首个静态通过后准备，修复期间复用。
 
 ## 当前实现与接入待办
 
@@ -25,6 +25,10 @@
 - 验证计划尚未完整记录语言、实际版本、器件和 XDC；自测路径与 DUT-only 的综合检查项也有差别。
 - `stages.py` 目前用摘要关键词分类，location、requirement_ids、expected、actual 仍为空，未执行阶段需要补充 not_run。
 - 自测覆盖状态为 model_proposed_unreviewed；当前 established 只在整体通过时填写。
+
+2026-10-09 已把主 Skill 对齐为两条真实路径，并明确计划当前不冻结语言、
+Vivado 版本、器件、时钟或 XDC；DUT-only 的 5 ns 名称约束、自测无 XDC、
+未执行阶段不补 `not_run`、覆盖未独立审查等限制均写入当前合同。
 
 详细规则：[evidence.md](../../skill/rtl-vivado-verification/references/evidence.md)、[handoff.md](../../skill/rtl-vivado-verification/references/handoff.md)。
 

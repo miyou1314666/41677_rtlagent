@@ -10,7 +10,7 @@
 
 原始 prompt + 配置 → SolveState（本题运行信息）→ 题目拆解。
 
-- 保存完整题目和接口；目标器件、语言和时钟要求从运行配置传入。
+- 保存完整题目和接口的任务归档，在 SolveState 中记录其哈希和引用；当前不记录器件、语言、时钟或 XDC。
 - 本题固定使用同一份设计、错误经验快照；空库可以继续，读取失败要记录原因。
 - 生成和修复共用截止时间；模型调用次数与实际生成的候选数量分别记录。
 
@@ -25,6 +25,10 @@
 - 当前预算使用 rounds、deadline_s、reserve_s；skill 中的各类上限还没有全部独立配置。
 - SolveState 尚未完整记录器件、时钟和语言；verifier.stages 列出的 simulate 也需要与实际验证路径对齐。
 - 独立附件归档和经验禁用选项仍需按实际入口补齐。
+
+2026-10-09 已把主 Skill 收窄为上述实际字段与门禁：不再承诺初始化阶段
+校验存储、归档独立行为证据，或把器件、时钟、XDC、语言写入 SolveState；
+`verifier.stages` 也明确为能力超集，不代表每次都会执行。
 
 详细规则：[handoff.md](../../skill/rtl-run-initialization/references/handoff.md)。
 

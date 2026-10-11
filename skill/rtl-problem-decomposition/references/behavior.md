@@ -1,7 +1,8 @@
-# Behavioral Reading Guide
+# Behavioral Reading Guide (Future Semantic Parser Guidance)
 
-Use the sections relevant to the supplied problem. For each fact, retain its
-condition, observable result and source.
+This is design and review guidance for a future semantic parser. The current
+host does not perform these table, waveform, timing or behavior transformations;
+its actual line-based handoff is defined in the parent `SKILL.md`.
 
 ## Data Operations and Selection
 

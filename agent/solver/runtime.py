@@ -23,8 +23,8 @@ from agent.run.workspace import Workspace
 from agent.solver.candidates import CandidateExtraction, CandidateResponseError, extract_candidate
 from agent.solver import routing
 from agent.solver.requirements import bind_observation_requirements
-from agent.solver.stages import (decompose_problem, design_guidance, error_guidance,
-                                 extract_experience,
+from agent.solver.stages import (affected_requirement_ids, decompose_problem,
+                                 design_guidance, error_guidance, extract_experience,
                                  static_observation, verification_observation)
 from agent.verification.base import ToolResult
 from agent.verification.rtl import review_text
@@ -425,6 +425,7 @@ class Runtime:
         parent_attempt = None
         current_guidance: dict = {}
         repair_observation = None
+        domain_rule_packs: tuple[tuple[str, str], ...] = ()
         context_failure = None
 
         def remaining(hard=False):
@@ -634,13 +635,8 @@ class Runtime:
             tool_used = tool_repair is not None and tool_repair.source is not None
             stage_skill = use_stage(code_stage, execution="host" if tool_used else None)
             stage_name = stage_skill.name if stage_skill else code_stage
-            stage_instructions, skill_projection = (select_model_instructions(
-                stage_skill, problem, prompt=prompt, interface=interface,
-                observation=repair_observation)
-                if stage_skill is not None else ("", None))
-            if skill_projection is not None:
-                events.emit("skill_projection", "selected", round=round_number,
-                            stage=code_stage, **skill_projection)
+            if stage_skill is not None and stage_skill.name == "rtl-candidate-generation":
+                domain_rule_packs = stage_skill.conditional_rule_packs
             persist_state(state)
             active_guidance = guidance if parent_attempt is None else current_guidance
             lesson_ids = [memory_id for item in (active_guidance or {}).get("guidance", [])
@@ -661,11 +657,17 @@ class Runtime:
                     "prompt_ref": repair_observation["archive_ref"],
                     "repair_evidence_ref": probe_ref}
             else:
+                stage_instructions, skill_projection = (select_model_instructions(
+                    stage_skill, problem, prompt=prompt, interface=interface,
+                    observation=repair_observation)
+                    if stage_skill is not None else ("", None))
                 try:
                     prompt_bundle = build_messages(
                         prompt, interface, candidate, feedback,
                         self.limits.context_chars,
                         stage_instructions=stage_instructions,
+                        conditional_rule_packs=(domain_rule_packs
+                                                if stage_skill is not None else ()),
                         stage_policy_complete=stage_skill is not None,
                         repair_response=parent_attempt is not None,
                         repair_full_source=(parent_attempt is not None and (
@@ -721,6 +723,9 @@ class Runtime:
                     cap = (REPAIR_COMPILE_TIMEOUT_CAP_S if failed_stage in ("compile", "static")
                            else REPAIR_FUNCTION_TIMEOUT_CAP_S)
                     call_timeout = min(call_budget, cap)
+                if skill_projection is not None:
+                    events.emit("skill_projection", "selected", round=round_number,
+                                stage=code_stage, **skill_projection)
                 events.emit("llm", "started", round=round_number, stage=stage_name,
                             timeout_s=call_timeout,
                             verification_reserve_s=self.limits.verification_reserve_s,
@@ -824,8 +829,8 @@ class Runtime:
                     "method": "declaration_tool" if tool_used else "model",
                     "response_format": extracted.response_format,
                     "patch_hunks": extracted.patch_hunks,
-                    "affected_requirement_ids": model_observation_view(
-                        repair_observation)["requirement_ids"] if repair_observation else [],
+                    "affected_requirement_ids": affected_requirement_ids(
+                        repair_observation, problem),
                     "change_summary": source_diff[:8000],
                     "change_summary_truncated": len(source_diff) > 8000,
                 }
@@ -862,9 +867,14 @@ class Runtime:
                 raise ValueError(f"Unsupported transition from {code_stage} to {candidate_next}")
             use_stage(candidate_next)
             archived_code = archived_source.read_text(encoding="utf-8")
-            standalone, interface_result = review_text(archived_code, prompt, interface, top)
+            (standalone, interface_result, arithmetic_result,
+             counter_result) = review_text(
+                archived_code, prompt, interface, top,
+                features=problem.get("retrieval_features", []))
             observation = static_observation(attempt_record["attempt_id"], digest,
                                              standalone, interface_result,
+                                              arithmetic_result=arithmetic_result,
+                                             counter_result=counter_result,
                                               source=archived_code)
             bind_observation_requirements(observation, problem)
             observation["archive_ref"] = archive.add_static_observation(attempt, observation)
@@ -873,6 +883,12 @@ class Runtime:
             events.result("check_standalone", standalone, round=round_number)
             if interface_result is not None:
                 events.result("check_interface", interface_result, round=round_number)
+            if arithmetic_result is not None:
+                events.result("check_saturating_add_width", arithmetic_result,
+                              round=round_number)
+            if counter_result is not None:
+                events.result("check_counter_transition_pulse", counter_result,
+                              round=round_number)
             static_next = advance("static_check", observation, round_number)
             if static_next not in ("vivado_verification", "error_memory_retrieval", "candidate_repair", "candidate_selection"):
                 raise ValueError(f"Unsupported transition from static_check to {static_next}")

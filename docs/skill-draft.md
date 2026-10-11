@@ -43,10 +43,16 @@
 
 ### Skill 怎么用上
 
-- **生成代码**：把 `rtl-candidate-generation` 的 `Model Instructions` 投影放进模型提示词。
-- **修复代码**：把 `rtl-candidate-repair` 的 `Model Instructions` 投影、上一版代码和精简 observation 放进模型提示词；完整 observation 留在归档，已有诊断时不重复附加 feedback。
+- **生成代码**：把 `rtl-candidate-generation` 的 `Model Instructions` 常驻段放进模型提示词，
+  再按肯定的题目特征从 `Conditional Model Instructions` 选择相关性最高的至多两个专项包。
+- **修复代码**：把 `rtl-candidate-repair` 的 `Model Instructions`、上一版代码和精简
+  observation 放进模型提示词，并复用本题已匹配的条件 RTL 包、追加匹配的
+  ErrorGuidance；完整 observation 留在归档，已有诊断时不重复附加 feedback。
 - **其他阶段**：由现有 Python 函数执行，并记录对应 Skill 的加载情况。
   修改这些 Skill 的文字后，还需要检查 Python 实现是否同步。
+
+生成、修复以及 Skill 开/关始终使用同一基础 system policy；开启 Skill 只追加上述
+阶段规则、条件规则包和检索结果，不替换基础策略。
 
 每次写代码只加入当前阶段的一个 Skill。`references/` 文件不会自动全部加入提示词。
 经验提取只保存本题的待审核记录；已审核条目可由解题外
@@ -94,8 +100,9 @@ python -m unittest tests.unit.test_runtime_skills tests.unit.test_experience_cat
 
 ## 5. 接下来还要做什么
 
-1. **审核 Skill 和接口**：检查规则是否适合赛题，Skill 约定与代码字段是否一致，
-   包括 `basis.design_guidance_ids` 与实际 `basis.guidance_ids` 的对应。
+1. **继续审核 Skill 和接口**：2026-10-09 已按当前代码收窄初始化、拆题、候选交接、
+   静态检查、Vivado、选择、提取和晋升边界，并统一为 `basis.guidance_ids`；后续结构变更
+   仍需同时更新 Skill、handoff 与实现说明。
 2. **跑真实题集**：统计正确率、耗时和修复收益。前期单题结果不足以判断整体效果。
 3. **处理测试台误判**：模型写错测试台、把正确 RTL 判错的问题尚未解决。
 4. **补充经验能力**：单条经验发布及仓库审查 seed 的跨类型批量同步已经实现；继续完善

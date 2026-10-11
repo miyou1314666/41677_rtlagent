@@ -61,6 +61,8 @@ $$\text{增益} = \frac{\text{方案题集得分}}{\text{基线题集得分}}$$
   * `LLM_BASE_URL`：OpenAI 兼容推理服务地址（默认 `http://127.0.0.1:8000/v1`）。
   * `MODEL_NAME`：模型名称（可选；未指定时会自动通过 `/models` 探测本地模型）。
   * `TRACK`：赛道类型（默认 `rtl`）。
+  * 官方脚本不发送鉴权头或供应商专用 thinking 字段；需要远端 Key 的开发端点不能
+    直接作为 baseline 端点，且不得为适配该端点修改基线。
 * **官方锁定超参数**：
   * `TEMPERATURE = 0.0`
   * `TOP_P = 1.0`

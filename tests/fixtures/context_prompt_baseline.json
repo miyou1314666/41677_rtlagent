@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "purpose": "pre_compression_prompt_measurement_fixture",
-  "total_chars": 1126,
-  "total_utf8_bytes": 1128,
+  "purpose": "prompt_contract_regression_fixture",
+  "total_chars": 1273,
+  "total_utf8_bytes": 1275,
   "sections": [
     {
       "name": "system_policy",
-      "chars": 542,
-      "utf8_bytes": 542,
-      "sha256": "sha256:ac0bdda6c62394ce12a0eec98ab73c0c1a79fdde37b0199ecd0c8cde5fc44e46"
+      "chars": 689,
+      "utf8_bytes": 689,
+      "sha256": "sha256:6024505ba4b535250de13722f57f0d0d155c1c53b6a55218b3c24cc278e47001"
     },
     {
       "name": "stage_skill",

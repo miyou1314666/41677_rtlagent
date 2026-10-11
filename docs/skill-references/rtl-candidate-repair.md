@@ -21,17 +21,28 @@
 
 ## 当前实现与接入待办
 
-代码入口：[runtime.py](../../agent/solver/runtime.py)、[runtime_skills.py](../../agent/context/runtime_skills.py)。以下状态依据 2026-10-04 的代码核对。
+代码入口：[runtime.py](../../agent/solver/runtime.py)、[runtime_skills.py](../../agent/context/runtime_skills.py)。以下状态依据 2026-10-10 的代码核对。
 
-- `prompts.py` 已提供原题、接口、完整上一版、按调用生成的问题差量、精简 observation、经验和 Skill 的 `Model Instructions`；完整 Skill 文件哈希仍保留在调用归档。
+- `prompts.py` 已提供原题、接口、完整上一版、按调用生成的问题差量、精简 observation、
+  ErrorGuidance 和修复 Skill 的常驻 `Model Instructions`；同一候选链还复用生成 Skill
+  按题目特征选中的至多两个条件 RTL 包，修复 Skill 不再复制领域规则。
 - `agent.context.observation` 仅投影 attempt、失败阶段、责任方、诊断码、因果消息、位置、期望/实际值和 requirement ID；已有诊断时不再重复附加 `feedback`。
-- `examples/mod10_pulse` 的结构化修复样例在 `09db363` 为 5374 字符；截至 2026-10-05 为 5814 字符，模型段为 3526 字符。本轮组合驱动规则增加 241 字符。同一当前规则下，完整 observation 加重复 feedback 为 6380 字符，精简 observation 仍减少 566 字符。夹具保留原有 8000 字符上限；字符数不能代替真实 token、耗时或正确率。
+- `examples/mod10_pulse` 的当前常驻修复模型段为 1742 字符，复用本题命中的 `counter` 与
+  `arithmetic_signedness` 两个包，并统一为生成/修复、Skill 开/关共用的 689 字符基础
+  策略后，完整修复上下文为 5312 字符；精简 observation 相对完整重复输入仍减少
+  566 字符。夹具保留
+  原有 8000 字符上限；字符数不能代替真实 token、耗时或正确率。
+- 常驻修复段重新保留环境/许可/板卡失败不得驱动 RTL 修复、电平/边沿区分、`1+R`
+  重试边界、序列负例和组合评价顺序。宿主声明工具命中时不组装模型上下文，也不再记录
+  `skill_projection.selected`；只有实际模型调用保留该事件和调用记录。
 - 稳定的修复规则、原题与显式接口排在完整上一候选、当前诊断和错误指导之前。
   运行记录保存该前缀的无正文指纹；多轮前缀相同只表示缓存潜力，不代替服务端 cached token 证据。
 - 修复门禁和错误经验检索仍接收完整结构化观察，完整记录及归档引用不因模型投影而删减；期望/实际值等字段由上游实际填写。
 - `artifacts.py` 已保存 parent_attempt_id、origin=repair 和 repair 子记录；其中记录
-  `response_format` 与 `patch_hunks`，affected_requirement_ids 目前为空。
-- runtime 记录最多 8000 字符的差异；handoff 中 repair_basis、change、generation 等分组需要映射到现有归档与调用记录。
+  `response_format` 与 `patch_hunks`；`affected_requirement_ids` 只复制诊断明确给出的当前需求 ID。
+- runtime 记录最多 8000 字符的差异。2026-10-09 已把 handoff 改为实际的
+  `basis`、`repair`、`generation_ref` 结构；无法可靠映射时 `affected_requirement_ids` 保持为空，
+  未产生完整新源码的修复不会创建 typed RepairAttempt。
 - 补丁路径变化、hunk 重叠/越界、计数或上下文不符、空修改和不完整重建均不会创建子候选；
   格式失败可在剩余轮次内携带独立反馈重试。模型失败、重复候选、超时及归档异常仍对应现有停止原因。
 
@@ -52,6 +63,14 @@ ROSS 固定提交 `2cdc9eef1b6b5b17fa45f5e4d468e5483a1c92de` 的
 ## 2026-10-05：修复组合多驱动
 
 在现有模型段补充明确动作：检查实际重叠的写入位，把误当作顺序执行的连续赋值改为不同阶段信号或同一过程的阻塞更新，同时保留原计算顺序、接口延迟与题目要求的解析 net 行为。依据是[生成说明](rtl-candidate-generation.md)中的未交付样本和内部修复成功样本，不把多次赋值一律认定为错误，也不禁止合法循环。
+
+## 2026-10-09：常驻修复合同精简
+
+修复模型段只保留首个候选因果诊断、最小修正、完整语义保留、原错误复核及严格
+diff/完整 RTL 输出合同。组合驱动、算术、memory、counter 和参数边界等规则从生成
+Skill 的唯一条件段按当前题目特征复用；具体失败动作仍由诊断匹配后的 ErrorGuidance
+按需提供。这样避免生成与修复两份常驻规则漂移。实际质量收益仍需冻结模型、题集、
+预算和工具配置后进行首版/最终 L3 对照。
 
 ## 参考资料
 

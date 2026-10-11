@@ -21,7 +21,8 @@ _EXCERPT_BYTES = 2048
 class Events:
     def __init__(self, path: Path, *, secrets=()):
         configured = (os.environ.get(key, "") for key in
-                      ("LLM_API_KEY", "AMD_API_KEY", "FPGACHINA_TOKEN"))
+                      ("LLM_API_KEY", "DASHSCOPE_API_KEY", "AMD_API_KEY",
+                       "FPGACHINA_TOKEN"))
         self._secrets = tuple(sorted({value for value in (*configured, *secrets)
                                      if isinstance(value, str) and value}, key=len, reverse=True))
         self.path = Path(path)

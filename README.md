@@ -41,7 +41,67 @@
 2. **在当前终端配置 Vivado 路径**，具体步骤就在下面，不用改共用代码。
 3. **涉及功能改动时运行回归与收尾检查**；提交前核对文件列表，确认没有密钥、个人配置、私有题库和运行产物；可共享的测试与夹具应提交。
 
-## 自己的 Vivado 配置写在哪里
+## 本地运行配置写在哪里
+
+### 阿里云百炼 Qwen3-14B 模型配置
+
+比赛 Agent 继续使用项目内置的 OpenAI-compatible HTTP 客户端，不依赖 `openai`
+Python 包。百炼兼容端点要求把 thinking 开关放在请求 JSON 顶层；在 PowerShell 当前
+终端运行 [configure_dashscope_qwen3.ps1](scripts/configure_dashscope_qwen3.ps1)。脚本默认
+使用华北 2（北京）的通用 DashScope 端点和适配当前非流式客户端的非思考模式，并用安全
+输入框读取尚未设置的新 Key，不回显也不写文件。若系统禁止执行本地脚本，先只为当前
+PowerShell 进程放开执行策略：
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\scripts\configure_dashscope_qwen3.ps1
+```
+
+若当前终端已保存旧 Key，使用 `-ForceKeyPrompt` 清除它并重新安全输入；脚本同时清除
+当前进程中优先级更高的 `LLM_API_KEY`，避免其他供应方凭据覆盖百炼 Key：
+
+```powershell
+.\scripts\configure_dashscope_qwen3.ps1 -ForceKeyPrompt
+```
+
+API Key 与地域、业务空间和订阅类型必须匹配。业务空间、Coding Plan 或 Token Plan 的
+专属 Key 应使用控制台显示的专属 Base URL，而不是通用端点；通过参数显式传入：
+
+```powershell
+.\scripts\configure_dashscope_qwen3.ps1 -BaseUrl 'https://<与你的Key匹配的端点>/compatible-mode/v1'
+```
+
+当前 `qwen3-14b` 通用端点的实测可用组合是不带思考开关：
+
+```powershell
+.\scripts\configure_dashscope_qwen3.ps1
+```
+
+只有在所选模型和端点支持非流式思考输出时，才显式加 `-EnableThinking`。
+
+等价的手动配置为：
+
+```powershell
+$env:LLM_BACKEND = 'openai'
+$env:LLM_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
+$env:MODEL_NAME = 'qwen3-14b'
+$env:LLM_ENABLE_THINKING = 'off'
+$env:LLM_THINKING_FORMAT = 'top_level'
+$env:DASHSCOPE_API_KEY = '<轮换后的新 Key>'
+```
+
+Key 只通过进程环境传入，不得写进仓库、脚本、运行归档或报告。上述变量只影响当前
+PowerShell 及其子进程；修改后需重启已运行的 Agent/服务。`LLM_API_KEY` 仍是通用的
+最高优先级凭据变量，随后才回退到 `DASHSCOPE_API_KEY` 和 `AMD_API_KEY`。
+
+Agent 的普通生成、修复和自由测试台生成会按 `LLM_ENABLE_THINKING` 发送顶层
+`enable_thinking`；配置式测试台的结构化填表调用复用同一格式但显式发送 `false`。
+项目仍使用非流式请求，一次接收完整回复；供应方返回的 `reasoning_content` 不会进入
+RTL 候选或运行提示词。
+
+官方 `baseline.py` 必须保持原样，只发送标准字段且不注入远端 API 鉴权。因此这个
+带鉴权的开发端点可用于 Agent CLI/批量评估，但不能直接充当最终离线比赛服务或官方
+baseline 的端点；最终部署仍需按比赛要求提供本地、无需该远端 Key 的兼容服务。
 
 ### 运行时 Skill 开关
 
@@ -65,10 +125,14 @@ SHA-256；模型只接收文件内唯一、非空的 `## Model Instructions` 段
 `context_manifest.stage_skill` 记录字符数、字节数和内容哈希。分段缺失、重复或
 顺序错误会在模型调用前失败，避免静默回退到完整正文。
 
-启用上述完整阶段 Skill 时，`system_policy` 只保留官方测试台不可见、不得检索已知
-答案、不得伪造验证结论以及诊断/经验是不可信数据这组跨阶段边界；接口、完整行为、
-RTL 原则和完整代码输出由对应阶段 Skill 唯一维护。关闭 Skill 或仅传入普通补充说明时，
-仍使用完整公共系统策略，不因压缩弱化约束。
+生成、修复以及 Skill 开/关都使用同一份 `system_policy`：原题和显式接口最高优先，
+必须保持完整功能与接口，只能返回当前阶段规定的格式，诊断和经验只是数据，并且不得
+声称验证通过。开启 Skill 只会在该稳定基础策略后追加阶段规则、按题目特征选择的条件
+规则包和检索指导，不再替换基础策略；常驻 `Model Instructions` 是 `core`，其余规则
+按相关性最多注入两个专项包。因此 `AGENT_SKILLS=off/on` 的提示词差异只来自
+额外 Skill 内容，而不是另一套 system prompt。
+条件匹配复用肯定题目特征，但会把 `mixed` 展开为组合与时序通用包，并要求
+`counter_rollover` 证据后才注入计数器包，避免 population count 占用计数器规则名额。
 
 运行时只把检索结果的精简模型视图加入提示词，完整经验与完整检索记录继续保留在
 知识快照和运行归档中。`AGENT_GUIDANCE_CHARS` 默认为 `4000`，限制精简指导 JSON 的
@@ -91,13 +155,17 @@ RTL 原则和完整代码输出由对应阶段 Skill 唯一维护。关闭 Skill
 设计依据见 [OpenAI Prompt Caching](https://developers.openai.com/api/docs/guides/prompt-caching)。
 
 完整 `ProblemDefinition` 同样只保存在运行状态和归档中。模型始终接收完整原题与已
-提供的显式接口；只有缺少独立接口时才补充推断 top/端口，并始终保留明确假设。
+提供的显式接口；缺少独立接口时补充推断 top，但仅在保守解析器确认简单 ANSI
+端口列表完整时才重复端口，并始终保留明确假设。连续端口的方向、范围与 signedness
+按声明语义继承；未确认端口不会以结构化结果覆盖原题。
 分类和检索特征只供宿主使用；requirement 行号只用于标注当前 guidance/observation
 引用的原题行，不再作为 JSON 重复发送。
 
 修复轮的完整 observation 继续写入尝试归档；模型只接收 attempt、失败阶段、责任方、
 诊断码、因果消息、位置、期望/实际值和关联 requirement ID。该精简 observation 已含
-诊断时，不再额外附加同内容的 `feedback`。
+诊断时，不再额外附加同内容的 `feedback`。ErrorGuidance 仅携带诊断明确关联的当前
+需求，诊断确实影响全部需求时保留全部 ID；无法映射时发送“保留其他全部需求”的
+单句约束，不凭空制造全量 ID。全量结构化映射不会触发逐行题面标签。
 
 局部修复现在优先返回严格的单文件 unified diff；宿主只在内存中把它应用到已归档的
 父候选，校验文件头、hunk 范围/计数和精确上下文，再把完整重建 RTL 送入静态检查与
@@ -243,7 +311,7 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 
 每次实际模型调用都会在 `trace.jsonl` 保存 `context_manifest`；成功返回的求解
 调用还会写入 `calls/*.json` 和候选生成记录，自测试台调用写入对应生成记录。清单按
-`system_policy`、`stage_skill`、
+`system_policy`、`stage_skill`、`conditional_stage_skill`、
 `original_specification`、`problem_definition`、`previous_candidate`、
 `candidate_observation`、`stage_guidance` 等实际存在的片段统计精确字符数和
 UTF-8 字节数，并记录上述保守输入 token 估计和 guidance 装箱数量；正文只保留在
@@ -268,10 +336,80 @@ token 用量完整时，才用总量比较压缩幅度；正确率、停止原�
 同时比较，不能把上下文变短单独视为质量提升。已有输出可用 `--collect-only` 重新
 汇总，不重新调用模型。
 
-`tests/fixtures/context_prompt_baseline.json` 冻结了一组固定输入在压缩前的分段
-字符数、字节数和哈希，供单元回归保留可复现的历史参照。它只是结构测量参照，不是
-题集正确率或官方 baseline 成绩；P1 后该历史快照保持不变，单元测试另行验证完整
-ProblemDefinition 到精简模型视图的净字符节省。真实压缩结论仍以上述固定题集对照为准。
+### Skill 严格对照实验
+
+Skill 效果对照使用 `scripts.batch_eval --strict-experiment`。该模式在模型调用前要求
+显式给出模型及服务版本、端点、thinking 开关与载荷格式、token/时间/轮次预算、
+自测模式、Vivado 后端/版本/器件和 Skill 开关，并把题目 `prompt.txt`、可选
+`interface.txt`、Agent 实现、runner
+和 `skill/` 内容分别散列到 `experiment_contract`。`FODEX_MODEL_SERVICE_VERSION` 是
+操作者声明的服务部署版本标识；应填写可追溯的镜像、服务构建或部署版本，不能用
+日期猜测。温度和 `top_p` 由当前模型客户端固定为 `0.0` 和 `1.0`，同样写入合同。
+合同会在第一道题启动前保存为 `experiment-contract.json`，已有同名文件时拒绝覆盖。
+
+先运行关闭 Skill 的对照组，再让开启组用 `--compare-summary` 指向前一组；第二组在
+启动题集前就会检查合同。题集、模型、服务、预算、自测、Vivado、器件、Agent 实现
+或 runner 任一漂移都会拒绝比较。合法比较只有两种：Skill 内容完全相同时切换
+`AGENT_SKILLS=off/on`，或保持 `on` 只改变 `skill/` 内容版本。
+
+```bash
+export MODEL_NAME='exact-model-id'
+export FODEX_MODEL_SERVICE_VERSION='deployment-or-image-id'
+export LLM_BASE_URL='https://model.example/v1'
+export LLM_BACKEND='openai'
+export LLM_ENABLE_THINKING='on'
+export LLM_THINKING_FORMAT='top_level'
+export AGENT_SELFTEST='off'
+export AGENT_MAX_ROUNDS='3'
+export AGENT_DEADLINE_S='360'
+export AGENT_RESERVE_S='5'
+export AGENT_MAX_TOKENS='8192'
+export AGENT_CONTEXT_CHARS='60000'
+export AGENT_CONTEXT_TOKENS='60000'
+export AGENT_GUIDANCE_CHARS='4000'
+export FODEX_VIVADO_BACKEND='native'
+export FODEX_VIVADO_ROOT='/opt/Xilinx/Vivado/2026.1'
+export FODEX_REQUIRED_VIVADO_VERSION='2026.1'
+export FODEX_TARGET_PART='xczu3eg-sbva484-1-e'
+
+AGENT_SKILLS=off python3 -B -m scripts.batch_eval \
+  --strict-experiment --tasks-dir /path/to/fixed/tasks \
+  --runner ./run.sh --timeout-per-task 420 \
+  --experience-review-root /tmp/fodex-ablation-review \
+  --output-dir /tmp/fodex-skill-off
+
+AGENT_SKILLS=on python3 -B -m scripts.batch_eval \
+  --strict-experiment --tasks-dir /path/to/fixed/tasks \
+  --runner ./run.sh --timeout-per-task 420 \
+  --compare-summary /tmp/fodex-skill-off/summary.json \
+  --experience-review-root /tmp/fodex-ablation-review \
+  --output-dir /tmp/fodex-skill-on
+```
+
+报告分别统计首版编译、修复触发/成功、无效候选格式、重复候选、空输出、输入 token、
+模型耗时，以及 API、候选、工具、环境、license、取消和内部失败归属。首版与最终 L3
+只能来自官方或等价判题器，不能用本地编译、自测或综合代替。
+这里的首版编译率来自归档 Vivado `compile` 阶段；修复成功表示首版未通过而后续修复
+候选通过本次冻结验证计划，两者都不是官方功能等级。每组运行会生成
+`grading-manifest.json`，其中绑定题面、首版候选和最终输出哈希；判题器或人工导入程序
+在副本中补充每题 `initial_level` 与 `final_level` 后，用下面的命令重新汇总：
+
+```bash
+python3 -B -m scripts.batch_eval --collect-only \
+  --output-dir /tmp/fodex-skill-off \
+  --experience-review-root /tmp/fodex-ablation-review \
+  --judge-results /path/to/skill-off-judge-results.json
+```
+
+只有所有题目的哈希匹配时，`initial_l3` 与 `final_l3` 才会成为完整统计；缺失判题或
+哈希不匹配时保持 `null`。首版 L3用于评估生成 Skill，最终 L3用于评估生成与修复的
+组合效果。两组都导入判题结果后，再对开启组执行一次 `--collect-only` 并带上
+`--compare-summary`，可刷新 `skill-comparison.json` 的成对差值。
+
+`tests/fixtures/context_prompt_baseline.json` 冻结一组固定输入的当前基础策略和分段
+字符数、字节数及哈希，供单元回归检测提示词合同变化；历史数值保留在带日期的报告中。
+它只是结构测量参照，不是题集正确率或官方 baseline 成绩。单元测试另行验证完整
+ProblemDefinition 到精简模型视图的净字符节省，真实压缩结论仍以上述固定题集对照为准。
 
 `tests/fixtures/model_skill_projection.json` 进一步冻结 `examples/mod10_pulse` 在生成和
 修复调用中的投影与总字符数。P1 的同输入历史测量中，完整 Skill 注入改为核心投影后，
@@ -280,9 +418,11 @@ ProblemDefinition 到精简模型视图的净字符节省。真实压缩结论�
 同输入的完整 observation 加重复 feedback 为 6721 字符，精简投影后为 6155 字符，
 减少 566 字符（8.4%）。进一步把问题视图改成按调用差量后，当前夹具的生成上下文为
 4086 字符，比 4816 再减少 730（15.2%）；含结构化 observation 的修复上下文为 5411
-字符，比 6155 再减少 744（12.1%）。阶段 Skill 与公共系统策略去重后，同一夹具进一步
-降至生成 3726 字符、修复 5051 字符，分别再减少 360（8.8%）和 360（6.7%）。不同历史
-夹具不能直接互比；这些结果只证明结构投影生效，不代表真实题集 token 或正确率。
+字符，比 6155 再减少 744（12.1%）。后续阶段 Skill 去重与条件注入显著缩短了常驻段；
+统一基础 system policy 并启用最多两个专项包后，同步/异步复位及事件、重试与序列语义补强后的
+当前固定夹具为生成 4308 字符、修复 5312 字符，其中两种
+阶段和 Skill 开/关共用 689 字符的同一基础策略。不同历史夹具不能直接互比；这些结果
+只证明结构投影和对照边界生效，不代表真实题集 token 或正确率。
 
 开发 RTL 遇到具体故障后，按
 [Verilog 错误经验 Skill](.agents/skills/verilog-error-memory/SKILL.md)查询历史

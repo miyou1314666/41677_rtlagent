@@ -118,6 +118,12 @@ class RepairRuntimeTests(unittest.TestCase):
                 self.assertEqual(admitted[0]['execution'], 'host')
                 self.assertEqual(len([event for event in trace if event['tool'] == 'llm'
                                       and event['event'] == 'started']), 1)
+                projections = [event for event in trace
+                               if event['tool'] == 'skill_projection'
+                               and event['event'] == 'selected']
+                self.assertEqual(len(projections), 1 if skills_enabled else 0)
+                self.assertFalse(any(event['stage'] == 'candidate_repair'
+                                     for event in projections))
 
     def test_duplicate_ansi_declaration_is_repaired_and_reverified(self):
         # A declaration after the process reaches the compiler: the static

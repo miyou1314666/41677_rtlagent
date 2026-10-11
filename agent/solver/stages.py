@@ -6,6 +6,7 @@ import re
 
 from agent.context.guidance import (DEFAULT_GUIDANCE_CONTEXT_CHARS,
                                     select_guidance_prefix)
+from agent.context.problem import focused_requirement_ids
 from agent.solver.requirements import source_requirements
 from agent.verification.rtl import code_tokens
 
@@ -14,42 +15,100 @@ def sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def _interface(prompt: str, interface: str) -> tuple[str | None, str, list[dict]]:
-    source = interface if interface.strip() else prompt
-    match = re.search(r"\bmodule\s+([A-Za-z_][A-Za-z0-9_$]*)\s*\((.*?)\)\s*[;.]", source, re.S)
+_IDENT = r"[A-Za-z_][A-Za-z0-9_$]*"
+_NAMED_MODULE_PREFIX = (
+    r"\b(?:module\s+named|"
+    r"(?:implement|design|write)\s+(?:a\s+)?module(?:\s+named)?)"
+)
+
+
+def _problem_code_tokens(text: str) -> str:
+    """Mask non-code text without importing the verification/tool layer."""
+    return re.sub(r'"(?:\\[\s\S]|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/|\\[^\s]+',
+                  lambda match: re.sub(r"[^\r\n]", " ", match[0]), text)
+
+
+def _simple_ansi_ports(source: str, top: str) -> list[dict] | None:
+    """Fully parse the supported numeric ANSI subset or return unconfirmed."""
+    clean = _problem_code_tokens(source)
+    match = re.search(r"\bmodule\s+" + re.escape(top) + r"\s*\((.*?)\)\s*;",
+                      clean, re.S)
     if not match:
-        if interface.strip():
-            declared = re.search(r"\bmodule\s+([A-Za-z_][A-Za-z0-9_$]*)\b", interface)
-            return (declared.group(1) if declared else None,
-                    "explicit" if declared else "missing", [])
-        named = re.search(
-            r"\b(?:module\s+named|(?:implement|design|write)\s+(?:a\s+)?module(?:\s+named)?)"
-            r"\s+[`'\"]?([A-Za-z_][A-Za-z0-9_$]*)", prompt, re.I)
-        return (named.group(1) if named else None,
-                "inferred" if named else "missing", [])
+        return None
+    if not match[1].strip():
+        return []
     ports = []
-    direction = None
-    for item in match.group(2).split(","):
-        item = item.strip()
+    names = set()
+    declaration = None
+    for entry in match[1].split(","):
+        item = entry.strip()
         declared = re.match(r"(input|output|inout)\b", item)
         if declared:
-            direction = declared.group(1)
             item = item[declared.end():].strip()
-        if direction is None:
-            return match.group(1), "explicit" if interface.strip() else "inferred", []
-        signed = bool(re.search(r"\bsigned\b", item))
-        item = re.sub(r"\b(?:wire|reg|logic|signed|unsigned)\b", " ", item).strip()
-        width_match = re.match(r"(\[[^]]+\])", item)
-        width = width_match.group(1) if width_match else "1"
-        if width_match:
-            item = item[width_match.end():].strip()
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", item):
-            return match.group(1), "explicit" if interface.strip() else "inferred", []
-        role = "clock" if item in ("clk", "clock") else "reset" if "reset" in item or item.startswith("rst") else "data"
-        ports.append({"name": item, "direction": direction, "width": width,
-                      "signed": signed, "role": role,
-                      "basis": "explicit" if interface.strip() else "inferred"})
-    return match.group(1), "explicit" if interface.strip() else "inferred", ports
+        if declared is None and declaration is None:
+            return None
+        qualifiers = re.match(
+            r"(?:(?:wire\b\s*(?:logic\b\s*)?|(?:reg|logic)\b\s*))?"
+            r"(?:(signed|unsigned)\b\s*)?", item)
+        assert qualifiers is not None
+        signed = qualifiers[1] == "signed"
+        item = item[qualifiers.end():].strip()
+        packed = re.match(r"\[\s*(\d+)\s*:\s*(\d+)\s*\]", item)
+        width = f"[{packed[1]}:{packed[2]}]" if packed else "1"
+        if packed:
+            item = item[packed.end():].strip()
+        if declared or qualifiers.end() or packed:
+            direction = declared[1] if declared else declaration[0]
+            declaration = (direction, width, signed)
+        if not re.fullmatch(_IDENT, item) or item in names:
+            return None
+        names.add(item)
+        ports.append({"name": item, "direction": declaration[0],
+                      "width": declaration[1], "signed": declaration[2]})
+    return ports
+
+
+def _named_module(source: str, clean: str) -> str | None:
+    """Read one prose top name without losing a quoted identifier."""
+    for prefix in re.finditer(_NAMED_MODULE_PREFIX, clean, re.I):
+        suffix = source[prefix.end():]
+        match = re.match(
+            rf"\s+(?:\"({_IDENT})\"|'({_IDENT})'|`({_IDENT})`?|({_IDENT}))",
+            suffix,
+        )
+        if match:
+            return next(value for value in match.groups() if value is not None)
+    return None
+
+
+def _interface(prompt: str, interface: str) -> tuple[
+        str | None, str, list[dict], bool]:
+    source = interface if interface.strip() else prompt
+    basis = "explicit" if interface.strip() else "inferred"
+    clean = _problem_code_tokens(source)
+    named = _named_module(source, clean)
+    declared = re.findall(
+        r"\bmodule\s+(?!named\b)([A-Za-z_][A-Za-z0-9_$]*)\b", clean, re.I)
+    candidates = list(dict.fromkeys([
+        *([named] if named else []), *declared,
+    ]))
+    if not candidates:
+        return None, "missing", [], False
+    top, parsed = candidates[0], None
+    for candidate in candidates:
+        candidate_ports = _simple_ansi_ports(source, candidate)
+        if candidate_ports is not None:
+            top, parsed = candidate, candidate_ports
+            break
+    if parsed is None:
+        return top, basis, [], False
+    ports = []
+    for port in parsed:
+        name = port["name"]
+        role = ("clock" if name in ("clk", "clock") else
+                "reset" if "reset" in name or name.startswith("rst") else "data")
+        ports.append({**port, "role": role, "basis": basis})
+    return top, basis, ports, True
 
 
 _NEGATION_WORDS = {"no", "not", "without", "avoid", "avoids", "avoiding", "never",
@@ -59,13 +118,17 @@ _NEGATION_SCOPE_WORDS = {
     "clock", "clocked", "clocks", "reset", "resets", "state", "states", "cycle",
     "cycles", "latency", "latencies", "pipeline", "pipelined", "pipelining",
     "latch", "latches", "storage", "logic", "sequential", "combinational",
-    "use", "uses", "using", "used", "infer", "infers", "inferred", "include",
+    "use", "uses", "using", "used", "add", "adds", "adding", "port", "ports",
+    "infer", "infers", "inferred", "include",
     "includes", "included", "require", "requires", "required", "need", "needs",
     "needed", "have", "has", "having", "is", "are",
     "registered", "register", "registers", "rising", "falling", "edge", "edges",
     "bitwise", "logical", "logical-and", "logical-or", "concatenation",
     "concatenate", "concatenated", "packing", "bit", "vector", "operators",
     "operator", "operation", "operations", "counter", "counters", "count",
+    "memory", "memories", "ram", "rom", "fifo", "fsm", "machine",
+    "parameter", "parameters", "parameterized", "saturating", "saturated",
+    "modulo", "modulus", "remainder", "absolute", "value", "handshake",
 }
 _LINE_CONTINUATION_WORDS = _NEGATION_WORDS | {
     "use", "uses", "using", "infer", "include", "require", "need", "be",
@@ -119,29 +182,84 @@ def _has_affirmed_feature(text: str, *patterns: str) -> bool:
 # 拆题和查经验使用同一套判断规则，例如都不能把“不要时钟”当成“需要时钟”。
 _FEATURE_PATTERNS = {
     "sequential": (r"\bposedge\b", r"\bnegedge\b", r"\bclock(?:s|ed|ing)?\b",
-                   r"\breset\b", r"\balways_ff\b", r"\bsequential\b",
-                   r"\b(?:rising|falling)(?:\s+|-)edge\b", r"\bregistered\b"),
+                   r"\bclk\b", r"\balways_ff\b", r"\bsequential\b",
+                   r"\b(?:rising|falling)(?:\s+|-)edge\b",
+                   r"\bregister(?:s|ed)?\b",
+                   r"\b(?:synchronous|asynchronous)(?:\s+|-)\b(?:reset|rst)\b"),
     "combinational": (r"\bassign\b", r"\bcombinational(?:ly)?\b", r"\balways_comb\b",
                       r"\btruth\s+table\b", r"\bbitwise\b", r"\blogical(?:\s+|-)(?:or|and)\b",
                       r"\bcomputes?\b", r"\binverse\s*\(not\)"),
     "reset": (r"\breset\b", r"\brst\b"),
     "counter": (r"\b(?:counter|count)\b",),
     "pipeline": (r"\bpipeline(?:d|s|ing)?\b", r"\blatenc(?:y|ies)\b"),
-    "handshake": (r"\b(?:valid|ready)\b",),
+    "handshake": (
+        r"\bvalid\b[^.;:!?]{0,80}\bready\b",
+        r"\bready\b[^.;:!?]{0,80}\bvalid\b",
+        r"\b(?:valid|ready)\s+handshake\b",
+        r"\bhandshake\b", r"\bbackpressure\b"),
     "vector_bitwise_logic": (r"\bbitwise\b",),
     "scalar_logical_logic": (r"\blogical(?:\s+|-)(?:or|and)\b",),
     "vector_packing": (r"\bconcatenat\w*\b", r"\bupper\s+half\b",
-                       r"\blower\s+half\b", r"\bbit\s+packing\b"),
+                       r"\blower\s+half\b", r"\bbit\s+packing\b",
+                       r"\b(?:pack|unpack)(?:ed|ing|s)?\s+(?:bits?|fields?)\b"),
     "level_sensitive_storage": (
         r"\b(?:d|sr|jk|transparent|level[- ]sensitive)\s+latch(?:es)?\b",
         r"\b(?:implement|design|infer|require|use)\s+(?:a\s+)?"
         r"(?:transparent\s+)?latch(?:es)?\b"),
+    "arithmetic_signedness": (
+        r"\bsigned\b", r"\bunsigned\b", r"\barithmetic\b",
+        r"\b(?:sign|zero)(?:\s+|-)exten(?:d|ds|ded|sion)\b",
+        r"\b(?:overflow|underflow|truncat(?:e|es|ed|ion)|operand\s+width)\b"),
+    "saturating_arithmetic": (r"\bsaturat(?:e|es|ed|ing|ion)\b",
+                              r"\bclamp(?:s|ed|ing)?\b"),
+    "modulo_arithmetic": (r"\bmodulo\b", r"\bmodulus\b", r"\bremainder\b",
+                          r"\bmod\d+(?:_|-|\b)"),
+    "twos_complement_absolute": (
+        r"\babsolute(?:\s+value)?\b",
+        r"\btwo(?:'s|s)?(?:\s+|-)complement\b.{0,80}\bmagnitude\b",
+        r"\bmagnitude\b.{0,80}\btwo(?:'s|s)?(?:\s+|-)complement\b"),
+    "counter_rollover": (
+        r"\b(?:implement|design|create|make|build)\b[^.;:!?]{0,120}\bcounters?\b",
+        r"\b(?:contains?|consists?\s+of)\b[^.;:!?]{0,120}\bcounters?\b",
+        r"\bcounters?\b[^.;:!?]{0,160}"
+        r"\b(?:increment(?:s|ed|ing)?|decrement(?:s|ed|ing)?|wrap(?:s|ped|ping)?|"
+        r"roll(?:s|ed|ing)?(?:\s+over)?|terminal(?:\s+count)?|"
+        r"maximum|minimum|saturat(?:e|es|ed|ing|ion))\b",
+        r"\b(?:increment(?:s|ed|ing)?|decrement(?:s|ed|ing)?|wrap(?:s|ped|ping)?|"
+        r"roll(?:s|ed|ing)?(?:\s+over)?|terminal(?:\s+count)?|"
+        r"maximum|minimum|saturat(?:e|es|ed|ing|ion))\b[^.;:!?]{0,160}\bcounters?\b",
+        r"\b(?:up|down)\s+counters?\b",
+        r"\bterminal\s+count\b",
+        r"\broll(?:s|ed|ing)?(?:\s+over|over)\b",
+        r"\b(?:increment|decrement)(?:s|ed|ing)?\s+(?:the\s+)?count\b",
+        r"\bcount\s+(?:is\s+)?(?:incremented|decremented)\b",
+        r"\bcount(?:s|ed|ing)?\s+(?:up|down)\b",
+        r"\bcount(?:s|ed|ing)?\s+(?:from|through|to)\s+"
+        r"(?:\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|"
+        r"(?:\d+)?'[s]?[bdho][0-9a-f_xz]+)\b",
+        r"\bcount(?:s|ed|ing)?\s+for\s+(?:exactly\s+)?"
+        r"[^.;!?]{0,160}\b(?:clock\s+)?cycles?\b",
+        r"计数器", r"回卷"),
+    "memory": (r"\bmemor(?:y|ies)\b", r"\bram\b", r"\brom\b",
+               r"\bregister(?:\s+|-)file\b", r"\bfifo\b"),
+    "memory_parameter": (
+        r"\b(?:ram|rom|fifo|register(?:\s+|-)file)\b",
+        r"\b\d+\s*[x×]\s*\d+(?:\s*-\s*)?(?:bit\s+)?memor(?:y|ies)\b",
+        r"\bmemor(?:y|ies)\b[^.;!?]{0,120}"
+        r"\b(?:address(?:es|ed|ing)?|read(?:s|ing)?|writ(?:e|es|ing|ten)|"
+        r"depth|collision|ports?|\d+\s+(?:words?|locations?|entries))\b",
+        r"\b(?:address(?:es|ed|ing)?|read(?:s|ing)?|writ(?:e|es|ing|ten)|"
+        r"depth|collision|ports?)\b[^.;!?]{0,120}\bmemor(?:y|ies)\b"),
+    "finite_state_machine": (r"\bfsm\b", r"\bfinite(?:\s+|-)state(?:\s+|-)machine\b",
+                             r"\bstate(?:\s+|-)machine\b"),
+    "parameter_edge_cases": (r"\bparameters?\b", r"\bparameteri[sz](?:e|ed|ation)\b",
+                             r"\bnon(?:\s+|-)power(?:\s+|-)of(?:\s+|-)two\b"),
 }
 
 
 def decompose_problem(prompt: str, interface: str) -> dict:
     """Conservative, traceable decomposition without inventing observable behavior."""
-    top, basis, ports = _interface(prompt, interface)
+    top, basis, ports, ports_complete = _interface(prompt, interface)
     lowered = prompt.lower()
     affirmed = [feature for feature, patterns in _FEATURE_PATTERNS.items()
                 if _has_affirmed_feature(lowered, *patterns)]
@@ -175,7 +293,13 @@ def decompose_problem(prompt: str, interface: str) -> dict:
                         "behavioral_evidence": []},
             "design_top": {"name": top, "basis": basis,
                            "source": "interface" if interface.strip() and top else "problem" if top else None},
-            "ports": ports, "classification": classification,
+            "ports": ports,
+            "port_list": {
+                "completeness": "complete" if ports_complete else "unconfirmed",
+                "source": "interface" if interface.strip() else "problem",
+                "basis": "ansi_header_parser" if ports_complete else "not_established",
+            },
+            "classification": classification,
             "behavioral_evidence": [], "requirements": requirements,
             "ambiguities": ambiguities, "retrieval_features": features,
             "verification_obligations": obligations}
@@ -184,6 +308,31 @@ def decompose_problem(prompt: str, interface: str) -> dict:
 def _normalized_terms(values) -> set[str]:
     return {str(value).strip().lower() for value in values
             if isinstance(value, str) and value.strip()}
+
+
+def affected_requirement_ids(observation: dict, problem: dict) -> list[str]:
+    """Map only diagnostic-owned requirement IDs that exist in this problem."""
+    if not isinstance(problem.get("requirements"), list):
+        return []
+    known = {
+        item.get("id") for item in problem.get("requirements", [])
+        if isinstance(item, dict) and isinstance(item.get("id"), str)
+    }
+    diagnostic = observation.get("diagnostic", {})
+    diagnostic = diagnostic if isinstance(diagnostic, dict) else {}
+    candidates = diagnostic.get("requirement_ids", [])
+    candidates = candidates if isinstance(candidates, list) else []
+    gates = observation.get("gates", [])
+    if isinstance(gates, list):
+        candidates = [*candidates, *(
+            requirement_id for gate in gates if isinstance(gate, dict)
+            and gate.get("status") == "failed"
+            for requirement_id in (gate.get("requirement_ids", [])
+                                   if isinstance(gate.get("requirement_ids", []), list)
+                                   else []))]
+    mapped = list(dict.fromkeys(
+        value for value in candidates if isinstance(value, str) and value in known))
+    return focused_requirement_ids(problem, mapped, discard_unknown=True)
 
 
 def _requirement_ids_for_features(problem: dict, features: set[str]) -> list[str]:
@@ -335,17 +484,22 @@ def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2
 
 
 def static_observation(attempt_id: str, candidate_hash: str, standalone, interface_result,
-                       *, source: str = "") -> dict:
-    results = (("source_support", standalone), ("interface", interface_result))
+                       *, arithmetic_result=None, counter_result=None,
+                       source: str = "") -> dict:
+    results = (("source_support", standalone), ("interface", interface_result),
+               ("saturating_add_width", arithmetic_result),
+               ("counter_transition_pulse", counter_result))
     gates = []
     statuses = []
     for name, result in results:
         if result is None:
             continue
         statuses.append(result.status)
+        evidence = result.evidence if isinstance(result.evidence, dict) else {}
         gates.append({"name": name, "status": result.status,
-                      "diagnostic_code": None, "summary": result.summary,
-                      "source_ref": attempt_id, "location": None,
+                      "diagnostic_code": evidence.get("diagnostic_code"),
+                      "summary": result.summary,
+                      "source_ref": attempt_id, "location": evidence.get("location"),
                       "requirement_ids": []})
     status = "failed" if "failed" in statuses else "unavailable" if "unavailable" in statuses else "unknown" if "unknown" in statuses else "passed"
     owner = "candidate" if status == "failed" else "tool" if status in ("unknown", "unavailable") else "none"
@@ -484,7 +638,7 @@ def _merge_error_guidance(items: list[dict]) -> list[dict]:
             by_cause_action_and_conditions[key] = item
             merged.append(item)
             continue
-        for field in ("memory_ids", "match_basis", "preserve_requirement_ids",
+        for field in ("memory_ids", "match_basis", "applies_to_requirement_ids",
                       "limitations", "verification_scope"):
             existing[field] = list(dict.fromkeys([*existing[field], *item[field]]))
     for number, item in enumerate(merged, 1):
@@ -540,6 +694,7 @@ def error_guidance(observation: dict, problem: dict, catalog: dict,
     rejected = _error_rejection_summary()
     diagnostic_lowered = diagnostic.lower()
     features = _normalized_terms(problem.get("retrieval_features", []))
+    affected_ids = affected_requirement_ids(observation, problem)
     for lesson in catalog.get("lessons", []):
         if lesson.get("kind") != "error_lesson" or lesson.get("trust_state") != "promoted":
             rejected["wrong_kind_or_trust"] += 1
@@ -593,7 +748,9 @@ def error_guidance(observation: dict, problem: dict, catalog: dict,
                 "corrective_actions": lesson.get("actions", []),
                 "applicability": lesson.get("applicability", []),
                 "counterindications": lesson.get("counterindications", []),
-                "preserve_requirement_ids": [item["id"] for item in problem.get("requirements", [])],
+                "applies_to_requirement_ids": affected_ids,
+                "preservation_scope": (
+                    None if affected_ids else "Preserve all other requirements."),
                 "limitations": lesson.get("limitations", []),
                 "verification_scope": lesson.get("verification_scope", []),
                 "match_conditions": {

@@ -16,7 +16,8 @@ _DESIGN_FIELDS = (
     "limitations",
 )
 _ERROR_FIELDS = (
-    "preserve_requirement_ids",
+    "applies_to_requirement_ids",
+    "preservation_scope",
     "supported_cause",
     "corrective_actions",
     "applicability",

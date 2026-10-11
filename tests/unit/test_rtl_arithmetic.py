@@ -1,0 +1,75 @@
+"""Conservative RTL arithmetic anti-pattern checks without an HDL tool."""
+
+import unittest
+
+from agent.solver.routing import next_stage
+from agent.solver.stages import static_observation
+from agent.tools.rtl import check_saturating_add_width, check_standalone
+from agent.verification.rtl import review_text
+
+
+FEATURES = ["sequential", "saturating_arithmetic"]
+INTERFACE = (
+    "module TopModule(input logic clk, input logic [7:0] acc, "
+    "input logic [7:0] operand, output logic sat);"
+)
+BAD = INTERFACE + "\nassign sat = (acc + operand) > 8'hFF;\nendmodule\n"
+GOOD = (INTERFACE + "\nlogic [8:0] sum_wide;\n"
+        "assign sum_wide = {1'b0, acc} + {1'b0, operand};\n"
+        "assign sat = sum_wide > 9'h0FF;\nendmodule\n")
+
+
+class SaturatingArithmeticStaticTests(unittest.TestCase):
+    def test_same_width_add_against_unsigned_maximum_is_candidate_error(self):
+        result = check_saturating_add_width(BAD, "TopModule", FEATURES)
+        self.assertEqual(result.status, "failed")
+        self.assertTrue(result.retryable)
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ARITH-WIDTH-001")
+        self.assertEqual(result.evidence["location"],
+                         {"file": "candidate.sv", "line": 2})
+        self.assertIn("explicit 9-bit intermediate", result.summary)
+
+    def test_explicit_widening_and_unrelated_tasks_are_not_rejected(self):
+        self.assertEqual(
+            check_saturating_add_width(GOOD, "TopModule", FEATURES).status,
+            "passed")
+        self.assertIsNone(check_saturating_add_width(BAD, "TopModule", []))
+        comment_only = (INTERFACE + "\n// (acc + operand) > 8'hFF\n"
+                        "assign sat = 1'b0;\nendmodule\n")
+        self.assertEqual(
+            check_saturating_add_width(comment_only, "TopModule", FEATURES).status,
+            "passed")
+
+    def test_signed_or_already_wider_operands_remain_outside_narrow_gate(self):
+        signed = BAD.replace("input logic [7:0] acc", "input logic signed [7:0] acc")
+        wider_bound = BAD.replace("8'hFF", "9'h0FF")
+        for source in (signed, wider_bound):
+            with self.subTest(source=source):
+                self.assertEqual(
+                    check_saturating_add_width(source, "TopModule", FEATURES).status,
+                    "passed")
+
+    def test_failed_gate_records_code_and_enters_existing_repair_route(self):
+        standalone, interface_result, arithmetic, counter = review_text(
+            BAD, "Implement unsigned saturating addition.", INTERFACE,
+            "TopModule", features=FEATURES)
+        observation = static_observation(
+            "attempt_001", "a" * 64, standalone, interface_result,
+            arithmetic_result=arithmetic, counter_result=counter, source=BAD)
+        failed = [gate for gate in observation["gates"]
+                  if gate["status"] == "failed"]
+        self.assertEqual([gate["name"] for gate in failed],
+                         ["saturating_add_width"])
+        self.assertEqual(failed[0]["diagnostic_code"],
+                         "FODEX-STATIC-ARITH-WIDTH-001")
+        self.assertEqual(failed[0]["location"],
+                         {"file": "candidate.sv", "line": 2})
+        self.assertEqual(observation["cause"]["owner"], "candidate")
+        self.assertEqual(next_stage(
+            "static_check", observation, round_number=1, round_limit=3,
+            remaining_s=10), "error_memory_retrieval")
+
+
+if __name__ == "__main__":
+    unittest.main()

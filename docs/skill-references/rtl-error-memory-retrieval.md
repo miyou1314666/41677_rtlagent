@@ -32,13 +32,20 @@
   查询同时保留失败阶段、诊断代码、生产者、RTL 构造、题目特征和当前需求 ID。
 - 完整 `ErrorGuidance` 保留匹配依据和审计元数据；模型只收到当前需求 ID、支持的
   原因、修复动作、适用条件、禁用条件和局限，并受默认 4000 字符精简视图预算约束。
-- 模型 observation 已携带源文件、行号和期望/实际值；整次提示词已有保守输入 token
-  预算，并会按排名移除指导尾项。列级位置、显式冲突经验组、模型专用 tokenizer 和
+- 模型 observation 字段可携带源文件、行号和期望/实际值，但只转发上游实际提供的值；
+  整次提示词已有保守输入 token 预算，并会按排名移除指导尾项。列级位置、显式冲突经验组、模型专用 tokenizer 和
   时间预算仍需补齐。
 - 旧 `verified` 历史记录和旧 `matched_lessons()` 入口已经删除；共享错误目录只包含通过
   全量 closeout 门禁同步的仓库审查种子，不会加载旧库或运行内候选。
 - 后续只接受由解题外审查流程发布、含类型、证据、验证范围和晋升元数据的
   `trust_state=promoted` 条目。
+
+2026-10-09 已把主 Skill 对齐为实际硬过滤与排序：阶段、工具、可选精确版本、
+语言、RTL 构造、诊断码/稳定短语和字面 counterindication。当前 matcher 不会另外
+验证宽度、复位、延迟、参数、器件或时钟。ErrorGuidance 现在只把诊断明确给出的当前
+需求写入 `applies_to_requirement_ids`，包括诊断明确关联全部需求的情况；无法映射时发送
+`Preserve all other requirements.`，全量结构化映射不会触发逐行题面标签，
+不再用全部需求 ID 冒充受影响需求。
 
 详细规则：[handoff.md](../../skill/rtl-error-memory-retrieval/references/handoff.md)。
 

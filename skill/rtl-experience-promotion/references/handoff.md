@@ -1,8 +1,10 @@
-# PromotionResult Handoff
+# Promotion Review Target and Current Publication Result
 
-Use this contract for the separate curation result. The curator supplies each
-review decision; the publication process supplies verified catalog identities,
-manifest references and publication status.
+The schema below is the broader review target. The current publisher does not
+create `rejected`, `deferred`, `verified` or `merged` decisions and does not
+automate review. `publish-reviewed` accepts one already approved entry and emits
+one `promoted` decision; typed seed synchronization emits `promoted` or
+`existing` decisions. Idempotent seed synchronization can return `no_change`.
 
 ```json
 {
@@ -49,9 +51,11 @@ manifest references and publication status.
   published artifacts. Use actual JSON `null` for absent values; `_or_null` above
   describes the logical shape.
 - `published` requires a durable, consistent catalog, manifest and future-snapshot
-  pointer. `no_change` means review produced no approved update. `blocked` leaves
-  the published catalog intact. `publication_failed` retains the failure and
-  whether a pointer update occurred.
+  pointer. `no_change` is currently emitted only by idempotent seed synchronization
+  when every reviewed entry already exists. CLI validation/publication errors
+  print a small `status = blocked` error object and return nonzero; the current
+  publisher rolls catalog/pointer writes back but does not persist the broader
+  `publication_failed` record shown in this target schema.
 - `rollback_snapshot_id` refers to a retained immutable version. A rollback
   changes the future-snapshot pointer while preserving both versions.
 

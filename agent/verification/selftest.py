@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import time
 
 from agent.models.base import Model, ModelError
 from agent.run.context_metrics import context_manifest, with_reported_usage
@@ -174,10 +175,12 @@ def generate_testbench(model: Model, *, prompt: str, interface: str, design_top:
     user = "".join(text for role, _, text in sections if role == "user")
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
     events.emit("llm", "started", purpose="testbench", context_manifest=manifest)
+    call_started = time.monotonic()
     try:
         reply = model.complete(messages, timeout=timeout, max_tokens=max_tokens)
     except ModelError as exc:
         events.emit("llm", "result", purpose="testbench", rc=1, reason=str(exc),
+                    elapsed_s=time.monotonic() - call_started,
                     context_manifest=manifest)
         raise
     measured_context = with_reported_usage(
@@ -188,7 +191,8 @@ def generate_testbench(model: Model, *, prompt: str, interface: str, design_top:
                 tokens_out=reply.tokens_out, finish_reason=reply.finish_reason,
                 cached_tokens_in=reply.cached_tokens_in,
                 cache_write_tokens_in=reply.cache_write_tokens_in,
-                model=reply.model, context_manifest=measured_context)
+                model=reply.model, elapsed_s=time.monotonic() - call_started,
+                context_manifest=measured_context)
     workspace = Workspace(archive)
     workspace.write("selftest/generation.json", json.dumps(
         {"messages": messages, "response": reply.content,

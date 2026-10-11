@@ -54,6 +54,10 @@
   具体边界见[运行时经验策略](../runtime-experience-policy.md)。
 - 入库后用保留题目比较正确率、误匹配、修复次数、耗时和上下文开销；微调更新模型后重新比较。
 
+2026-10-09 已在主 Skill 和 handoff 明确自动化边界：审查、因果判断、冲突处理和
+保留题评价是发布前的人工/授权流程；当前脚本只发布已经审查的单条、同步已审查 seed，
+或收窄已有设计前提。普通运行候选不会因调用发布器而被自动审查或转换。
+
 详细规则：[review.md](../../skill/rtl-experience-promotion/references/review.md)、[handoff.md](../../skill/rtl-experience-promotion/references/handoff.md)。
 
 ## 参考资料
