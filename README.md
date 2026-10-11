@@ -43,38 +43,41 @@
 
 ## 本地运行配置写在哪里
 
-### 阿里云百炼 Qwen3-14B 模型配置
+### 硅基流动 Qwen3-14B 模型配置
 
 比赛 Agent 继续使用项目内置的 OpenAI-compatible HTTP 客户端，不依赖 `openai`
-Python 包。百炼兼容端点要求把 thinking 开关放在请求 JSON 顶层；在 PowerShell 当前
-终端运行 [configure_dashscope_qwen3.ps1](scripts/configure_dashscope_qwen3.ps1)。脚本默认
-使用华北 2（北京）的通用 DashScope 端点和适配当前非流式客户端的非思考模式，并用安全
-输入框读取尚未设置的新 Key，不回显也不写文件。若系统禁止执行本地脚本，先只为当前
-PowerShell 进程放开执行策略：
+Python 包。硅基流动兼容端点接受顶层 thinking 参数；在 PowerShell 当前终端运行
+[configure_siliconflow_qwen3.ps1](scripts/configure_siliconflow_qwen3.ps1)。脚本默认使用
+硅基流动中国站 API、完整模型标识 `Qwen/Qwen3-14B`，并适配当前非流式客户端的
+非思考模式。脚本通过安全输入框读取尚未设置的新 Key，不回显也不写文件。若系统禁止
+执行本地脚本，先只为当前 PowerShell 进程放开执行策略：
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\scripts\configure_dashscope_qwen3.ps1
+.\scripts\configure_siliconflow_qwen3.ps1
 ```
 
-若当前终端已保存旧 Key，使用 `-ForceKeyPrompt` 清除它并重新安全输入；脚本同时清除
-当前进程中优先级更高的 `LLM_API_KEY`，避免其他供应方凭据覆盖百炼 Key：
+若当前终端已保存硅基流动 Key，使用 `-ForceKeyPrompt` 清除它并重新安全输入；脚本同时
+清除优先级更高的 `LLM_API_KEY` 和旧 `DASHSCOPE_API_KEY`，避免其他供应方凭据覆盖
+硅基流动 Key，或让旧凭据继续被子进程继承：
 
 ```powershell
-.\scripts\configure_dashscope_qwen3.ps1 -ForceKeyPrompt
+.\scripts\configure_siliconflow_qwen3.ps1 -ForceKeyPrompt
 ```
 
-API Key 与地域、业务空间和订阅类型必须匹配。业务空间、Coding Plan 或 Token Plan 的
-专属 Key 应使用控制台显示的专属 Base URL，而不是通用端点；通过参数显式传入：
+若账号使用不同的 API 域名，或控制台当前提供的模型 ID 与默认值不同，通过参数显式
+传入；模型 ID 必须保留组织名前缀、大小写及完整名称：
 
 ```powershell
-.\scripts\configure_dashscope_qwen3.ps1 -BaseUrl 'https://<与你的Key匹配的端点>/compatible-mode/v1'
+.\scripts\configure_siliconflow_qwen3.ps1 `
+    -BaseUrl 'https://<与你的Key匹配的端点>/v1' `
+    -ModelName '<控制台显示的完整模型ID>'
 ```
 
-当前 `qwen3-14b` 通用端点的实测可用组合是不带思考开关：
+默认使用不带思考的非流式组合：
 
 ```powershell
-.\scripts\configure_dashscope_qwen3.ps1
+.\scripts\configure_siliconflow_qwen3.ps1
 ```
 
 只有在所选模型和端点支持非流式思考输出时，才显式加 `-EnableThinking`。
@@ -83,16 +86,16 @@ API Key 与地域、业务空间和订阅类型必须匹配。业务空间、Cod
 
 ```powershell
 $env:LLM_BACKEND = 'openai'
-$env:LLM_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
-$env:MODEL_NAME = 'qwen3-14b'
+$env:LLM_BASE_URL = 'https://api.siliconflow.cn/v1'
+$env:MODEL_NAME = 'Qwen/Qwen3-14B'
 $env:LLM_ENABLE_THINKING = 'off'
 $env:LLM_THINKING_FORMAT = 'top_level'
-$env:DASHSCOPE_API_KEY = '<轮换后的新 Key>'
+$env:SILICONFLOW_API_KEY = '<轮换后的新 Key>'
 ```
 
 Key 只通过进程环境传入，不得写进仓库、脚本、运行归档或报告。上述变量只影响当前
 PowerShell 及其子进程；修改后需重启已运行的 Agent/服务。`LLM_API_KEY` 仍是通用的
-最高优先级凭据变量，随后才回退到 `DASHSCOPE_API_KEY` 和 `AMD_API_KEY`。
+最高优先级凭据变量，随后才回退到 `SILICONFLOW_API_KEY` 和 `AMD_API_KEY`。
 
 Agent 的普通生成、修复和自由测试台生成会按 `LLM_ENABLE_THINKING` 发送顶层
 `enable_thinking`；配置式测试台的结构化填表调用复用同一格式但显式发送 `false`。
@@ -527,5 +530,6 @@ DUT-only 验证；后续发布仍遵循原有已验证或显式允许未验证�
 的参数或静默切换配置。外部注入的实验模型客户端需自行适配，不会自动获得这些设置。
 配置在启动时读取，修改后须重新启动。正式比较时将实际设置记录到实验配置。
 
-参考：[百炼深度思考参数](https://www.alibabacloud.com/help/zh/model-studio/deep-thinking)。
-该文档不证明第三方网关或某个模型部署一定支持这些参数。
+参考：[硅基流动 Chat Completions API](https://docs.siliconflow.cn/docs/api/chat-completions-post)
+和[推理模型参数](https://docs.siliconflow.cn/docs/userguide/capabilities/reasoning)。
+模型可用性与参数范围可能调整，应以当前模型广场和 API 文档为准。

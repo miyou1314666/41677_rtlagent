@@ -331,7 +331,7 @@ RTL 是否满足需求。
 值，并沿供应方已配置的 `chat_template_kwargs` 或顶层格式显式设置
 `enable_thinking=false`；普通生成是否启用 thinking 由启动环境显式决定，不改变
 官方 baseline 的标准字段载荷。模型层从通用 `LLM_API_KEY` 回退读取
-`DASHSCOPE_API_KEY` 或 `AMD_API_KEY`，但端点和模型名始终要求独立配置，凭据不会决定
+`SILICONFLOW_API_KEY` 或 `AMD_API_KEY`，但端点和模型名始终要求独立配置，凭据不会决定
 路由目标。Runtime 将这次可选调用限制为 20 秒、至多 1024 输出 token，并留出 60 秒
 验证预算；时间不足则记下跳过原因，继续原有候选验证。供应方是否遵守禁思考参数
 须看实测，宿主不能把请求参数当作推理内部状态的证明。
