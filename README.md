@@ -254,9 +254,12 @@ Linux 若存在本地 Vivado，可将 `FODEX_VIVADO_ROOT` 指向安装目录，�
 Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；进行 RTL 创建、修改、运行或纠错时，执行 [RTL 总流程 Skill](.agents/skills/rtl-development-workflow/SKILL.md)，由它协调本任务需要的验证阶段。开发阶段使用显式测试台执行 Vivado 全流程时，遵循 [Vivado Skill](.agents/skills/vivado-verify/SKILL.md)，通过 Agent 获取真实执行证据；若流程失败，则使用 [Vivado 错误修复循环 Skill](.agents/skills/vivado-error-repair-loop/SKILL.md) 根据日志迭代修复。根目录 [AGENTS.md](AGENTS.md) 提供项目级宪法入口。
 归档图片分别由 [波形与资源统计图 Skill](.agents/skills/verification-plots/SKILL.md) 和
 [Vivado 原生电路图 Skill](.agents/skills/vivado-schematic-export/SKILL.md) 指导。
+调用本地比赛智能体测试且未指定单臂或其他协议时，按
+[比赛智能体消融 Skill](.agents/skills/competition-agent-ablation/SKILL.md) 冻结相同条件，
+依次执行 Skill off/on，并以本地 Rubric 分作为主要对比结果。
 `agent.vivado_agent` 保留确定性 CLI 兼容入口；开发时用
 `scripts.vivado_verify` 记录失败现场。原有九个 SKILL.md 已迁入 `.agents/skills/`，
-新增的报告素材捕获流程同样归属该目录；这十项 coding-agent Skill
+新增的报告素材捕获与比赛智能体消融流程同样归属该目录；这十一项 coding-agent Skill
 都不作为参赛智能体的运行时技能包。
 
 参赛智能体的目标求解状态机由
