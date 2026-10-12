@@ -380,7 +380,7 @@ print(f"preflight passed for {len(list(task_root.iterdir()))} frozen tasks")
         return
     }
 
-    . (Join-Path $PSScriptRoot 'configure_dashscope_qwen3.ps1') -ForceKeyPrompt
+    . (Join-Path $PSScriptRoot 'configure_siliconflow_qwen3.ps1') -ForceKeyPrompt
 
     $env:AGENT_SELFTEST = 'off'
     $env:AGENT_MAX_ROUNDS = '1'
@@ -395,7 +395,7 @@ print(f"preflight passed for {len(list(task_root.iterdir()))} frozen tasks")
     $env:FODEX_VIVADO_ROOT = Join-Path $outputPath 'unavailable-vivado'
     $env:FODEX_REQUIRED_VIVADO_VERSION = '2026.1'
     $env:FODEX_TARGET_PART = 'xczu3eg-sbva484-1-e'
-    $env:FODEX_MODEL_SERVICE_VERSION = 'dashscope-openai-compatible-v1'
+    $env:FODEX_MODEL_SERVICE_VERSION = 'siliconflow-openai-compatible-v1'
     $env:FODEX_EXPERIENCE_REVIEW_ROOT = $reviewRoot
     $env:EDA_TMP = Join-Path $outputPath 'eda'
 
@@ -458,6 +458,7 @@ catch {
     throw
 }
 finally {
+    Remove-Item Env:SILICONFLOW_API_KEY -ErrorAction SilentlyContinue
     Remove-Item Env:DASHSCOPE_API_KEY -ErrorAction SilentlyContinue
     Remove-Item Env:LLM_API_KEY -ErrorAction SilentlyContinue
     Set-Location -LiteralPath $savedLocation

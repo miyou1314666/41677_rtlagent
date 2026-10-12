@@ -113,13 +113,21 @@ DUT compilation, model-generated tests, and synthesis do not prove official L2/L
 ## Rules and Collaboration
 
 When the user asks to call the competition agent for a test without naming a
-model, use `qwen3-14b` through the existing OpenAI-compatible model client and
-the DashScope Beijing endpoint. Use non-streaming, non-thinking mode
+model, use `Qwen/Qwen3-14B` through the existing OpenAI-compatible model client and
+the SiliconFlow endpoint. Use non-streaming, non-thinking mode
 (`LLM_ENABLE_THINKING=off`) unless the user explicitly requests another tested
-combination. Collect `DASHSCOPE_API_KEY` only through a secure local prompt;
+combination. Collect `SILICONFLOW_API_KEY` only through a secure local prompt;
 never persist it in the repository, logs, reports, or chat. This is a
 coding-agent test preference and does not change the official baseline, the
 competition runtime contract, or deployment model selection.
+
+When the user asks to invoke the local or competition agent for a test without
+specifying an arm or protocol, default to a controlled `AGENT_SKILLS=off` then
+`AGENT_SKILLS=on` comparison. Freeze all other inputs and controls, and report
+`本地 Rubric 分（非官方）` as the primary score; official levels or strict-gate
+metrics are supplementary only when supported by their required evidence. Use
+the repository's `competition-agent-ablation` coding skill for the detailed
+procedure. An explicit user-selected protocol overrides this default.
 
 Propose a rule change only for a demonstrated contradiction, obsolete assumption,
 or concrete correctness/maintenance problem. Cite the exact rule and evidence,

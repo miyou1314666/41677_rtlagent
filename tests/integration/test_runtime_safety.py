@@ -133,7 +133,8 @@ class TraceSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.dict(os.environ, {
                     "LLM_API_KEY": secret,
-                    "DASHSCOPE_API_KEY": "dashscope-event-secret",
+                    "SILICONFLOW_API_KEY": "siliconflow-event-secret",
+                    "DASHSCOPE_API_KEY": "legacy-dashscope-event-secret",
                 }):
             path = Path(directory) / "trace.jsonl"
             events = Events(path, secrets=("explicit-secret",))
@@ -141,7 +142,8 @@ class TraceSafetyTests(unittest.TestCase):
                 events.emit("check", "result", excerpt=secret,
                             evidence={"api_key": "unregistered-secret",
                                       "items": ["explicit-secret", "Bearer unknown-secret",
-                                                "dashscope-event-secret"],
+                                                "siliconflow-event-secret",
+                                                "legacy-dashscope-event-secret"],
                                       "message": 'api_key="quoted-secret"'})
             finally:
                 events.close()
@@ -150,9 +152,10 @@ class TraceSafetyTests(unittest.TestCase):
             self.assertEqual(row["excerpt"], "[redacted]")
             self.assertEqual(row["evidence"]["api_key"], "[redacted]")
             self.assertEqual(row["evidence"]["items"],
-                             ["[redacted]", "Bearer [redacted]", "[redacted]"])
+                             ["[redacted]", "Bearer [redacted]", "[redacted]", "[redacted]"])
             for leaked in ("unregistered-secret", "explicit-secret", "unknown-secret",
-                           "quoted-secret", "dashscope-event-secret"):
+                           "quoted-secret", "siliconflow-event-secret",
+                           "legacy-dashscope-event-secret"):
                 self.assertNotIn(leaked, raw)
 
     def test_model_failure_trace_is_safe_without_http_response_filter(self):

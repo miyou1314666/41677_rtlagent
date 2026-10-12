@@ -1,6 +1,6 @@
 # Skill 归属与边界
 
-仓库编码智能体读取 `.agents/skills/` 下的十项流程，并且只执行与当前任务相关的
+仓库编码智能体读取 `.agents/skills/` 下的十一项流程，并且只执行与当前任务相关的
 流程。比赛运行时工作流与只读 RTL 知识归入 `skill/`；运行时不得扫描
 `.agents/skills/`，也不得把 Git、回归、故障审计或贡献者指令加载到解题提示词。
 
@@ -51,6 +51,7 @@
 
 | 编码 Skill | 用途 |
 | --- | --- |
+| [competition-agent-ablation](../.agents/skills/competition-agent-ablation/SKILL.md) | 本地比赛智能体 Skill off/on 消融与本地 Rubric 评分 |
 | [git-commit-conventions](../.agents/skills/git-commit-conventions/SKILL.md) | 分支与提交流程 |
 | [git-review-merge-reminders](../.agents/skills/git-review-merge-reminders/SKILL.md) | PR 与合并交接 |
 | [report-materials-capture](../.agents/skills/report-materials-capture/SKILL.md) | Git 任务中全仓扫描参赛智能体内容并补齐个人报告素材 |
