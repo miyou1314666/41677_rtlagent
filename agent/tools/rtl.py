@@ -255,6 +255,1084 @@ def check_counter_transition_pulse(code: str, prompt: str, top: str,
         "No proven unconditional pulse-on-every-positive-decrement pattern detected")
 
 
+def check_reset_event_control(code: str, prompt: str, top: str,
+                              features=()) -> ToolResult | None:
+    """Reject a reset edge in event control when the task explicitly says synchronous."""
+    if "sequential" not in set(features or ()):
+        return None
+    contract = re.search(
+        r"\b(?P<signal>" + IDENT + r")\s+is\s+an?\s+active-(?:low|high)\s+"
+        r"(?P<timing>synchronous|asynchronous)\s+reset\b", prompt, re.I)
+    if contract is None:
+        return None
+    reset = contract["signal"]
+    timing = contract["timing"].lower()
+    clean = code_tokens(code)
+    if timing == "synchronous":
+        for event in re.finditer(r"\balways(?:_ff)?\s*@\s*\((?P<body>[^)]*)\)", clean):
+            reset_edge = re.search(
+                r"\b(?:pos|neg)edge\s+" + re.escape(reset) + r"\b", event["body"])
+            if reset_edge is None:
+                continue
+            line = clean.count("\n", 0, event.start()) + 1
+            return ToolResult(
+                "failed",
+                f"Reset `{reset}` is explicitly synchronous, but the event control at "
+                f"line {line} contains `{reset_edge[0]}`. Use only the specified clock "
+                "edge in event control and test the reset level inside the clocked process",
+                True,
+                {"diagnostic_code": "FODEX-STATIC-RESET-EVENT-001",
+                 "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "No reset event-control contradiction was proven")
+
+
+def check_source_delimiters(code: str) -> ToolResult | None:
+    """Reject unmatched literal delimiters in simple, non-macro candidate source."""
+    clean = code_tokens(code)
+    if re.search(r"`(?!timescale\b|default_nettype\b)", clean):
+        return None
+    pairs = {")": "(", "]": "[", "}": "{"}
+    stack = []
+    for index, character in enumerate(clean):
+        if character in "([{":
+            stack.append((character, index))
+        elif character in pairs:
+            if not stack or stack[-1][0] != pairs[character]:
+                line = clean.count("\n", 0, index) + 1
+                return ToolResult(
+                    "failed",
+                    f"Unmatched `{character}` at line {line}. Balance literal "
+                    "parentheses, brackets and braces before compilation",
+                    True,
+                    {"diagnostic_code": "FODEX-STATIC-DELIMITER-001",
+                     "location": {"file": "candidate.sv", "line": line}})
+            stack.pop()
+    if stack:
+        character, index = stack[-1]
+        line = clean.count("\n", 0, index) + 1
+        return ToolResult(
+            "failed",
+            f"Unclosed `{character}` from line {line}. Balance literal parentheses, "
+            "brackets and braces before compilation",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-DELIMITER-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "Literal source delimiters are balanced")
+
+
+def _continuous_assignment_spans(clean: str) -> tuple[tuple[int, int], ...]:
+    return tuple((match.start(), match.end()) for match in re.finditer(
+        r"\bassign\b[\s\S]*?;", clean))
+
+
+def _balanced_delimiter_end(text: str, start: int, opening: str,
+                            closing: str) -> int | None:
+    """Return the index after a balanced delimiter, or leave complex text unknown."""
+    if start >= len(text) or text[start] != opening:
+        return None
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] == opening:
+            depth += 1
+        elif text[index] == closing:
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return None
+
+
+def _if_header(clean: str, start: int) -> tuple[str, int] | None:
+    keyword = re.match(r"\bif\b", clean[start:])
+    if keyword is None:
+        return None
+    position = start + keyword.end()
+    opening = re.match(r"\s*\(", clean[position:])
+    if opening is None:
+        return None
+    open_index = position + opening.end() - 1
+    end = _balanced_delimiter_end(clean, open_index, "(", ")")
+    if end is None:
+        return None
+    return clean[open_index + 1:end - 1], end
+
+
+def _begin_block(clean: str, start: int) -> tuple[str, int, int] | None:
+    """Read a balanced begin/end block and preserve offsets for diagnostics."""
+    opening = re.match(r"\s*\bbegin\b", clean[start:])
+    if opening is None:
+        return None
+    body_start = start + opening.end()
+    depth = 1
+    for token in re.finditer(r"\b(?:begin|end)\b", clean[body_start:]):
+        depth += 1 if token[0] == "begin" else -1
+        if depth == 0:
+            body_end = body_start + token.start()
+            return clean[body_start:body_end], body_start, body_start + token.end()
+    return None
+
+
+def _if_begin_branches(clean: str):
+    """Yield structurally balanced if-begin branches and their immediate else arm."""
+    for keyword in re.finditer(r"\bif\b", clean):
+        header = _if_header(clean, keyword.start())
+        if header is None:
+            continue
+        condition, header_end = header
+        first = _begin_block(clean, header_end)
+        if first is None:
+            continue
+        body, body_start, after_body = first
+        else_keyword = re.match(r"\s*\belse\b", clean[after_body:])
+        if else_keyword is None:
+            yield keyword.start(), condition, body, body_start, None, None
+            continue
+        else_start = after_body + else_keyword.end()
+        else_block = _begin_block(clean, else_start)
+        if else_block is not None:
+            yield keyword.start(), condition, body, body_start, "begin", else_block
+            continue
+        nested_if = re.match(r"\s*", clean[else_start:])
+        nested_start = else_start + nested_if.end()
+        nested_header = _if_header(clean, nested_start)
+        yield keyword.start(), condition, body, body_start, "if", nested_header
+
+
+def _assignment_pattern(name: str) -> re.Pattern:
+    return re.compile(
+        r"(?m)(?:^|;|\bbegin\b|\belse\b|\)|\bassign\b)\s*"
+        + re.escape(name) + r"\s*(?:<=|=(?!=))")
+
+
+def _procedural_processes(clean: str):
+    """Yield literal always-process bodies without claiming full SV parsing."""
+    for process in re.finditer(r"\balways(?:_(?:ff|comb|latch))?\b", clean):
+        position = process.end()
+        event = re.match(r"\s*@\s*", clean[position:])
+        if event is not None:
+            position += event.end()
+            if position < len(clean) and clean[position] == "(":
+                event_end = _balanced_delimiter_end(clean, position, "(", ")")
+                if event_end is None:
+                    continue
+                position = event_end
+            elif position < len(clean) and clean[position] == "*":
+                position += 1
+            else:
+                continue
+        block = _begin_block(clean, position)
+        if block is not None:
+            body, body_start, after_body = block
+            yield process.start(), body, body_start, after_body
+            continue
+        statement_end = clean.find(";", position)
+        if statement_end >= 0:
+            yield process.start(), clean[position:statement_end + 1], position, statement_end + 1
+
+
+def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
+    """Reject a public output driven continuously and procedurally or by two processes."""
+    ports = module_ports(code, top)
+    if ports is None:
+        return None
+    clean = code_tokens(code)
+    spans = _continuous_assignment_spans(clean)
+    procedural_view = list(clean)
+    for start, end in spans:
+        procedural_view[start:end] = " " * (end - start)
+    procedural = "".join(procedural_view)
+    findings = []
+    for name, port in ports.items():
+        if port.direction != "output":
+            continue
+        continuous = re.search(
+            r"\bassign\s+" + re.escape(name) + r"\s*=", clean)
+        assignment = _assignment_pattern(name)
+        process = assignment.search(procedural)
+        process_writes = [item for item in _procedural_processes(clean)
+                          if assignment.search(item[1])]
+        if continuous is not None and process is not None:
+            line = clean.count("\n", 0, process.start()) + 1
+            findings.append((
+                name, line,
+                f"`{name}` has both a continuous assignment and a procedural write at "
+                f"line {line}",
+            ))
+        elif len(process_writes) >= 2:
+            line = clean.count("\n", 0, process_writes[1][0]) + 1
+            findings.append((
+                name, line,
+                f"`{name}` is assigned from multiple procedural processes (another "
+                f"process starts at line {line})",
+            ))
+        else:
+            alias = re.search(
+                r"\bassign\s+" + re.escape(name) + r"\s*=\s*(?P<alias>"
+                + IDENT + r")\s*;", clean)
+            if alias is None or alias["alias"] == name:
+                continue
+            alias_assignment = _assignment_pattern(alias["alias"])
+            alias_writes = [item for item in _procedural_processes(clean)
+                            if alias_assignment.search(item[1])]
+            if len(alias_writes) < 2:
+                continue
+            line = clean.count("\n", 0, alias_writes[1][0]) + 1
+            findings.append((
+                name, line,
+                f"`{name}` is continuously driven by internal alias `{alias['alias']}`, "
+                f"which is assigned from multiple procedural processes (another starts "
+                f"at line {line})",
+            ))
+    if findings:
+        details = "; ".join(finding[2] for finding in findings)
+        summary = (
+            "Public outputs have conflicting owners: " + details + ". Remove every "
+            "listed continuous self/alias assignment or extra procedural writer in this "
+            "repair. Each retained output must have one driver and one state owner; do "
+            "not stop after repairing only the first listed output"
+        )
+        return ToolResult(
+            "failed", summary, True,
+            {"diagnostic_code": "FODEX-STATIC-MIXED-DRIVER-001",
+             "location": {"file": "candidate.sv", "line": findings[0][1]}})
+    return ToolResult("passed", "No mixed or multiple public-output driver was found")
+
+
+def check_memory_read_write_exclusion(code: str, prompt: str,
+                                      features=()) -> ToolResult | None:
+    """Reject a proven write-branch/read-else form for an explicit write-first memory."""
+    if ("memory_parameter" not in set(features or ())
+            or not re.search(r"\bwrite-first\b", prompt, re.I)
+            or not re.search(r"\bsynchronous\s+read\b", prompt, re.I)):
+        return None
+    clean = code_tokens(code)
+    for branch_start, condition, write_body, _, else_kind, else_data in \
+            _if_begin_branches(clean):
+        if else_kind != "begin" or else_data is None:
+            continue
+        read_body, _, _ = else_data
+        if not re.search(r"\b(?:we|write_en(?:able)?)\b", condition, re.I):
+            continue
+        if not re.search(r"\b" + IDENT + r"\s*\[[^]]+\]\s*<=", write_body):
+            continue
+        read_assignment = re.search(
+            r"\b(?P<target>" + IDENT + r")\s*<=\s*(?P<memory>" + IDENT
+            + r")\s*\[[^]]+\]\s*;", read_body)
+        if read_assignment is None:
+            continue
+        target = read_assignment["target"]
+        independent_read = re.search(
+            r"\b" + re.escape(target) + r"\s*<=\s*" + IDENT + r"\s*\[[^]]+\]\s*;",
+            write_body)
+        if independent_read is not None:
+            continue
+        line = clean.count("\n", 0, branch_start) + 1
+        return ToolResult(
+            "failed",
+            f"Write-enable branch at line {line} places the normal synchronous read in "
+            "its `else`, so a legal write can suppress a required read at another address. "
+            "Compute the read result on every non-reset edge, use an explicit legal "
+            "same-address wdata bypass for write-first behavior, and update memory independently",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-MEM-RW-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    write = re.search(
+        r"\b(?P<memory>" + IDENT + r")\s*\[\s*(?P<waddr>" + IDENT
+        + r")\s*\]\s*<=\s*(?P<wdata>" + IDENT + r")\s*;", clean)
+    if write is not None:
+        direct_read = re.search(
+            r"\b(?P<target>" + IDENT + r")\s*<=\s*"
+            + re.escape(write["memory"]) + r"\s*\[\s*(?P<raddr>" + IDENT
+            + r")\s*\]\s*;", clean)
+        if direct_read is not None:
+            same_address = re.search(
+                r"\b(?:" + re.escape(write["waddr"]) + r"\s*==\s*"
+                + re.escape(direct_read["raddr"]) + r"|"
+                + re.escape(direct_read["raddr"]) + r"\s*==\s*"
+                + re.escape(write["waddr"]) + r")\b", clean)
+            data_bypass = re.search(
+                r"\b" + re.escape(direct_read["target"]) + r"\s*<=\s*[^;]*\b"
+                + re.escape(write["wdata"]) + r"\b[^;]*;", clean)
+            if same_address is None or data_bypass is None:
+                line = clean.count("\n", 0, direct_read.start()) + 1
+                return ToolResult(
+                    "failed",
+                    f"Direct synchronous read at line {line} returns the memory array, "
+                    "but no explicit same-address write-data bypass was found. A nonblocking "
+                    "array write leaves that read expression seeing the old value; select "
+                    "the accepted write data when legal read and write addresses match",
+                    True,
+                    {"diagnostic_code": "FODEX-STATIC-MEM-RW-001",
+                     "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "No proven write-branch/read-else memory hazard detected")
+
+
+def check_elastic_consume_first(code: str, prompt: str,
+                                features=()) -> ToolResult | None:
+    """Reject the proven consume-first branch that drops an accepted replacement."""
+    if (not ({"handshake", "elastic_buffer"} & set(features or ()))
+            or not re.search(r"\bone(?:\s+|-)entry\b", prompt, re.I)
+            or not all(re.search(r"\b" + name + r"\b", prompt)
+                       for name in ("in_valid", "in_ready", "out_valid", "out_ready"))):
+        return None
+    clean = code_tokens(code)
+    direct_ready = re.search(r"\bassign\s+in_ready\s*=", clean)
+    registered_ready = re.search(r"\bin_ready\s*<=", clean)
+    if direct_ready is None and registered_ready is not None:
+        line = clean.count("\n", 0, registered_ready.start()) + 1
+        return ToolResult(
+            "failed",
+            f"`in_ready` is updated procedurally at line {line}, so it reports a previous "
+            "cycle's capacity instead of the required current empty-or-ready condition. "
+            "Drive `in_ready` combinationally as empty slot OR downstream ready, and use "
+            "that same value to qualify the single slot update",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-ELASTIC-READY-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    valid_alias = "out_valid"
+    alias = re.search(r"\bassign\s+out_valid\s*=\s*(?P<alias>" + IDENT + r")\s*;", clean)
+    if alias is not None:
+        valid_alias = alias["alias"]
+    ready_alias = re.search(
+        r"\bassign\s+in_ready\s*=\s*\(?\s*!\s*(?P<alias>" + IDENT
+        + r")\b[^;]*\bout_ready\b[^;]*;", clean)
+    if ready_alias is not None:
+        valid_alias = ready_alias["alias"]
+    mirrors = []
+    for public in ("out_valid", "out_data"):
+        mirror = re.search(
+            r"\b" + public + r"\s*<=\s*(?P<alias>" + IDENT + r")\s*;", clean)
+        if (mirror is None or mirror["alias"] == public):
+            continue
+        internal_update = re.search(
+            r"\b" + re.escape(mirror["alias"]) + r"\s*<=", clean)
+        if internal_update is not None:
+            mirrors.append((public, mirror["alias"], mirror.start()))
+    if mirrors:
+        line = clean.count("\n", 0, mirrors[0][2]) + 1
+        pairs = ", ".join(f"`{public} <= {alias}`"
+                          for public, alias, _ in mirrors)
+        return ToolResult(
+            "failed",
+            f"One-entry public slot output mirrors pre-update internal state at line "
+            f"{line}: {pairs}. Each internal source is also updated with nonblocking "
+            "assignment, so accepted valid or data appears one edge late and same-edge "
+            "replacement can expose the consumed item. Remove the internal slot mirrors. "
+            "Use `assign in_ready = !out_valid || out_ready;` and one clocked owner whose "
+            "non-reset update is `if (in_ready) begin out_valid <= in_valid; if "
+            "(in_valid) out_data <= in_data; end`",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-ELASTIC-MIRROR-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    branches = tuple(_if_begin_branches(clean))
+    for branch_start, consume, body, _, else_kind, else_data in branches:
+        valid_terms = [name for name in re.findall(IDENT, consume)
+                       if "valid" in name.lower()]
+        cleared_valid = any(re.search(
+            r"\b" + re.escape(name) + r"\s*<=\s*(?:1\s*'\s*[bB]\s*)?0\s*;",
+            body) for name in valid_terms)
+        if else_kind == "if" and else_data is not None:
+            accept, _ = else_data
+        elif else_kind == "begin" and else_data is not None:
+            else_body, _, _ = else_data
+            nested_accept = re.search(
+                r"\bif\s*\([^)]*\bin_ready\b[^)]*\bin_valid\b[^)]*\)|"
+                r"\bif\s*\([^)]*\bin_valid\b[^)]*\bin_ready\b[^)]*\)",
+                else_body)
+            accept = nested_accept[0] if nested_accept is not None else ""
+        else:
+            continue
+        if (not re.search(r"\bout_ready\b", consume)
+                or not (re.search(r"\b" + re.escape(valid_alias) + r"\b", consume)
+                        or cleared_valid)
+                or not re.search(r"\bin_valid\b", accept)
+                or not re.search(r"\b(?:in_ready|out_ready)\b", accept)):
+            continue
+        clear = re.search(
+            r"\b" + re.escape(valid_alias) + r"\s*<=\s*(?:1\s*'\s*[bB]\s*)?0\s*;",
+            body)
+        if clear is None and not cleared_valid:
+            continue
+        line = clean.count("\n", 0, branch_start) + 1
+        return ToolResult(
+            "failed",
+            f"Consume-first branch at line {line} clears `{valid_alias}` before the "
+            "input-accept branch. When dequeue and enqueue occur together, this drops the "
+            "accepted replacement. Update the one slot from `in_ready`: next valid equals "
+            "in_valid and valid input data replaces the consumed item on the same edge",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-ELASTIC-REPLACE-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    accepts = []
+    consumes = []
+    for branch_start, condition, body, _, _, _ in branches:
+        if (re.search(r"\bin_ready\b", condition)
+                and re.search(r"\b" + re.escape(valid_alias)
+                              + r"\s*<=\s*in_valid\s*;", body)):
+            accepts.append(branch_start)
+        if (re.search(r"\bout_ready\b", condition)
+                and re.search(r"\b" + re.escape(valid_alias) + r"\b", condition)
+                and re.search(r"\b" + re.escape(valid_alias)
+                              + r"\s*<=\s*(?:1\s*'\s*[bB]\s*)?0\s*;", body)):
+            consumes.append(branch_start)
+    overriding = next((position for position in consumes
+                       if any(position > accept for accept in accepts)), None)
+    if overriding is not None:
+        line = clean.count("\n", 0, overriding) + 1
+        return ToolResult(
+            "failed",
+            f"A later consume branch at line {line} clears `{valid_alias}` after the "
+            "`in_ready` update. On simultaneous dequeue and enqueue, the later assignment "
+            "overrides the accepted replacement. Use one slot update under `in_ready` and "
+            "do not clear it again on the same edge",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-ELASTIC-REPLACE-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "No proven consume-first replacement hazard detected")
+
+
+def check_two_entry_fifo_structure(code: str, prompt: str, top: str,
+                                   features=()) -> ToolResult | None:
+    """Reject narrow structural hazards that violate an exact two-entry FIFO."""
+    if "two_entry_fifo" not in set(features or ()):
+        return None
+    clean = code_tokens(code)
+    findings = []
+
+    ports = module_ports(code, top)
+    if (ports is not None and "level" in ports
+            and re.search(r"\bassign\s+level\s*=|\blevel\s*<=|"
+                          r"\blevel\s*=(?!=)", clean) is None):
+        internal_level = re.search(
+            r"\blogic\s+(?:\[[^]]+\]\s*)?(?P<name>(?:level_[A-Za-z0-9_$]+|"
+            r"[A-Za-z_][A-Za-z0-9_$]*level[A-Za-z0-9_$]*))\s*;", clean, re.I)
+        detail = (f" while internal `{internal_level['name']}` is updated"
+                  if internal_level is not None else "")
+        findings.append((
+            1,
+            "public `level` has no driver" + detail
+            + "; use the public output as the retained occupancy state or drive it "
+              "directly from the sole occupancy state",
+        ))
+
+    initialized_event = re.search(
+        r"\blogic\s+(?:(?:signed|unsigned)\s+)?(?:\[[^]]+\]\s*)?"
+        r"(?P<name>push|pop)\s*=", clean)
+    if initialized_event is not None:
+        findings.append((
+            clean.count("\n", 0, initialized_event.start()) + 1,
+            f"handshake event `{initialized_event['name']}` uses a declaration "
+            "initializer, which is initialization rather than per-cycle "
+            "combinational evaluation. Declare push/pop at module scope and drive "
+            "them continuously or in `always_comb` from current valid/ready signals",
+        ))
+
+    for _, process_body, process_start, _ in _procedural_processes(clean):
+        procedural_assign = re.search(
+            r"\bassign\s+(?P<name>push|pop)\s*=", process_body)
+        if procedural_assign is None:
+            continue
+        line = clean.count("\n", 0, process_start + procedural_assign.start()) + 1
+        findings.append((
+            line,
+            f"clocked process contains procedural continuous assignment to "
+            f"`{procedural_assign['name']}` at line {line}. Drive push/pop outside "
+            "the sequential owner with a module-scope continuous assignment or "
+            "`always_comb`",
+        ))
+        break
+
+    registered_ready = re.search(r"\bin_ready\s*<=", clean)
+    if registered_ready is not None:
+        findings.append((
+            clean.count("\n", 0, registered_ready.start()) + 1,
+            "`in_ready` is written with a nonblocking procedural assignment, so "
+            "empty/full capacity can be reported one edge late or remain unknown "
+            "after reset. Drive it combinationally from current `level`, `out_valid` "
+            "and `out_ready`",
+        ))
+
+    truncated_two = re.search(r"\b2\s*'\s*[hH]\s*10\b", clean)
+    if truncated_two is not None:
+        findings.append((
+            clean.count("\n", 0, truncated_two.start()) + 1,
+            "two-bit literal `2'h10` truncates to zero; use a representable capacity "
+            "constant such as `2'd2`",
+        ))
+
+    for branch_start, condition, _, _, _, _ in _if_begin_branches(clean):
+        if (re.search(r"\bin_valid\b", condition)
+                and re.search(r"\bout_ready\b", condition)
+                and not (re.search(r"\bin_ready\b", condition)
+                         and re.search(r"\bout_valid\b", condition))):
+            line = clean.count("\n", 0, branch_start) + 1
+            findings.append((
+                line,
+                f"transfer control at line {line} combines raw `in_valid` and "
+                "`out_ready` without both handshake qualifiers. Define push as "
+                "`in_valid && in_ready` and pop as `out_valid && out_ready`, then "
+                "branch only on those accepted events",
+            ))
+            break
+
+    for branch_start, condition, body, _, _, _ in _if_begin_branches(clean):
+        if not (re.search(r"\bpush\b", condition)
+                and re.search(r"\bpop\b", condition)):
+            continue
+        direct_head = re.search(
+            r"\b(?P<head>" + IDENT + r")\s*<=\s*in_data\s*;", body)
+        if direct_head is None or re.search(r"\bif\s*\(", body):
+            continue
+        # An unconditional incoming-data-to-head update is correct for level one,
+        # but reverses order at level two. A valid pointer implementation need not
+        # contain this recognizable head assignment and is deliberately left alone.
+        line = clean.count("\n", 0, branch_start) + 1
+        findings.append((
+            line,
+            f"simultaneous push/pop at line {line} unconditionally writes `in_data` "
+            f"to `{direct_head['head']}`. At level two the old tail must become the "
+            "new head and `in_data` must become the new tail; keep the level-one "
+            "replacement as a separate case",
+        ))
+        break
+
+    event_branches = tuple(_if_begin_branches(clean))
+
+    def direct_event(condition: str, name: str) -> bool:
+        normalized = re.sub(r"[\s()]", "", condition)
+        return normalized == name
+
+    def level_branch(body: str, value: int):
+        return next((branch for branch in _if_begin_branches(body)
+                     if re.search(
+                         r"\b(?:level(?:_[A-Za-z0-9_$]+)?|"
+                         r"[A-Za-z_][A-Za-z0-9_$]*level[A-Za-z0-9_$]*)"
+                         r"\s*==\s*(?:2\s*'\s*[dDhH]\s*)?" + str(value)
+                         + r"\b", branch[1], re.I)), None)
+
+    head_name = r"(?:head(?:_[A-Za-z0-9_$]+)?|[A-Za-z_][A-Za-z0-9_$]*head[A-Za-z0-9_$]*)"
+    tail_name = r"(?:tail(?:_[A-Za-z0-9_$]+)?|[A-Za-z_][A-Za-z0-9_$]*tail[A-Za-z0-9_$]*)"
+    for branch_start, condition, body, _, _, _ in event_branches:
+        if not direct_event(condition, "push"):
+            continue
+        empty = level_branch(body, 0)
+        if (empty is None or re.search(
+                r"\b" + head_name + r"\s*<=\s*in_data\s*;",
+                empty[2], re.I) is None):
+            line = clean.count("\n", 0, branch_start) + 1
+            findings.append((
+                line,
+                f"push-only branch at line {line} does not write `in_data` to the "
+                "head when level is zero; the first accepted byte would not become "
+                "the oldest visible item",
+            ))
+        break
+
+    for branch_start, condition, body, _, _, _ in event_branches:
+        if not direct_event(condition, "pop"):
+            continue
+        full = level_branch(body, 2)
+        if (full is None or re.search(
+                r"\b" + head_name + r"\s*<=\s*" + tail_name + r"\s*;",
+                full[2], re.I) is None):
+            line = clean.count("\n", 0, branch_start) + 1
+            findings.append((
+                line,
+                f"pop-only branch at line {line} does not move the retained tail "
+                "into head when level is two; the consumed oldest byte would remain "
+                "visible or the newer byte would be lost",
+            ))
+        break
+
+    for branch_start, condition, body, _, _, _ in _if_begin_branches(clean):
+        if not re.search(
+                r"\b(?:level(?:_[A-Za-z0-9_$]+)?|"
+                r"[A-Za-z_][A-Za-z0-9_$]*level[A-Za-z0-9_$]*)"
+                r"\s*==\s*(?:2\s*'\s*[dDhH]\s*)?2\b",
+                condition, re.I):
+            continue
+        reversed_shift = re.search(
+            r"\b(?P<tail>[A-Za-z_][A-Za-z0-9_$]*tail[A-Za-z0-9_$]*)\s*"
+            r"<=\s*(?P<head>[A-Za-z_][A-Za-z0-9_$]*head[A-Za-z0-9_$]*)\s*;|"
+            r"\btail\s*<=\s*head\s*;", body, re.I)
+        if reversed_shift is None:
+            continue
+        line = clean.count("\n", 0, branch_start) + 1
+        findings.append((
+            line,
+            f"full-state branch at line {line} shifts head into tail. Removing the "
+            "oldest item must move the retained old tail into head; do not overwrite "
+            "the newer item with the consumed head",
+        ))
+        break
+
+    for branch_start, condition, body, _, _, _ in _if_begin_branches(clean):
+        if not re.search(
+                r"\b(?:level(?:_[A-Za-z0-9_$]+)?|"
+                r"[A-Za-z_][A-Za-z0-9_$]*level[A-Za-z0-9_$]*)"
+                r"\s*==\s*(?:2\s*'\s*[dDhH]\s*)?2\b",
+                condition, re.I):
+            continue
+        direct_head = re.search(
+            r"\b(?P<head>" + IDENT + r")\s*<=\s*in_data\s*;", body)
+        holds = re.findall(
+            r"\b(?P<name>" + IDENT + r")\s*<=\s*(?P=name)\s*;", body)
+        if direct_head is None or not holds:
+            continue
+        line = clean.count("\n", 0, branch_start) + 1
+        findings.append((
+            line,
+            f"full-state branch at line {line} writes `in_data` directly to "
+            f"`{direct_head['head']}` while holding `{holds[0]}`. On simultaneous "
+            "dequeue/enqueue, move the old tail to head and append `in_data` to tail",
+        ))
+        break
+
+    if findings:
+        return ToolResult(
+            "failed",
+            "Two-entry FIFO structural hazards: "
+            + "; ".join(detail for _, detail in findings)
+            + ". Repair every listed hazard in the same candidate and keep one "
+              "clocked owner for level and both stored bytes",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-FIFO2-STRUCTURE-001",
+             "location": {"file": "candidate.sv", "line": findings[0][0]}})
+    return ToolResult("passed", "No proven two-entry FIFO structural hazard detected")
+
+
+def check_retry_undriven_state(code: str, top: str, features=()) -> ToolResult | None:
+    """Reject simple retry-controller internal state that is read but never assigned."""
+    if "retry_controller" not in set(features or ()):
+        return None
+    clean = code_tokens(code)
+    ports = module_ports(code, top)
+    port_names = set(ports or {})
+    declarations = []
+    declaration_pattern = re.compile(
+        r"\b(?:logic|reg)\s+(?:(?:signed|unsigned)\s+)?(?:\[[^]]+\]\s*)?"
+        r"(?P<names>" + IDENT + r"(?:\s*,\s*" + IDENT + r")*)\s*;")
+    masked = list(clean)
+    for declaration in declaration_pattern.finditer(clean):
+        declarations.extend(re.findall(IDENT, declaration["names"]))
+        masked[declaration.start():declaration.end()] = " " * (declaration.end() - declaration.start())
+    use_view = "".join(masked)
+    semantic_shadows = set(re.findall(
+        r"\b(?:current|latched|saved)_[A-Za-z0-9_$]*"
+        r"(?:attempt|retry|wait|busy|success)[A-Za-z0-9_$]*\b",
+        use_view, re.I))
+    undeclared = sorted(semantic_shadows - set(declarations) - port_names)
+    if undeclared:
+        first = re.search(r"\b" + re.escape(undeclared[0]) + r"\b", use_view)
+        line = use_view.count("\n", 0, first.start()) + 1
+        return ToolResult(
+            "failed",
+            "Retry-controller state identifier is used without a declaration: "
+            + ", ".join(f"`{name}`" for name in undeclared)
+            + ". Remove the stale shadow reference or declare and drive exactly one "
+              "retained state object; prefer the existing public output when it owns "
+              "that state",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-RETRY-UNDECLARED-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    undriven = []
+    for name in declarations:
+        if name in port_names or not re.search(r"\b" + re.escape(name) + r"\b", use_view):
+            continue
+        if re.search(
+                r"(?m)(?:^|;|\bbegin\b|\belse\b|\bassign\b)\s*"
+                + re.escape(name) + r"\s*(?:<=|=(?!=))", use_view):
+            continue
+        undriven.append(name)
+    if undriven:
+        first = re.search(r"\b" + re.escape(undriven[0]) + r"\b", use_view)
+        line = use_view.count("\n", 0, first.start()) + 1
+        return ToolResult(
+            "failed",
+            "Retry-controller internal state is read but never assigned: "
+            + ", ".join(f"`{name}`" for name in undriven)
+            + ". Drive one retained state value from reset and all relevant events, or use "
+              "the public registered output directly; do not compare an uninitialized mirror",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-RETRY-UNDRIVEN-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "No simple read-but-undriven retry state detected")
+
+
+def check_retry_public_state_ownership(code: str, top: str,
+                                       features=()) -> ToolResult | None:
+    """Reject registered public retry outputs that lag nonblocking shadow state."""
+    if "retry_controller" not in set(features or ()):
+        return None
+    clean = code_tokens(code)
+    ports = module_ports(code, top)
+    if ports is None:
+        return None
+    public_names = {
+        name for name in ("busy", "attempts_used", "wait_count", "success_out")
+        if name in ports and ports[name].direction == "output"
+    }
+    findings = []
+    for public in sorted(public_names):
+        for assignment in re.finditer(
+                r"\b" + re.escape(public) + r"\s*<=\s*(?P<rhs>[^;]+);", clean):
+            rhs_names = set(re.findall(IDENT, assignment["rhs"])) - {public}
+            shadow = next((name for name in sorted(rhs_names)
+                           if re.search(r"\b" + re.escape(name) + r"\s*<=", clean)),
+                          None)
+            if shadow is None:
+                continue
+            line = clean.count("\n", 0, assignment.start()) + 1
+            findings.append((public, shadow, line))
+            break
+    if findings:
+        details = "; ".join(
+            f"`{public}` samples nonblocking-updated `{shadow}` at line {line}"
+            for public, shadow, line in findings)
+        return ToolResult(
+            "failed",
+            "Retry public state has a one-edge shadow/mirror path: " + details
+            + ". Use each public output as its sole retained state in the one clocked "
+              "process, remove the shadow and any trailing mirror assignment, and "
+              "write start/retry/completion effects directly. ANSI output logic "
+              "ports are already declared variables; do not redeclare them in the "
+              "module body",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-RETRY-PUBLIC-MIRROR-001",
+             "location": {"file": "candidate.sv", "line": findings[0][2]}})
+    return ToolResult("passed", "No registered retry public-state mirror detected")
+
+
+def check_retry_attempt_bound(code: str, prompt: str,
+                              features=()) -> ToolResult | None:
+    """Reject a proven one-short retry comparison for an explicit 1+R contract."""
+    if ("retry_controller" not in set(features or ())
+            or not re.search(r"\b1\s*\+\s*(?:the\s+latched\s+)?max_retries\b",
+                             prompt, re.I)):
+        return None
+    clean = code_tokens(code)
+    comparisons = tuple(re.finditer(
+        r"\b(?P<count>" + IDENT + r")\s*<(?!=)\s*\(?\s*(?P<limit>"
+        + IDENT + r")\b(?P<plus_one>\s*\+\s*(?:\d+\s*'\s*[dD]\s*)?1)?\s*\)?",
+        clean, re.I))
+    comparison = next((item for item in comparisons
+                       if any(term in item["count"].lower()
+                              for term in ("attempt", "retry", "used"))
+                       and any(term in item["limit"].lower()
+                               for term in ("retry", "retries", "limit"))), None)
+    if comparison is None:
+        initialized = next((match for match in re.finditer(
+            r"\b(?P<count>" + IDENT + r")\s*<=\s*"
+            r"(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", clean)
+            if any(term in match["count"].lower()
+                   for term in ("attempt", "retry", "used"))), None)
+        if (initialized is not None
+                and re.search(
+                    r"\b" + re.escape(initialized["count"])
+                    + r"\s*<=\s*" + re.escape(initialized["count"])
+                    + r"\s*\+\s*(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;",
+                    clean) is None):
+            line = clean.count("\n", 0, initialized.start()) + 1
+            return ToolResult(
+                "failed",
+                f"Used-attempt state `{initialized['count']}` is initialized to one "
+                f"at line {line}, but no increment for a retry exists. The explicit "
+                "1+max_retries contract requires a failed response or timeout to "
+                "issue another attempt while below the latched bound",
+                True,
+                {"diagnostic_code": "FODEX-STATIC-RETRY-PATH-MISSING-001",
+                 "location": {"file": "candidate.sv", "line": line}})
+        return ToolResult("passed", "No proven one-short retry comparison detected")
+    initialized_one = re.search(
+        r"\b" + re.escape(comparison["count"])
+        + r"\s*<=\s*(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", clean)
+    if initialized_one is None:
+        line = clean.count("\n", 0, comparison.start()) + 1
+        return ToolResult(
+            "failed",
+            f"Retry decision at line {line} reads `{comparison['count']}`, but that "
+            "used-attempt counter is never initialized to the initial attempt. Use one "
+            "counter for the public attempts-used value, initialize it to one on accepted "
+            "start, and compare and increment that same counter",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-RETRY-COUNT-INIT-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    has_public_attempts = re.search(
+        r"\boutput\b[^;)]*\battempts_used\b", clean, re.S)
+    if comparison["count"] != "attempts_used" and has_public_attempts is not None:
+        public_alias = re.search(
+            r"\bassign\s+attempts_used\s*=\s*"
+            + re.escape(comparison["count"]) + r"\s*;", clean)
+        public_initialized = re.search(
+            r"\battempts_used\s*<=\s*(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", clean)
+        if public_alias is None and public_initialized is None:
+            line = clean.count("\n", 0, initialized_one.start()) + 1
+            return ToolResult(
+                "failed",
+                f"Internal used-attempt counter `{comparison['count']}` is initialized at "
+                f"line {line}, but public `attempts_used` is neither that counter's direct "
+                "alias nor initialized to one on accepted start. Use `attempts_used` as the "
+                "single retained counter, or update the public value on the same events",
+                True,
+                {"diagnostic_code": "FODEX-STATIC-RETRY-COUNT-MIRROR-001",
+                 "location": {"file": "candidate.sv", "line": line}})
+    if comparison["plus_one"]:
+        return ToolResult("passed", "No proven one-short retry comparison detected")
+    if "max_retries" not in comparison["limit"].lower():
+        return ToolResult("passed", "No proven one-short retry comparison detected")
+    line = clean.count("\n", 0, comparison.start()) + 1
+    return ToolResult(
+        "failed",
+        f"Retry count `{comparison['count']}` starts at one, but line {line} issues a "
+        f"retry only while it is strictly less than `{comparison['limit']}`. This permits "
+        "too few attempts (including no retry when max_retries is one). Compare used "
+        "attempts with the latched retry limit using the stated 1+R boundary",
+        True,
+        {"diagnostic_code": "FODEX-STATIC-RETRY-BOUND-001",
+         "location": {"file": "candidate.sv", "line": line}})
+
+
+def check_retry_latched_limits(code: str, prompt: str,
+                               features=()) -> ToolResult | None:
+    """Reject absent or bypassed latches for explicitly sampled retry limits."""
+    if ("retry_controller" not in set(features or ())
+            or not re.search(r"\blatches?\s+both\s+limits\b", prompt, re.I)):
+        return None
+    clean = code_tokens(code)
+    findings = []
+    for source in ("max_retries", "timeout_limit"):
+        latches = [match for match in re.finditer(
+            r"\b(?P<target>" + IDENT + r")\s*<=\s*"
+            + re.escape(source) + r"\s*;", clean)
+            if match["target"] != source]
+        if not latches:
+            port = re.search(r"\b" + re.escape(source) + r"\b", clean)
+            line = clean.count("\n", 0, port.start()) + 1 if port else 1
+            findings.append((line, f"`{source}` is never latched on accepted start"))
+            continue
+        raw_condition = next((branch for branch in _if_begin_branches(clean)
+                              if re.search(r"\b" + re.escape(source) + r"\b",
+                                           branch[1])), None)
+        if raw_condition is not None:
+            line = clean.count("\n", 0, raw_condition[0]) + 1
+            findings.append((
+                line,
+                f"control condition at line {line} uses live `{source}` instead of "
+                f"the retained `{latches[0]['target']}` value",
+            ))
+    if findings:
+        return ToolResult(
+            "failed",
+            "Retry limits are not held for the active transaction: "
+            + "; ".join(detail for _, detail in findings)
+            + ". Latch both inputs on accepted start and use only those retained "
+              "values until completion",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-RETRY-LIMIT-LATCH-001",
+             "location": {"file": "candidate.sv", "line": findings[0][0]}})
+    return ToolResult("passed", "Both explicit retry limits are latched and used")
+
+
+def check_retry_idle_scope(code: str, prompt: str,
+                           features=()) -> ToolResult | None:
+    """Reject busy-only events placed at the top of an explicit idle-ignore chain."""
+    if ("retry_controller" not in set(features or ())
+            or not re.search(r"\bidle\s+ignores\s+response\s+and\s+cancel\b",
+                             prompt, re.I)):
+        return None
+    clean = code_tokens(code)
+    active_bodies = []
+    for _, process_body, _, _ in _procedural_processes(clean):
+        reset_branch = next((branch for branch in _if_begin_branches(process_body)
+                             if re.search(r"\brst\w*\b", branch[1], re.I)
+                             and branch[4] == "begin"), None)
+        if reset_branch is not None:
+            active_bodies.append(reset_branch[5][0])
+    for active_body in active_bodies:
+        for branch_start, condition, _, _, _, _ in _if_begin_branches(active_body):
+            if not (re.fullmatch(r"\s*cancel\s*", condition)
+                    or re.fullmatch(r"\s*response_valid\s*", condition)
+                    or (re.search(r"\bwait_count\b", condition)
+                        and re.search(r"\b\w*timeout\w*\b", condition))):
+                continue
+            depth = 0
+            for token in re.finditer(r"\b(?:begin|end)\b", active_body[:branch_start]):
+                depth += 1 if token[0] == "begin" else -1
+            prefix = active_body[max(0, branch_start - 16):branch_start]
+            if depth > 0 or re.search(r"\belse\s*$", prefix):
+                continue
+            line = clean.count("\n", 0, clean.find(active_body) + branch_start) + 1
+            return ToolResult(
+                "failed",
+                f"Busy-only event condition `{condition.strip()}` is an unguarded "
+                f"top-level branch at line {line}. Idle must ignore cancel, response "
+                "and timeout; branch on idle/start first and place those events only "
+                "in the busy arm",
+                True,
+                {"diagnostic_code": "FODEX-STATIC-RETRY-IDLE-SCOPE-001",
+                 "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "No proven busy-only event escapes the busy arm")
+
+
+def check_retry_timeout_path(code: str, prompt: str,
+                             features=()) -> ToolResult | None:
+    """Reject a timeout branch that always terminates despite allowed retries."""
+    if ("retry_controller" not in set(features or ())
+            or not re.search(r"failed\s+response\s+or\s+timeout\s+retries",
+                             prompt, re.I)):
+        return None
+    clean = code_tokens(code)
+    for branch_start, condition, body, _, _, _ in _if_begin_branches(clean):
+        if (not re.search(r"\bwait_count\b", condition)
+                or not re.search(r"\b\w*timeout\w*\b", condition)):
+            continue
+        terminal = (re.search(r"\bbusy\s*<=\s*(?:1\s*'\s*[bB]\s*)?0\s*;", body)
+                    and re.search(
+                        r"\bdone_pulse\s*<=\s*(?:1\s*'\s*[bB]\s*)?1\s*;", body))
+        retry_increment = re.search(
+            r"\b(?P<count>" + IDENT + r")\s*<=\s*(?P=count)\s*\+\s*"
+            r"(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", body)
+        retry_pulse = re.search(
+            r"\battempt_pulse\s*<=\s*(?:1\s*'\s*[bB]\s*)?1\s*;", body)
+        if not terminal or retry_increment is not None or retry_pulse is not None:
+            continue
+        line = clean.count("\n", 0, branch_start) + 1
+        return ToolResult(
+            "failed",
+            f"Timeout branch at line {line} always clears busy and pulses done, with "
+            "no retry increment or attempt pulse. The explicit contract gives timeout "
+            "the same retry-at-bound decision as a failed response",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-RETRY-TIMEOUT-PATH-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "No proven timeout path bypasses available retries")
+
+
+def check_retry_start_clears_result(code: str, prompt: str,
+                                    features=()) -> ToolResult | None:
+    """Reject a proven accepted start that leaves the previous success result set."""
+    if ("retry_controller" not in set(features or ())
+            or not (re.search(
+                r"clear(?:s)?\s+success_out\s+on\s+(?:every\s+accepted\s+|new\s+)?start",
+                prompt, re.I)
+                    or re.search(
+                        r"accepted\s+start[^.!?\n]{0,200}\bclear(?:s)?\s+success_out\b",
+                        prompt, re.I))):
+        return None
+    clean = code_tokens(code)
+    result_state = "success_out"
+    alias = re.search(
+        r"\bassign\s+success_out\s*=\s*(?P<alias>" + IDENT + r")\s*;", clean)
+    if alias is not None and alias["alias"] != "success_out":
+        result_state = alias["alias"]
+    for branch_start, condition, body, _, _, _ in _if_begin_branches(clean):
+        if not re.search(r"\bstart\b", condition):
+            continue
+        accepted_start = (
+            re.search(r"\bbusy\s*<=\s*(?:1\s*'\s*[bB]\s*)?1\s*;", body)
+            and (re.search(r"\battempt_pulse\s*<=\s*(?:1\s*'\s*[bB]\s*)?1\s*;", body)
+                 or re.search(
+                     r"\b" + IDENT
+                     + r"(?:attempt|attempts|used|count)" + IDENT
+                     + r"\s*<=\s*(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", body, re.I)))
+        if not accepted_start:
+            continue
+        if re.search(
+                r"\b" + re.escape(result_state)
+                + r"\s*<=\s*(?:1\s*'\s*[bB]\s*)?0\s*;", body):
+            return ToolResult(
+                "passed", "Accepted retry start clears the retained success result")
+        line = clean.count("\n", 0, branch_start) + 1
+        return ToolResult(
+            "failed",
+            f"Accepted-start branch at line {line} sets busy and issues the initial "
+            f"attempt but does not clear retained result `{result_state}`. A successful "
+            "previous operation can therefore leak success into the new operation. Clear "
+            "that sole result state in the same accepted-start branch",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-RETRY-START-CLEAR-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "No proven accepted-start result-retention hazard detected")
+
+
+def check_retry_terminal_wait_clear(code: str, prompt: str,
+                                    features=()) -> ToolResult | None:
+    """Reject a proven terminal retry branch that keeps an explicitly reset wait count."""
+    if ("retry_controller" not in set(features or ())
+            or not re.search(
+                r"\bat\s+the\s+bound\b[^.!?]{0,180}\breset\s+wait_count\s+to\s+"
+                r"(?:\d+\s*'\s*[bBdDhH]\s*)?0\b", prompt, re.I)):
+        return None
+    clean = code_tokens(code)
+
+    def public_state(name: str) -> str:
+        alias = re.search(
+            r"\bassign\s+" + re.escape(name) + r"\s*=\s*(?P<alias>"
+            + IDENT + r")\s*;", clean)
+        return (alias["alias"] if alias is not None and alias["alias"] != name
+                else name)
+
+    def assigned(body: str, name: str, value: int) -> bool:
+        return re.search(
+            r"\b" + re.escape(name) + r"\s*<=\s*"
+            r"(?:\d+\s*'\s*[bBdDhH]\s*)?0*" + str(value) + r"\s*;",
+            body) is not None
+
+    def begin_stack(position: int) -> tuple[int, ...]:
+        stack = []
+        for token in re.finditer(r"\b(?:begin|end)\b", clean[:position]):
+            if token[0] == "begin":
+                stack.append(token.start())
+            elif stack:
+                stack.pop()
+        return tuple(stack)
+
+    wait_state = public_state("wait_count")
+    busy_state = public_state("busy")
+    done_state = public_state("done_pulse")
+    zero_assignments = tuple(re.finditer(
+        r"\b" + re.escape(wait_state) + r"\s*<=\s*"
+        r"(?:\d+\s*'\s*[bBdDhH]\s*)?0+\s*;", clean))
+
+    for branch_start, condition, _, _, else_kind, else_data in \
+            _if_begin_branches(clean):
+        if (else_kind != "begin" or else_data is None
+                or not re.search(r"\b\w*attempt\w*\b", condition, re.I)
+                or not re.search(r"\b\w*(?:max_?retries|retr(?:y|ies)|limit)\w*\b",
+                                 condition, re.I)):
+            continue
+        terminal_body, terminal_start, _ = else_data
+        if (not assigned(terminal_body, busy_state, 0)
+                or not assigned(terminal_body, done_state, 1)):
+            continue
+        if assigned(terminal_body, wait_state, 0):
+            continue
+
+        branch_stack = begin_stack(branch_start)
+        inherited_default = False
+        for match in zero_assignments:
+            if match.start() >= branch_start:
+                continue
+            assignment_stack = begin_stack(match.start())
+            if (assignment_stack
+                    and assignment_stack == branch_stack[:len(assignment_stack)]):
+                inherited_default = True
+                break
+        if inherited_default:
+            continue
+        line = clean.count("\n", 0, terminal_start) + 1
+        return ToolResult(
+            "failed",
+            f"Terminal retry branch at line {line} clears `{busy_state}` and pulses "
+            f"`{done_state}` at the attempt bound but does not reset retained wait "
+            f"state `{wait_state}`. The task explicitly requires `wait_count=0` on "
+            "failed completion; assign that sole wait state in the terminal branch "
+            "without changing the retained attempts-used value",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-RETRY-WAIT-CLEAR-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "No proven terminal retry wait-count retention hazard detected")
+
+
 def _complex_module_scope(clean: str) -> bool:
     return bool(re.search(r"`(?!timescale\b|default_nettype\b)", clean) or re.search(
         r"\b(?:extern|package|interface|program|checker|class)\b", clean))
@@ -313,16 +1391,35 @@ def _ansi_redeclaration(clean: str, top: str) -> dict | None:
         r"\s*(?:wire|reg|logic)\s+(?:(?:signed|unsigned)\s+)?"
         r"(?:\[\s*\d+\s*:\s*\d+\s*\]\s*)?"
         r"(?P<names>" + IDENT + r"(?:\s*,\s*" + IDENT + r")*)\s*;")
-    while match := declaration.match(clean, offset):
-        for name in re.finditer(IDENT, match["names"]):
-            if name[0] in ports:
-                position = match.start("names") + name.start()
-                port = re.search(r"(?<![A-Za-z0-9_$])" + re.escape(name[0])
-                                 + r"(?![A-Za-z0-9_$])", header[1])
-                return {"module": top, "port": name[0], "declaration_lines": [
-                    clean.count("\n", 0, header.start(1) + port.start()) + 1,
-                    clean.count("\n", 0, position) + 1]}
-        offset = match.end()
+    enum_typedef = re.compile(
+        r"\s*typedef\s+enum\b[^{};]*\{[^{}]*\}\s*(?P<name>" + IDENT
+        + r")\s*;", re.S)
+    typedef_names = set()
+    while True:
+        match = declaration.match(clean, offset)
+        if match is not None:
+            for name in re.finditer(IDENT, match["names"]):
+                if name[0] in ports:
+                    position = match.start("names") + name.start()
+                    port = re.search(r"(?<![A-Za-z0-9_$])" + re.escape(name[0])
+                                     + r"(?![A-Za-z0-9_$])", header[1])
+                    return {"module": top, "port": name[0], "declaration_lines": [
+                        clean.count("\n", 0, header.start(1) + port.start()) + 1,
+                        clean.count("\n", 0, position) + 1]}
+            offset = match.end()
+            continue
+        enum_match = enum_typedef.match(clean, offset)
+        if enum_match is not None:
+            typedef_names.add(enum_match["name"])
+            offset = enum_match.end()
+            continue
+        typed = re.match(
+            r"\s*(?P<type>" + IDENT + r")\s+(?P<names>" + IDENT
+            + r"(?:\s*,\s*" + IDENT + r")*)\s*;", clean[offset:])
+        if typed is not None and typed["type"] in typedef_names:
+            offset += typed.end()
+            continue
+        break
     return None
 
 

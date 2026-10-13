@@ -62,9 +62,18 @@ def model_observation_view(observation: dict) -> dict:
         diagnostic_codes = _unique_strings([
             item.get("diagnostic_code") for item in failed_gates
         ])
-        causal_message = next((item.get("summary") for item in failed_gates
-                               if isinstance(item.get("summary"), str)
-                               and item.get("summary")), None)
+        static_messages = _unique_strings([
+            item.get("summary") for item in failed_gates
+        ])
+        if len(static_messages) == 1:
+            causal_message = static_messages[0]
+        elif static_messages:
+            causal_message = (
+                "Repair every independently proven static failure in this child:\n- "
+                + "\n- ".join(static_messages)
+            )
+        else:
+            causal_message = None
         location = next((item.get("location") for item in failed_gates
                          if item.get("location")), None)
         expected = None

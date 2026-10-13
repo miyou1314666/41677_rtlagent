@@ -63,6 +63,7 @@ not complete answers to benchmark tasks.
 | Pointer covers N entries | Wrap at the required terminal index | Check depth one and non-power-of-two depths |
 | Signed data is carried by an unsigned port | Preserve the port and give the arithmetic operand its intended interpretation | Check negative values and mixed-sign expressions |
 | Memory supports reads and writes at the same address | Implement the specified old-data, new-data or hold behavior | Check read latency and the collision event together |
+| Exact two-entry FIFO accepts and produces on the same edge | Derive push/pop from current ready/valid and update ordered head/tail slots for all four combinations | Check full replacement, one-item replacement, full stall and drain order; use a representable value for capacity two |
 
 For sequential logic, write down a short event sequence when the cycle relation
 is easy to confuse. Start from a stated reset or known state, apply an accepted
@@ -244,6 +245,12 @@ additional model prompt. No benchmark answer or testbench is injected.
 Review retry boundaries with zero, one and multiple allowed retries, cancellation
 in each state, and success coincident with expiration. These are conditional
 design checks, not a mandate for a particular state encoding or counter layout.
+
+Keep independent retry state contracts separate. A task may retain
+`attempts_used` after completion while explicitly clearing `wait_count` at a
+failed bound. Do not turn the retained-attempt rule into a blanket hold for every
+counter; trace each terminal branch against the named output effects in the
+current problem.
 
 The model-facing retry rule pairs initialization with its availability predicate:
 for R retries *after* the initial attempt, used starts at zero and compares below

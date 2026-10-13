@@ -24,3 +24,36 @@ def review_text(code: str, prompt: str, interface: str, top: str, *, features=()
             rtl.check_interface(code, prompt, interface, top),
             rtl.check_saturating_add_width(code, top, features),
             rtl.check_counter_transition_pulse(code, prompt, top, features))
+
+
+def review_semantics(code: str, prompt: str, top: str, *, features=()):
+    """Run conservative requirement-triggered source hazards after interface review."""
+    checks = (
+        ("source_delimiters", rtl.check_source_delimiters(code)),
+        ("reset_event_control",
+         rtl.check_reset_event_control(code, prompt, top, features)),
+        ("mixed_output_drivers", rtl.check_mixed_output_drivers(code, top)),
+        ("memory_read_write_exclusion",
+         rtl.check_memory_read_write_exclusion(code, prompt, features)),
+        ("elastic_consume_first",
+         rtl.check_elastic_consume_first(code, prompt, features)),
+        ("two_entry_fifo_structure",
+         rtl.check_two_entry_fifo_structure(code, prompt, top, features)),
+        ("retry_undriven_state",
+         rtl.check_retry_undriven_state(code, top, features)),
+        ("retry_public_state_ownership",
+         rtl.check_retry_public_state_ownership(code, top, features)),
+        ("retry_attempt_bound",
+         rtl.check_retry_attempt_bound(code, prompt, features)),
+        ("retry_latched_limits",
+         rtl.check_retry_latched_limits(code, prompt, features)),
+        ("retry_idle_scope",
+         rtl.check_retry_idle_scope(code, prompt, features)),
+        ("retry_timeout_path",
+         rtl.check_retry_timeout_path(code, prompt, features)),
+        ("retry_terminal_wait_clear",
+         rtl.check_retry_terminal_wait_clear(code, prompt, features)),
+        ("retry_start_clears_result",
+         rtl.check_retry_start_clears_result(code, prompt, features)),
+    )
+    return tuple((name, result) for name, result in checks if result is not None)

@@ -197,6 +197,13 @@ _FEATURE_PATTERNS = {
         r"\bready\b[^.;:!?]{0,80}\bvalid\b",
         r"\b(?:valid|ready)\s+handshake\b",
         r"\bhandshake\b", r"\bbackpressure\b"),
+    "elastic_buffer": (
+        r"\belastic(?:\s+|-)buffer\b",
+        r"\bone(?:\s+|-)entry\b[^.;:!?]{0,100}\b(?:ready|valid)\b",
+        r"\bready\s*/\s*valid\b[^.;:!?]{0,100}\bone(?:\s+|-)entry\b"),
+    "two_entry_fifo": (
+        r"\btwo(?:\s+|-)entry\b[^.;:!?]{0,120}\bfifo\b",
+        r"\bfifo\b[^.;:!?]{0,120}\btwo(?:\s+|-)entry\b"),
     "vector_bitwise_logic": (r"\bbitwise\b",),
     "scalar_logical_logic": (r"\blogical(?:\s+|-)(?:or|and)\b",),
     "vector_packing": (r"\bconcatenat\w*\b", r"\bupper\s+half\b",
@@ -243,7 +250,7 @@ _FEATURE_PATTERNS = {
     "memory": (r"\bmemor(?:y|ies)\b", r"\bram\b", r"\brom\b",
                r"\bregister(?:\s+|-)file\b", r"\bfifo\b"),
     "memory_parameter": (
-        r"\b(?:ram|rom|fifo|register(?:\s+|-)file)\b",
+        r"\b(?:ram|rom|register(?:\s+|-)file)\b",
         r"\b\d+\s*[x×]\s*\d+(?:\s*-\s*)?(?:bit\s+)?memor(?:y|ies)\b",
         r"\bmemor(?:y|ies)\b[^.;!?]{0,120}"
         r"\b(?:address(?:es|ed|ing)?|read(?:s|ing)?|writ(?:e|es|ing|ten)|"
@@ -252,6 +259,11 @@ _FEATURE_PATTERNS = {
         r"depth|collision|ports?)\b[^.;!?]{0,120}\bmemor(?:y|ies)\b"),
     "finite_state_machine": (r"\bfsm\b", r"\bfinite(?:\s+|-)state(?:\s+|-)machine\b",
                              r"\bstate(?:\s+|-)machine\b"),
+    "sequence_detector": (
+        r"\bdetect(?:s|ed|ing|or)?\b[^.;:!?]{0,100}\bsequence\b",
+        r"\bsequence\b[^.;:!?]{0,100}\b(?:detect|match|overlap)\w*\b",
+        r"\baccepted(?:\s+|-)bits?\s+sequence\b"),
+    "retry_controller": (r"\bretr(?:y|ies|ied|ying)\b", r"\bmax_retries\b"),
     "parameter_edge_cases": (r"\bparameters?\b", r"\bparameteri[sz](?:e|ed|ation)\b",
                              r"\bnon(?:\s+|-)power(?:\s+|-)of(?:\s+|-)two\b"),
 }
@@ -485,10 +497,11 @@ def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2
 
 def static_observation(attempt_id: str, candidate_hash: str, standalone, interface_result,
                        *, arithmetic_result=None, counter_result=None,
-                       source: str = "") -> dict:
+                       semantic_results=(), source: str = "") -> dict:
     results = (("source_support", standalone), ("interface", interface_result),
                ("saturating_add_width", arithmetic_result),
-               ("counter_transition_pulse", counter_result))
+               ("counter_transition_pulse", counter_result),
+               *tuple(semantic_results or ()))
     gates = []
     statuses = []
     for name, result in results:
