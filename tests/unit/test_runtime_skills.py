@@ -116,7 +116,7 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 else:
                     self.assertEqual(skill.conditional_rule_packs, ())
                     self.assertGreaterEqual(len(skill.model_instructions), 700)
-                    self.assertLessEqual(len(skill.model_instructions), 1800)
+                    self.assertLessEqual(len(skill.model_instructions), 2200)
                     for duplicated_domain_rule in (
                             "saturat", "modulo", "memory latency", "counter rollover",
                             "non-power-of-two"):
@@ -223,6 +223,58 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 "Do not use both reset edges",
                 "preserve the stated\nreset/load/enable priority"):
             self.assertIn(required, sequential)
+
+    def test_stateful_specialist_packs_contain_structural_recipes(self):
+        packs = dict(RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs)
+
+        for required in (
+                "never put the whole read under the\nwrite branch's `else`",
+                "waddr == raddr) ? wdata : mem[raddr]",
+                "independently perform"):
+            self.assertIn(required, packs["memory_parameter"])
+        for required in (
+                "`assign in_ready = !out_valid || out_ready;`",
+                "out_valid <= in_valid",
+                "dequeue/enqueue replaces the item without a bubble",
+                "Do not append a consume-clear branch",
+                "not one edge later"):
+            self.assertIn(required, packs["elastic_buffer"])
+        for required in (
+                "`2'd2`",
+                "never write decimal two as\n`2'h10`",
+                "Use the public `output logic [1:0] level` itself",
+                "branch only on `{push,pop}`",
+                "never write `logic push = ...`",
+                "handle `{push,pop}` explicitly",
+                "at level one replace the consumed head",
+                "at level two move the old tail to head",
+                "push-only at `level==0` does `head <= in_data`",
+                "pop-only at `level==2` does\n`head <= tail`",
+                "Never use one\nunconditional `head <= in_data` branch",
+                "must never use `<=`",
+                "never create a\nreset-only writer"):
+            self.assertIn(required, packs["two_entry_fifo"])
+        self.assertNotIn("buffer_valid", packs["fsm_handshake"])
+        for required in (
+                "last `L-1` accepted bits",
+                "`{history, bit_in} == PATTERN`",
+                "a full-match state",
+                "hold history and clear the pulse"):
+            self.assertIn(required, packs["sequence_detector"])
+        for required in (
+                "exactly one clocked process",
+                "cancel before completed success",
+                "latches both `max_retries` and `timeout_limit`",
+                "assigns `success_out <= 0`",
+                "must test `!busy` before cancel/response/timeout",
+                "Give timeout the same retry-versus-bound decision",
+                "never compare\nthe active transaction against live limit inputs",
+                "`attempts_used <= latched_max_retries`",
+                "exactly `1+R` attempts",
+                "never\nredeclare `busy`",
+                "Do not introduce `state_t`, `current_*` shadows"):
+            self.assertIn(required, packs["retry_controller"])
 
     def test_reset_variants_and_reset_free_sequence_receive_the_contract(self):
         cases = {
@@ -969,12 +1021,78 @@ class StructuredStageTests(unittest.TestCase):
         self.assertIn("counter_rollover", counter["retrieval_features"])
         self.assertIn("counter_rollover", built_counter["retrieval_features"])
         self.assertIn("handshake", handshake["retrieval_features"])
+        self.assertNotIn("elastic_buffer", handshake["retrieval_features"])
         self.assertIn("counter", [pack_id for pack_id, _ in
                                   select_conditional_rule_packs(
                                       packs, counter["retrieval_features"])[1]])
         self.assertIn("fsm_handshake", [pack_id for pack_id, _ in
                                         select_conditional_rule_packs(
                                             packs, handshake["retrieval_features"])[1]])
+        self.assertNotIn("elastic_buffer", [pack_id for pack_id, _ in
+                                             select_conditional_rule_packs(
+                                                 packs, handshake["retrieval_features"])[1]])
+
+    def test_stateful_specialists_are_detected_and_render_last(self):
+        cases = {
+            "memory_parameter": ("memory_parameter",
+                "Build a five-entry memory with synchronous read and write-first behavior.",
+                "module M(input logic clk, input logic [2:0] raddr, waddr, "
+                "output logic [7:0] rdata);"),
+            "elastic_buffer": ("elastic_buffer",
+                "Build a one-entry ready/valid elastic buffer. Hold under backpressure.",
+                "module B(input logic clk, input logic in_valid, out_ready, "
+                "output logic in_ready, out_valid);"),
+            "two_entry_fifo": ("two_entry_fifo",
+                "Build a two-entry ready/valid FIFO. Hold full data under backpressure.",
+                "module F(input logic clk, input logic in_valid, out_ready, "
+                "output logic in_ready, out_valid);"),
+            "sequence_detector": ("sequence_detector",
+                "Detect the accepted-bit sequence 1011 with overlapping matches.",
+                "module S(input logic clk, input logic bit_in, output logic hit);"),
+            "retry_controller": ("retry_controller",
+                "Build a retry controller with max_retries after the initial attempt.",
+                "module R(input logic clk, output logic busy);")
+        }
+        packs = RuntimeSkillCatalog().load(
+            "rtl-candidate-generation").conditional_rule_packs
+        for specialist, (feature, prompt, interface) in cases.items():
+            with self.subTest(specialist=specialist):
+                problem = decompose_problem(prompt, interface)
+                self.assertIn(feature, problem["retrieval_features"])
+                selected = select_conditional_rule_packs(
+                    packs, problem["retrieval_features"])[1]
+                ids = [pack_id for pack_id, _ in selected]
+                self.assertIn(specialist, ids)
+                self.assertEqual(ids[-1], specialist)
+
+        elastic = decompose_problem(
+            "Build a one-entry ready/valid elastic buffer. Hold under backpressure.",
+            "module B(input logic clk, input logic in_valid, out_ready, "
+            "output logic in_ready, out_valid);")
+        selected = select_conditional_rule_packs(
+            packs, elastic["retrieval_features"])[1]
+        self.assertEqual([pack_id for pack_id, _ in selected],
+                         ["fsm_handshake", "elastic_buffer"])
+
+        fifo = decompose_problem(
+            "Build a two-entry ready/valid FIFO. Hold full data under backpressure.",
+            "module F(input logic clk, input logic in_valid, out_ready, "
+            "output logic in_ready, out_valid);")
+        self.assertIn("two_entry_fifo", fifo["retrieval_features"])
+        self.assertNotIn("memory_parameter", fifo["retrieval_features"])
+        selected = select_conditional_rule_packs(
+            packs, fifo["retrieval_features"])[1]
+        self.assertEqual([pack_id for pack_id, _ in selected],
+                         ["fsm_handshake", "two_entry_fifo"])
+
+        negated = decompose_problem(
+            "Implement combinational logic. No sequence detector is required. "
+            "No retries are required.",
+            "module N(input logic a, output logic y);")
+        self.assertNotIn("sequence_detector", negated["retrieval_features"])
+        self.assertNotIn("retry_controller", negated["retrieval_features"])
+        self.assertNotIn("elastic_buffer", negated["retrieval_features"])
+        self.assertNotIn("two_entry_fifo", negated["retrieval_features"])
 
     def test_decrement_count_transition_pulse_selects_counter_rules(self):
         problem = decompose_problem(

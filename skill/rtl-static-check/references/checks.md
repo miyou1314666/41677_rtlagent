@@ -4,9 +4,13 @@ Use this reference when interface details or lint findings need more context.
 The configured checker's capabilities determine which checks can run. The gate
 result records that scope; a richer checklist does not add a parser to the host.
 The current runtime has the `source_support`, `interface`, and conditional narrow
-`saturating_add_width` and `counter_transition_pulse` text gates described in the
-parent `SKILL.md`; hierarchy, parameters and general lint below are review
-guidance for a future or separately configured checker.
+source-hazard gates described in the parent `SKILL.md`. These include the existing
+`saturating_add_width` and `counter_transition_pulse` checks plus the literal
+delimiter, reset-event, output-driver, memory, elastic-buffer and retry-controller
+checks, including exact two-entry FIFO structure, retry public-state mirrors and
+latched limits, busy-only event scope, retry-path presence, and the explicit terminal wait-count clear. Hierarchy, parameters
+and general lint below remain review guidance for a
+future or separately configured checker.
 
 ## Source and Module Checks
 
@@ -16,8 +20,10 @@ Preserve the original line mapping when preprocessing is used.
 
 Identify the design top from `ProblemDefinition`, then resolve its hierarchy.
 Helper modules in the same source are normal for this project. Count definitions
-with a syntax-aware checker when available. A text match alone cannot establish
-balanced syntax, reachability or complete hierarchy resolution.
+with a syntax-aware checker when available. The current literal-delimiter precheck
+can reject an unmatched parenthesis, bracket or brace in a simple non-macro source;
+its pass cannot establish compilability, reachability or complete hierarchy
+resolution.
 
 Classify a missing dependency by what is actually missing:
 
@@ -41,6 +47,9 @@ Compare interface declarations before interpreting internal arithmetic:
   expression semantics to a capable semantic checker or later verification.
 - Shared ANSI declarations can carry direction, type and range into later port
   entries. A parser must account for that inheritance.
+- A supported ANSI port redeclared in the simple module declaration prefix is a
+  compile error. The current conservative scanner also recognizes a simple enum
+  typedef and its variable before a later duplicate port declaration.
 - Non-ANSI declarations require connecting the port list to body declarations.
 - Parameterized widths require the applicable parameter definitions and values.
   Keep the supported parameter range from the problem when reporting coverage.
@@ -84,9 +93,9 @@ Group repeated diagnostics only when they have the same code, cause and source
 context. Preserve related driver or connection locations when both are needed
 to understand the failure. The full report remains in the run archive.
 
-The current handoff has `source_support`, `interface`, and the conditional
-`saturating_add_width` and `counter_transition_pulse` gates. A future richer
-checker must extend the runtime and handoff deliberately before emitting separate
-`integrity`, `module_structure` or general lint gates; do not record those names
-as if they ran today. The checker reports facts, and the coordinator decides the
-next stage.
+The current handoff has `source_support`, `interface`, and the conditional gates
+listed in the parent `SKILL.md` and `handoff.md`. Each optional gate proves only
+the absence of its exact rejected source pattern. A future richer checker must
+extend the runtime and handoff deliberately before emitting separate `integrity`,
+`module_structure` or general lint gates; do not record those names as if they ran
+today. The checker reports facts, and the coordinator decides the next stage.

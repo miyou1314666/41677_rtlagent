@@ -27,7 +27,7 @@ hashes, tool outcomes or artifact references.
   },
   "gates": [
     {
-      "name": "source_support | interface | saturating_add_width | counter_transition_pulse",
+      "name": "source_support | interface | saturating_add_width | counter_transition_pulse | source_delimiters | reset_event_control | mixed_output_drivers | memory_read_write_exclusion | elastic_consume_first | two_entry_fifo_structure | retry_undriven_state | retry_public_state_ownership | retry_attempt_bound | retry_latched_limits | retry_idle_scope | retry_timeout_path | retry_terminal_wait_clear | retry_start_clears_result",
       "status": "passed | failed | unavailable | unknown",
       "diagnostic_code": "stable_code_or_null",
       "summary": "bounded factual observation",
@@ -56,9 +56,13 @@ normalized facts conservatively recognized in the exact candidate source or a
 failed gate; absence means unknown, not a match.
 
 `scope.established` names only completed gates. The current host always emits
-`source_support` and `interface`, and conditionally emits `saturating_add_width`
-or `counter_transition_pulse` when their affirmed feature and narrow applicability
-requirements hold. A pass remains labelled as `source_support` plus
+`source_support` and `interface`, and emits only those semantic source-hazard
+gates whose affirmed feature and narrow applicability requirements hold.
+`mixed_output_drivers` runs whenever the supported top interface can be read.
+A failed model-facing static projection contains every current failed gate
+summary and diagnostic code, while its source location remains the first failed
+gate's location. Vivado observations retain their single causal diagnostic rule.
+A pass remains labelled as `source_support` plus
 `public_interface`; optional gates prove only that their exact anti-pattern was
 not found. For prompt-only lists, the interface label covers only
 name/direction/bit-count comparison. It cannot establish behavior, complete

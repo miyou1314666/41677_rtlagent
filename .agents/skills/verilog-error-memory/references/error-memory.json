@@ -671,7 +671,7 @@
         "After intentionally retaining updated main fixtures, recompute reviewed seed evidence from the actual retained source files and synchronize only the affected evidence; preserve lesson actions, exact identity validation and unrelated trial lessons.",
         "Rerun the complete software suite and separately audit the retained incidents."
       ],
-      "verification": "Verified on 2026-10-07 after integrating local changes onto e8b150c7: focused 55 tests passed; final software suite ran 922 tests, 895 passed and 27 platform/live-tool tests skipped. Full log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261007-212508\\incidents\\verification-20261007T133334-1609a63b.log On 2026-10-08, after integration onto b00b1bdf and correction of the affected evidence hashes, scripts.closeout run --no-runtime-experience-sync ran 959 tests: 932 passed and 27 skipped. Fresh log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261008\\incidents\\verification-20261008T120208-f09886c0.log",
+      "verification": "Verified on 2026-10-07 after integrating local changes onto e8b150c7: focused 55 tests passed; final software suite ran 922 tests, 895 passed and 27 platform/live-tool tests skipped. Full log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261007-212508\\incidents\\verification-20261007T133334-1609a63b.log On 2026-10-08, after integration onto b00b1bdf and correction of the affected evidence hashes, scripts.closeout run --no-runtime-experience-sync ran 959 tests: 932 passed and 27 skipped. Fresh log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261008\\incidents\\verification-20261008T120208-f09886c0.log On 2026-10-12, installing the exact requirements.txt versions into an isolated temporary PYTHONPATH changed a 22-error ModuleNotFoundError: jsonschema closeout into 1032 passing tests with 27 platform/live-tool skips. Fresh log: C:\\Users\\16692\\AppData\\Local\\Temp\\Fodex-N07-N09-Repair-20261012-6c2c0bb30a89461b93ae673650ef4393\\incidents\\verification-20261012T152555-87eac1e3.log",
       "limitations": "Windows Python 3.13 integration evidence only; no real model or real Vivado executed in this synchronization. This does not establish any RTL score improvement."
     },
     {
@@ -709,6 +709,143 @@
       ],
       "verification": "Both targeted regressions failed before restoration. Full rerun: 961 tests, 934 passed and 27 skipped on 2026-10-08. C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261008\\incidents\\verification-20261008T122314-89de5787.log",
       "limitations": "Software-only merge preservation checks; no model quality or real Vivado performance claim."
+    },
+    {
+      "id": "temporary-rootless-tool-lifetime",
+      "stage": "compile",
+      "keywords": [
+        "temporary tool extraction missing",
+        "iverilog: No such file or directory",
+        "exit code 127"
+      ],
+      "cause": "A rootless tool was unpacked under a temporary WSL path and a later isolated invocation assumed that path still existed. The missing executable is an environment/invocation failure; no source reached compilation.",
+      "actions": [
+        "Confirm the configured executable path exists in the same environment before classifying source code.",
+        "When using an ad-hoc rootless package extraction, unpack and execute it in one controlled invocation or configure a stable explicit tool path.",
+        "Rerun the unchanged source and testbench after restoring the tool; keep tool absence separate from compiler or simulation diagnostics."
+      ],
+      "verification": "On 2026-10-12 the missing temporary Icarus path returned exit 127 for both ready/valid candidates. A combined extraction-and-execution command using Icarus Verilog 11.0 then compiled both unchanged candidates; the archived candidate reached its expected functional assertion and the direct-slot control emitted FODEX_READY_VALID_PASS.",
+      "limitations": "Applies to explicitly temporary rootless tool deployments. It does not diagnose a configured project toolchain, prove Vivado behavior, or establish RTL correctness without the subsequent compile/simulation evidence."
+    },
+    {
+      "id": "rtl-static-identifier-substring-boundary",
+      "stage": "regression_testing",
+      "keywords": [
+        "test_retry_terminal_bound_must_clear_explicit_wait_state",
+        "current_attempts_used",
+        "retry_terminal_wait_clear"
+      ],
+      "cause": "A narrow RTL source checker searched for an identifier keyword with a word boundary immediately before 'attempt'. SystemVerilog underscores are word characters to the regular-expression engine, so a valid identifier such as current_attempts_used did not match and the new negative control was incorrectly reported as passed.",
+      "actions": [
+        "Match the complete simple identifier containing the semantic keyword instead of assuming punctuation before the keyword fragment.",
+        "Keep an aliased underscore-containing negative control, an explicit terminal-clear positive control, and an inherited-default positive control.",
+        "Rerun the focused source-hazard and runtime-Skill projection suites without weakening the expected failure."
+      ],
+      "verification": "2026-10-12: the focused negative control failed before the correction. After matching the full identifier and preserving both positive controls, tests.unit.test_rtl_stateful_hazards and tests.unit.test_runtime_skills ran 75 tests successfully.",
+      "limitations": "Applies to deliberately narrow lexical source checks. It does not make the checker a SystemVerilog parser or prove arbitrary retry-controller behavior."
+    },
+    {
+      "id": "powershell-wsl-inline-command-substitution",
+      "stage": "invocation",
+      "keywords": [
+        "PowerShell interpreted WSL command substitution",
+        "head is not recognized",
+        "unterminated quoted string"
+      ],
+      "cause": "A WSL shell program containing dollar-parenthesis command substitution was embedded in a PowerShell double-quoted command. PowerShell evaluated the inner expression before sh received it, splitting the command across two shell grammars.",
+      "actions": [
+        "Put the nontrivial sh program in an external script and pass resolved WSL paths as ordinary arguments.",
+        "Keep PowerShell responsible only for path discovery and process invocation; do not interpolate shell command substitution through a double-quoted cmd argument.",
+        "Rerun the unchanged tool setup, then execute the extracted binary with its explicit support-library path."
+      ],
+      "verification": "2026-10-12: the external setup script downloaded and extracted the Icarus package under the experiment artifact root. The unchanged rootless binary then reported Icarus Verilog, preprocessor, parser/elaborator and VVP code generator version 11.0 with exit code zero.",
+      "limitations": "Developer invocation guidance for PowerShell-to-WSL boundaries. It does not diagnose RTL, package trust, or a project-configured simulator."
+    },
+    {
+      "id": "runtime-skill-projection-stable-bullet-label",
+      "stage": "regression_testing",
+      "keywords": [
+        "explicit_ansi_redeclaration",
+        "full_guidance_fallback",
+        "test_ansi_redeclaration_is_archived_and_repaired_before_tool_call"
+      ],
+      "cause": "A runtime Skill edit renamed the stable declaration/assignment bullet that the conservative projection selector recognizes. The content remained semantically similar, but the selector correctly fell back to full guidance because its bounded structural contract no longer matched.",
+      "actions": [
+        "Preserve the selector's stable bullet label when editing the associated model instruction, or deliberately update the selector and its projection tests together.",
+        "Keep the specialized projection's required behavioral phrases while shortening unrelated wording if the context-size limit must be maintained.",
+        "Rerun the explicit ANSI-redeclaration routing test, the model-instruction size check and the affected broader runtime/static suite."
+      ],
+      "verification": "2026-10-12: restoring the Declaration/assignment fixes label and required removing-a-holding phrase returned the explicit_ansi_redeclaration route. The focused two tests passed; the affected broader suite then ran 202 tests successfully with 3 configured skips.",
+      "limitations": "Applies to model-instruction projections that intentionally use stable Markdown structure as a bounded selector contract. It does not establish RTL correctness or model-quality improvement."
+    },
+    {
+      "id": "rtl-static-positive-control-state-owner",
+      "stage": "regression_testing",
+      "keywords": [
+        "test_two_entry_fifo_requires_current_ready_and_ordered_full_replacement",
+        "public level has no driver",
+        "positive control"
+      ],
+      "cause": "A source-check positive control exercised only the simultaneous FIFO branch and never assigned the public occupancy state. The new undriven-output rule correctly rejected the supposedly good fixture; weakening the rule would have hidden the same defect observed in a live candidate.",
+      "actions": [
+        "Inspect a failing positive control against the stated contract before changing the checker.",
+        "Give every retained public output a real owner in the positive-control RTL while preserving the behavior under test.",
+        "Make each negative control enter the checker's documented recognizable source shape; do not demand a finding from an intentionally unsupported encoding.",
+        "Rerun the negative and positive source-hazard tests, then replay both the archived failing candidate and an independent golden source."
+      ],
+      "verification": "2026-10-12: after adding a single public level owner to the focused positive fixture, all 12 stateful-hazard tests passed. A later transition negative control was changed from an unsupported case encoding to the same balanced if/else shape as the archived candidate; all 13 tests then passed. Direct replay rejects the archived Skill-on FIFO hazards while the frozen n07 golden passes the same gate.",
+      "limitations": "Test-fixture guidance for conservative RTL source checks. A passing source gate still does not prove general FIFO behavior."
+    },
+    {
+      "id": "rtl-static-semantic-counter-binding",
+      "stage": "regression_testing",
+      "keywords": [
+        "retry_attempt_bound",
+        "wait_count < timeout_limit",
+        "FODEX-STATIC-RETRY-COUNT-INIT-001"
+      ],
+      "cause": "The retry-bound checker accepted any less-than comparison whose right-hand identifier contained the generic word limit. It therefore bound a timeout wait counter as the used-attempt counter and emitted a false causal diagnostic, causing a no-op model repair and repeated-candidate stop.",
+      "actions": [
+        "Bind a retry-bound comparison only when the left-hand identifier also contains an attempt/retry/used semantic marker.",
+        "When no semantic attempt comparison exists, separately detect an explicitly initialized used-attempt value with no retry increment instead of relabeling an unrelated timeout comparison.",
+        "Keep a timeout-only negative control, valid retry controls, archived-candidate replay and independent golden replay before accepting the correction."
+      ],
+      "verification": "2026-10-12: the timeout-only regression now reports FODEX-STATIC-RETRY-PATH-MISSING-001 against attempts_used rather than claiming wait_count is an attempt counter. The archived comparison-5 candidate additionally fails the explicit limit-latch gate; both frozen goldens pass. The affected broad suite ran 203 tests successfully with 3 configured skips.",
+      "limitations": "Applies to the deliberately narrow lexical retry checker and simple identifier conventions. It does not parse arbitrary expressions or prove retry-controller functionality."
+    },
+    {
+      "id": "rtl-static-requirement-phrase-variants",
+      "stage": "regression_testing",
+      "keywords": [
+        "retry_start_clears_result",
+        "Clear success_out on new start",
+        "Accepted start clears success_out"
+      ],
+      "cause": "A requirement-triggered source gate recognized only one grammatical form of the explicit start-clear contract. Equivalent subject-verb order and the phrase new start did not activate the check, so a candidate with the exact retained-result leak passed static review.",
+      "actions": [
+        "Enumerate equivalent bounded phrases present in the actual specification without matching broad isolated keywords.",
+        "Keep the behavioral branch test unchanged and add one applicability control for each supported phrase order.",
+        "Replay the archived failing candidate and an independent golden source, then rerun the affected broad suite."
+      ],
+      "verification": "2026-10-12: all three accepted-start/new-start phrases activate the same branch check. The comparison-7 candidate fails at its accepted-start branch, the frozen n09 golden passes, and the affected broad suite ran 203 tests successfully with 3 configured skips.",
+      "limitations": "Applies to conservative requirement-phrase routing. It does not justify matching vague prose or infer an unstated retained-result contract."
+    },
+    {
+      "id": "rtl-static-undeclared-semantic-shadow",
+      "stage": "regression_testing",
+      "keywords": [
+        "current_attempts_used",
+        "used without a declaration",
+        "FODEX-STATIC-RETRY-UNDECLARED-001"
+      ],
+      "cause": "The retry state check enumerated only declared internal variables before looking for missing assignments. A stale semantic shadow reference that was never declared therefore escaped the text gate and failed later elaboration.",
+      "actions": [
+        "After masking supported declarations, inspect bounded current_/latched_/saved_ retry-state identifiers used in code and compare them with ports and declarations.",
+        "Report an undeclared shadow separately from a declared-but-undriven state so repair removes the stale name or creates exactly one real owner.",
+        "Replay the archived compile failure, independent golden RTL and affected broad regression without claiming general name resolution."
+      ],
+      "verification": "2026-10-12: comparison-8 current_attempts_used now reports FODEX-STATIC-RETRY-UNDECLARED-001 before tool invocation; the same candidate also exposes its idle-scope and timeout-path hazards. The frozen n09 golden passes all three gates, and the affected broad suite ran 204 tests successfully with 3 configured skips.",
+      "limitations": "Recognizes only bounded retry-state naming conventions in simple source. It is not a SystemVerilog symbol table or replacement for elaboration."
     }
   ]
 }

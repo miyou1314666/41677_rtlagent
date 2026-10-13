@@ -76,6 +76,31 @@ Vivado 阶段。`AGENT_SELFTEST=auto` 只在模拟后端可用且候选通过静
 边界判断时无条件置位该脉冲。检查只跟踪公开 count/pulse 及具有简单直接端口赋值的
 少量标准内部别名；命中进入既有修复路线，未命中不证明一般计数器或脉冲行为正确。
 
+状态型题目的窄语义源码检查仍由 `agent.verification.rtl` 统一组织，并作为
+`StaticObservation.gates` 接回同一静态失败—经验检索—候选修复路线；没有新增求解入口。
+简单且无活动宏的源码先检查字面括号、方括号和花括号是否平衡；该检查不替代语法解析。
+当前只拒绝可由源码结构直接证明的同步复位事件列表矛盾、公开输出混合/多过程驱动、
+写分支压制同步读、单项缓冲器 consume-first 丢替换项、精确双入口 FIFO 的未驱动公开
+level、注册 ready、截断容量、缺少本侧 ready/valid 的原始传输条件、满队列错误 head 替换，
+把 push/pop 写成声明初始化而非当前输入的组合事件，或可识别 head/tail if/else 中缺少
+empty-push 与 full-pop 的必要数据移动，以及重试控制器读取未驱动内部状态、公开寄存输出从同拍
+非阻塞影子状态取旧值，或已接受的新事务未清除上一事务成功结果。
+对明确写出 `1+R` 的重试题，还拒绝从一次开始计数却严格小于未调整重试上限的少一次边界。
+若题面进一步明确要求失败上限把 `wait_count` 清零，门禁还拒绝清 busy、置 done 却沿用旧
+等待计数的直接 terminal `else` 分支；祖先块已有零默认的等价写法保留。
+明确要求 1+R 时，attempt/retry/used 语义计数必须存在相应重试增长路径，timeout 比较不能
+冒充 attempt 边界；明确要求锁存两个限制输入时，还检查缺失 latch 和识别出的实时输入旁路。
+明确 idle 忽略 response/cancel 且 timeout 可重试时，另检查 busy-only 事件是否逸出 busy arm，
+以及 timeout 是否无条件终止。使用但未声明的常见 retry shadow 也在 Vivado 前拒绝。
+简单 ANSI 接口检查还可跨过模块前缀中的 enum typedef 及其变量，拒绝随后对公开端口的
+重复 `wire/reg/logic` 声明；复杂声明和嵌套作用域仍交给编译器。
+这些检查复用拆题特征和原题适用条件；未命中不建立状态机、序列检测或一般功能正确性，
+后续编译、仿真与综合边界保持不变。
+
+静态观察保留所有已执行门禁；模型修复投影一次发送当前所有失败门禁的稳定代码与有界
+摘要，同时只把首个失败位置作为定位起点。这样同一候选中已证明的独立源码故障不会被
+逐轮隐藏；Vivado 观察仍只投影其首个因果诊断，二者不混合。
+
 错误经验检索的源码特征也复用此视图，通过 `agent.verification.rtl` 暴露给求解器，
 不另写注释剥离规则。字符串中的注释符号和转义标识符中的关键字不能充当检索条件。
 静态门禁的 ANSI 重复声明、模块重复定义在聚焦修复并完成配置验证后，可提取为
@@ -275,8 +300,9 @@ warning/error 混合文本做前缀截断；结构化字段随完整 observation
 
 生成与修复 Skill 是完整的维护文档和运行时身份。模型接收各自主文件中唯一的
 `## Model Instructions` 常驻段；生成 Skill 还可定义一个
-`## Conditional Model Instructions` 段。该段只允许八个有界专项包：组合、时序、
-算术/符号、计数器、拼接映射、memory/parameter、latch、FSM/handshake。宿主按高置信度肯定
+`## Conditional Model Instructions` 段。该段只允许十二个有界专项包：组合、时序、
+算术/符号、计数器、拼接映射、memory/parameter、latch、FSM/handshake、单项弹性缓冲、
+双入口 FIFO、序列检测和重试控制。宿主按高置信度肯定
 题目特征排序并最多选择两个，沿同一候选链复用于后续修复；修复 Skill 不复制这些领域规则。
 `agent.context.runtime_skills` 对完整 UTF-8 文件计算 SHA-256，并把该
 完整文件身份写入 Skill 调用和模型调用归档；同时严格验证这些模型段与后续

@@ -129,6 +129,24 @@ class PromptContextTests(unittest.TestCase):
             "requirement_ids": ["R1"],
         })
 
+    def test_static_observation_view_sends_all_current_failures(self):
+        view = model_observation_view({
+            "attempt_id": "attempt_003",
+            "cause": {"owner": "candidate"},
+            "gates": [
+                {"name": "mixed_output_drivers", "status": "failed",
+                 "diagnostic_code": "DRIVER", "summary": "Remove both drivers.",
+                 "location": {"file": "candidate.sv", "line": 8}},
+                {"name": "retry_start_clears_result", "status": "failed",
+                 "diagnostic_code": "START", "summary": "Clear the old result.",
+                 "location": {"file": "candidate.sv", "line": 20}},
+            ],
+        })
+        self.assertEqual(view["diagnostic_codes"], ["DRIVER", "START"])
+        self.assertIn("Remove both drivers.", view["causal_message"])
+        self.assertIn("Clear the old result.", view["causal_message"])
+        self.assertEqual(view["location"], {"file": "candidate.sv", "line": 8})
+
     def test_structured_observation_replaces_duplicate_feedback_in_prompt(self):
         observation = {
             "attempt_id": "attempt_001",

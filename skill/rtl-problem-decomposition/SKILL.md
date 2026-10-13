@@ -56,7 +56,9 @@ recognizes affirmative occurrences of these features:
 `vector_bitwise_logic`, `scalar_logical_logic`, `vector_packing`, and
 `level_sensitive_storage`. It also recognizes generation-rule selectors:
 `arithmetic_signedness`, `saturating_arithmetic`, `modulo_arithmetic`, `twos_complement_absolute`,
-`counter_rollover`, `memory_parameter`, `finite_state_machine`, and `parameter_edge_cases`.
+`counter_rollover`, `memory_parameter`, `finite_state_machine`, `elastic_buffer`,
+`two_entry_fifo`, `sequence_detector`, `retry_controller`, and
+`parameter_edge_cases`.
 The broader `counter` and `memory` labels remain retrieval features and do not by
 themselves select a conditional rule pack.
 
@@ -68,14 +70,18 @@ logic, a valid flag alone does not establish a handshake, and `count` plus a
 clock does not establish counter rollover. A direct request to implement,
 design, create, make, or build a counter; increment/decrement/terminal/rollover
 behavior; a numeric count range; or counting
-for a stated number of cycles selects `counter_rollover`. A RAM, ROM, FIFO,
-register file, dimensioned memory, or memory with addressing, read/write, depth,
-port, or collision behavior selects `memory_parameter`; a flip-flop described
-only as one bit of memory does not. Valid and ready in the same clause,
-handshake, or backpressure selects
-`handshake`. The maintained Chinese demo terms `计数器` and `回卷` provide the
-same explicit counter evidence. Population count may retain the coarse retrieval
-feature `counter` without receiving the conditional counter pack. Classification is `mixed` when
+for a stated number of cycles selects `counter_rollover`. A RAM, ROM, register
+file, dimensioned memory, or memory with addressing, read/write, depth, port, or
+collision behavior selects `memory_parameter`; a fixed FIFO remains coarse
+`memory` unless separate parameter evidence applies. A flip-flop described only
+as one bit of memory does not select the specialist pack. Valid and ready in the
+same clause, handshake, or backpressure selects `handshake`; an explicit
+one-entry elastic buffer and exact two-entry FIFO additionally select their
+respective structural features. Fixed sequence detection and retry-controller
+wording similarly select their dedicated features. The maintained Chinese demo
+terms `计数器` and `回卷` provide the same explicit counter evidence. Population
+count may retain the coarse retrieval feature `counter` without receiving the
+conditional counter pack. Classification is `mixed` when
 both sequential and combinational features match; conditional rule selection
 maps that class to both generic packs. Other tasks use the matching class, or
 `ambiguous`.

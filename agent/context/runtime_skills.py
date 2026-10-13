@@ -35,6 +35,10 @@ CONDITIONAL_RULE_PACK_IDS = (
     "memory_parameter",
     "latch",
     "fsm_handshake",
+    "elastic_buffer",
+    "two_entry_fifo",
+    "sequence_detector",
+    "retry_controller",
 )
 MAX_CONDITIONAL_RULE_PACKS = 2
 _CONDITIONAL_RULE_PACK_FEATURES = {
@@ -52,7 +56,16 @@ _CONDITIONAL_RULE_PACK_FEATURES = {
     "memory_parameter": frozenset({"memory_parameter", "parameter_edge_cases"}),
     "latch": frozenset({"level_sensitive_storage"}),
     "fsm_handshake": frozenset({"finite_state_machine", "handshake"}),
+    "elastic_buffer": frozenset({"elastic_buffer"}),
+    "two_entry_fifo": frozenset({"two_entry_fifo", "handshake"}),
+    "sequence_detector": frozenset({"sequence_detector"}),
+    "retry_controller": frozenset({"retry_controller"}),
 }
+
+_TRAILING_SPECIALTY_PACKS = frozenset({
+    "memory_parameter", "fsm_handshake", "elastic_buffer", "two_entry_fifo",
+    "sequence_detector", "retry_controller",
+})
 
 _MODEL_INSTRUCTIONS_TITLE = "Model Instructions"
 _CONDITIONAL_INSTRUCTIONS_TITLE = "Conditional Model Instructions"
@@ -86,8 +99,8 @@ def _ansi_declaration_failure(observation: dict | None) -> bool:
     if producer == "fodex-static" and observation.get("status") == "failed":
         gates = observation.get("gates", [])
         failed = [gate for gate in gates if gate.get("status") != "passed"]
-        return (len(gates) == 2
-                and {gate.get("name") for gate in gates} == {"source_support", "interface"}
+        return ({"source_support", "interface"}.issubset(
+                    {gate.get("name") for gate in gates})
                 and len(failed) == 1 and failed[0].get("name") == "interface"
                 and failed[0].get("status") == "failed"
                 and re.match(
@@ -274,7 +287,12 @@ class RuntimeSkillCatalog:
 def select_conditional_rule_packs(
         packs: tuple[tuple[str, str], ...], features) -> tuple[
             tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]]:
-    """Return all matched packs in deterministic relevance order and the capped prefix."""
+    """Return relevance-ranked matches and a capped projection.
+
+    For reviewed stateful recipes, a selected generic pack renders first so the
+    more specific structural rule remains nearest the task. Unrelated pack order
+    is unchanged.
+    """
     if (not isinstance(packs, tuple)
             or any(not isinstance(item, tuple) or len(item) != 2
                    or not all(isinstance(value, str) and value.strip() for value in item)
@@ -300,4 +318,12 @@ def select_conditional_rule_packs(
         ranked.append((generic, -len(matched_features), order[normalized_id],
                        (normalized_id, text)))
     matched = tuple(item[-1] for item in sorted(ranked))
-    return matched, matched[:MAX_CONDITIONAL_RULE_PACKS]
+    selected = matched[:MAX_CONDITIONAL_RULE_PACKS]
+    if any(pack_id in _TRAILING_SPECIALTY_PACKS for pack_id, _ in selected):
+        selected = tuple(sorted(
+            selected,
+            key=lambda item: (
+                0 if item[0] in {"combinational", "sequential"} else 1,
+                order[item[0]],
+            )))
+    return matched, selected

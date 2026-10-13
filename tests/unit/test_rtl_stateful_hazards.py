@@ -1,0 +1,608 @@
+"""Conservative source hazards for the four stateful ablation tasks."""
+
+import unittest
+
+from agent.solver.routing import next_stage
+from agent.solver.stages import static_observation
+from agent.tools.rtl import (
+    check_elastic_consume_first,
+    check_memory_read_write_exclusion,
+    check_mixed_output_drivers,
+    check_retry_attempt_bound,
+    check_retry_idle_scope,
+    check_retry_latched_limits,
+    check_retry_public_state_ownership,
+    check_retry_start_clears_result,
+    check_retry_terminal_wait_clear,
+    check_retry_timeout_path,
+    check_reset_event_control,
+    check_retry_undriven_state,
+    check_source_delimiters,
+    check_two_entry_fifo_structure,
+)
+from agent.verification.rtl import review_semantics
+
+
+class StatefulHazardTests(unittest.TestCase):
+    def test_unmatched_literal_delimiter_is_repairable_source_error(self):
+        bad = ("module TopModule(input logic a, output logic y);\n"
+               "always_comb if ((a) == 1'b1)) y = 1'b1;\nendmodule\n")
+        result = check_source_delimiters(bad)
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-DELIMITER-001")
+        self.assertEqual(check_source_delimiters(
+            bad.replace("1'b1))", "1'b1)" )).status, "passed")
+
+    def test_synchronous_reset_rejects_reset_edge_in_event_control(self):
+        prompt = "rst_n is an active-low synchronous reset. All state uses clk."
+        bad = ("module TopModule(input logic clk, input logic rst_n, output logic q);\n"
+               "always_ff @(posedge clk or negedge rst_n) begin\n"
+               "  if (!rst_n) q <= 0; else q <= 1;\nend\nendmodule\n")
+        good = bad.replace(" or negedge rst_n", "")
+        result = check_reset_event_control(
+            bad, prompt, "TopModule", ["sequential"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RESET-EVENT-001")
+        self.assertEqual(check_reset_event_control(
+            good, prompt, "TopModule", ["sequential"]).status, "passed")
+        self.assertIsNone(check_reset_event_control(
+            bad, prompt, "TopModule", []))
+
+    def test_public_output_cannot_mix_continuous_and_procedural_drivers(self):
+        bad = ("module TopModule(input logic clk, input logic d, output logic q);\n"
+               "logic q_reg;\nalways_ff @(posedge clk) q <= d;\n"
+               "assign q = q_reg;\nendmodule\n")
+        result = check_mixed_output_drivers(bad, "TopModule")
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-MIXED-DRIVER-001")
+        good = bad.replace("always_ff @(posedge clk) q <= d;\n", "")
+        self.assertEqual(check_mixed_output_drivers(good, "TopModule").status,
+                         "passed")
+        comparison_only = good.replace(
+            "endmodule", "always_comb if (q == q_reg) q_reg = 1'b0;\nendmodule")
+        self.assertEqual(check_mixed_output_drivers(
+            comparison_only, "TopModule").status, "passed")
+        two_processes = (
+            "module TopModule(input logic clk, input logic d, output logic q);\n"
+            "always_ff @(posedge clk) begin q <= d; end\n"
+            "always_comb begin q = d; end\nendmodule\n")
+        self.assertEqual(check_mixed_output_drivers(
+            two_processes, "TopModule").status, "failed")
+        aliased_two_processes = (
+            "module TopModule(input logic clk, input logic d, output logic q);\n"
+            "logic q_reg; assign q = q_reg;\n"
+            "always_ff @(posedge clk) begin q_reg <= d; end\n"
+            "always_comb begin q_reg = d; end\nendmodule\n")
+        self.assertEqual(check_mixed_output_drivers(
+            aliased_two_processes, "TopModule").status, "failed")
+        repeated_self_assignments = (
+            "module TopModule(input logic clk, input logic d, "
+            "output logic q, output logic pulse);\n"
+            "always_ff @(posedge clk) begin q <= d; pulse <= q; end\n"
+            "assign q = q;\nassign pulse = pulse;\nendmodule\n")
+        aggregate = check_mixed_output_drivers(
+            repeated_self_assignments, "TopModule")
+        self.assertEqual(aggregate.status, "failed")
+        self.assertIn("`q`", aggregate.summary)
+        self.assertIn("`pulse`", aggregate.summary)
+        self.assertIn("every listed", aggregate.summary)
+
+    def test_write_branch_cannot_suppress_independent_memory_read(self):
+        prompt = ("Implement a synchronous read memory. If a legal read and write target "
+                  "the same address, use write-first behavior.")
+        header = ("module TopModule(input logic clk, input logic we, "
+                  "input logic [2:0] waddr, raddr, input logic [7:0] wdata, "
+                  "output logic [7:0] rdata);\nlogic [7:0] mem [0:4];\n")
+        bad = (header + "always_ff @(posedge clk) begin\n"
+               "  if (we) begin\n"
+               "    mem[waddr] <= wdata;\n"
+               "    if (waddr == raddr) rdata <= wdata;\n"
+               "  end else begin\n"
+               "    rdata <= mem[raddr];\n"
+               "  end\nend\nendmodule\n")
+        good = (header + "always_ff @(posedge clk) begin\n"
+                "  rdata <= (we && waddr == raddr) ? wdata : mem[raddr];\n"
+                "  if (we) mem[waddr] <= wdata;\nend\nendmodule\n")
+        result = check_memory_read_write_exclusion(
+            bad, prompt, ["memory_parameter"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-MEM-RW-001")
+        self.assertEqual(check_memory_read_write_exclusion(
+            good, prompt, ["memory_parameter"]).status, "passed")
+        missing_bypass = (header + "always_ff @(posedge clk) begin\n"
+                          "  if (we) mem[waddr] <= wdata;\n"
+                          "  rdata <= mem[raddr];\nend\nendmodule\n")
+        self.assertEqual(check_memory_read_write_exclusion(
+            missing_bypass, prompt, ["memory_parameter"]).status, "failed")
+
+    def test_consume_first_elastic_branch_rejects_replacement_drop(self):
+        prompt = ("Implement a one-entry buffer with in_valid, in_ready, out_valid, "
+                  "out_ready and simultaneous replacement.")
+        bad = ("module TopModule(input logic clk, input logic in_valid, out_ready, "
+               "output logic in_ready, out_valid);\nlogic valid_reg;\n"
+               "assign in_ready = !valid_reg || out_ready;\n"
+               "assign out_valid = valid_reg;\n"
+               "always_ff @(posedge clk) begin\n"
+               "  if (out_ready && valid_reg) begin\n"
+               "    valid_reg <= 1'b0;\n"
+               "  end else if (in_valid && in_ready) begin\n"
+               "    valid_reg <= 1'b1;\n"
+               "  end\nend\nendmodule\n")
+        result = check_elastic_consume_first(bad, prompt, ["handshake"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ELASTIC-REPLACE-001")
+        self.assertEqual(check_elastic_consume_first(
+            bad, prompt.replace("one-entry", "one entry"),
+            ["elastic_buffer"]).status, "failed")
+        good = bad.replace(
+            "if (out_ready && valid_reg) begin\n"
+            "    valid_reg <= 1'b0;\n"
+            "  end else if (in_valid && in_ready) begin\n"
+            "    valid_reg <= 1'b1;\n"
+            "  end",
+            "if (in_ready) begin\n    valid_reg <= in_valid;\n  end")
+        self.assertEqual(check_elastic_consume_first(
+            good, prompt, ["handshake"]).status, "passed")
+        overriding = (
+            "module TopModule(input logic clk, input logic in_valid, out_ready, "
+            "output logic in_ready, out_valid);\nlogic valid_reg;\n"
+            "assign in_ready = !valid_reg || out_ready;\n"
+            "assign out_valid = valid_reg;\n"
+            "always_ff @(posedge clk) begin\n"
+            "  if (in_ready) begin valid_reg <= in_valid; end\n"
+            "  if (valid_reg && out_ready) begin valid_reg <= 1'b0; end\n"
+            "end\nendmodule\n")
+        self.assertEqual(check_elastic_consume_first(
+            overriding, prompt, ["handshake"]).status, "failed")
+        registered_ready = overriding.replace(
+            "assign in_ready = !valid_reg || out_ready;",
+            "always_ff @(posedge clk) in_ready <= !valid_reg || out_ready;")
+        ready_result = check_elastic_consume_first(
+            registered_ready, prompt, ["handshake"])
+        self.assertEqual(ready_result.status, "failed")
+        self.assertEqual(ready_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ELASTIC-READY-001")
+        lagged_public_valid = overriding.replace(
+            "assign out_valid = valid_reg;\n", "").replace(
+            "valid_reg <= in_valid;", "valid_reg <= in_valid; out_valid <= valid_reg;")
+        lag_result = check_elastic_consume_first(
+            lagged_public_valid, prompt, ["handshake"])
+        self.assertEqual(lag_result.status, "failed")
+        self.assertEqual(lag_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ELASTIC-MIRROR-001")
+        public_based_ready_lag = lagged_public_valid.replace(
+            "assign in_ready = !valid_reg || out_ready;",
+            "assign in_ready = !out_valid || out_ready;")
+        self.assertEqual(check_elastic_consume_first(
+            public_based_ready_lag, prompt, ["handshake"]).evidence["diagnostic_code"],
+            "FODEX-STATIC-ELASTIC-MIRROR-001")
+        lagged_public_data = (
+            "module TopModule(input logic clk, input logic in_valid, out_ready, "
+            "input logic [7:0] in_data, output logic in_ready, out_valid, "
+            "output logic [7:0] out_data);\nlogic [7:0] data_reg;\n"
+            "assign in_ready = !out_valid || out_ready;\n"
+            "always_ff @(posedge clk) begin\n"
+            "  if (in_ready) begin out_valid <= in_valid; "
+            "if (in_valid) data_reg <= in_data; end\n"
+            "  out_data <= data_reg;\nend\nendmodule\n")
+        data_lag_result = check_elastic_consume_first(
+            lagged_public_data, prompt, ["elastic_buffer"])
+        self.assertEqual(data_lag_result.status, "failed")
+        self.assertEqual(data_lag_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ELASTIC-MIRROR-001")
+        self.assertIn("out_data <= data_reg", data_lag_result.summary)
+        internal_alias = bad.replace(
+            "assign out_valid = valid_reg;\n", "").replace(
+            "if (out_ready && valid_reg)", "if (buffer_valid && out_ready)").replace(
+            "valid_reg <= 1'b0;", "buffer_valid <= 1'b0;").replace(
+            "logic valid_reg;", "logic valid_reg, buffer_valid;")
+        self.assertEqual(check_elastic_consume_first(
+            internal_alias, prompt, ["handshake"]).status, "failed")
+        nested_accept = bad.replace(
+            "end else if (in_valid && in_ready) begin",
+            "end else begin\n    if (in_valid && in_ready) begin").replace(
+            "valid_reg <= 1'b1;\n  end\nend\nendmodule",
+            "valid_reg <= 1'b1;\n    end\n  end\nend\nendmodule")
+        self.assertEqual(check_elastic_consume_first(
+            nested_accept, prompt, ["handshake"]).status, "failed")
+
+    def test_two_entry_fifo_requires_current_ready_and_ordered_full_replacement(self):
+        prompt = "Build an exact two-entry ready/valid FIFO."
+        bad = (
+            "module TopModule(input logic clk, in_valid, out_ready, "
+            "input logic [7:0] in_data, output logic in_ready, out_valid, "
+            "output logic [7:0] out_data, output logic [1:0] level);\n"
+            "logic push, pop; logic [7:0] head, tail;\n"
+            "assign out_valid = level != 0; assign out_data = head;\n"
+            "always_ff @(posedge clk) begin\n"
+            "  push = in_valid && in_ready; pop = out_valid && out_ready;\n"
+            "  in_ready <= (level < 2) || pop;\n"
+            "  if (push && pop) begin head <= in_data; tail <= tail; "
+            "level <= level; end\nend\nendmodule\n")
+        result = check_two_entry_fifo_structure(
+            bad, prompt, "TopModule", ["two_entry_fifo"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-FIFO2-STRUCTURE-001")
+        self.assertIn("`in_ready`", result.summary)
+        self.assertIn("old tail", result.summary)
+
+        good = (
+            "module TopModule(input logic clk, in_valid, out_ready, "
+            "input logic [7:0] in_data, output logic in_ready, out_valid, "
+            "output logic [7:0] out_data, output logic [1:0] level);\n"
+            "logic push, pop; logic [7:0] head, tail;\n"
+            "always_comb begin out_valid = level != 0; out_data = out_valid ? head : 0; "
+            "in_ready = (level < 2) || (out_valid && out_ready); "
+            "push = in_valid && in_ready; pop = out_valid && out_ready; end\n"
+            "always_ff @(posedge clk) begin level <= level; case ({push,pop})\n"
+            "2'b11: begin if (level == 2) begin head <= tail; tail <= in_data; end "
+            "else if (level == 1) head <= in_data; end\n"
+            "2'b10: begin if (level == 0) head <= in_data; else if (level == 1) "
+            "tail <= in_data; level <= level + 1; end\n"
+            "2'b01: begin if (level == 2) head <= tail; else if (level == 1) "
+            "head <= 0; level <= level - 1; end endcase end\nendmodule\n")
+        self.assertEqual(check_two_entry_fifo_structure(
+            good, prompt, "TopModule", ["two_entry_fifo"]).status, "passed")
+        self.assertIsNone(check_two_entry_fifo_structure(
+            bad, prompt, "TopModule", []))
+
+        truncated = good.replace("level < 2", "level < 2'h10")
+        self.assertEqual(check_two_entry_fifo_structure(
+            truncated, prompt, "TopModule", ["two_entry_fifo"]).status, "failed")
+
+        unaliased_level = bad.replace(
+            "output logic [1:0] level);",
+            "output logic [1:0] level);\nlogic [1:0] level_int;").replace(
+            "in_ready <= (level < 2)", "in_ready <= (level_int < 2)").replace(
+            "level <= level;", "level_int <= level_int;")
+        level_result = check_two_entry_fifo_structure(
+            unaliased_level, prompt, "TopModule", ["two_entry_fifo"])
+        self.assertEqual(level_result.status, "failed")
+        self.assertIn("public `level` has no driver", level_result.summary)
+
+        raw_handshake = good.replace(
+            "case ({push,pop})", "if (in_valid && out_ready) begin").replace(
+            "2'b11:", "")
+        raw_result = check_two_entry_fifo_structure(
+            raw_handshake, prompt, "TopModule", ["two_entry_fifo"])
+        self.assertEqual(raw_result.status, "failed")
+        self.assertIn("raw `in_valid`", raw_result.summary)
+
+        initialized_events = good.replace(
+            "always_ff @(posedge clk) begin",
+            "always_ff @(posedge clk) begin logic push = in_valid && in_ready; "
+            "logic pop = out_valid && out_ready;")
+        init_result = check_two_entry_fifo_structure(
+            initialized_events, prompt, "TopModule", ["two_entry_fifo"])
+        self.assertEqual(init_result.status, "failed")
+        self.assertIn("declaration initializer", init_result.summary)
+
+        procedural_assign = good.replace(
+            "always_ff @(posedge clk) begin",
+            "always_ff @(posedge clk) begin logic push, pop; "
+            "assign push = in_valid && in_ready; assign pop = out_valid && out_ready;")
+        procedural_result = check_two_entry_fifo_structure(
+            procedural_assign, prompt, "TopModule", ["two_entry_fifo"])
+        self.assertEqual(procedural_result.status, "failed")
+        self.assertIn("procedural continuous assignment", procedural_result.summary)
+
+        reversed_shift = good.replace("head <= tail;", "tail <= head;")
+        reversed_result = check_two_entry_fifo_structure(
+            reversed_shift, prompt, "TopModule", ["two_entry_fifo"])
+        self.assertEqual(reversed_result.status, "failed")
+        self.assertIn("shifts head into tail", reversed_result.summary)
+
+        if_style = (
+            "module TopModule(input logic clk, in_valid, out_ready, "
+            "input logic [7:0] in_data, output logic in_ready, out_valid, "
+            "output logic [7:0] out_data, output logic [1:0] level);\n"
+            "logic push, pop; logic [7:0] head, tail;\n"
+            "assign in_ready = level < 2 || (out_valid && out_ready); "
+            "assign out_valid = level != 0; assign out_data = head; "
+            "assign push = in_valid && in_ready; assign pop = out_valid && out_ready;\n"
+            "always_ff @(posedge clk) begin level <= level; "
+            "if (push && pop) begin if (level == 2) begin head <= tail; "
+            "tail <= in_data; end else if (level == 1) head <= in_data; end "
+            "else if (push) begin if (level == 0) begin head <= in_data; end "
+            "else if (level == 1) begin tail <= in_data; end level <= level + 1; end "
+            "else if (pop) begin if (level == 2) begin head <= tail; end "
+            "else if (level == 1) begin head <= 0; end level <= level - 1; end end\n"
+            "endmodule\n")
+        self.assertEqual(check_two_entry_fifo_structure(
+            if_style, prompt, "TopModule", ["two_entry_fifo"]).status, "passed")
+
+        tail_only_empty = if_style.replace(
+            "if (level == 0) begin head <= in_data; end",
+            "if (level == 0) begin tail <= in_data; end")
+        empty_result = check_two_entry_fifo_structure(
+            tail_only_empty, prompt, "TopModule", ["two_entry_fifo"])
+        self.assertEqual(empty_result.status, "failed")
+        self.assertIn("when level is zero", empty_result.summary)
+
+        missing_full_shift = if_style.replace(
+            "else if (pop) begin if (level == 2) begin head <= tail; end",
+            "else if (pop) begin if (level == 2) begin tail <= tail; end")
+        pop_result = check_two_entry_fifo_structure(
+            missing_full_shift, prompt, "TopModule", ["two_entry_fifo"])
+        self.assertEqual(pop_result.status, "failed")
+        self.assertIn("when level is two", pop_result.summary)
+
+    def test_retry_state_read_without_driver_is_candidate_error(self):
+        bad = ("module TopModule(input logic clk, input logic start, "
+               "output logic busy, output logic [2:0] attempts_used);\n"
+               "logic busy_int;\nlogic [2:0] attempts_used_int;\n"
+               "always_ff @(posedge clk) begin\n"
+               "  if (start && !busy_int) busy <= 1;\n"
+               "  else if (attempts_used_int < 3) attempts_used <= attempts_used_int + 1;\n"
+               "end\nendmodule\n")
+        result = check_retry_undriven_state(
+            bad, "TopModule", ["retry_controller"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-UNDRIVEN-001")
+        self.assertIn("busy_int", result.summary)
+        self.assertIn("attempts_used_int", result.summary)
+        good = bad.replace(
+            "always_ff @(posedge clk) begin\n",
+            "always_ff @(posedge clk) begin\n  busy_int <= busy;\n"
+            "  attempts_used_int <= attempts_used;\n")
+        self.assertEqual(check_retry_undriven_state(
+            good, "TopModule", ["retry_controller"]).status, "passed")
+
+        undeclared = (
+            "module TopModule(input logic clk, output logic busy);\n"
+            "always_ff @(posedge clk) begin if (current_attempts_used == 0) "
+            "busy <= 1; end\nendmodule\n")
+        undeclared_result = check_retry_undriven_state(
+            undeclared, "TopModule", ["retry_controller"])
+        self.assertEqual(undeclared_result.status, "failed")
+        self.assertEqual(undeclared_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-UNDECLARED-001")
+
+    def test_retry_public_outputs_cannot_lag_nonblocking_shadow_state(self):
+        bad = (
+            "module TopModule(input logic clk, output logic busy, "
+            "output logic [2:0] attempts_used, wait_count, output logic success_out);\n"
+            "logic [1:0] state; logic [2:0] current_attempts_used, current_wait_count;\n"
+            "always_ff @(posedge clk) begin state <= 2'd1; "
+            "current_attempts_used <= 1; current_wait_count <= current_wait_count + 1; "
+            "busy <= (state == 1); attempts_used <= current_attempts_used; "
+            "wait_count <= current_wait_count; end\nendmodule\n")
+        result = check_retry_public_state_ownership(
+            bad, "TopModule", ["retry_controller"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-PUBLIC-MIRROR-001")
+        self.assertIn("`busy`", result.summary)
+        self.assertIn("`attempts_used`", result.summary)
+        self.assertIn("`wait_count`", result.summary)
+
+        good = (
+            "module TopModule(input logic clk, output logic busy, "
+            "output logic [2:0] attempts_used, wait_count, output logic success_out);\n"
+            "always_ff @(posedge clk) begin busy <= 1; attempts_used <= attempts_used + 1; "
+            "wait_count <= 0; success_out <= 0; end\nendmodule\n")
+        self.assertEqual(check_retry_public_state_ownership(
+            good, "TopModule", ["retry_controller"]).status, "passed")
+        self.assertIsNone(check_retry_public_state_ownership(
+            bad, "TopModule", []))
+
+    def test_retry_count_starting_at_one_cannot_compare_strictly_with_retry_limit(self):
+        prompt = ("max_retries means retries after the initial attempt, so issue exactly "
+                  "1 + max_retries attempts.")
+        bad = ("module TopModule(input logic clk);\n"
+               "logic [2:0] retry_count, max_retries_latched;\n"
+               "always_ff @(posedge clk) begin\n"
+               "  retry_count <= 3'b001;\n"
+               "  if (retry_count < max_retries_latched) retry_count <= retry_count + 1;\n"
+               "end\nendmodule\n")
+        result = check_retry_attempt_bound(
+            bad, prompt, ["retry_controller"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-BOUND-001")
+        good = bad.replace("retry_count < max_retries_latched",
+                           "retry_count <= max_retries_latched")
+        self.assertEqual(check_retry_attempt_bound(
+            good, prompt, ["retry_controller"]).status, "passed")
+        shadow = bad.replace(
+            "retry_count <= 3'b001;",
+            "logic_placeholder <= 3'b001;").replace(
+            "retry_count < max_retries_latched",
+            "retry_count < (max_retries_latched + 1)")
+        shadow_result = check_retry_attempt_bound(
+            shadow, prompt, ["retry_controller"])
+        self.assertEqual(shadow_result.status, "failed")
+        self.assertEqual(shadow_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-COUNT-INIT-001")
+        mirrored_public = bad.replace(
+            "retry_count", "current_attempts_used").replace(
+            "module TopModule(input logic clk);",
+            "module TopModule(input logic clk, output logic [2:0] attempts_used);")
+        mirror_result = check_retry_attempt_bound(
+            mirrored_public, prompt, ["retry_controller"])
+        self.assertEqual(mirror_result.status, "failed")
+        self.assertEqual(mirror_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-COUNT-MIRROR-001")
+
+        timeout_only = (
+            "module TopModule(input logic clk, input logic [2:0] timeout_limit, "
+            "output logic [2:0] attempts_used, wait_count);\n"
+            "always_ff @(posedge clk) begin attempts_used <= 1; "
+            "if (wait_count < timeout_limit) wait_count <= wait_count + 1; end\n"
+            "endmodule\n")
+        missing = check_retry_attempt_bound(
+            timeout_only, prompt, ["retry_controller"])
+        self.assertEqual(missing.status, "failed")
+        self.assertEqual(missing.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-PATH-MISSING-001")
+        self.assertNotIn("wait_count`, but that used-attempt", missing.summary)
+
+    def test_retry_controller_must_latch_both_explicit_limits(self):
+        prompt = "Accepted start latches both limits for the active transaction."
+        bad = (
+            "module TopModule(input logic clk, input logic [1:0] max_retries, "
+            "input logic [2:0] timeout_limit, output logic busy);\n"
+            "always_ff @(posedge clk) begin if (timeout_limit == 0) busy <= 0; end\n"
+            "endmodule\n")
+        result = check_retry_latched_limits(
+            bad, prompt, ["retry_controller"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-LIMIT-LATCH-001")
+        self.assertIn("`max_retries`", result.summary)
+        self.assertIn("`timeout_limit`", result.summary)
+
+        good = bad.replace(
+            "output logic busy);",
+            "output logic busy); logic [1:0] saved_max_retries; "
+            "logic [2:0] saved_timeout_limit;").replace(
+            "always_ff @(posedge clk) begin if (timeout_limit == 0)",
+            "always_ff @(posedge clk) begin saved_max_retries <= max_retries; "
+            "saved_timeout_limit <= timeout_limit; if (saved_timeout_limit == 0)")
+        self.assertEqual(check_retry_latched_limits(
+            good, prompt, ["retry_controller"]).status, "passed")
+        self.assertIsNone(check_retry_latched_limits(bad, prompt, []))
+
+    def test_retry_busy_events_stay_scoped_and_timeout_can_retry(self):
+        idle_prompt = "Idle ignores response and cancel. Busy handles timeout."
+        bad_scope = (
+            "module TopModule(input logic clk, rst_n, cancel, response_valid, "
+            "output logic busy, done_pulse);\n"
+            "always_ff @(posedge clk) begin if (!rst_n) begin busy <= 0; end "
+            "else begin done_pulse <= 0; if (cancel) begin busy <= 0; "
+            "done_pulse <= 1; end end end\nendmodule\n")
+        scope = check_retry_idle_scope(bad_scope, idle_prompt, ["retry_controller"])
+        self.assertEqual(scope.status, "failed")
+        self.assertEqual(scope.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-IDLE-SCOPE-001")
+        good_scope = bad_scope.replace(
+            "if (cancel) begin", "if (!busy) begin if (1'b0) busy <= 1; end "
+            "else if (cancel) begin")
+        self.assertEqual(check_retry_idle_scope(
+            good_scope, idle_prompt, ["retry_controller"]).status, "passed")
+
+        timeout_prompt = "A failed response or timeout retries while below the bound."
+        bad_timeout = (
+            "module TopModule(input logic clk, output logic busy, done_pulse, "
+            "attempt_pulse, output logic [2:0] attempts_used, wait_count);\n"
+            "logic [2:0] saved_timeout; always_ff @(posedge clk) begin "
+            "if (wait_count == saved_timeout) begin busy <= 0; done_pulse <= 1; end "
+            "end endmodule\n")
+        timeout = check_retry_timeout_path(
+            bad_timeout, timeout_prompt, ["retry_controller"])
+        self.assertEqual(timeout.status, "failed")
+        self.assertEqual(timeout.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-TIMEOUT-PATH-001")
+        good_timeout = bad_timeout.replace(
+            "busy <= 0; done_pulse <= 1;",
+            "if (attempts_used < 3) begin attempts_used <= attempts_used + 1; "
+            "attempt_pulse <= 1; end else begin busy <= 0; done_pulse <= 1; end")
+        self.assertEqual(check_retry_timeout_path(
+            good_timeout, timeout_prompt, ["retry_controller"]).status, "passed")
+
+    def test_retry_accepted_start_must_clear_previous_success(self):
+        prompt = "Clear success_out on every accepted start and on failed completion."
+        header = ("module TopModule(input logic clk, input logic start, "
+                  "output logic busy, attempt_pulse, success_out);\n")
+        bad = (header + "always_ff @(posedge clk) begin\n"
+               "  if (!busy) begin\n"
+               "    if (start) begin busy <= 1'b1; attempt_pulse <= 1'b1; end\n"
+               "  end\nend\nendmodule\n")
+        result = check_retry_start_clears_result(
+            bad, prompt, ["retry_controller"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-START-CLEAR-001")
+        good = bad.replace(
+            "busy <= 1'b1; attempt_pulse <= 1'b1;",
+            "busy <= 1'b1; attempt_pulse <= 1'b1; success_out <= 1'b0;")
+        self.assertEqual(check_retry_start_clears_result(
+            good, prompt, ["retry_controller"]).status, "passed")
+        aliased = good.replace(
+            "output logic busy, attempt_pulse, success_out);",
+            "output logic busy, attempt_pulse, success_out);\nlogic result_reg;\n"
+            "assign success_out = result_reg;").replace(
+            "success_out <= 1'b0;", "result_reg <= 1'b0;")
+        self.assertEqual(check_retry_start_clears_result(
+            aliased, prompt, ["retry_controller"]).status, "passed")
+        self.assertIsNone(check_retry_start_clears_result(bad, prompt, []))
+        for wording in (
+                "Clear success_out on new start.",
+                "Accepted start latches both limits, sets busy, and clears success_out."):
+            with self.subTest(wording=wording):
+                self.assertEqual(check_retry_start_clears_result(
+                    bad, wording, ["retry_controller"]).status, "failed")
+
+    def test_retry_terminal_bound_must_clear_explicit_wait_state(self):
+        prompt = (
+            "At the bound, complete failed, reset wait_count to 0, and pulse "
+            "done_pulse. Retain attempts_used after completion.")
+        bad = (
+            "module TopModule(input logic clk, input logic rst_n, "
+            "output logic busy, done_pulse, output logic [2:0] attempts_used, "
+            "output logic [2:0] wait_count);\n"
+            "logic current_busy; logic [2:0] current_wait_count; "
+            "logic [2:0] current_attempts_used; logic [1:0] max_retries;\n"
+            "assign busy = current_busy; assign wait_count = current_wait_count;\n"
+            "always_ff @(posedge clk) begin\n"
+            "  if (!rst_n) begin current_busy <= 0; current_wait_count <= 0; "
+            "done_pulse <= 0; end else begin\n"
+            "    done_pulse <= 0;\n"
+            "    if (current_attempts_used < (max_retries + 1)) begin\n"
+            "      current_attempts_used <= current_attempts_used + 1; "
+            "current_wait_count <= 0;\n"
+            "    end else begin current_busy <= 0; done_pulse <= 1; end\n"
+            "  end\nend\nendmodule\n")
+        result = check_retry_terminal_wait_clear(
+            bad, prompt, ["retry_controller"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-WAIT-CLEAR-001")
+        self.assertIn("current_wait_count", result.summary)
+
+        explicit = bad.replace(
+            "current_busy <= 0; done_pulse <= 1;",
+            "current_busy <= 0; current_wait_count <= 0; done_pulse <= 1;")
+        self.assertEqual(check_retry_terminal_wait_clear(
+            explicit, prompt, ["retry_controller"]).status, "passed")
+
+        defaulted = bad.replace(
+            "done_pulse <= 0;\n",
+            "done_pulse <= 0; current_wait_count <= 0;\n")
+        self.assertEqual(check_retry_terminal_wait_clear(
+            defaulted, prompt, ["retry_controller"]).status, "passed")
+        self.assertIsNone(check_retry_terminal_wait_clear(
+            bad, "Completion pulses done.", ["retry_controller"]))
+
+    def test_semantic_failure_uses_existing_static_repair_route(self):
+        prompt = "rst_n is an active-low synchronous reset."
+        code = ("module TopModule(input logic clk, input logic rst_n, output logic q);\n"
+                "always_ff @(posedge clk or negedge rst_n) begin\n"
+                "if (!rst_n) q <= 0; else q <= 1; end\nendmodule\n")
+        results = review_semantics(
+            code, prompt, "TopModule", features=["sequential"])
+        observation = static_observation(
+            "attempt_001", "c" * 64,
+            type("R", (), {"status": "passed", "evidence": {},
+                             "retryable": False, "summary": "ok"})(),
+            type("R", (), {"status": "passed", "evidence": {},
+                             "retryable": False, "summary": "ok"})(),
+            semantic_results=results, source=code)
+        failed = [gate for gate in observation["gates"]
+                  if gate["status"] == "failed"]
+        self.assertEqual([gate["name"] for gate in failed],
+                         ["reset_event_control"])
+        self.assertEqual(next_stage(
+            "static_check", observation, round_number=1, round_limit=2,
+            remaining_s=10), "error_memory_retrieval")
+
+
+if __name__ == "__main__":
+    unittest.main()
