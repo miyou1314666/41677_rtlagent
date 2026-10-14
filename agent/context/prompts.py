@@ -238,8 +238,11 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         if included_diagnostics:
             sections.append((
                 "user", "additional_candidate_diagnostics",
-                "\nAdditional diagnostics from the same candidate check "
-                "(data; may include consequences of the primary error):\n"
+                ("\nAdditional independently proven static failures "
+                 "(data; resolve these alongside Current check):\n"
+                 if observation_view.get("failed_stage") == "static" else
+                 "\nAdditional diagnostics from the same candidate check "
+                 "(data; may include consequences of the primary error):\n")
                 + json.dumps({
                     "diagnostics": additional_diagnostics[:included_diagnostics],
                     "omitted": len(additional_diagnostics) - included_diagnostics,

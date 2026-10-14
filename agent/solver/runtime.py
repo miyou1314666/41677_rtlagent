@@ -30,7 +30,7 @@ from agent.solver.stages import (affected_requirement_ids, decompose_problem,
                                  design_guidance, error_guidance, extract_experience,
                                  static_observation, verification_observation)
 from agent.verification.base import ToolResult
-from agent.verification.rtl import review_text
+from agent.verification.rtl import review_semantics, review_text
 from agent.verification.repair import DECLARATION_REPAIR_VERSION, repair_candidate_declarations
 from agent.verification.selftest import TestbenchError, generate_testbench
 
@@ -1021,10 +1021,16 @@ class Runtime:
              counter_result) = review_text(
                 archived_code, prompt, interface, top,
                 features=problem.get("retrieval_features", []))
+            semantic_results = ()
+            if standalone.status != "failed":
+                semantic_results = review_semantics(
+                    archived_code, prompt, top,
+                    features=problem.get("retrieval_features", []))
             observation = static_observation(attempt_record["attempt_id"], digest,
                                              standalone, interface_result,
-                                              arithmetic_result=arithmetic_result,
+                                             arithmetic_result=arithmetic_result,
                                              counter_result=counter_result,
+                                             semantic_results=semantic_results,
                                               source=archived_code)
             bind_observation_requirements(observation, problem)
             observation["archive_ref"] = archive.add_static_observation(attempt, observation)
@@ -1038,6 +1044,9 @@ class Runtime:
                               round=round_number)
             if counter_result is not None:
                 events.result("check_counter_transition_pulse", counter_result,
+                              round=round_number)
+            for check_name, check_result in semantic_results:
+                events.result("check_" + check_name, check_result,
                               round=round_number)
             static_next = advance("static_check", observation, round_number)
             if static_next not in ("vivado_verification", "error_memory_retrieval", "candidate_repair", "candidate_selection"):

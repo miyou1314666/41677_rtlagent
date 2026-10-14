@@ -3,26 +3,29 @@ param(
     [switch]$ForceKeyPrompt,
     [switch]$EnableThinking,
     [ValidateNotNullOrEmpty()]
-    [string]$BaseUrl = 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    [string]$BaseUrl = 'https://api.siliconflow.cn/v1',
     [ValidateNotNullOrEmpty()]
-    [string]$ModelName = 'qwen3-14b'
+    [string]$ModelName = 'Qwen/Qwen3-14B'
 )
 
 $ErrorActionPreference = 'Stop'
 
+# Do not pass a stale credential for the previous provider to child processes.
+Remove-Item Env:DASHSCOPE_API_KEY -ErrorAction SilentlyContinue
+
 if ($ForceKeyPrompt) {
-    Remove-Item Env:DASHSCOPE_API_KEY -ErrorAction SilentlyContinue
+    Remove-Item Env:SILICONFLOW_API_KEY -ErrorAction SilentlyContinue
 }
 
-if ([string]::IsNullOrWhiteSpace($env:DASHSCOPE_API_KEY)) {
-    $secureKey = Read-Host 'Enter a newly rotated DASHSCOPE_API_KEY' -AsSecureString
+if ([string]::IsNullOrWhiteSpace($env:SILICONFLOW_API_KEY)) {
+    $secureKey = Read-Host 'Enter a newly rotated SILICONFLOW_API_KEY' -AsSecureString
     $keyPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
     try {
         $plainKey = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($keyPointer)
         if ([string]::IsNullOrWhiteSpace($plainKey)) {
-            throw 'DASHSCOPE_API_KEY must not be empty'
+            throw 'SILICONFLOW_API_KEY must not be empty'
         }
-        $env:DASHSCOPE_API_KEY = $plainKey
+        $env:SILICONFLOW_API_KEY = $plainKey
     }
     finally {
         $plainKey = $null
@@ -30,8 +33,8 @@ if ([string]::IsNullOrWhiteSpace($env:DASHSCOPE_API_KEY)) {
     }
 }
 
-# This script selects DashScope explicitly. Do not let a generic credential from
-# another provider silently win ChatClient's documented precedence order.
+# This script selects SiliconFlow explicitly. Do not let a generic credential
+# from another provider silently win ChatClient's documented precedence order.
 Remove-Item Env:LLM_API_KEY -ErrorAction SilentlyContinue
 
 $env:LLM_BACKEND = 'openai'
@@ -40,6 +43,6 @@ $env:MODEL_NAME = $ModelName
 $env:LLM_ENABLE_THINKING = if ($EnableThinking) { 'on' } else { 'off' }
 $env:LLM_THINKING_FORMAT = 'top_level'
 
-Write-Host "Configured Fodex for $ModelName with top-level thinking parameters set to $($env:LLM_ENABLE_THINKING)."
+Write-Host "Configured Fodex for $ModelName on SiliconFlow with top-level thinking parameters set to $($env:LLM_ENABLE_THINKING)."
 Write-Host "Endpoint: $($env:LLM_BASE_URL)"
 Write-Host 'The API key remains only in this PowerShell process environment.'

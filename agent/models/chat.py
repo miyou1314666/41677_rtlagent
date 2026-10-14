@@ -207,7 +207,7 @@ class ChatClient:
         return cls(os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8000/v1"),
                    os.environ.get("MODEL_NAME") or os.environ.get("LLM_MODEL", ""),
                    os.environ.get("LLM_API_KEY")
-                   or os.environ.get("DASHSCOPE_API_KEY")
+                   or os.environ.get("SILICONFLOW_API_KEY")
                    or os.environ.get("AMD_API_KEY", ""),
                    enable_thinking=_optional_boolean_from_env("LLM_ENABLE_THINKING"),
                    thinking_format=os.environ.get(

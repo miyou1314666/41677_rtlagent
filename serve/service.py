@@ -172,6 +172,7 @@ class SolveService:
                     *((secret, "[redacted]") for secret in
                       {self.config.token, *(self.config.environment.get(key, "")
                                             for key in ("LLM_API_KEY",
+                                                        "SILICONFLOW_API_KEY",
                                                         "DASHSCOPE_API_KEY",
                                                         "AMD_API_KEY"))}
                       if secret),

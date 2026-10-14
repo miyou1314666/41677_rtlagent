@@ -2,6 +2,13 @@
   "schema_version": 1,
   "skills": [
     {
+      "name": "competition-agent-ablation",
+      "path": "competition-agent-ablation/SKILL.md",
+      "sha256": "ae946bd30f8aa995bd2ea25284405631c1dbb74ff577aa6f6ed9b39dfa617b85",
+      "routing_review": "Developer-only evaluation workflow for locally invoked competition-agent tests. It defaults unspecified tests to a frozen AGENT_SKILLS off/on comparison, makes non-official local Rubric points the primary report, keeps official evidence distinct, stores generated evaluation data outside source directories, and never enters runtime model guidance. It is independent of the developer RTL workflow.",
+      "route": "independent"
+    },
+    {
       "name": "git-commit-conventions",
       "path": "git-commit-conventions/SKILL.md",
       "sha256": "709454065ad938d321721784fb8c27e84265fe1e0c84511b506729e27a56ba9a",

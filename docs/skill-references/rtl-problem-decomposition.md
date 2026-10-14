@@ -29,16 +29,19 @@
   分类和检索特征只供宿主使用；行号映射仅标注当前 guidance/observation 引用的 `[R*]`，不再发送 JSON。
 - `behavioral_evidence` 当前为空；缺少独立接口文件时的状态判断，需要改为检查题目是否已提供完整接口。
 - 拆题与设计检索共享稳定特征词；除组合/时序、计数器、流水线等原有词外，当前还识别
-  `vector_bitwise_logic`、`scalar_logical_logic`、`vector_packing`、算术专项、memory、FSM
-  和参数边界等特征，供设计提取、生成/修复条件规则包选择与后续检索闭环使用；
+  `vector_bitwise_logic`、`scalar_logical_logic`、`vector_packing`、算术专项、memory、FSM、
+  单入口弹性缓冲、双入口 FIFO、序列检测、重试控制器和参数边界等特征，供设计提取、
+  生成/修复条件规则包选择与后续检索闭环使用；
   `mixed` 映射到组合与时序通用包，population count 的粗粒度 `counter` 特征不会
   单独触发计数器包。条件包采用更强的肯定证据：单独的 reset 端口不证明时序逻辑，
   单独的 valid 标志不证明握手，`count` 与时钟并存也不会自动升级为 rollover；明确
   实现计数器、递增/递减、terminal/rollover、数值范围或指定周期数，才触发
-  `counter_rollover`。粗粒度 `memory` 也只供检索；RAM/ROM/FIFO/register file、
-  容量维度、寻址、读写、深度、端口或 collision 证据才触发 `memory_parameter`，
-  “一位 memory（一个触发器）”不触发。valid-ready 关系、handshake/backpressure 才触发
-  握手专项；仓库中文演示使用的“计数器”“回卷”也属于明确计数器证据。
+  `counter_rollover`。粗粒度 `memory` 也只供检索；RAM/ROM/register file、容量维度、
+  寻址、读写、深度、端口或 collision 证据才触发 `memory_parameter`，固定 FIFO 不因
+  名称本身误选同步 memory 读写规则，“一位 memory（一个触发器）”也不触发。
+  valid-ready 关系、handshake/backpressure 才触发握手专项；明确 one-entry elastic
+  buffer 或 two-entry FIFO 再触发对应结构配方。仓库中文演示使用的“计数器”“回卷”
+  也属于明确计数器证据。
 - 时钟、复位、延迟和 latch 等特征采用有界否定语义检查；`no clock, reset, state, or latency`
   和 `do not infer a latch` 不再产生相反的时序、reset、pipeline 或 latch 检索特征。
 

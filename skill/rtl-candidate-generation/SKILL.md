@@ -117,8 +117,13 @@ endpoints and do not infer layout from convention.
 ### memory_parameter
 
 Honor depth, legal addresses, read latency, write enable and specified collision
-behavior. Keep declarations and slices legal for parameter one and allowed
-non-power-of-two values.
+behavior. When read and write are both permitted on one edge, compute the read
+result independently of the write enable; never put the whole read under the
+write branch's `else`. For write-first behavior, use the equivalent of
+`rdata <= read_ok ? ((we && write_ok && waddr == raddr) ? wdata : mem[raddr]) : '0;`
+and independently perform `if (we && write_ok) mem[waddr] <= wdata;`. Adapt names,
+reset priority and values. Keep declarations and slices legal for parameter one
+and allowed non-power-of-two values.
 
 ### latch
 
@@ -128,21 +133,131 @@ transparency and hold behavior without substituting an edge-triggered register.
 ### fsm_handshake
 
 Cover all states, transitions, priorities and Moore/Mealy timing. Accept data only
-under the specified handshake and hold payload and state under backpressure. Map
-sequence states to reachable accepted prefixes and preserve completion effects.
+under the specified valid-and-ready handshake and hold payload and state under
+backpressure. Map sequence states to reachable accepted prefixes and preserve
+completion effects. Do not substitute a generic FSM template for a simpler
+specified storage element.
+
+### elastic_buffer
+
+For a registered one-entry ready/valid elastic buffer, the public
+`out_valid/out_data` registers are the only storage slot. Do not declare or update
+a second `buffer_valid`, `valid_reg`, `buffer_data` or `data_reg`, and never copy an
+internal nonblocking-updated slot into the public outputs: that adds a cycle of lag.
+Drive exactly the combinational capacity equation
+`assign in_ready = !out_valid || out_ready;`; never register `in_ready`.
+
+In the one clocked owner, reset `out_valid` and `out_data` directly as specified.
+The complete non-reset slot update is
+`if (in_ready) begin out_valid <= in_valid; if (in_valid) out_data <= in_data; end`.
+Do not append a consume-clear branch. This one update means: an empty accepted item
+is visible immediately after that edge; a stalled occupied slot holds; simultaneous
+dequeue/enqueue replaces the item without a bubble; dequeue without replacement
+clears valid. Adapt only reset event/polarity and payload width. Before returning,
+trace empty fill and occupied replacement and confirm the public outputs reflect
+the accepted input after that same edge, not one edge later.
+
+### two_entry_fifo
+
+For an exact two-entry ready/valid FIFO, avoid a pointer FSM. Keep exactly one
+clocked owner for `level` and the two ordered data slots, and derive
+`out_valid = (level != 0)`, zero-when-empty `out_data`,
+`in_ready = (level < 2) || (out_valid && out_ready)`, `push`, and `pop`
+combinationally from the sampled state and current handshake inputs. Use a
+representable capacity constant such as `2'd2`; never write decimal two as
+`2'h10`, which truncates in two bits.
+Use the public `output logic [1:0] level` itself as the occupancy register; do not
+create an unaliased `level_int`. Define `push = in_valid && in_ready` and
+`pop = out_valid && out_ready`, and branch only on `{push,pop}`. Never infer a
+transfer from raw `in_valid && out_ready`, because either side may lack its own
+ready/valid qualifier.
+Declare `push` and `pop` at module scope and drive them continuously or in
+`always_comb`; never write `logic push = ...` or `logic pop = ...` inside the
+clocked block, because a declaration initializer is not a per-edge recomputation.
+
+In the clocked owner, handle `{push,pop}` explicitly. Push-only writes the head
+when empty or the tail when one item is present and increments `level`.
+Pop-only shifts tail to head when full and decrements `level`. Simultaneous
+push/pop keeps `level`: at level one replace the consumed head with `in_data`;
+at level two move the old tail to head and append `in_data` to tail. No-transfer
+and full-stall paths hold both slots. Put the specified asynchronous reset in
+that same process with the clock edge and reset assertion edge; never create a
+reset-only writer. Before returning, trace empty fill, full stall, full
+replacement, one-item replacement, and drain order.
+
+Use these three literal data moves in the recognizable head/tail structure:
+push-only at `level==0` does `head <= in_data`; pop-only at `level==2` does
+`head <= tail`; simultaneous transfer at `level==2` does both `head <= tail`
+and `tail <= in_data`. Do not swap either direction or collapse the empty and
+one-item push cases into a tail-only assignment.
+
+Use the literal simultaneous-transfer shape `if (level == 2) begin head <= tail;
+tail <= in_data; end else if (level == 1) head <= in_data;`. Never use one
+unconditional `head <= in_data` branch for both levels. `in_ready` is a
+combinational capacity result and must never use `<=` or wait for a clock edge.
+
+### sequence_detector
+
+For a named fixed consecutive bit pattern longer than one bit, unless the problem
+requires an FSM, use a retained window of the last `L-1` accepted bits. In one
+clocked process on an enabled edge, set the public registered pulse from
+`{history, bit_in} == PATTERN`, then shift in `bit_in`. Do not add next-state logic,
+a full-match state, a pulse mirror, or a second pulse driver. This recognizes the
+final bit on its acceptance edge and preserves all overlaps. On a disabled edge
+hold history and clear the pulse; reset clears both. If an FSM is explicitly
+required, every state is a proper matched prefix and every transition uses the
+longest suffix that is also a prefix.
+
+### retry_controller
+
+Use exactly one clocked process for controller state and every public registered
+output; do not add an output-maintenance process, continuous self-assignment or
+mirror counter. Let `attempts_used` be the used-attempt counter itself. On reset
+clear all outputs. Otherwise clear event pulses by default. In idle, an accepted
+start latches both `max_retries` and `timeout_limit`, sets busy, records one used
+attempt, assigns `success_out <= 0`, and pulses the initial attempt. While busy, use only those saved limits
+and apply cancel before completed success before completed failure; never compare
+the active transaction against live limit inputs. If a failed attempt has
+`attempts_used <= latched_max_retries`, increment
+once and pulse the next attempt; otherwise clear busy and pulse done. This permits
+exactly `1+R` attempts, including one for `R=0`. Retain only the state the
+problem explicitly says to retain: a requirement to retain `attempts_used` does
+not retain `wait_count`. On retry and every terminal branch, assign `wait_count`
+and result state exactly as specified; in particular, an explicit failed-bound
+reset to zero must not inherit the prior waiting value. Ignore start while busy
+and ignore cancel/completion while idle.
+Use the direct shape `always_ff @(posedge clk)` with synchronous reset, then default
+both pulses low and branch on `!busy`: accepted start; else `cancel`; else completed
+success; else completed failure. Assign the public registers directly in that one
+process. Do not use `always_comb`, `next_state`, continuous output aliases or
+self-assignments for this controller.
+The outer non-reset branch must test `!busy` before cancel/response/timeout so idle
+ignores all three. Give timeout the same retry-versus-bound decision and state
+updates as a failed response; do not make every timeout immediately pulse done.
+The ANSI `output logic` entries already declare the retained variables: never
+redeclare `busy`, `attempts_used`, `wait_count`, or `success_out` in the module
+body. Do not introduce `state_t`, `current_*` shadows, or trailing assignments
+such as `wait_count <= current_wait_count` or `busy <= (state == BUSY)`; those
+sample the old shadow state and can override the branch result on the same edge.
 
 ## Maintainer Reference
 
 The loader hashes this complete UTF-8 Skill file for runtime identity and archives
 that full-file hash. The body of `Model Instructions` is the `core` pack projected
 into every generation call. `Conditional Model Instructions` is the canonical
-shared source for a conditional sequential foundation and eight specialist packs.
+shared source for a conditional sequential foundation and twelve specialist packs.
 The foundation is included once for affirmed sequential or pipeline behavior,
 outside the two-specialist cap, and remains subject to the whole-call budget.
 The host ranks positive
 ProblemDefinition feature matches and injects at most two packs into generation
 and later repair calls in the same candidate chain; it never expands them into
-another full Skill. The conservative projection selector may remove the three
+another full Skill. A one-entry ready/valid contract selects the generic
+FSM/handshake pack followed by the dedicated elastic-buffer recipe; an exact
+two-entry FIFO similarly selects the generic handshake pack followed by its
+dedicated FIFO recipe. Neither consumes a third sequential pack. For memory,
+handshake, elastic-buffer, two-entry FIFO, sequence and retry recipes, a selected
+generic pack is rendered first so the structural recipe remains next to the
+task. Other pack order is unchanged. The conservative projection selector may remove the three
 event/retry/sequence bullets only for an explicit purely combinational contract
 without contradictory timing terms. This audience, maintenance text and linked
 references are not model context. Each call's context manifest hashes the exact

@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import unittest
 
-from agent.context.observation import (compare_repair_progress, model_observation_view,
+from agent.context.observation import (compare_repair_progress, model_additional_diagnostics,
+                                       model_observation_view,
                                        model_previous_repair_view)
 from agent.context.problem import (annotate_requirement_lines, model_problem_view,
                                    referenced_requirement_lines)
@@ -124,8 +125,8 @@ class PromptContextTests(unittest.TestCase):
 
     @staticmethod
     def additional_payload(bundle):
-        content = bundle.messages[-1]["content"].split(
-            "(data; may include consequences of the primary error):\n", 1)[1]
+        section = bundle.messages[-1]["content"].split("\nAdditional ", 1)[1]
+        content = section.split("\n", 1)[1]
         return json.JSONDecoder().raw_decode(content)[0]
 
     def test_tool_repair_targets_primary_rule_violation_only(self):
@@ -659,6 +660,39 @@ class PromptContextTests(unittest.TestCase):
             "actual": None,
             "requirement_ids": ["R1"],
         })
+
+    def test_static_observation_view_sends_all_current_failures(self):
+        observation = {
+            "attempt_id": "attempt_003",
+            "status": "failed",
+            "cause": {"owner": "candidate", "actionable": True},
+            "gates": [
+                {"name": "mixed_output_drivers", "status": "failed",
+                 "diagnostic_code": "DRIVER", "summary": "Remove both drivers.",
+                 "location": {"file": "candidate.sv", "line": 8}},
+                {"name": "retry_start_clears_result", "status": "failed",
+                 "diagnostic_code": "START", "summary": "Clear the old result.",
+                 "location": {"file": "candidate.sv", "line": 20}},
+            ],
+        }
+        view = model_observation_view(observation)
+        self.assertEqual(view["diagnostic_codes"], ["DRIVER"])
+        self.assertEqual(view["causal_message"], "Remove both drivers.")
+        self.assertEqual(view["location"], {"file": "candidate.sv", "line": 8})
+        additional = model_additional_diagnostics(observation, view)
+        self.assertEqual(additional, [{
+            "message": "Clear the old result.", "diagnostic_codes": ["START"],
+            "location": {"file": "candidate.sv", "line": 20},
+            "expected": None, "actual": None,
+        }])
+        bundle = build_messages(
+            PROMPT, "", "module Demo; endmodule", "", 20_000,
+            repair_response=True, observation=observation)
+        user = bundle.messages[-1]["content"]
+        self.assertEqual(user.count("Remove both drivers."), 1)
+        self.assertEqual(user.count("Clear the old result."), 1)
+        self.assertIn('"diagnostic_codes":["START"]', user)
+        self.assertIn('"location":{"file":"candidate.sv","line":20}', user)
 
     def test_structured_observation_replaces_duplicate_feedback_in_prompt(self):
         observation = {

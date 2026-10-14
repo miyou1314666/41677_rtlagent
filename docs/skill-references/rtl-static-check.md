@@ -5,7 +5,7 @@
 ## 做什么
 
 在运行 Vivado 前执行保守文本门禁：禁止的外部依赖、受支持的简单顶层接口比较，
-以及明确任务中的已证实同宽饱和加法、倒计数终值脉冲反模式。
+以及明确任务中的已证实窄源码反模式。
 
 ## 前后怎么接
 
@@ -22,8 +22,8 @@
 
 - `agent/tools/rtl.py` 对显式简单 ANSI 接口按名称比较方向、数字范围的两端和 signed 属性，处理连续端口的声明继承；`wire/reg/logic` 不作为公开接口差异。
 - 仅有题面端口列表时，只核对实际抽取的名称、方向和位宽，不推测 signed 属性或下标方向。声明顺序、参数语义和完整辅助模块层次尚未覆盖；复杂声明保留 unknown。
-- `stages.py` 始终输出 source_support、interface，并按窄适用条件输出
-  saturating_add_width、counter_transition_pulse；条件门禁记录稳定诊断码与源码行，
+- `stages.py` 始终输出 source_support、interface，并按窄适用条件输出算术、计数和
+  状态型语义门禁；条件门禁记录稳定诊断码与源码行，
   需求编号仍未完整填写。
 - passed 时的 established=public_interface 范围偏宽，需要按检查能力收窄或补齐实现。
 - `runtime.py` 当前直接检查归档源码；非 passed 结果不会进入 Vivado。
@@ -44,6 +44,61 @@
 counter_transition_pulse 只在原题明确规定命名脉冲“仅在 1 到 0”时，识别平坦的
 正数递减分支及公开信号的常见内部别名；嵌套判断和其他编码不拒绝。生成 Skill
 同时加入 `done_pulse <= (count == 1)` 示例以及旧计数 2/1/0 的返回前检查。
+
+2026-10-12 针对留档四道状态题增加窄门禁：简单源码字面分隔符不平衡、
+同步复位事件列表矛盾、公开输出
+混合/多过程驱动、写分支压制正常同步读或漏写同址旁路、单项 ready/valid 注册
+`in_ready`、丢失同沿替换项或把非阻塞更新的内部 valid/data 再镜像到公开输出，以及重试控制器读取未驱动的简单内部 `logic` 或明确
+少一次/未初始化影子计数的重试边界。其中分支门禁使用括号及
+`begin/end` 平衡扫描，不跨预处理和复杂控制流作推断。历史候选回放命中了已知的
+存储器、缓冲器、同步复位、混合驱动和未驱动状态错误；1011 检测器的重叠语义仍由
+条件生成规则和后续行为验证负责，不把特定序列答案硬编码进静态检查。所有命中继续
+沿已有静态失败修复路线，没有新增模型调用入口；pass 只表示精确反模式未出现。
+
+同日后续双入口 FIFO/超时重试题回放显示：FIFO 的多过程输出 owner 已由既有门禁命中，
+但缺少结构规则导致修复重复；重试候选则在 failed-bound 分支保留了旧 `wait_count`，仍被
+静态判 passed。当前新增 `retry_terminal_wait_clear`，只在题面明确写出上限清零时检查
+平衡的 attempt-limit `if/else`，并接受祖先块已给出的零默认；它不证明其他 completion
+路径或任意状态机正确。双入口 FIFO 的修复由独立条件包完成，未另造静态功能判定。
+
+随后同模型冻结复测暴露了第二层缺口：FIFO 虽选中了专项包，仍把 `in_ready` 写成未复位的
+时序量，并在满队列同入同出时把新数据直接写到 head；重试候选的计数镜像修复又在简单
+enum typedef 后重复声明 ANSI 输出，而公开 `busy`/`wait_count` 仍从同拍非阻塞更新的影子状态
+取旧值。现在 `two_entry_fifo_structure` 聚合报告注册 ready、`2'h10` 和可证明的无条件 head
+替换；`retry_public_state_ownership` 报告公开寄存输出的一拍影子镜像；接口前缀扫描则可跨过
+简单 enum typedef 识别后续端口重声明。三者只扩展现有静态检查和修复路线，不增加入口、
+状态所有者或模型调用类型，pass 仍不等于功能证明。
+
+第二轮冻结复测中，FIFO 已改为组合 ready，却新增未驱动公开 `level`，并把原始
+`in_valid && out_ready` 当作双向传输条件；满队列分支仍用新输入覆盖 head、保留旧 tail。
+同一 `two_entry_fifo_structure` 现聚合这些可由源码直接证明的问题：公开 level 必须有 driver，
+push/pop 必须分别带本侧 ready/valid，识别出的满队列替换必须 old tail→head、input→tail。
+golden 正控保持通过；任意别名、指针或代数等价实现若不落入这些窄模式仍交给后续验证。
+
+第三轮静态修复已消除上述三项，但把 `push/pop` 改成时序块内的
+`logic push = ...` / `logic pop = ...` 声明初始化；Icarus 中它们没有按当前握手逐拍重算，
+首个输入未入队。门禁现在另拒绝这两个事件名的声明初始化，要求模块级声明加连续赋值或
+`always_comb`。该结论来自候选源码与独立 oracle 首错，未把 oracle 内容送入生成/修复上下文。
+
+第四轮重试候选完全没有 retry increment，却因 `wait_count < timeout_limit` 中出现通用单词
+`limit`，被旧 `retry_attempt_bound` 误绑定为 used-attempt 比较并收到错误反馈。当前比较绑定
+同时要求计数名含 attempt/retry/used；若明确 1+R 题已把 used state 置一却从不加一，则报告
+`FODEX-STATIC-RETRY-PATH-MISSING-001`。另增 `retry_latched_limits`：只在题面明确“latches both
+limits”时检查两个输入均写入保留状态，并拒绝识别出的忙期条件绕过已有 latch 使用实时输入。
+
+第五轮 FIFO 修复继续漏掉 push-only 空队列与 pop-only 满队列的数据移动：前者只写 tail，
+后者没有 `head <= tail`。`two_entry_fifo_structure` 现对可识别的平衡 head/tail if/else 结构
+检查这两项必要移动，并保留既有同时传输检查；case、指针或数组编码不因无法识别而被拒绝。
+
+第六轮重试最终候选只漏了新事务清除上一事务的 `success_out`。既有分支检查未运行，原因是
+题面触发只接受“clear ... on every accepted start”，没有覆盖当前题的“Accepted start ...
+clears ...”及“Clear ... on new start”。适用条件现覆盖这三种等价短语；候选回放失败、golden
+回放通过，行为判断本身未放宽。
+
+第七轮重试修复残留未声明 `current_attempts_used`，且 busy 外层直接处理 cancel/response/timeout，
+timeout 还总是完成失败而不走剩余重试。`retry_undriven_state` 现同时识别使用但未声明的
+`current_/latched_/saved_` 语义 shadow；新增 `retry_idle_scope` 与 `retry_timeout_path` 分别覆盖
+明确的 idle-ignore 和 timeout-retry 合同。三个门禁在失败候选上同时命中，golden 均通过。
 
 详细规则：[checks.md](../../skill/rtl-static-check/references/checks.md)、[handoff.md](../../skill/rtl-static-check/references/handoff.md)。
 

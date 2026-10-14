@@ -431,6 +431,38 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(failed[0]["diagnostic_code"],
                                  "FODEX-STATIC-COUNTER-PULSE-001")
 
+    def test_synchronous_reset_event_error_is_repaired_before_verification(self):
+        prompt = (
+            "Implement sequential TopModule. rst_n is an active-low synchronous reset. "
+            "On each rising edge, reset q to zero when rst_n is low; otherwise q follows d.")
+        interface = (
+            "module TopModule(input logic clk, input logic rst_n, input logic d, "
+            "output logic q);")
+        bad = (interface + "\nalways_ff @(posedge clk or negedge rst_n) begin\n"
+               "  if (!rst_n) q <= 1'b0; else q <= d;\nend\nendmodule\n")
+        corrected = bad.replace("posedge clk or negedge rst_n", "posedge clk")
+        for skills_enabled in (True, False):
+            with self.subTest(skills_enabled=skills_enabled):
+                result, output, model, calls, trace = self.run_solve(
+                    [bad, corrected], [ToolResult("passed", "DUT checks passed")],
+                    prompt=prompt, interface=interface,
+                    skills_enabled=skills_enabled)
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(calls, [corrected])
+                self.assertEqual(output.read("solution.v"), corrected)
+                self.assertIn("Use only the specified clock edge",
+                              model.contexts[1][-1]["content"])
+                checks = [row for row in trace
+                          if row.get("tool") == "check_reset_event_control"]
+                self.assertEqual([row["status"] for row in checks],
+                                 ["failed", "passed"])
+                static = json.loads((output.root / "runs/test/attempts/attempt_001/"
+                                     "observations/static.json").read_text(encoding="utf-8"))
+                failed = [gate for gate in static["gates"]
+                          if gate["status"] == "failed"]
+                self.assertEqual(failed[0]["diagnostic_code"],
+                                 "FODEX-STATIC-RESET-EVENT-001")
+
     def test_missing_tool_publishes_when_best_effort_is_enabled(self):
         result, output, _, _, _ = self.run_solve(
             [GOOD], [ToolResult("unavailable", "no native toolchain")],

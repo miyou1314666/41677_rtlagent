@@ -82,6 +82,14 @@ class AnsiRedeclarationTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertEqual(self.check(source).status, "failed")
 
+    def test_redeclaration_after_simple_enum_typedef_is_checked(self):
+        source = (
+            INTERFACE + "\ntypedef enum logic [1:0] {IDLE, BUSY} state_t;\n"
+            "state_t state;\nlogic [2:0] count;\nlogic y;\nendmodule")
+        result = self.check(source)
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["port"], "y")
+
     def test_procedural_output_repairs_preserve_both_interface_choices(self):
         broken = INTERFACE + "\nreg y;\nalways @* y = a; endmodule"
         result = self.check(broken)

@@ -121,6 +121,14 @@ through the agreed local method; read the clipboard only after the user confirms
 copying the key. Keep credentials in process memory and never persist them in
 the repository, logs, reports or chat. Reuse the maintained test entry point.
 
+When the user asks to invoke the local or competition agent for a test without
+specifying an arm or protocol, default to a controlled `AGENT_SKILLS=off` then
+`AGENT_SKILLS=on` comparison. Freeze all other inputs and controls, and report
+`本地 Rubric 分（非官方）` as the primary score; official levels or strict-gate
+metrics are supplementary only when supported by their required evidence. Use
+the repository's `competition-agent-ablation` coding skill for the detailed
+procedure. An explicit user-selected protocol overrides this default.
+
 Propose a rule change only for a demonstrated contradiction, obsolete assumption,
 or concrete correctness/maintenance problem. Cite the exact rule and evidence,
 explain the consequence, and propose the smallest correction. Difficulty, personal
