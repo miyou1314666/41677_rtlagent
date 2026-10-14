@@ -33,8 +33,13 @@ def review_text(code: str, prompt: str, interface: str, top: str, *, features=()
 
 def review_semantics(code: str, prompt: str, top: str, *, features=()):
     """Run conservative requirement-triggered source hazards after interface review."""
+    delimiters = rtl.check_source_delimiters(code)
+    scoped = rtl.module_code_view(code, top)
+    if scoped is None:
+        return (("source_delimiters", delimiters),) if delimiters is not None else ()
+    code = scoped
     checks = (
-        ("source_delimiters", rtl.check_source_delimiters(code)),
+        ("source_delimiters", delimiters),
         ("reset_event_control",
          rtl.check_reset_event_control(code, prompt, top, features)),
         ("mixed_output_drivers", rtl.check_mixed_output_drivers(code, top)),

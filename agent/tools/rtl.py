@@ -1,7 +1,7 @@
 """Conservative RTL text checks, explicitly not a Verilog parser or simulator."""
 
 import re
-from typing import NamedTuple
+from typing import Any, Iterator, NamedTuple
 
 from agent.tools.types import ToolResult
 
@@ -55,6 +55,38 @@ class _Port(NamedTuple):
 def _top_declaration(top: str) -> str:
     return (r"\bmodule\s+(?:(?:automatic|static)\s+)?" + re.escape(top)
             + r"(?=\s|[;#(])")
+
+
+def module_code_view(code: str, top: str) -> str | None:
+    """Isolate a flat literal module without moving source locations.
+
+    Nested scopes and preprocessing need compiler name resolution. Unsupported
+    input skips these optional checks; it is not a candidate failure.
+    """
+    clean = code_tokens(code)
+    if _complex_module_scope(clean):
+        return None
+    spans: list[tuple[int, int]] = []
+    start: int | None = None
+    for token in re.finditer(r"\b(?:module|endmodule)\b", clean):
+        if token[0] == "module":
+            if start is not None:
+                return None
+            start = token.start()
+        else:
+            if start is None:
+                return None
+            if re.match(_top_declaration(top), clean[start:]):
+                spans.append((start, token.end()))
+            start = None
+    if start is not None or len(spans) != 1:
+        return None
+    start, end = spans[0]
+    body = clean[start:end]
+    if re.search(r"\b(?:function|task|generate|fork)\b|\bbegin\s*:", body):
+        return None
+    return (re.sub(r"[^\r\n]", " ", clean[:start]) + body
+            + re.sub(r"[^\r\n]", " ", clean[end:]))
 
 
 def module_ports(code: str, top: str) -> dict[str, _Port] | None:
@@ -248,7 +280,7 @@ def _signal_drives_port(clean: str, signal: str, port: str) -> bool:
         + re.escape(signal) + r"\s*;", clean))
 
 
-def _matched_literal_value(match: re.Match) -> int | None:
+def _matched_literal_value(match: re.Match[str]) -> int | None:
     if match["plain"] is not None:
         return int(match["plain"])
     return _sized_literal_value(match["base"], match["digits"])
@@ -451,7 +483,8 @@ def _begin_block(clean: str, start: int) -> tuple[str, int, int] | None:
     return None
 
 
-def _if_begin_branches(clean: str):
+def _if_begin_branches(clean: str) -> Iterator[
+        tuple[int, str, str, int, str | None, tuple[str, int, int] | None]]:
     """Yield structurally balanced if-begin branches and their immediate else arm."""
     for keyword in re.finditer(r"\bif\b", clean):
         header = _if_header(clean, keyword.start())
@@ -471,16 +504,21 @@ def _if_begin_branches(clean: str):
         if else_block is not None:
             yield keyword.start(), condition, body, body_start, "begin", else_block
             continue
-        nested_if = re.match(r"\s*", clean[else_start:])
-        nested_start = else_start + nested_if.end()
+        nested_start = else_start + len(clean[else_start:]) - len(clean[else_start:].lstrip())
         nested_header = _if_header(clean, nested_start)
-        yield keyword.start(), condition, body, body_start, "if", nested_header
+        arm = ((nested_header[0], nested_start, nested_header[1])
+               if nested_header is not None else None)
+        yield keyword.start(), condition, body, body_start, "if", arm
 
 
-def _assignment_pattern(name: str) -> re.Pattern:
+def _assignment_pattern(name: str, *, allow_partial: bool = False) -> re.Pattern[str]:
+    target = re.escape(name)
+    if allow_partial:
+        target = (r"(?:" + target + r"(?:\s*\[[^\[\]]+\])*|"
+                  r"\{[^{};]*\b" + target + r"\b[^{};]*\})")
     return re.compile(
-        r"(?m)(?:^|;|\bbegin\b|\belse\b|\)|\bassign\b)\s*"
-        + re.escape(name) + r"\s*(?:<=|=(?!=))")
+        r"(?m)(?:^|;|:|\bbegin\b|\belse\b|\)|\bassign\b)\s*"
+        + target + r"\s*(?:<=|=(?!=))")
 
 
 def _procedural_processes(clean: str):
@@ -514,7 +552,16 @@ def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
     ports = module_ports(code, top)
     if ports is None:
         return None
-    clean = code_tokens(code)
+    clean = module_code_view(code, top)
+    if clean is None:
+        return None
+    processes = tuple(_procedural_processes(clean))
+
+    def locally_declared(name: str) -> bool:
+        # An unrelated temporary does not hide an output's proven writers.
+        return any(re.search(r"\b(?:logic|reg|wire|bit|int|integer)\b[^;]*\b"
+                             + re.escape(name) + r"\b[^;]*;", body)
+                   for _, body, _, _ in processes)
     spans = _continuous_assignment_spans(clean)
     procedural_view = list(clean)
     for start, end in spans:
@@ -524,11 +571,13 @@ def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
     for name, port in ports.items():
         if port.direction != "output":
             continue
+        if locally_declared(name):
+            continue
         continuous = re.search(
             r"\bassign\s+" + re.escape(name) + r"\s*=", clean)
         assignment = _assignment_pattern(name)
         process = assignment.search(procedural)
-        process_writes = [item for item in _procedural_processes(clean)
+        process_writes = [item for item in processes
                           if assignment.search(item[1])]
         if continuous is not None and process is not None:
             line = clean.count("\n", 0, process.start()) + 1
@@ -550,8 +599,10 @@ def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
                 + IDENT + r")\s*;", clean)
             if alias is None or alias["alias"] == name:
                 continue
+            if locally_declared(alias["alias"]):
+                continue
             alias_assignment = _assignment_pattern(alias["alias"])
-            alias_writes = [item for item in _procedural_processes(clean)
+            alias_writes = [item for item in processes
                             if alias_assignment.search(item[1])]
             if len(alias_writes) < 2:
                 continue
@@ -711,7 +762,7 @@ def check_elastic_consume_first(code: str, prompt: str,
             r"\b" + re.escape(name) + r"\s*<=\s*(?:1\s*'\s*[bB]\s*)?0\s*;",
             body) for name in valid_terms)
         if else_kind == "if" and else_data is not None:
-            accept, _ = else_data
+            accept, _, _ = else_data
         elif else_kind == "begin" and else_data is not None:
             else_body, _, _ = else_data
             nested_accept = re.search(
@@ -984,54 +1035,56 @@ def check_retry_undriven_state(code: str, top: str, features=()) -> ToolResult |
     """Reject simple retry-controller internal state that is read but never assigned."""
     if "retry_controller" not in set(features or ()):
         return None
-    clean = code_tokens(code)
+    clean = module_code_view(code, top)
+    if clean is None:
+        return None
     ports = module_ports(code, top)
-    port_names = set(ports or {})
-    declarations = []
+    if ports is None:
+        return None
+    header = re.search(_top_declaration(top) + r"\s*\((.*?)\)\s*;", clean, re.S)
+    processes = tuple(_procedural_processes(clean))
+    if header is None or not processes:
+        return None
+    # Only a complete simple declaration prefix supports absence claims. A
+    # typedef, initializer, instance, array or local declaration goes to Vivado.
+    prefix = clean[header.end():processes[0][0]]
     declaration_pattern = re.compile(
-        r"\b(?:logic|reg)\s+(?:(?:signed|unsigned)\s+)?(?:\[[^]]+\]\s*)?"
+        r"\s*\b(?:logic|reg|wire|bit|int|integer)\s+"
+        r"(?:(?:signed|unsigned)\s+)?(?:\[[^]]+\]\s*)?"
         r"(?P<names>" + IDENT + r"(?:\s*,\s*" + IDENT + r")*)\s*;")
-    masked = list(clean)
-    for declaration in declaration_pattern.finditer(clean):
-        declarations.extend(re.findall(IDENT, declaration["names"]))
-        masked[declaration.start():declaration.end()] = " " * (declaration.end() - declaration.start())
-    use_view = "".join(masked)
-    semantic_shadows = set(re.findall(
-        r"\b(?:current|latched|saved)_[A-Za-z0-9_$]*"
-        r"(?:attempt|retry|wait|busy|success)[A-Za-z0-9_$]*\b",
-        use_view, re.I))
-    undeclared = sorted(semantic_shadows - set(declarations) - port_names)
-    if undeclared:
-        first = re.search(r"\b" + re.escape(undeclared[0]) + r"\b", use_view)
-        line = use_view.count("\n", 0, first.start()) + 1
-        return ToolResult(
-            "failed",
-            "Retry-controller state identifier is used without a declaration: "
-            + ", ".join(f"`{name}`" for name in undeclared)
-            + ". Remove the stale shadow reference or declare and drive exactly one "
-              "retained state object; prefer the existing public output when it owns "
-              "that state",
-            True,
-            {"diagnostic_code": "FODEX-STATIC-RETRY-UNDECLARED-001",
-             "location": {"file": "candidate.sv", "line": line}})
-    undriven = []
+    offset = 0
+    declarations: list[str] = []
+    while match := declaration_pattern.match(prefix, offset):
+        declarations.extend(re.findall(IDENT, match["names"]))
+        offset = match.end()
+    if prefix[offset:].strip() or not declarations:
+        return None
+    cursor = processes[0][0]
+    for start, body, _, end in processes:
+        if clean[cursor:start].strip() or re.search(
+                r"\b(?:logic|reg|wire|bit|int|integer|typedef)\b", body):
+            return None
+        cursor = end
+    if clean[cursor:].strip() != "endmodule":
+        return None
+    use_view = (re.sub(r"[^\r\n]", " ", clean[:processes[0][0]])
+                + clean[processes[0][0]:])
+    undriven: list[tuple[str, int]] = []
     for name in declarations:
-        if name in port_names or not re.search(r"\b" + re.escape(name) + r"\b", use_view):
+        use = re.search(r"\b" + re.escape(name) + r"\b", use_view)
+        if name in ports or use is None:
             continue
-        if re.search(
-                r"(?m)(?:^|;|\bbegin\b|\belse\b|\bassign\b)\s*"
-                + re.escape(name) + r"\s*(?:<=|=(?!=))", use_view):
+        if _assignment_pattern(name, allow_partial=True).search(use_view):
             continue
-        undriven.append(name)
+        undriven.append((name, use.start()))
     if undriven:
-        first = re.search(r"\b" + re.escape(undriven[0]) + r"\b", use_view)
-        line = use_view.count("\n", 0, first.start()) + 1
+        line = use_view.count("\n", 0, undriven[0][1]) + 1
         return ToolResult(
             "failed",
             "Retry-controller internal state is read but never assigned: "
-            + ", ".join(f"`{name}`" for name in undriven)
-            + ". Drive one retained state value from reset and all relevant events, or use "
-              "the public registered output directly; do not compare an uninitialized mirror",
+            + ", ".join(f"`{name}`" for name, _ in undriven)
+            + ". Supply the assignments required by the specification or correct "
+              "the reference to the intended driven variable",
             True,
             {"diagnostic_code": "FODEX-STATIC-RETRY-UNDRIVEN-001",
              "location": {"file": "candidate.sv", "line": line}})
@@ -1040,10 +1093,12 @@ def check_retry_undriven_state(code: str, top: str, features=()) -> ToolResult |
 
 def check_retry_public_state_ownership(code: str, top: str,
                                        features=()) -> ToolResult | None:
-    """Reject registered public retry outputs that lag nonblocking shadow state."""
+    """Record pre-update reads without inferring an unspecified latency contract."""
     if "retry_controller" not in set(features or ()):
         return None
-    clean = code_tokens(code)
+    clean = module_code_view(code, top)
+    if clean is None:
+        return None
     ports = module_ports(code, top)
     if ports is None:
         return None
@@ -1069,106 +1124,72 @@ def check_retry_public_state_ownership(code: str, top: str,
             f"`{public}` samples nonblocking-updated `{shadow}` at line {line}"
             for public, shadow, line in findings)
         return ToolResult(
-            "failed",
-            "Retry public state has a one-edge shadow/mirror path: " + details
-            + ". Use each public output as its sole retained state in the one clocked "
-              "process, remove the shadow and any trailing mirror assignment, and "
-              "write start/retry/completion effects directly. ANSI output logic "
-              "ports are already declared variables; do not redeclare them in the "
-              "module body",
-            True,
-            {"diagnostic_code": "FODEX-STATIC-RETRY-PUBLIC-MIRROR-001",
+            "passed",
+            "Registered output read found: " + details
+            + ". This pattern alone does not establish a latency violation; "
+              "path conditions, overriding writes and the task contract require review",
+            False,
+            {"advisory": True,
              "location": {"file": "candidate.sv", "line": findings[0][2]}})
     return ToolResult("passed", "No registered retry public-state mirror detected")
 
 
 def check_retry_attempt_bound(code: str, prompt: str,
                               features=()) -> ToolResult | None:
-    """Reject a proven one-short retry comparison for an explicit 1+R contract."""
+    """Check a strict bound only for an explicitly named total-attempt counter."""
     if ("retry_controller" not in set(features or ())
             or not re.search(r"\b1\s*\+\s*(?:the\s+latched\s+)?max_retries\b",
                              prompt, re.I)):
         return None
     clean = code_tokens(code)
-    comparisons = tuple(re.finditer(
-        r"\b(?P<count>" + IDENT + r")\s*<(?!=)\s*\(?\s*(?P<limit>"
-        + IDENT + r")\b(?P<plus_one>\s*\+\s*(?:\d+\s*'\s*[dD]\s*)?1)?\s*\)?",
-        clean, re.I))
-    comparison = next((item for item in comparisons
-                       if any(term in item["count"].lower()
-                              for term in ("attempt", "retry", "used"))
-                       and any(term in item["limit"].lower()
-                               for term in ("retry", "retries", "limit"))), None)
-    if comparison is None:
-        initialized = next((match for match in re.finditer(
-            r"\b(?P<count>" + IDENT + r")\s*<=\s*"
-            r"(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", clean)
-            if any(term in match["count"].lower()
-                   for term in ("attempt", "retry", "used"))), None)
-        if (initialized is not None
-                and re.search(
-                    r"\b" + re.escape(initialized["count"])
-                    + r"\s*<=\s*" + re.escape(initialized["count"])
-                    + r"\s*\+\s*(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;",
-                    clean) is None):
-            line = clean.count("\n", 0, initialized.start()) + 1
-            return ToolResult(
-                "failed",
-                f"Used-attempt state `{initialized['count']}` is initialized to one "
-                f"at line {line}, but no increment for a retry exists. The explicit "
-                "1+max_retries contract requires a failed response or timeout to "
-                "issue another attempt while below the latched bound",
-                True,
-                {"diagnostic_code": "FODEX-STATIC-RETRY-PATH-MISSING-001",
-                 "location": {"file": "candidate.sv", "line": line}})
-        return ToolResult("passed", "No proven one-short retry comparison detected")
-    initialized_one = re.search(
-        r"\b" + re.escape(comparison["count"])
-        + r"\s*<=\s*(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", clean)
-    if initialized_one is None:
-        line = clean.count("\n", 0, comparison.start()) + 1
+    # Counter meaning comes from an explicit subject in the task, not its name.
+    total_counters = set()
+    role = (r"\b(?P<name>" + IDENT + r")\s+(?:"
+                r"(?:counts?|reports?|tracks?)\s+(?:the\s+)?"
+                r"(?:total(?:\s+number\s+of)?|all)\s+attempts\b|"
+                r"includes?\s+(?:the\s+)?initial\s+attempt\b)")
+    for sentence in re.split(r"[.!?\n]", prompt):
+        if not re.search(r"\b(?:not|never|no)\b", sentence, re.I):
+            total_counters.update(match["name"] for match in re.finditer(role, sentence, re.I))
+    for keyword in re.finditer(r"\bif\b", clean):
+        header = _if_header(clean, keyword.start())
+        if header is None:
+            continue
+        comparison = re.fullmatch(
+            r"\s*(?P<count>" + IDENT + r")\s*<\s*(?P<limit>" + IDENT + r")\s*",
+            header[0])
+        if comparison is None or comparison["count"] not in total_counters:
+            continue
+        count, limit = comparison["count"], comparison["limit"]
+        if limit != "max_retries" and not re.search(
+                r"\b" + re.escape(limit) + r"\s*<=\s*max_retries\s*;", clean):
+            continue
+        initialized = re.search(r"\b" + re.escape(count)
+                                + r"\s*<=\s*(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", clean)
+        block = _begin_block(clean, header[1])
+        end = clean.find(";", header[1])
+        body = block[0] if block is not None else clean[header[1]:end + 1]
+        increment = re.search(r"\b" + re.escape(count) + r"\s*<=\s*" + re.escape(count)
+                              + r"\s*\+\s*(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", body)
+        if initialized is None or increment is None or re.search(r"\b(?:if|case)\b", body):
+            continue
+        increments = re.findall(r"\b" + re.escape(count) + r"\s*<=\s*" + re.escape(count)
+                                + r"\s*\+\s*(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", clean)
+        if len(increments) != 1:
+            continue
+        line = clean.count("\n", 0, keyword.start()) + 1
         return ToolResult(
             "failed",
-            f"Retry decision at line {line} reads `{comparison['count']}`, but that "
-            "used-attempt counter is never initialized to the initial attempt. Use one "
-            "counter for the public attempts-used value, initialize it to one on accepted "
-            "start, and compare and increment that same counter",
+            f"Total-attempt counter `{count}` starts at one, but the increment branch "
+            f"at line {line} requires `{count} < {limit}`. The task permits "
+            "1+max_retries attempts. For a retry limit R, another attempt must remain "
+            "available when the total already used equals R; this strict comparison "
+            "excludes that last allowed attempt. Preserve the specified counter meaning "
+            "and accepted-start/completion events",
             True,
-            {"diagnostic_code": "FODEX-STATIC-RETRY-COUNT-INIT-001",
+            {"diagnostic_code": "FODEX-STATIC-RETRY-BOUND-001",
              "location": {"file": "candidate.sv", "line": line}})
-    has_public_attempts = re.search(
-        r"\boutput\b[^;)]*\battempts_used\b", clean, re.S)
-    if comparison["count"] != "attempts_used" and has_public_attempts is not None:
-        public_alias = re.search(
-            r"\bassign\s+attempts_used\s*=\s*"
-            + re.escape(comparison["count"]) + r"\s*;", clean)
-        public_initialized = re.search(
-            r"\battempts_used\s*<=\s*(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", clean)
-        if public_alias is None and public_initialized is None:
-            line = clean.count("\n", 0, initialized_one.start()) + 1
-            return ToolResult(
-                "failed",
-                f"Internal used-attempt counter `{comparison['count']}` is initialized at "
-                f"line {line}, but public `attempts_used` is neither that counter's direct "
-                "alias nor initialized to one on accepted start. Use `attempts_used` as the "
-                "single retained counter, or update the public value on the same events",
-                True,
-                {"diagnostic_code": "FODEX-STATIC-RETRY-COUNT-MIRROR-001",
-                 "location": {"file": "candidate.sv", "line": line}})
-    if comparison["plus_one"]:
-        return ToolResult("passed", "No proven one-short retry comparison detected")
-    if "max_retries" not in comparison["limit"].lower():
-        return ToolResult("passed", "No proven one-short retry comparison detected")
-    line = clean.count("\n", 0, comparison.start()) + 1
-    return ToolResult(
-        "failed",
-        f"Retry count `{comparison['count']}` starts at one, but line {line} issues a "
-        f"retry only while it is strictly less than `{comparison['limit']}`. This permits "
-        "too few attempts (including no retry when max_retries is one). Compare used "
-        "attempts with the latched retry limit using the stated 1+R boundary",
-        True,
-        {"diagnostic_code": "FODEX-STATIC-RETRY-BOUND-001",
-         "location": {"file": "candidate.sv", "line": line}})
+    return None
 
 
 def check_retry_latched_limits(code: str, prompt: str,
@@ -1225,7 +1246,7 @@ def check_retry_idle_scope(code: str, prompt: str,
         reset_branch = next((branch for branch in _if_begin_branches(process_body)
                              if re.search(r"\brst\w*\b", branch[1], re.I)
                              and branch[4] == "begin"), None)
-        if reset_branch is not None:
+        if reset_branch is not None and reset_branch[5] is not None:
             active_bodies.append(reset_branch[5][0])
     for active_body in active_bodies:
         for branch_start, condition, _, _, _, _ in _if_begin_branches(active_body):
@@ -1453,7 +1474,7 @@ def _duplicate_module_definition(clean: str) -> tuple[str, int, int] | None:
     return None
 
 
-def _ansi_redeclaration(clean: str, top: str) -> dict | None:
+def _ansi_redeclaration(clean: str, top: str) -> dict[str, Any] | None:
     """Recognize a simple ANSI port redeclared in the module's declaration prefix.
 
     Stop at the first unsupported statement or scope. In particular, function,
@@ -1483,6 +1504,7 @@ def _ansi_redeclaration(clean: str, top: str) -> dict | None:
                     position = match.start("names") + name.start()
                     port = re.search(r"(?<![A-Za-z0-9_$])" + re.escape(name[0])
                                      + r"(?![A-Za-z0-9_$])", header[1])
+                    assert port is not None  # The port was parsed from this header.
                     return {"module": top, "port": name[0], "declaration_lines": [
                         clean.count("\n", 0, header.start(1) + port.start()) + 1,
                         clean.count("\n", 0, position) + 1]}
@@ -1504,7 +1526,7 @@ def _ansi_redeclaration(clean: str, top: str) -> dict | None:
 
 
 # 端口接口一致性检查：比对生成的代码端口与题目规格要求是否吻合
-def prompt_ports(prompt: str) -> list[dict] | None:
+def prompt_ports(prompt: str) -> list[dict[str, Any]] | None:
     """Read a complete simple specification port list; do not certify partial rows."""
     rows = re.findall(r"^\s*-\s*(input|output|inout)\s+(" + IDENT +
                       r")\s*,?\s*(?:\(\s*(\d+)\s*(?:bits?|位)\s*\))?\s*$", prompt, re.M)
@@ -1517,7 +1539,8 @@ def prompt_ports(prompt: str) -> list[dict] | None:
             for direction, name, width in rows]
 
 
-def _specified_prompt_ports(prompt: str, top: str) -> tuple[list[dict] | None, dict] | None:
+def _specified_prompt_ports(prompt: str, top: str) -> tuple[
+        list[dict[str, Any]] | None, dict[str, Any]] | None:
     """Read only the first explicitly introduced interface block.
 
     This is a small supported prose format, not a natural-language oracle.
@@ -1570,7 +1593,8 @@ def _specified_prompt_ports(prompt: str, top: str) -> tuple[list[dict] | None, d
     return rows, evidence
 
 
-def _interface_differences(expected: dict, actual: dict, *, prose: bool) -> dict:
+def _interface_differences(expected: dict[str, Any], actual: dict[str, Any], *,
+                           prose: bool) -> dict[str, Any]:
     """Keep machine-readable fields instead of asking repair to parse repr()."""
     def fields(port):
         if prose:

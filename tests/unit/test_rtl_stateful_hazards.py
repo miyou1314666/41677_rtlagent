@@ -361,11 +361,9 @@ class StatefulHazardTests(unittest.TestCase):
             "busy <= 1; end\nendmodule\n")
         undeclared_result = check_retry_undriven_state(
             undeclared, "TopModule", ["retry_controller"])
-        self.assertEqual(undeclared_result.status, "failed")
-        self.assertEqual(undeclared_result.evidence["diagnostic_code"],
-                         "FODEX-STATIC-RETRY-UNDECLARED-001")
+        self.assertIsNone(undeclared_result)
 
-    def test_retry_public_outputs_cannot_lag_nonblocking_shadow_state(self):
+    def test_registered_retry_reads_are_advisory_without_latency_proof(self):
         bad = (
             "module TopModule(input logic clk, output logic busy, "
             "output logic [2:0] attempts_used, wait_count, output logic success_out);\n"
@@ -376,9 +374,9 @@ class StatefulHazardTests(unittest.TestCase):
             "wait_count <= current_wait_count; end\nendmodule\n")
         result = check_retry_public_state_ownership(
             bad, "TopModule", ["retry_controller"])
-        self.assertEqual(result.status, "failed")
-        self.assertEqual(result.evidence["diagnostic_code"],
-                         "FODEX-STATIC-RETRY-PUBLIC-MIRROR-001")
+        self.assertEqual(result.status, "passed")
+        self.assertTrue(result.evidence["advisory"])
+        self.assertFalse(result.retryable)
         self.assertIn("`busy`", result.summary)
         self.assertIn("`attempts_used`", result.summary)
         self.assertIn("`wait_count`", result.summary)
@@ -395,10 +393,12 @@ class StatefulHazardTests(unittest.TestCase):
 
     def test_retry_count_starting_at_one_cannot_compare_strictly_with_retry_limit(self):
         prompt = ("max_retries means retries after the initial attempt, so issue exactly "
-                  "1 + max_retries attempts.")
-        bad = ("module TopModule(input logic clk);\n"
+                  "1 + max_retries attempts. retry_count counts all attempts, "
+                  "including the initial attempt.")
+        bad = ("module TopModule(input logic clk, input logic [2:0] max_retries);\n"
                "logic [2:0] retry_count, max_retries_latched;\n"
                "always_ff @(posedge clk) begin\n"
+               "  max_retries_latched <= max_retries;\n"
                "  retry_count <= 3'b001;\n"
                "  if (retry_count < max_retries_latched) retry_count <= retry_count + 1;\n"
                "end\nendmodule\n")
@@ -409,8 +409,8 @@ class StatefulHazardTests(unittest.TestCase):
                          "FODEX-STATIC-RETRY-BOUND-001")
         good = bad.replace("retry_count < max_retries_latched",
                            "retry_count <= max_retries_latched")
-        self.assertEqual(check_retry_attempt_bound(
-            good, prompt, ["retry_controller"]).status, "passed")
+        self.assertIsNone(check_retry_attempt_bound(
+            good, prompt, ["retry_controller"]))
         shadow = bad.replace(
             "retry_count <= 3'b001;",
             "logic_placeholder <= 3'b001;").replace(
@@ -418,18 +418,17 @@ class StatefulHazardTests(unittest.TestCase):
             "retry_count < (max_retries_latched + 1)")
         shadow_result = check_retry_attempt_bound(
             shadow, prompt, ["retry_controller"])
-        self.assertEqual(shadow_result.status, "failed")
-        self.assertEqual(shadow_result.evidence["diagnostic_code"],
-                         "FODEX-STATIC-RETRY-COUNT-INIT-001")
+        self.assertIsNone(shadow_result)
         mirrored_public = bad.replace(
             "retry_count", "current_attempts_used").replace(
-            "module TopModule(input logic clk);",
-            "module TopModule(input logic clk, output logic [2:0] attempts_used);")
+            "input logic [2:0] max_retries);",
+            "input logic [2:0] max_retries, output logic [2:0] attempts_used);")
         mirror_result = check_retry_attempt_bound(
-            mirrored_public, prompt, ["retry_controller"])
+            mirrored_public, prompt.replace("retry_count", "current_attempts_used"),
+            ["retry_controller"])
         self.assertEqual(mirror_result.status, "failed")
         self.assertEqual(mirror_result.evidence["diagnostic_code"],
-                         "FODEX-STATIC-RETRY-COUNT-MIRROR-001")
+                         "FODEX-STATIC-RETRY-BOUND-001")
 
         timeout_only = (
             "module TopModule(input logic clk, input logic [2:0] timeout_limit, "
@@ -439,10 +438,7 @@ class StatefulHazardTests(unittest.TestCase):
             "endmodule\n")
         missing = check_retry_attempt_bound(
             timeout_only, prompt, ["retry_controller"])
-        self.assertEqual(missing.status, "failed")
-        self.assertEqual(missing.evidence["diagnostic_code"],
-                         "FODEX-STATIC-RETRY-PATH-MISSING-001")
-        self.assertNotIn("wait_count`, but that used-attempt", missing.summary)
+        self.assertIsNone(missing)
 
     def test_retry_controller_must_latch_both_explicit_limits(self):
         prompt = "Accepted start latches both limits for the active transaction."
