@@ -111,7 +111,9 @@ class AnsiRedeclarationTests(unittest.TestCase):
 
     def test_non_ansi_declaration_is_not_rejected(self):
         source = "module TopModule(a,y); input a; output y; reg y; endmodule"
-        self.assertEqual(self.check(source).status, "unknown")
+        # A complete non-ANSI interface and its compatible split storage
+        # declaration are now supported; neither is an ANSI redeclaration.
+        self.assertEqual(self.check(source).status, "passed")
 
     def test_nested_scopes_and_helpers_do_not_redeclare_top_ports(self):
         bodies = (

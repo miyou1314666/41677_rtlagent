@@ -781,7 +781,7 @@ class StructuredStageTests(unittest.TestCase):
         self.assertEqual([port["name"] for port in problem["ports"]], ["a", "y"])
         self.assertEqual(problem["port_list"], {
             "completeness": "complete", "source": "problem",
-            "basis": "ansi_header_parser",
+            "basis": "interface_declaration_parser",
         })
 
     def test_complete_inline_grouped_ports_inherit_width_and_signedness(self):

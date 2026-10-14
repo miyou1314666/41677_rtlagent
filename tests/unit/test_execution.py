@@ -9,18 +9,59 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 from agent.tools.execution import native
 
 
 class NativeExecutionTests(unittest.TestCase):
+    def test_cleanup_uses_the_original_command_deadline(self):
+        clock = [100.0]
+        process = Mock()
+        process.returncode = -9
+        def wait(*, timeout):
+            clock[0] += timeout
+            raise subprocess.TimeoutExpired('fixture', timeout)
+        process.wait.side_effect = wait
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch('agent.tools.execution.native.time.monotonic', side_effect=lambda: clock[0]), \
+                    patch('agent.tools.execution.native.subprocess.Popen', return_value=process), \
+                    patch('agent.tools.execution.native._stop', return_value=None) as stop:
+                native.execute(['fixture'], cwd=root, log=root / 'log', timeout=20)
+        self.assertEqual(process.wait.call_args.kwargs['timeout'], 18)
+        self.assertEqual(stop.call_args.args[2], 2)
+
+    def test_cleanup_timeout_is_reported_without_unbounded_wait(self):
+        process = Mock()
+        process.poll.return_value = None
+        process.wait.side_effect = subprocess.TimeoutExpired('fixture', 0)
+        with patch('agent.tools.execution.native.os.name', 'posix'):
+            error = native._stop(process, False, timeout=0)
+        self.assertEqual(error, 'Process cleanup deadline exhausted')
+        self.assertEqual(process.wait.call_args.kwargs['timeout'], 0)
+
     def test_process_timeout_and_literal_arguments(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            result = native.execute([sys.executable, "-c", "import time; time.sleep(30)"],
-                                    cwd=root, log=root / "timeout.log", timeout=0.1)
+            processes = []
+            spawn = subprocess.Popen
+            def tracked_spawn(*args, **kwargs):
+                process = spawn(*args, **kwargs)
+                processes.append(process)
+                return process
+            with patch('agent.tools.execution.native.subprocess.Popen', side_effect=tracked_spawn):
+                result = native.execute([sys.executable, "-c", "import time; time.sleep(30)"],
+                                        cwd=root, log=root / "timeout.log", timeout=0.1)
             self.assertTrue(result.timed_out)
             self.assertLess(result.elapsed_s, 8)
+            if result.returncode is None:
+                self.assertIsNotNone(result.cleanup_error)
+            # OS process creation/reaping is not preemptible by a socket-style
+            # timeout. Even when the result reports unknown, kill must have
+            # taken effect; the test owns collecting this short probe afterward.
+            processes[0].wait(timeout=2)
+            self.assertIsNotNone(processes[0].returncode)
             result = native.execute([sys.executable, "-c", "import sys; print(sys.argv[1])",
                                      "$(echo secret)"], cwd=root, log=root / "literal.log", timeout=3)
             self.assertEqual(result.returncode, 0)

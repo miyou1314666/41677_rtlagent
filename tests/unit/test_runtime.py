@@ -5,6 +5,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 import re
+import signal
 from pathlib import Path
 import subprocess
 import tempfile
@@ -50,7 +51,8 @@ class SequenceModel:
 class RuntimeTests(unittest.TestCase):
     def run_solve(self, replies, outcomes, *, limits=None, allow_unverified=False,
                   hard_deadline=None, through_entry=False, skills_enabled=True,
-                  prompt=PROMPT, interface=INTERFACE):
+                  prompt=PROMPT, interface=INTERFACE, diagnostic_outcomes=None,
+                  diagnostic_calls=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -61,9 +63,37 @@ class RuntimeTests(unittest.TestCase):
         verifier_calls = []
         outcomes = iter(outcomes)
 
+        def diagnose(path, **kwargs):
+            if diagnostic_calls is not None:
+                diagnostic_calls.append(path.read_text(encoding="utf-8"))
+            result = next(diagnostic_replies)
+            if result.status == "unavailable":
+                return result
+            evidence = Path(tempfile.mkdtemp(prefix="fake-diagnostic-", dir=root))
+            names = ["preflight", "compile"]
+            if result.status == "unknown":
+                names.append("elaborate")
+            stages = []
+            for name in names:
+                failed = name == "compile" and result.status == "failed"
+                log = evidence / f"{name}.console.log"
+                log.write_text(result.summary, encoding="utf-8")
+                stages.append({"name": name, "log": str(log), "success": not failed,
+                               "returncode": 1 if failed else 0, "timed_out": False})
+            report = {"success": False, "status": result.status,
+                      "verification_scope": "compile_elaborate", "stages": stages,
+                      "workdir": str(evidence), "top": kwargs["top"],
+                      "inputs": [{"role": "rtl", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}],
+                      "artifacts": {}}
+            return ToolResult(result.status, result.summary, result.retryable, {"report": report})
+
+        diagnostic_replies = iter(diagnostic_outcomes or [])
+
         def verify(path, **kwargs):
             verifier_calls.append(path.read_text())
             result = next(outcomes)
+            if isinstance(result, BaseException):
+                raise result
             if result.status not in ("passed", "failed") or "report" in result.evidence:
                 return result
             evidence = root / "fake-vivado" / str(len(verifier_calls))
@@ -80,6 +110,7 @@ class RuntimeTests(unittest.TestCase):
             report = {
                 "success": result.status == "passed", "status": result.status,
                 "workdir": str(evidence), "top": kwargs["top"], "part": "test-part",
+                "vivado_version": "test-verifier",
                 "inputs": [{"role": "rtl",
                             "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest()}],
                 "stages": stages,
@@ -90,7 +121,8 @@ class RuntimeTests(unittest.TestCase):
 
         archive = RunArtifacts(root / "runs", "test", {"problem": prompt})
         runtime = Runtime(model, verify, limits or Limits(), allow_unverified=allow_unverified,
-                          skills_enabled=skills_enabled, selftest_mode="off")
+                          skills_enabled=skills_enabled, selftest_mode="off",
+                          interface_diagnoser=diagnose if diagnostic_outcomes is not None else None)
         if through_entry:
             from agent.main import main
             with tempfile.TemporaryDirectory() as source_directory:
@@ -111,7 +143,164 @@ class RuntimeTests(unittest.TestCase):
         trace = [json.loads(line) for line in (root / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
         return result, output, model, verifier_calls, trace
 
-    def test_missing_tool_does_not_publish_without_explicit_policy(self):
+    def test_explicit_prompt_port_error_repairs_before_verification(self):
+        prompt = ("I would like you to implement a module named TopModule with the following\n"
+                  "interface. All input and output ports are one bit unless otherwise\n"
+                  "specified.\n\n - input a\n - output y\n\nAssign y = a.")
+        bad = GOOD.replace("output y", "output y, previous")
+        for enabled in (True, False):
+            with self.subTest(skills_enabled=enabled):
+                result, output, model, calls, _ = self.run_solve(
+                    [bad, GOOD], [ToolResult("passed", "DUT checks passed")],
+                    prompt=prompt, interface="", skills_enabled=enabled)
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(calls, [GOOD])
+                self.assertEqual(output.read("solution.v"), GOOD)
+                self.assertIn("extra ports: ['previous']", model.contexts[1][-1]["content"])
+
+    def test_unparsed_interface_compile_error_repairs_but_does_not_bypass_static(self):
+        bad = GOOD.replace("input a", "input logic [0:0] unsigned a")
+        for enabled in (True, False):
+            with self.subTest(skills_enabled=enabled):
+                diagnostics = []
+                result, output, model, calls, _ = self.run_solve(
+                    [bad, GOOD], [ToolResult("passed", "DUT checks passed")],
+                    skills_enabled=enabled,
+                    diagnostic_outcomes=[ToolResult("failed", "syntax error near unsigned", True)],
+                    diagnostic_calls=diagnostics)
+                self.assertEqual(diagnostics, [bad])
+                self.assertEqual(calls, [GOOD])
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertIn("syntax error near unsigned", model.contexts[1][-1]["content"])
+                static = json.loads((output.root /
+                    "runs/test/attempts/attempt_001/observations/static.json").read_text(encoding="utf-8"))
+                self.assertEqual(static["status"], "unknown")
+                self.assertFalse(static["eligible_for_vivado"])
+                plan = json.loads((output.root /
+                    "runs/test/attempts/attempt_001/verification-plan.json").read_text(encoding="utf-8"))
+                self.assertEqual(plan["stages"], ["preflight", "compile", "elaborate"])
+                self.assertEqual(plan["purpose"], "interface_diagnostics")
+
+    def test_diagnostic_compile_keeps_unconfirmed_interface_as_unverified_fallback(self):
+        unsupported = GOOD.replace("input a", "input bit a")
+        diagnostics = []
+        result, output, model, calls, _ = self.run_solve(
+            [unsupported], [], allow_unverified=True,
+            diagnostic_outcomes=[ToolResult("unknown", "compiled; interface unconfirmed")],
+            diagnostic_calls=diagnostics)
+        self.assertEqual(diagnostics, [unsupported])
+        self.assertEqual(calls, [])
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(result["selected_attempt"], 1)
+        self.assertEqual(output.read("solution.v"), unsupported)
+        self.assertTrue(result["unverified_publication"])
+        self.assertEqual(result["verification"], "unknown")
+        selection = json.loads((output.root / "runs/test/final/selection-record.json").read_text())
+        self.assertFalse(selection["selection"]["required_plan_complete"])
+
+    def test_best_effort_retains_earlier_progress_when_repair_breaks_interface(self):
+        result, output, model, calls, _ = self.run_solve(
+            [GOOD, BAD], [ToolResult("failed", "synthesis rejected", True)],
+            limits=Limits(rounds=2), allow_unverified=True)
+        self.assertEqual(result["selected_attempt"], 1)
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertEqual(calls, [GOOD])
+        self.assertEqual(len(model.contexts), 2)
+        self.assertEqual(result["verification"], "failed")
+        self.assertTrue(result["unverified_publication"])
+        selection = json.loads((output.root / "runs/test/final/selection-record.json").read_text())
+        self.assertTrue(selection["selection"]["known_candidate_failure"])
+        self.assertEqual(selection["selection"]["fallback_rank"], [0, 2, 1])
+        self.assertFalse(selection["selection"]["required_plan_complete"])
+
+    def test_unverified_child_and_mixed_failure_child_have_different_priority(self):
+        repaired = GOOD.replace("assign y = a;", "assign y = (a);")
+        for issues, expected in (([], 2), ([{"owner": "candidate", "kind": "rtl_diagnostic"}], 1)):
+            with self.subTest(issues=issues):
+                unavailable = ToolResult("unavailable", "execution interrupted", evidence={
+                    "diagnostic": {"classification": {"category": "execution", "issues": issues}}})
+                result, output, model, calls, _ = self.run_solve(
+                    [GOOD, repaired], [ToolResult("failed", "synthesis rejected", True), unavailable],
+                    limits=Limits(rounds=2), allow_unverified=True)
+                self.assertEqual(result["selected_attempt"], expected)
+                self.assertEqual(output.read("solution.v"), repaired if expected == 2 else GOOD)
+                self.assertTrue(result["unverified_publication"])
+                self.assertEqual(len(model.contexts), 2)
+                self.assertEqual(calls, [GOOD, repaired])
+
+    def test_model_failure_or_rejected_response_keeps_complete_parent(self):
+        for reply in (ModelError("request timed out"), Completion("partial", "test", "length"),
+                      "```diff\ninvalid patch\n```", GOOD):
+            with self.subTest(reply=repr(reply)):
+                result, output, model, calls, _ = self.run_solve(
+                    [GOOD, reply], [ToolResult("failed", "synthesis rejected", True)],
+                    limits=Limits(rounds=2), allow_unverified=True)
+                self.assertEqual(result["selected_attempt"], 1)
+                self.assertEqual(output.read("solution.v"), GOOD)
+                self.assertEqual(calls, [GOOD])
+                self.assertEqual(len(model.contexts), 2)
+                self.assertEqual(result["verification"], "failed")
+                self.assertTrue(result["unverified_publication"])
+
+    def test_best_effort_with_no_complete_candidate_remains_empty(self):
+        result, output, _, calls, _ = self.run_solve(
+            [ModelError("request timed out")], [], allow_unverified=True)
+        self.assertIsNone(result["selected_attempt"])
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertEqual(calls, [])
+
+    def test_deadline_before_verification_keeps_complete_candidate(self):
+        from agent.verification.rtl import review_text as real_review
+        clock = [0.0]
+
+        def slow_review(*args, **kwargs):
+            result = real_review(*args, **kwargs)
+            clock[0] = 356.0
+            return result
+
+        with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \
+                patch("agent.solver.runtime.review_text", side_effect=slow_review):
+            result, output, model, calls, _ = self.run_solve([GOOD], [], allow_unverified=True)
+        self.assertEqual(result["stop_reason"], "deadline")
+        self.assertEqual(result["selected_attempt"], 1)
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertTrue(result["unverified_publication"])
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(calls, [])
+
+    def test_pass_still_finishes_immediately_with_best_effort_enabled(self):
+        result, output, model, calls, _ = self.run_solve(
+            [GOOD], [ToolResult("passed", "DUT checks passed")], allow_unverified=True)
+        self.assertEqual(result["stop_reason"], "checks_passed")
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertFalse(result["unverified_publication"])
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(calls, [GOOD])
+
+    def test_only_static_failure_is_preserved_without_claiming_verification(self):
+        result, output, _, calls, _ = self.run_solve(
+            [BAD], [], limits=Limits(rounds=1), allow_unverified=True)
+        self.assertEqual(result["selected_attempt"], 1)
+        self.assertEqual(output.read("solution.v"), BAD)
+        self.assertEqual(calls, [])
+        self.assertEqual(result["verification"], "not_run")
+        record = json.loads((output.root / "runs/test/final/selection.json").read_text())
+        self.assertEqual(record["static_status"], "failed")
+        self.assertEqual(record["verification_status"], "unverified")
+
+    def test_uncertain_specification_or_exhausted_rounds_never_start_diagnostics(self):
+        unsupported = GOOD.replace("input a", "input bit a")
+        for kwargs in ({"interface": ""}, {"limits": Limits(rounds=1)}):
+            with self.subTest(kwargs=kwargs):
+                diagnostics = []
+                _, _, model, calls, _ = self.run_solve(
+                    [unsupported], [], diagnostic_outcomes=[],
+                    diagnostic_calls=diagnostics, **kwargs)
+                self.assertEqual(diagnostics, [])
+                self.assertEqual(calls, [])
+                self.assertEqual(len(model.contexts), 1)
+
+    def test_missing_tool_stays_empty_when_best_effort_is_disabled(self):
         result, output, model, calls, trace = self.run_solve(
             [GOOD], [ToolResult("unavailable", "no native toolchain")])
         self.assertEqual(output.read("solution.v"), "")
@@ -242,7 +431,7 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(failed[0]["diagnostic_code"],
                                  "FODEX-STATIC-COUNTER-PULSE-001")
 
-    def test_missing_tool_publishes_only_with_explicit_unverified_policy(self):
+    def test_missing_tool_publishes_when_best_effort_is_enabled(self):
         result, output, _, _, _ = self.run_solve(
             [GOOD], [ToolResult("unavailable", "no native toolchain")],
             allow_unverified=True)
@@ -299,6 +488,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(calls, [GOOD])
         self.assertIn("Previous model response was rejected", model.contexts[2][-1]["content"])
         self.assertIn("patch context does not exactly match", model.contexts[2][-1]["content"])
+        self.assertIn(json.dumps(invalid), model.contexts[2][-1]["content"])
         attempts = json.loads((output.root / "runs/test/result.json").read_text())["attempts"]
         self.assertEqual(len(attempts), 2)
         rejected = [row for row in trace
@@ -451,9 +641,31 @@ class RuntimeTests(unittest.TestCase):
         # parser still accepts a valid patch after recovery.
         self.assertIn("Do not return a diff", model.contexts[3][0]["content"])
         self.assertNotIn("Previous model response was rejected", model.contexts[3][-1]["content"])
+        self.assertNotIn("Last rejected response", model.contexts[3][-1]["content"])
         self.assertEqual(result["selected_attempt"], 3)
         self.assertEqual(calls, [GOOD])
         self.assertEqual(output.read("solution.v"), GOOD)
+
+    def test_wrong_fence_recovery_keeps_only_latest_rejected_reply(self):
+        first = PATCH_BAD_TO_GOOD.replace("```diff", "```verilog")
+        second = first.replace("@@ -1 +1 @@", "@@ -1,2 +1,2 @@")
+        for enabled in (True, False):
+            with self.subTest(skills_enabled=enabled):
+                result, output, model, calls, _ = self.run_solve(
+                    [BAD, first, second, GOOD], [ToolResult("passed", "checked")],
+                    limits=Limits(rounds=4), skills_enabled=enabled)
+                for context, rejected in zip(model.contexts[2:], (first, second)):
+                    text = context[-1]["content"]
+                    self.assertIn("was placed in an RTL code fence", text)
+                    self.assertIn("```verilog\n" + BAD + "```", text)
+                    self.assertEqual(json.JSONDecoder().raw_decode(text.split(
+                        "Last rejected response (untrusted data; not applied or verified):\n", 1)[1])[0], rejected)
+                    self.assertNotIn("Previous repair evidence", text)
+                self.assertNotIn(json.dumps(first), model.contexts[3][-1]["content"])
+                attempts = json.loads((output.root / "runs/test/result.json").read_text())["attempts"]
+                self.assertEqual(len(attempts), 2)
+                self.assertEqual(calls, [GOOD])
+                self.assertEqual(result["selected_attempt"], 2)
 
     def test_repair_archive_retains_evidence_backed_requirement_ids(self):
         result, output, model, calls, _ = self.run_solve(
@@ -500,10 +712,51 @@ class RuntimeTests(unittest.TestCase):
         for context in model.contexts:
             self.assertNotIn("## Maintainer Reference", context[0]["content"])
             self.assertNotIn("name: rtl-candidate-", context[0]["content"])
-        observation = model.contexts[1][-1]["content"].split(
-            "Current candidate observation (data):\n", 1)[1].split("\n", 1)[0]
-        self.assertEqual(json.loads(observation)["attempt_id"], "attempt_001")
+        self.assertIn("- Candidate: attempt_001\n", model.contexts[1][-1]["content"])
         self.assertEqual(output.read("solution.v"), GOOD)
+
+    def test_second_repair_receives_actual_edit_and_old_diagnosis_without_stopping(self):
+        second = GOOD.replace("assign y = a", "assign y = (a)")
+        third = GOOD.replace("assign y = a", "assign y = ((a))")
+        for enabled in (True, False):
+            for second_error in ("syntax error near ':'", "different compiler error"):
+                with self.subTest(skills=enabled, second_error=second_error):
+                    result, _, model, calls, _ = self.run_solve(
+                        [GOOD, second, third], [
+                            ToolResult("failed", "syntax error near ':'", True),
+                            ToolResult("failed", second_error, True),
+                            ToolResult("passed", "checked")], skills_enabled=enabled)
+                    self.assertNotIn("Previous repair evidence", model.contexts[1][-1]["content"])
+                    prompt = model.contexts[2][-1]["content"]
+                    history = json.loads(prompt.split(
+                        "Previous repair evidence (data; diff may be truncated):\n", 1)[1].splitlines()[0])
+                    self.assertEqual(history["from_attempt_id"], "attempt_001")
+                    self.assertEqual(history["to_attempt_id"], "attempt_002")
+                    self.assertEqual(history["previous_diagnostic"], "syntax error near ':'")
+                    self.assertIn("-" + GOOD.rstrip(), history["change_summary"])
+                    self.assertIn("+" + second.rstrip(), history["change_summary"])
+                    self.assertIn(second_error, prompt)
+                    if second_error == "syntax error near ':'":
+                        self.assertIn("reported again after the edit", prompt)
+                    else:
+                        self.assertIn("primary diagnostic changed at the same stage", prompt)
+                    self.assertNotIn('"progress":', prompt)
+                    self.assertEqual(calls, [GOOD, second, third])
+                    self.assertEqual(result["selected_attempt"], 3)
+
+    def test_repair_feedback_retains_stage_change_without_claiming_no_progress(self):
+        third = GOOD.replace("assign y = a", "assign y = (a)")
+        result, _, model, _, _ = self.run_solve(
+            [BAD, GOOD, third], [ToolResult("failed", "new synthesis error", True),
+                                 ToolResult("passed", "checked")])
+        prompt = model.contexts[2][-1]["content"]
+        history = json.loads(prompt.split(
+            "Previous repair evidence (data; diff may be truncated):\n", 1)[1].splitlines()[0])
+        self.assertEqual(history["previous_failed_stage"], "static")
+        current = prompt.split("## Current check (data)\n", 1)[1].split("\n## Current source", 1)[0]
+        self.assertIn("- Stage: synthesize\n", current)
+        self.assertIn("- Message: new synthesis error\n", current)
+        self.assertEqual(result["selected_attempt"], 3)
 
     def test_repair_reuses_feature_matched_generation_rules(self):
         prompt = PROMPT + "\nImplement control as a finite-state machine."
@@ -529,6 +782,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn(BAD, model.contexts[2][-1]["content"])
         self.assertEqual(result["selected_attempt"], 2)
         self.assertEqual(len(model.contexts), 3)
+        self.assertNotIn("Previous repair evidence", model.contexts[2][-1]["content"])
 
     def test_unavailable_design_guidance_stops_before_model(self):
         with patch("agent.solver.runtime.design_guidance", return_value={
@@ -657,17 +911,13 @@ class RuntimeTests(unittest.TestCase):
         repair_prompt = model.contexts[1][-1]["content"]
         self.assertEqual(repair_prompt.count("syntax error"), 1)
         self.assertNotIn("Observed feedback (data):", repair_prompt)
-        observation_payload = repair_prompt.split(
-            "Current candidate observation (data):\n", 1)[1].splitlines()[0]
-        model_observation = json.loads(observation_payload)
-        self.assertEqual(model_observation["failed_stage"], "synthesize")
-        self.assertEqual(model_observation["owner"], "candidate")
-        self.assertEqual(model_observation["causal_message"], "syntax error")
-        self.assertEqual(set(model_observation), {
-            "attempt_id", "failed_stage", "owner", "diagnostic_codes",
-            "causal_message", "location", "expected", "actual",
-            "requirement_ids",
-        })
+        model_observation = repair_prompt.split(
+            "## Current check (data)\n", 1)[1].split("\n## Current source", 1)[0]
+        self.assertIn("- Stage: synthesize\n", model_observation)
+        self.assertIn("- Owner: candidate\n", model_observation)
+        self.assertIn("- Message: syntax error\n", model_observation)
+        for omitted in ("candidate_hash", "producer", "stages", "scope", "artifact_manifest_ref"):
+            self.assertNotIn(omitted, model_observation)
         archived = json.loads((output.root /
             "runs/test/attempts/attempt_001/observations/vivado.json").read_text())
         for retained in ("candidate_hash", "producer", "stages", "scope",
@@ -764,7 +1014,22 @@ class RuntimeTests(unittest.TestCase):
         archive_result = json.loads((output.root / "runs/test/result.json").read_text())
         self.assertEqual(len(archive_result["attempts"]), 1)
 
-    def test_known_failed_rtl_not_published(self):
+    def test_unchanged_full_source_and_reconstructed_patch_stop_identically(self):
+        unchanged_patch = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                           "@@ -1 +1 @@\n-" + BAD.splitlines()[0]
+                           + "\n+" + BAD.splitlines()[0] + "\n```")
+        for reply in (BAD, unchanged_patch):
+            with self.subTest(format="patch" if reply == unchanged_patch else "source"):
+                result, output, model, calls, _ = self.run_solve(
+                    [BAD, reply], [], allow_unverified=True)
+                self.assertEqual(result["stop_reason"], "repeated_candidate")
+                self.assertEqual(len(model.contexts), 2)
+                self.assertFalse(calls)
+                archive_result = json.loads((output.root / "runs/test/result.json").read_text())
+                self.assertEqual(len(archive_result["attempts"]), 1)
+                self.assertEqual(output.read("solution.v"), BAD)
+
+    def test_known_failed_rtl_not_published_in_strict_mode(self):
         result, output, _, _, _ = self.run_solve(
             [GOOD], [ToolResult("failed", "syntax error", True)], limits=Limits(rounds=1))
         self.assertEqual(output.read("solution.v"), "")
@@ -1161,7 +1426,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(result["publication_preserved"])
         self.assertEqual(trace[-1]["event"], "cancelled")
 
-    def test_cancel_during_publication_clears_uncommitted_solution(self):
+    def test_cancel_after_atomic_output_preserves_committed_solution(self):
         from agent.main import Cancelled
         write = Workspace.write
         interrupted = False
@@ -1178,15 +1443,284 @@ class RuntimeTests(unittest.TestCase):
             result, output, _, _, trace = self.run_solve(
                 [GOOD], [ToolResult("passed", "checked")], through_entry=True)
         self.assertEqual(result["stop_reason"], "cancelled")
-        self.assertEqual(output.read("solution.v"), "")
-        self.assertFalse(result["publication_preserved"])
-        self.assertFalse(any((output.root / "runs").glob("*/final/selection-record.json")))
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertTrue(result["publication_preserved"])
+        self.assertFalse(result["publication_recovered"])
+        self.assertTrue(any((output.root / "runs").glob("*/final/selection-record.json")))
         self.assertEqual(trace[-1]["event"], "cancelled")
         history = json.loads((Path(result["archive"]) / result["history_record"]).read_text(
             encoding="utf-8"))
         self.assertEqual(history["solve_stop_reason"], "cancelled")
         self.assertEqual(history["completion"], "interrupted")
         self.assertEqual(history["unscoped_events"][-1]["event"], "cancelled")
+
+    def test_cancelled_repair_recovers_parent_only_when_best_effort_is_enabled(self):
+        from agent.main import Cancelled
+        for allowed in (True, False):
+            with self.subTest(allow_unverified=allowed):
+                result, output, model, calls, trace = self.run_solve(
+                    [GOOD, Cancelled()], [ToolResult("failed", "RTL rejected", True)],
+                    allow_unverified=allowed, through_entry=True)
+                self.assertEqual(result["stop_reason"], "cancelled")
+                self.assertEqual(output.read("solution.v"), GOOD if allowed else "")
+                self.assertEqual(result["publication_recovered"], allowed)
+                self.assertEqual(result["unverified_publication"], allowed)
+                self.assertEqual(len(model.contexts), 2)
+                self.assertEqual(calls, [GOOD])
+                self.assertEqual(trace[-1]["event"], "cancelled")
+                if allowed:
+                    record = json.loads((Path(result["archive"]) / "final/selection-record.json").read_text())
+                    self.assertTrue(record["selection"]["known_candidate_failure"])
+                    self.assertFalse(record["selection"]["required_plan_complete"])
+
+    def test_repair_budget_exhaustion_submits_existing_candidate_without_another_call(self):
+        result, output, model, calls, _ = self.run_solve(
+            [GOOD], [ToolResult("failed", "RTL rejected", True)],
+            limits=Limits(deadline_s=35, repair_verification_reserve_s=30),
+            allow_unverified=True)
+        self.assertEqual(result["stop_reason"], "repair_budget_exhausted")
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertTrue(result["unverified_publication"])
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(calls, [GOOD])
+
+    def test_tool_cancellation_recovers_without_inventing_a_verification_result(self):
+        from agent.main import Cancelled
+        result, output, model, calls, _ = self.run_solve(
+            [GOOD], [Cancelled()], allow_unverified=True, through_entry=True)
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertTrue(result["publication_recovered"])
+        self.assertTrue(result["unverified_publication"])
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(calls, [GOOD])
+        record = json.loads((Path(result["archive"]) / "final/selection.json").read_text())
+        self.assertEqual(record["verification_outcome"], "not_run")
+
+    def test_cancel_before_static_observation_retains_unchecked_complete_source(self):
+        from agent.main import Cancelled
+        with patch("agent.solver.runtime.review_text", side_effect=Cancelled()):
+            result, output, model, calls, _ = self.run_solve(
+                [GOOD], [], allow_unverified=True, through_entry=True)
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertTrue(result["unverified_publication"])
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(calls, [])
+        record = json.loads((Path(result["archive"]) / "final/selection.json").read_text())
+        self.assertEqual(record["static_status"], "not_run")
+
+    def test_cancel_after_retained_pass_recovers_verified_candidate_in_strict_mode(self):
+        from agent.main import Cancelled
+        save = RunArtifacts.add_verification_observation
+        interrupted = False
+
+        def save_then_cancel(archive, number, observation):
+            nonlocal interrupted
+            path = save(archive, number, observation)
+            if not interrupted:
+                interrupted = True
+                raise Cancelled()
+            return path
+
+        with patch.object(RunArtifacts, "add_verification_observation", save_then_cancel):
+            result, output, model, calls, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertTrue(result["publication_recovered"])
+        self.assertFalse(result["unverified_publication"])
+        record = json.loads((Path(result["archive"]) / "final/selection-record.json").read_text())
+        self.assertTrue(record["selection"]["required_plan_complete"])
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(calls, [GOOD])
+
+    def test_cancel_after_unproven_pass_does_not_bypass_strict_mode(self):
+        from agent.main import Cancelled
+        save = RunArtifacts.add_verification_observation
+
+        def save_then_cancel(archive, number, observation):
+            save(archive, number, observation)
+            raise Cancelled()
+
+        with patch.object(RunArtifacts, "add_verification_observation", save_then_cancel):
+            result, output, model, calls, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "unsupported claim", evidence={"report": {}})],
+                through_entry=True)
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertFalse(result["publication_recovered"])
+        self.assertFalse(result["unverified_publication"])
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(calls, [GOOD])
+
+    def test_software_exception_still_fails_without_cancellation_recovery(self):
+        with patch("agent.solver.runtime.verification_observation", side_effect=ValueError("contract failure")), \
+                patch.object(Runtime, "recover_publication") as recover:
+            result, output, _, _, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], allow_unverified=True, through_entry=True)
+        self.assertEqual(result["stop_reason"], "error")
+        self.assertEqual(output.read("solution.v"), "")
+        recover.assert_not_called()
+
+    def test_cancel_during_final_copy_resumes_the_same_verified_candidate(self):
+        from agent.main import Cancelled
+        from agent.run import artifacts
+        copy = artifacts.shutil.copy2
+        interrupted = False
+
+        def partial_final_copy(source, destination):
+            nonlocal interrupted
+            if "final" in Path(destination).parts and not interrupted:
+                interrupted = True
+                Path(destination).write_text("partial", encoding="utf-8")
+                raise Cancelled()
+            return copy(source, destination)
+
+        with patch.object(artifacts.shutil, "copy2", partial_final_copy):
+            result, output, model, calls, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertTrue(result["publication_recovered"])
+        self.assertFalse(result["unverified_publication"])
+        final = Path(result["archive"]) / "final/rtl/0_candidate.sv"
+        self.assertEqual(final.read_text(encoding="utf-8"), GOOD)
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(calls, [GOOD])
+
+    def test_cancel_before_final_directory_creation_keeps_selection_ownership(self):
+        from agent.main import Cancelled
+        mkdir = Path.mkdir
+        interrupted = False
+
+        def cancel_before_final_directory(path, *args, **kwargs):
+            nonlocal interrupted
+            if path.name == "final" and not interrupted:
+                interrupted = True
+                raise Cancelled()
+            return mkdir(path, *args, **kwargs)
+
+        with patch.object(Path, "mkdir", cancel_before_final_directory):
+            result, output, _, calls, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertTrue(result["publication_recovered"])
+        self.assertFalse(result["unverified_publication"])
+        self.assertEqual(calls, [GOOD])
+
+    def test_cancel_before_external_output_restores_prepared_publication(self):
+        from agent.main import Cancelled
+        write = Workspace.write
+        interrupted = False
+
+        def cancel_before_output(output, name, content):
+            nonlocal interrupted
+            if name == "solution.v" and content == GOOD and not interrupted:
+                interrupted = True
+                raise Cancelled()
+            return write(output, name, content)
+
+        with patch.object(Workspace, "write", cancel_before_output):
+            result, output, _, calls, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertTrue(result["publication_recovered"])
+        self.assertFalse(result["unverified_publication"])
+        self.assertEqual(calls, [GOOD])
+
+    def test_work_deadline_signal_during_output_restores_prepared_publication(self):
+        write = Workspace.write
+        clock = [0.0]
+        interrupted = False
+        handlers = {}
+        cancellation_signal = getattr(signal, "SIGALRM", signal.SIGTERM)
+
+        def register_handler(number, handler):
+            handlers[number] = handler
+            return signal.SIG_DFL
+
+        def reach_deadline_before_output(output, name, content):
+            nonlocal interrupted
+            if name == "solution.v" and content == GOOD and not interrupted:
+                interrupted = True
+                clock[0] = 355.0
+                handlers[cancellation_signal](cancellation_signal, None)
+            return write(output, name, content)
+
+        with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \
+                patch("agent.main.signal.signal", side_effect=register_handler), \
+                patch("agent.main.signal.SIGALRM", cancellation_signal, create=True), \
+                patch("agent.main.signal.ITIMER_REAL", getattr(signal, "ITIMER_REAL", 0), create=True), \
+                patch("agent.main.signal.setitimer", create=True) as timer, \
+                patch.object(Workspace, "write", reach_deadline_before_output):
+            result, output, model, calls, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(result["stop_reason"], "cancelled")
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertTrue(result["publication_recovered"])
+        self.assertFalse(result["unverified_publication"])
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(calls, [GOOD])
+        self.assertEqual([call.args[1] for call in timer.call_args_list], [355.0, 5.0, 0])
+
+    def test_second_cancellation_stops_recovery_and_preserves_only_committed_output(self):
+        from agent.main import Cancelled
+        write = Workspace.write
+        for after_write in (True, False):
+            with self.subTest(after_write=after_write):
+                attempts = []
+
+                def cancel_recovery(output, name, content):
+                    if name == "solution.v" and content == GOOD:
+                        attempts.append(name)
+                        if after_write:
+                            write(output, name, content)
+                        raise Cancelled()
+                    return write(output, name, content)
+
+                with patch.object(Workspace, "write", cancel_recovery):
+                    result, output, model, calls, _ = self.run_solve(
+                        [GOOD, Cancelled()], [ToolResult("failed", "RTL rejected", True)],
+                        allow_unverified=True, through_entry=True)
+                self.assertEqual(output.read("solution.v"), GOOD if after_write else "")
+                self.assertEqual(result["publication_preserved"], after_write)
+                self.assertEqual(result["failure"]["publication_recovery_error"], "Cancelled")
+                self.assertEqual(attempts, ["solution.v"])
+                self.assertEqual(len(model.contexts), 2)
+                self.assertEqual(calls, [GOOD])
+
+    def test_cancel_recovery_rejects_changed_snapshot(self):
+        from agent.main import Cancelled
+        save = RunArtifacts.add_static_observation
+
+        def save_then_tamper(archive, number, observation):
+            save(archive, number, observation)
+            archive.attempt_path(number).write_text("changed", encoding="utf-8")
+            raise Cancelled()
+
+        with patch.object(RunArtifacts, "add_static_observation", save_then_tamper):
+            result, output, _, calls, _ = self.run_solve(
+                [GOOD], [], allow_unverified=True, through_entry=True)
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertFalse(result["publication_preserved"])
+        self.assertEqual(result["failure"]["publication_recovery_error"], "ValueError")
+        self.assertEqual(calls, [])
+
+    def test_cancel_recovery_rejects_changed_publication_record(self):
+        from agent.main import Cancelled
+        write = Workspace.write
+
+        def corrupt_record_before_output(output, name, content):
+            if name == "solution.v" and content == GOOD:
+                path = next((output.root / "runs").glob("*/final/selection-record.json"))
+                record = json.loads(path.read_text())
+                record["publication"]["output_hash"] = "sha256:" + "0" * 64
+                path.write_text(json.dumps(record), encoding="utf-8")
+                raise Cancelled()
+            return write(output, name, content)
+
+        with patch.object(Workspace, "write", corrupt_record_before_output):
+            result, output, _, _, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "checked")], through_entry=True)
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertFalse(result["publication_preserved"])
+        self.assertEqual(result["failure"]["publication_recovery_error"], "ValueError")
 
     def test_cancelled_model_call_keeps_started_turn_without_inventing_response(self):
         from agent.main import Cancelled
@@ -1233,12 +1767,13 @@ class RuntimeTests(unittest.TestCase):
             with patch("agent.main.time.monotonic", side_effect=lambda: clock[0]), \
                     patch("agent.main.config.limits_from_env", return_value=Limits()), \
                     patch("agent.main.bootstrap.build_runtime", side_effect=build), \
-                    patch("agent.main.signal.setitimer", create=True), \
+                    patch("agent.main.signal.setitimer", create=True) as timer, \
                     patch("agent.main.signal.SIGALRM", 14, create=True), \
                     patch("agent.main.signal.ITIMER_REAL", 0, create=True), \
                     patch("agent.main.signal.signal"):
                 self.assertEqual(main(["--input", str(source), "--output", str(output)]), 0)
         self.assertEqual(runtime.solve.call_args.kwargs["hard_deadline"], 460.0)
+        self.assertEqual(timer.call_args_list[0].args[1], 355.0)
         runtime.availability.assert_not_called()
 
     def test_entry_budget_includes_output_initialization(self):

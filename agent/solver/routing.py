@@ -81,6 +81,9 @@ def next_stage(stage: str, result: dict | None = None, *, round_number: int = 0,
     result = result if result is not None else {}
     value = result.get(route.result_field) if route.result_field else None
     target = route.transitions.get(value, route.fallback)
+    if (stage == "static_check" and value == "unknown"
+            and result.get("eligible_for_diagnostics") is True):
+        target = "vivado_verification"
     if target != "complete":
         if target not in ROUTES:
             raise ValueError(f"Unknown route target from {stage} to {target}")

@@ -24,7 +24,14 @@ def limits_from_env() -> Limits:
                   deadline_s=float(os.environ.get("AGENT_DEADLINE_S", "360")),
                   reserve_s=float(os.environ.get("AGENT_RESERVE_S", "5")),
                   verification_reserve_s=float(os.environ.get("AGENT_VERIFICATION_RESERVE_S", "0")),
+                  repair_compile_timeout_s=float(os.environ.get("AGENT_REPAIR_COMPILE_TIMEOUT_S", "0")),
+                  repair_other_timeout_s=float(os.environ.get("AGENT_REPAIR_OTHER_TIMEOUT_S", "0")),
+                  repair_verification_reserve_s=float(os.environ.get("AGENT_REPAIR_VERIFICATION_RESERVE_S", "30")),
                   max_tokens=int(os.environ.get("AGENT_MAX_TOKENS", "8192")),
+                  initial_thinking_budget=(int(os.environ["AGENT_INITIAL_THINKING_BUDGET"])
+                                           if "AGENT_INITIAL_THINKING_BUDGET" in os.environ else None),
+                  repair_thinking_budget=(int(os.environ["AGENT_REPAIR_THINKING_BUDGET"])
+                                          if "AGENT_REPAIR_THINKING_BUDGET" in os.environ else None),
                   context_chars=int(os.environ.get("AGENT_CONTEXT_CHARS", "60000")),
                   context_tokens=int(os.environ.get("AGENT_CONTEXT_TOKENS", "60000")),
                   guidance_chars=int(os.environ.get(

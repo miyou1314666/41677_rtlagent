@@ -22,12 +22,18 @@ def command(executable, args):
     return argv
 
 
-def _stop(process: subprocess.Popen, isolated: bool) -> str | None:
+def _stop(process: subprocess.Popen, isolated: bool, timeout: float = 5) -> str | None:
+    deadline = time.monotonic() + max(timeout, 0)
     if os.name == "nt":
+        if timeout <= 0:
+            if process.poll() is None:
+                process.kill()
+            process.poll()
+            return "No process-tree cleanup budget remains"
         try:
             result = subprocess.run(
                 ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                capture_output=True, text=True, timeout=5,
+                capture_output=True, text=True, timeout=max(deadline - time.monotonic(), 0.001),
             )
             error = None if result.returncode == 0 else (
                 f"taskkill returned {result.returncode}: {(result.stderr or result.stdout).strip()}")
@@ -47,7 +53,10 @@ def _stop(process: subprocess.Popen, isolated: bool) -> str | None:
         error = None
         if process.poll() is None:
             process.kill()
-    process.wait(timeout=5)
+    try:
+        process.wait(timeout=max(deadline - time.monotonic(), 0))
+    except subprocess.TimeoutExpired:
+        return error or "Process cleanup deadline exhausted"
     return error
 
 
@@ -57,6 +66,10 @@ def execute(argv: list[str], *, cwd: Path, log: Path, timeout: float,
     if not argv or timeout <= 0:
         raise ValueError("A command and a positive timeout are required")
     started = time.monotonic()
+    deadline = started + timeout
+    # The executor's allowance includes shutdown; cleanup cannot borrow the
+    # solver's publication reserve. Short test/probe calls scale this reserve.
+    cleanup_reserve = min(5.0, timeout / 10)
     isolated = os.name != "nt" and os.environ.get("FODEX_MANAGED_PROCESS_GROUP") != "1"
     with log.open("wb") as stream:
         with (stderr_log.open("wb") if stderr_log else nullcontext(stream)) as error_stream:
@@ -67,12 +80,12 @@ def execute(argv: list[str], *, cwd: Path, log: Path, timeout: float,
             timed_out = False
             cleanup_error = None
             try:
-                process.wait(timeout=timeout)
+                process.wait(timeout=max(deadline - cleanup_reserve - time.monotonic(), 0))
             except subprocess.TimeoutExpired:
                 timed_out = True
-                cleanup_error = _stop(process, isolated)
+                cleanup_error = _stop(process, isolated, max(deadline - time.monotonic(), 0))
             except BaseException:
-                _stop(process, isolated)
+                _stop(process, isolated, max(deadline - time.monotonic(), 0))
                 raise
     return ProcessResult(process.returncode, timed_out, time.monotonic() - started,
                          str(log), cleanup_error)

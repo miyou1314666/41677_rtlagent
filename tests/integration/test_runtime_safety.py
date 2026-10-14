@@ -22,6 +22,7 @@ from agent.tools.execution.base import ProcessResult
 from agent.tools.vivado.candidate import verify_candidate
 from serve.service import ServiceError, SolveRequest
 from serve.api import main
+from tests.unit.test_runtime import GOOD
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 class ToolFailureRepairTests(unittest.TestCase):
     """Run the real verifier and solver with recorded-style process outcomes."""
 
-    def run_solve(self, *, diagnostic, returncode, skills_enabled=True):
+    def run_solve(self, *, diagnostic, returncode, skills_enabled=True, failed_stage="synthesize"):
         from tests.unit.test_runtime import GOOD, INTERFACE, PROMPT, SequenceModel
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -42,14 +43,14 @@ class ToolFailureRepairTests(unittest.TestCase):
         def fake_execute(argv, *, cwd, log, timeout):
             stage = log.name.split(".")[0]
             first_verification = not verification_results
-            failed = stage == "synthesize" and first_verification
+            failed = stage == failed_stage and first_verification
             content = {"preflight": "FODEX_PREFLIGHT_PASS\n",
                        "synthesize": "FODEX_SYNTH_PASS\n"}.get(stage, "")
             if failed:
                 content = diagnostic
-            log.write_text(content, encoding="utf-8")
+            log.write_text(content, encoding="utf-8", newline="")
             if stage == "synthesize" and not failed:
-                for name in ("synthesized.dcp", "utilization.rpt", "timing_summary.rpt"):
+                for name in ("synthesized.dcp", "utilization.rpt"):
                     (cwd / name).write_text("fixture artifact", encoding="utf-8")
             return ProcessResult(returncode if failed else 0, False, 0.001, str(log))
 
@@ -84,8 +85,9 @@ class ToolFailureRepairTests(unittest.TestCase):
                 self.assertEqual(len(model.contexts), 1)
                 self.assertEqual(len(outcomes), 1)
                 self.assertEqual(result["stop_reason"], "verification_unavailable")
-                self.assertIsNone(result["selected_attempt"])
-                self.assertEqual((root / "solution.v").read_text(encoding="utf-8"), "")
+                self.assertEqual(result["selected_attempt"], 1)
+                self.assertTrue(result["unverified_publication"])
+                self.assertEqual((root / "solution.v").read_text(encoding="utf-8"), GOOD)
                 self.assertFalse(any(row.get("stage") == "rtl-candidate-repair"
                                      for row in trace if row.get("tool") == "llm"))
                 observation = verification_observation("attempt_001", "a" * 64, outcomes[0])
@@ -110,7 +112,8 @@ class ToolFailureRepairTests(unittest.TestCase):
             for returncode in (1, 2):
                 with self.subTest(diagnostic=diagnostic, returncode=returncode):
                     result, root, model, outcomes, trace, repaired = self.run_solve(
-                        diagnostic=notice + diagnostic, returncode=returncode)
+                        diagnostic=notice + "ERROR: [Common 17-69] Command failed\n"
+                        + diagnostic, returncode=returncode)
                     self.assertEqual(len(model.contexts), 2)
                     self.assertEqual(len(outcomes), 2)
                     observation = verification_observation("attempt_001", "a" * 64, outcomes[0])
@@ -123,8 +126,81 @@ class ToolFailureRepairTests(unittest.TestCase):
                     self.assertEqual((root / "solution.v").read_text(encoding="utf-8"), repaired)
                     sent = "\n".join(message["content"] for message in model.contexts[1])
                     self.assertIn(diagnostic, sent)
+                    check = sent.split("## Current check (data)\n", 1)[1].split("## Current source", 1)[0]
+                    self.assertIn("- Message: " + diagnostic, check.splitlines())
                     self.assertTrue(any(row.get("stage") == "rtl-candidate-repair"
                                         for row in trace if row.get("tool") == "llm"))
+
+    def test_directory_failure_never_enters_model_repair(self):
+        diagnostic = "ERROR: [Common 17-1257] Failed to create directory '/scratch/job'.\n"
+        for enabled in (True, False):
+            with self.subTest(skills_enabled=enabled):
+                result, root, model, outcomes, _, _ = self.run_solve(
+                    diagnostic=diagnostic, returncode=0, skills_enabled=enabled)
+                self.assertEqual(len(model.contexts), 1)
+                self.assertEqual(len(outcomes), 1)
+                self.assertEqual(result["stop_reason"], "verification_unavailable")
+                self.assertEqual(result["selected_attempt"], 1)
+                self.assertTrue(result["unverified_publication"])
+                self.assertEqual((root / "solution.v").read_text(), GOOD)
+                observation = verification_observation("attempt_001", "a" * 64, outcomes[0])
+                self.assertEqual(observation["cause"]["owner"], "environment")
+                self.assertFalse(observation["cause"]["actionable"])
+
+    def test_generic_failure_stops_without_rtl_repair_across_stages(self):
+        for enabled in (True, False):
+            for stage in ("compile", "elaborate", "synthesize"):
+                with self.subTest(skills_enabled=enabled, stage=stage):
+                    result, root, model, outcomes, trace, _ = self.run_solve(
+                        diagnostic="ERROR: [Common 17-69] Command failed: Vivado Synthesis failed",
+                        returncode=1, skills_enabled=enabled, failed_stage=stage)
+                    self.assertEqual(len(model.contexts), 1)
+                    self.assertEqual(len(outcomes), 1)
+                    self.assertEqual(result["selected_attempt"], 1)
+                    self.assertTrue(result["unverified_publication"])
+                    self.assertEqual(result["verification"], "unknown")
+                    self.assertEqual((root / "solution.v").read_text(encoding="utf-8"), GOOD)
+                    self.assertFalse(any(row.get("stage") == "rtl-candidate-repair"
+                                         for row in trace if row.get("tool") == "llm"))
+                    observation = verification_observation("attempt_001", "a" * 64, outcomes[0])
+                    self.assertEqual(observation["cause"]["owner"], "tool")
+                    self.assertFalse(observation["cause"]["actionable"])
+                    self.assertFalse(observation["cause"]["retryable"])
+                    self.assertEqual(next_stage("vivado_verification", observation,
+                                                round_number=1, round_limit=3, remaining_s=300),
+                                     "candidate_selection")
+                    self.assertFalse(outcomes[0].evidence["report"]["success"])
+
+    def test_tcl_cause_classification_controls_repair_and_preserves_diagnostic(self):
+        for enabled in (True, False):
+            for cause, repair in (("invalid command name launch_worker", False),
+                                  ("[Synth 8-6859] multi-driven net q", True)):
+                with self.subTest(skills_enabled=enabled, cause=cause):
+                    diagnostic = ("ERROR: [Common 17-69] Command failed\n"
+                                  "FODEX_TCL_STAGE=synthesize\nFODEX_TCL_ERRORCODE=NONE\n"
+                                  "FODEX_TCL_ERRORINFO_BEGIN\n" + cause + "\n"
+                                  '    while executing\n"synth_design -top TopModule"\n'
+                                  "FODEX_TCL_ERRORINFO_END\n")
+                    result, root, model, outcomes, trace, repaired = self.run_solve(
+                        diagnostic=diagnostic, returncode=1, skills_enabled=enabled)
+                    observation = verification_observation("attempt_001", "a" * 64, outcomes[0])
+                    self.assertEqual(observation["cause"]["owner"], "candidate" if repair else "tool")
+                    self.assertEqual(observation["cause"]["actionable"], repair)
+                    self.assertEqual(len(model.contexts), 2 if repair else 1)
+                    self.assertEqual(len(outcomes), 2 if repair else 1)
+                    repair_stage = "rtl-candidate-repair" if enabled else "candidate_repair"
+                    self.assertEqual(any(row.get("stage") == repair_stage
+                                         for row in trace if row.get("tool") == "llm"), repair)
+                    if repair:
+                        self.assertEqual(result["selected_attempt"], 2)
+                        self.assertEqual((root / "solution.v").read_text(), repaired)
+                        sent = "\n".join(message["content"] for message in model.contexts[1])
+                        check = sent.split("## Current check (data)\n", 1)[1].split("## Current source", 1)[0]
+                        self.assertIn("- Message: " + cause, check.splitlines())
+                    else:
+                        self.assertEqual(result["verification"], "unknown")
+                        self.assertEqual(result["selected_attempt"], 1)
+                        self.assertTrue(result["unverified_publication"])
 
 
 class TraceSafetyTests(unittest.TestCase):

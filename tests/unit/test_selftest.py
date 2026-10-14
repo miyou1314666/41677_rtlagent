@@ -440,7 +440,8 @@ class RuntimeSelftestTests(unittest.TestCase):
         self.assertFalse(any(item["role"] == "tb"
                              for item in archive.summary["attempts"][0]["inputs"]))
         self.assertEqual(result["selftest"], "not_run")
-        self.assertEqual(output.read("solution.v"), "")
+        self.assertEqual(output.read("solution.v"), wrong_top)
+        self.assertTrue(result["unverified_publication"])
 
     def test_auto_mode_freezes_testbench_after_static_repair_and_reuses_it(self):
         wrong_top = RTL_A.replace("TopModule", "WrongTop")
@@ -475,7 +476,8 @@ class RuntimeSelftestTests(unittest.TestCase):
                              for item in archive.summary["attempts"][0]["inputs"]))
         self.assertEqual(result["stop_reason"], "selftest_generation_failed")
         self.assertEqual(result["selftest"], "generation_failed")
-        self.assertEqual(output.read("solution.v"), "")
+        self.assertEqual(output.read("solution.v"), RTL_A)
+        self.assertTrue(result["unverified_publication"])
 
     def test_simulation_assertion_failure_retries_rtl_with_same_frozen_testbench(self):
         outcomes = [ToolResult("failed", "testbench assertion failed", retryable=True),

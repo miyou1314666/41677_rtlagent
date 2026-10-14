@@ -79,13 +79,15 @@ def availability(*, vivado_root=None, windows_python=None, read_environment=True
 def invoke(mode, *, rtl=(), testbench=(), constraints=(), top='', tb_top='', part='',
            vivado_root=None, timeout=180, total_timeout=None, pass_marker='FODEX_TB_PASS',
            required_version=None, allow_latches=False, max_log_bytes=None, windows_python=None,
-           read_environment=True):
+           read_environment=True, timing_report=False):
     """Supervise one request. Retain evidence even after failure or cancellation."""
     budget = total_timeout if total_timeout is not None else timeout
     if type(budget) not in (int, float) or not math.isfinite(budget) or not 0 < budget <= 3600:
         raise ValueError('Bridge timeout must be finite, positive and at most 3600 seconds')
     if not isinstance(allow_latches, bool):
         raise ValueError('allow_latches must be an explicit boolean policy')
+    if type(timing_report) is not bool or (timing_report and mode != 'candidate'):
+        raise ValueError('timing_report requires a boolean and candidate mode')
     if max_log_bytes is not None and (type(max_log_bytes) is not int or max_log_bytes < 1000):
         raise ValueError('Log retention budget must be an integer of at least 1000 bytes')
     config = WindowsConfig.from_env(vivado_root, windows_python,
@@ -114,6 +116,8 @@ def invoke(mode, *, rtl=(), testbench=(), constraints=(), top='', tb_top='', par
     # Omitted unless chosen, so an unset limit keeps the previous full-log meaning on the wire.
     if max_log_bytes is not None:
         request['max_log_bytes'] = max_log_bytes
+    if timing_report:
+        request['timing_report'] = True
     write_json(folder / 'request.json', request)
     heartbeat = folder / 'heartbeat'
     heartbeat.write_text('0')
@@ -155,12 +159,12 @@ def invoke(mode, *, rtl=(), testbench=(), constraints=(), top='', tb_top='', par
 
 def verify_candidate(source, *, top, timeout, part='xczu3eg-sbva484-1-e',
                      required_version='2026.1', vivado_root=None,
-                     windows_python=None, read_environment=True):
+                     windows_python=None, read_environment=True, timing_report=False):
     try:
         response = invoke('candidate', rtl=[source], top=top, timeout=timeout,
                           part=part, required_version=required_version,
                           vivado_root=vivado_root, windows_python=windows_python,
-                          read_environment=read_environment)
+                          read_environment=read_environment, timing_report=timing_report)
         observation = response['observation']
         report = response.get('report')
         evidence = {'report': report, 'result_file': report['result_file']} if report else {}

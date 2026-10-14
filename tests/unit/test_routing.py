@@ -1,6 +1,7 @@
 """Route contracts and execution without development documentation or live tools."""
 
 from dataclasses import replace
+import json
 import os
 from pathlib import Path
 import shutil
@@ -31,7 +32,7 @@ class RoutingTests(unittest.TestCase):
 
     def test_default_routes_follow_stage_contracts(self):
         self.assertEqual(
-            {route.skill for route in ROUTES.values() if route.execution == "model"},
+            {route.skill for route in ROUTES.values() if route.execution == "model" and route.skill},
             set(MODEL_EXECUTION_SKILL_IDS),
         )
         cases = {
@@ -248,19 +249,27 @@ class RoutingTests(unittest.TestCase):
 
     def test_static_selection_keeps_explicit_unverified_publication(self):
         from tests.unit.test_runtime import RuntimeTests, GOOD, BAD
-        for code, expected in ((GOOD, GOOD), (BAD, "")):
-            with self.subTest(static_passed=bool(expected)):
-                runner = RuntimeTests()
-                self.addCleanup(runner.doCleanups)
-                routes = {**ROUTES, "static_check": replace(
-                    ROUTES["static_check"], transitions={
-                        "passed": "candidate_selection", "failed": "candidate_selection"})}
-                with patch("agent.solver.routing.ROUTES", routes):
-                    result, output, _, calls, _ = runner.run_solve(
-                        [code], [], allow_unverified=True)
-                self.assertFalse(calls)
-                self.assertEqual(output.read("solution.v"), expected)
-                self.assertEqual(result["unverified_publication"], bool(expected))
+        for code in (GOOD, BAD):
+            for allowed in (False, True):
+                with self.subTest(static_passed=code == GOOD, allow_unverified=allowed):
+                    runner = RuntimeTests()
+                    self.addCleanup(runner.doCleanups)
+                    routes = {**ROUTES, "static_check": replace(
+                        ROUTES["static_check"], transitions={
+                            "passed": "candidate_selection", "failed": "candidate_selection"})}
+                    with patch("agent.solver.routing.ROUTES", routes):
+                        result, output, _, calls, _ = runner.run_solve(
+                            [code], [], allow_unverified=allowed)
+                    self.assertFalse(calls)
+                    self.assertEqual(output.read("solution.v"), code if allowed else "")
+                    self.assertEqual(result["unverified_publication"], allowed)
+                    record = json.loads((Path(result["archive"]) /
+                                         "final/selection-record.json").read_text(encoding="utf-8"))
+                    self.assertEqual(record["selection"]["verification_status"],
+                                     "unverified" if allowed else "none")
+                    self.assertFalse(record["selection"]["required_plan_complete"])
+                    if allowed:
+                        self.assertEqual(record["selection"]["known_candidate_failure"], code == BAD)
 
     def test_static_check_rejects_unsupported_jump(self):
         from tests.unit.test_runtime import RuntimeTests, GOOD

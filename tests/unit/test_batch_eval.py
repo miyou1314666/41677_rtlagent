@@ -221,7 +221,12 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertEqual(contract["budgets"]["max_rounds"], 3)
         self.assertEqual(contract["vivado"]["part"], "part-one")
         self.assertEqual(contract["skill"]["mode"], "off")
+        self.assertEqual(contract["runtime"]["allow_unverified"], "on")
         self.assertEqual(len(contract["contract_sha256"]), 64)
+
+        strict_publication = build_experiment_contract(
+            [task], runner, 420.0, {**environment, "AGENT_ALLOW_UNVERIFIED": "off"}, strict=True)
+        self.assertEqual(strict_publication["runtime"]["allow_unverified"], "off")
 
         del environment["FODEX_MODEL_SERVICE_VERSION"]
         with self.assertRaisesRegex(ValueError, "FODEX_MODEL_SERVICE_VERSION"):

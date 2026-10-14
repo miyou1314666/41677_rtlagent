@@ -17,6 +17,137 @@ from tests.unit import test_selftest as selftest_fixture
 
 
 class GenerationBudgetTests(unittest.TestCase):
+    def test_initial_thinking_budget_is_not_forwarded_to_repair(self):
+        observed = []
+        complete = fixture.SequenceModel.complete
+        def call(model, messages, **kwargs):
+            observed.append(kwargs.pop('thinking_budget', None))
+            return complete(model, messages, **kwargs)
+        runner = fixture.RuntimeTests()
+        self.addCleanup(runner.doCleanups)
+        with patch.object(fixture.SequenceModel, 'complete', call):
+            result, _, _, _, _ = runner.run_solve(
+                [fixture.BAD, fixture.GOOD], [ToolResult('passed', 'checked')],
+                limits=Limits(initial_thinking_budget=2048))
+        self.assertEqual(observed, [2048, None])
+        self.assertEqual(result['stop_reason'], 'checks_passed')
+
+    def test_initial_thinking_budget_config_and_invalid_values(self):
+        with patch.dict(os.environ, {'AGENT_INITIAL_THINKING_BUDGET': '4096'}, clear=True):
+            self.assertEqual(limits_from_env().initial_thinking_budget, 4096)
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(limits_from_env().initial_thinking_budget)
+        for value in (0, -1, True, 1.5):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                Limits(initial_thinking_budget=value)
+
+    def test_repair_thinking_budget_is_independent_of_initial_budget(self):
+        observed = []
+        complete = fixture.SequenceModel.complete
+
+        def call(model, messages, **kwargs):
+            observed.append(kwargs.pop('thinking_budget', None))
+            return complete(model, messages, **kwargs)
+
+        runner = fixture.RuntimeTests()
+        self.addCleanup(runner.doCleanups)
+        with patch.object(fixture.SequenceModel, 'complete', call):
+            result, _, _, _, _ = runner.run_solve(
+                [fixture.BAD, fixture.GOOD], [ToolResult('passed', 'checked')],
+                limits=Limits(initial_thinking_budget=4096, repair_thinking_budget=2048))
+        self.assertEqual(observed, [4096, 2048])
+        self.assertEqual(result['stop_reason'], 'checks_passed')
+
+    def test_repair_thinking_budget_config_and_invalid_values(self):
+        with patch.dict(os.environ, {'AGENT_REPAIR_THINKING_BUDGET': '2048'}, clear=True):
+            self.assertEqual(limits_from_env().repair_thinking_budget, 2048)
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(limits_from_env().repair_thinking_budget)
+        for value in (0, -1, True, 1.5):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                Limits(repair_thinking_budget=value)
+
+    def test_repair_reserve_uses_measured_verification_cost(self):
+        clock = [100.0]
+        budgets = []
+        complete = fixture.SequenceModel.complete
+        retain = fixture.Runtime._retain_verification_result
+
+        def call(model, messages, **kwargs):
+            budgets.append(kwargs['timeout'])
+            clock[0] += 10
+            return complete(model, messages, **kwargs)
+
+        def slow_check(*args, **kwargs):
+            clock[0] += 60
+            return retain(*args, **kwargs)
+
+        runner = fixture.RuntimeTests()
+        self.addCleanup(runner.doCleanups)
+        with patch('agent.solver.runtime.time.monotonic', side_effect=lambda: clock[0]), \
+                patch.object(fixture.SequenceModel, 'complete', call), \
+                patch.object(fixture.Runtime, '_retain_verification_result', side_effect=slow_check):
+            result, _, _, _, _ = runner.run_solve(
+                [fixture.GOOD, fixture.GOOD.replace('endmodule', '// repaired\nendmodule')],
+                [ToolResult('failed', 'ERROR: [Synth 8-1] invalid RTL', True),
+                 ToolResult('passed', 'checked')])
+        self.assertEqual(budgets, [355, 225])
+        self.assertEqual(result['stop_reason'], 'checks_passed')
+
+    def test_recording_does_not_consume_verification_reserve(self):
+        clock = [100.0]
+        budgets = []
+        emit = Events.emit
+        complete = fixture.SequenceModel.complete
+
+        def slow_start(events, tool, event, **fields):
+            result = emit(events, tool, event, **fields)
+            if tool == 'llm' and event == 'started':
+                clock[0] += 2
+            return result
+
+        def call(model, messages, **kwargs):
+            budgets.append(kwargs['timeout'])
+            return complete(model, messages, **kwargs)
+
+        runner = fixture.RuntimeTests()
+        self.addCleanup(runner.doCleanups)
+        with patch('agent.solver.runtime.time.monotonic', side_effect=lambda: clock[0]), \
+                patch.object(Events, 'emit', slow_start), \
+                patch.object(fixture.SequenceModel, 'complete', call):
+            runner.run_solve([fixture.GOOD], [ToolResult('passed', 'checked')],
+                             limits=Limits(verification_reserve_s=100))
+        self.assertEqual(budgets, [253])
+
+    def test_repair_uses_remaining_budget_and_does_not_double_reserve(self):
+        clock = [100.0]
+        budgets = []
+        complete = fixture.SequenceModel.complete
+        def call(model, messages, **kwargs):
+            budgets.append(kwargs['timeout'])
+            clock[0] += 10
+            return complete(model, messages, **kwargs)
+        runner = fixture.RuntimeTests()
+        self.addCleanup(runner.doCleanups)
+        with patch('agent.solver.runtime.time.monotonic', side_effect=lambda: clock[0]), \
+                patch.object(fixture.SequenceModel, 'complete', call):
+            result, _, _, _, _ = runner.run_solve(
+                [fixture.BAD, fixture.GOOD], [ToolResult('passed', 'checked')],
+                limits=Limits(verification_reserve_s=100))
+        self.assertEqual(budgets, [255, 245])
+        self.assertEqual(result['stop_reason'], 'checks_passed')
+
+    def test_repair_configuration_is_explicit_and_validated(self):
+        with patch.dict(os.environ, {'AGENT_REPAIR_COMPILE_TIMEOUT_S': '45',
+                                     'AGENT_REPAIR_OTHER_TIMEOUT_S': '90',
+                                     'AGENT_REPAIR_VERIFICATION_RESERVE_S': '20'}, clear=True):
+            limits = limits_from_env()
+        self.assertEqual((limits.repair_compile_timeout_s, limits.repair_other_timeout_s,
+                          limits.repair_verification_reserve_s), (45, 90, 20))
+        for value in (-1, float('nan'), float('inf')):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                Limits(repair_compile_timeout_s=value)
+
     def test_model_timeout_accounts_for_time_spent_recording_call_start(self):
         clock = [100.0]
         budgets = []

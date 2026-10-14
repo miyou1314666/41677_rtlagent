@@ -6,6 +6,11 @@ from agent.tools import rtl
 from agent.tools.rtl import code_tokens
 
 
+def interface_ports(source: str, top: str):
+    """Expose the shared, bounded public-interface reader to the solver."""
+    return rtl.interface_ports(source, top)
+
+
 # 纯文本快速完整性检查：验证 module 声明合法性与 module/endmodule 数量闭合平衡
 def complete_module_text(code: str) -> bool:
     # 注释或字符串里出现的 module/endmodule 不算模块，先排除它们再计数。
