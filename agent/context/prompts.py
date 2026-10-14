@@ -189,14 +189,38 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 + "".join(f"[{pack_id}] {instructions}" for pack_id, instructions
                           in selected_conditional),
             ))
+        full_source_rules = (
+            "- Complete RTL format: one code block opening with ```verilog and closing with ```.\n"
+            "- Include the complete synthesizable DUT and every required helper module, "
+            "with all declarations, statements and endmodule statements.\n"
+            "- Do not generate // line comments or /* ... */ block comments in the RTL. "
+            "These markers inside string literals are not comments.\n"
+            "- Do not omit required code or replace it with placeholders, TODOs or ellipses.\n"
+        )
         if not repair_response or repair_full_source or response_feedback:
             output = ("- Return ONLY one complete verilog code fence containing the synthesizable DUT and all helpers.\n"
-                      "- Do not return a diff, prose or a testbench.\n")
+                      "- Do not return a diff, prose or a testbench.\n" + full_source_rules)
         else:
             output = ("- Return one diff code fence with exact headers --- previous.sv and +++ revised.sv.\n"
                       "- Match patch context exactly to Current source. If an exact patch cannot be produced, "
                       "return one complete verilog code fence instead.\n"
-                      "- Return one format only, without prose or a testbench.\n")
+                      "- Use valid @@ -old_start,old_count +new_start,new_count @@ hunk headers. "
+                      "Hunk line counts must match their headers. Prefix context lines with a space, "
+                      "deleted lines with - and added lines with +.\n"
+                      "- Context and deleted lines must match Current source exactly, including existing comments. "
+                      "Do not add // line comments or /* ... */ block comments in added lines. "
+                      "These markers inside string literals are not comments.\n"
+                      "- Include every required change. Omit unchanged regions outside the hunks; "
+                      "the host applies the patch to Current source to reconstruct complete RTL.\n"
+                      "- Return one format only, without prose or a testbench. "
+                      "For a complete RTL fallback, follow these rules:\n" + full_source_rules)
+        output += (
+            "- Return exactly one required code fence, with no text outside it.\n"
+            "- Return only one implementation or patch, not examples, alternative implementations or intermediate drafts.\n"
+            "- Do not output explanations, reasoning or self-corrections, inside or outside the code block.\n"
+            "- These rules govern response format; preserve all functionality and interface requirements in the specification.\n"
+            "- End the response immediately after the closing code fence.\n"
+        )
         sections.append(("system", "output_format",
                          "\n## Output for this request (overrides Skill format preferences)\n" + output))
         referenced_ids = []
