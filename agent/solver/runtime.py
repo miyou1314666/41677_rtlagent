@@ -527,6 +527,8 @@ class Runtime:
         feedback = ""
         response_feedback = ""
         rejected_response = ""
+        duplicate_count = 0
+        duplicate_feedback = None
         stop = "round_limit"
         verification = "not_run"
         selected_number = None
@@ -801,6 +803,7 @@ class Runtime:
                             len(candidate.encode()) <= REPAIR_SMALL_SOURCE_BYTES or bool(response_feedback))),
                         response_feedback=response_feedback,
                         rejected_response=rejected_response,
+                        duplicate_feedback=duplicate_feedback,
                         max_context_tokens=self.limits.context_tokens,
                         problem_definition=problem if self.skills_enabled else None,
                         guidance=active_guidance if self.skills_enabled else None,
@@ -921,6 +924,7 @@ class Runtime:
                         reply.content, parent_source=parent_source,
                         allow_patch=repair_call)
                 except CandidateResponseError as exc:
+                    duplicate_feedback = None
                     response_feedback = str(exc)
                     rejected_response = reply.content if repair_call else ""
                     events.emit(
@@ -947,6 +951,7 @@ class Runtime:
             candidate = extracted.source
             response_feedback = ""
             rejected_response = ""
+            duplicate_feedback = None
             events.emit(
                 "extract_rtl", "result", round=round_number, rc=0,
                 stage=stage_name, repair=repair_call,
@@ -955,8 +960,31 @@ class Runtime:
                 patch_hunks=extracted.patch_hunks)
             digest = hashlib.sha256(candidate.encode()).hexdigest()
             if digest in observed:
-                stop = "repeated_candidate"
-                break
+                duplicate_count += 1
+                repeated_record = next(item for item in archive.summary["attempts"]
+                                       if item["candidate_hash"] == digest)
+                retry_duplicate = (duplicate_count == 1 and parent_attempt is not None
+                                   and round_number < self.limits.rounds)
+                events.emit("candidate_duplicate", "result", round=round_number,
+                            sha256=digest, duplicate_count=duplicate_count,
+                            repeated_attempt_id=repeated_record["attempt_id"],
+                            parent_attempt_id=(f"attempt_{parent_attempt:03d}"
+                                               if parent_attempt is not None else None),
+                            retry=retry_duplicate,
+                            observation_ref=(repair_observation or {}).get("archive_ref"))
+                if not retry_duplicate:
+                    stop = "repeated_candidate"
+                    break
+                duplicate_feedback = {
+                    "parent_attempt_id": parent_record["attempt_id"],
+                    "parent_candidate_hash": "sha256:" + parent_record["candidate_hash"],
+                    "repeated_attempt_id": repeated_record["attempt_id"],
+                    "repeated_candidate_hash": "sha256:" + digest,
+                    "observation_ref": repair_observation["archive_ref"],
+                }
+                # The next round reloads the failed parent and its original observation.
+                # This retry consumes the existing round budget, never a new allowance.
+                continue
             observed.add(digest)
             staging = output.write("candidate.sv", candidate)
             basis = {"source_hashes": [item["content_hash"] for item in sources],

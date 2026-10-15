@@ -48,6 +48,23 @@ class OutputFormatTests(unittest.TestCase):
                                         if s["name"] == "output_format"))
         self.assertEqual(len(set(formats)), 1)
 
+    def test_duplicate_recovery_uses_the_same_explicit_full_source_contract(self):
+        digest = "sha256:" + hashlib.sha256(PARENT.encode()).hexdigest()
+        ref = "attempts/attempt_002/observations/static.json"
+        observation = {"attempt_id": "attempt_002", "candidate_hash": digest,
+                       "archive_ref": ref, "outcome": "failed",
+                       "cause": {"owner": "candidate", "actionable": True, "retryable": True},
+                       "diagnostic": {"summary": "output does not invert input"}}
+        for ident, repeated_hash in (("attempt_002", digest), ("attempt_001", "sha256:" + "0" * 64)):
+            with self.subTest(repeated=ident):
+                bundle = self.request(repair_response=True, observation=observation,
+                                      duplicate_feedback={
+                                          "parent_attempt_id": "attempt_002", "parent_candidate_hash": digest,
+                                          "repeated_attempt_id": ident, "repeated_candidate_hash": repeated_hash,
+                                          "observation_ref": ref})
+                self.assertEqual(bundle.messages[0], self.request().messages[0])
+                self.assertIn(PARENT, bundle.messages[1]["content"])
+                self.assertIn("output does not invert input", bundle.messages[1]["content"])
 
     def test_patch_request_has_no_example_or_protocol_change(self):
         bundle = self.request(repair_response=True)

@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from agent.context.guidance import model_guidance_view
-from agent.context.observation import (model_additional_diagnostics, model_diagnostic_message, model_observation_view,
+from agent.context.observation import (model_additional_diagnostics, model_diagnostic_message, model_duplicate_view, model_observation_view,
                                        model_repair_focus)
 from agent.context.problem import (annotate_referenced_requirements,
                                    focused_requirement_ids, model_problem_view,
@@ -113,6 +113,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                    repair_full_source: bool = False,
                    response_feedback: str = "",
                    rejected_response: str = "",
+                   duplicate_feedback: dict[str, str] | None = None,
                    max_context_tokens: int | None = None,
                    problem_definition: dict[str, Any] | None = None,
                    guidance: dict[str, Any] | None = None,
@@ -134,6 +135,11 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         raise ValueError("a rejected response requires repair format feedback")
     if repair_response and not candidate:
         raise ValueError("repair responses require a complete parent candidate")
+    duplicate_view = None
+    if duplicate_feedback is not None:
+        if not repair_response or response_feedback or rejected_response:
+            raise ValueError("Duplicate feedback requires a repair without format rejection feedback")
+        duplicate_view = model_duplicate_view(duplicate_feedback, observation, candidate)
     observation_view = model_observation_view(observation) if observation else None
     additional_diagnostics = (model_additional_diagnostics(observation, observation_view)
                               if repair_response and observation is not None
@@ -224,6 +230,18 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
     if repair_response and response_feedback:
         task = ("- The previous response was rejected and was not applied.\n"
                 "- Use Current source as the repair base.\n" + task)
+    if duplicate_view:
+        if duplicate_view["same_parent"]:
+            task = ("- The last response exactly repeats Current source; no RTL edit was made. "
+                    "The error in Current check remains unresolved.\n" + task)
+        else:
+            task = (f"- The last response returned the earlier {duplicate_view['repeated_attempt_id']} "
+                    f"and was rejected. Repair Current source ({duplicate_view['parent_attempt_id']}) "
+                    "using its Current check; do not restore the earlier candidate.\n" + task)
+        task += ("- Do not return Current source unchanged or resubmit any earlier rejected candidate. "
+                 "Apply the correction required above to the RTL statements; changes limited to "
+                 "comments or whitespace do not resolve the diagnostic.\n")
+
     def render(selected_guidance):
         sections = [("system", "system_policy", SYSTEM)]
         if stage_instructions:
@@ -253,7 +271,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 "These markers inside string literals are not comments.\n"
                 "- Do not omit required code or replace it with placeholders, TODOs or ellipses.\n"
         )
-        if not repair_response or repair_full_source or response_feedback:
+        if not repair_response or repair_full_source or response_feedback or duplicate_view:
             output = ("- Return ONLY one complete verilog code fence containing the synthesizable DUT and all helpers.\n"
                       "- Do not return a diff, prose or a testbench.\n" + full_source_rules)
         else:

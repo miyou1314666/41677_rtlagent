@@ -1054,7 +1054,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "verification_failed")
 
     def test_repeated_bad_candidate_stops(self):
-        result, output, model, calls, _ = self.run_solve([BAD, BAD], [])
+        result, output, model, calls, _ = self.run_solve([BAD, BAD, BAD], [])
         self.assertEqual(result["stop_reason"], "repeated_candidate")
         self.assertEqual(output.read("solution.v"), "")
         self.assertFalse(calls)
@@ -1068,7 +1068,7 @@ class RuntimeTests(unittest.TestCase):
         for reply in (BAD, unchanged_patch):
             with self.subTest(format="patch" if reply == unchanged_patch else "source"):
                 result, output, model, calls, _ = self.run_solve(
-                    [BAD, reply], [], allow_unverified=True)
+                    [BAD, reply], [], allow_unverified=True, limits=Limits(rounds=2))
                 self.assertEqual(result["stop_reason"], "repeated_candidate")
                 self.assertEqual(len(model.contexts), 2)
                 self.assertFalse(calls)
@@ -1076,11 +1076,105 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(len(archive_result["attempts"]), 1)
                 self.assertEqual(output.read("solution.v"), BAD)
 
+    def test_duplicate_repair_uses_remaining_round_without_rechecking_duplicate(self):
+        for enabled in (False, True):
+            with self.subTest(skills_enabled=enabled):
+                result, output, model, calls, trace = self.run_solve(
+                    [BAD, BAD, GOOD], [ToolResult("passed", "checked")],
+                    skills_enabled=enabled)
+                self.assertEqual(result["stop_reason"], "checks_passed")
+                self.assertEqual(output.read("solution.v"), GOOD)
+                self.assertEqual(calls, [GOOD])
+                self.assertEqual(len(model.contexts), 3)
+                self.assertIn("exactly repeats", str(model.contexts[2]))
+                self.assertIn("Current check", str(model.contexts[2]))
+                self.assertIn("no RTL edit was made", str(model.contexts[2]))
+                self.assertIn("remains unresolved", str(model.contexts[2]))
+                duplicates = [row for row in trace if row["tool"] == "candidate_duplicate"]
+                self.assertEqual(len(duplicates), 1)
+                self.assertTrue(duplicates[0]["retry"])
+                self.assertEqual(duplicates[0]["parent_attempt_id"], "attempt_001")
+                self.assertEqual(duplicates[0]["repeated_attempt_id"], "attempt_001")
+                self.assertTrue(duplicates[0]["observation_ref"])
+                archive_result = json.loads((output.root / "runs/test/result.json").read_text())
+                self.assertEqual(len(archive_result["attempts"]), 2)
+                self.assertEqual(archive_result["attempts"][1]["parent_attempt_id"], "attempt_001")
 
+    def test_duplicate_repair_preserves_crlf_source_and_publication_identity(self):
+        bad = ("module TopModule(input a, output reg y);\r\n"
+               "always @(*) begin\r\ny = a;\r\nendmodule\n")
+        good = bad.replace("endmodule\n", "end\r\nendmodule\n")
+        for enabled in (False, True):
+            with self.subTest(skills_enabled=enabled):
+                result, output, model, calls, _ = self.run_solve(
+                    [bad, bad, good], [ToolResult("passed", "checked")],
+                    skills_enabled=enabled)
+                self.assertEqual(result["stop_reason"], "checks_passed")
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(output.read("solution.v"), good)
+                self.assertIn(bad, model.contexts[2][-1]["content"])
+                self.assertIn("exactly repeats Current source", model.contexts[2][-1]["content"])
+                self.assertIn("`begin` / `end`", model.contexts[2][-1]["content"])
+                archive = RunArtifacts.open(output.root / "runs", "test")
+                observation = json.loads((archive.path /
+                    "attempts/attempt_001/observations/static.json").read_text(encoding="utf-8"))
+                digest = hashlib.sha256(bad.encode("utf-8")).hexdigest()
+                self.assertEqual(observation["candidate_hash"], "sha256:" + digest)
+                structure = next(gate for gate in observation["gates"]
+                                 if gate["name"] == "source_structure")
+                self.assertEqual(structure["evidence"]["source_sha256"], digest)
+                output.write("solution.v", "")
+                runtime = Runtime(SequenceModel([]), self.fail, Limits(), skills_enabled=enabled,
+                                  selftest_mode="off")
+                record = runtime.recover_publication(archive=archive, output=output)
+                self.assertEqual(output.read("solution.v"), good)
+                self.assertEqual(record["selected_candidate_hash"],
+                                 "sha256:" + hashlib.sha256(good.encode("utf-8")).hexdigest())
 
+    def test_second_duplicate_stops_even_with_rounds_remaining(self):
+        result, _, model, calls, _ = self.run_solve(
+            [BAD, BAD, BAD], [], limits=Limits(rounds=4))
+        self.assertEqual(result["stop_reason"], "repeated_candidate")
+        self.assertEqual(len(model.contexts), 3)
+        self.assertFalse(calls)
 
+    def test_repeated_older_candidate_keeps_latest_failed_parent(self):
+        other_bad = BAD.replace("Wrong", "WrongAgain")
+        result, output, model, calls, _ = self.run_solve(
+            [BAD, other_bad, BAD, GOOD], [ToolResult("passed", "checked")],
+            limits=Limits(rounds=4))
+        self.assertEqual(result["stop_reason"], "checks_passed")
+        self.assertEqual(calls, [GOOD])
+        self.assertIn("WrongAgain", str(model.contexts[3]))
+        self.assertIn("returned the earlier attempt_001", str(model.contexts[3]))
+        self.assertIn("Repair Current source (attempt_002)", str(model.contexts[3]))
+        self.assertNotIn("exactly repeats Current source", str(model.contexts[3]))
+        archive_result = json.loads((output.root / "runs/test/result.json").read_text())
+        self.assertEqual(len(archive_result["attempts"]), 3)
+        self.assertEqual(archive_result["attempts"][2]["parent_attempt_id"], "attempt_002")
 
+    def test_unchanged_patch_can_recover_with_remaining_round(self):
+        unchanged_patch = ("```diff\n--- previous.sv\n+++ revised.sv\n"
+                           "@@ -1 +1 @@\n-" + BAD.splitlines()[0]
+                           + "\n+" + BAD.splitlines()[0] + "\n```")
+        result, output, model, calls, _ = self.run_solve(
+            [BAD, unchanged_patch, GOOD], [ToolResult("passed", "checked")])
+        self.assertEqual(result["stop_reason"], "checks_passed")
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertEqual(calls, [GOOD])
+        self.assertIn("exactly repeats", str(model.contexts[2]))
 
+    def test_format_error_after_duplicate_does_not_reuse_stale_repeat_feedback(self):
+        result, output, model, calls, _ = self.run_solve(
+            [BAD, BAD, "No corrected RTL", GOOD], [ToolResult("passed", "checked")],
+            limits=Limits(rounds=4))
+        self.assertEqual(result["stop_reason"], "checks_passed")
+        self.assertEqual(output.read("solution.v"), GOOD)
+        self.assertEqual(calls, [GOOD])
+        self.assertIn("exactly repeats Current source", str(model.contexts[2]))
+        self.assertNotIn("exactly repeats Current source", str(model.contexts[3]))
+        self.assertIn("No corrected RTL", str(model.contexts[3]))
+        self.assertIn(BAD, model.contexts[3][-1]["content"])
 
     def test_known_failed_rtl_not_published_in_strict_mode(self):
         result, output, _, _, _ = self.run_solve(

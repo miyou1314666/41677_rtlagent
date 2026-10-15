@@ -164,6 +164,43 @@ def model_additional_diagnostics(observation: dict, primary: dict) -> list[dict]
     return result
 
 
+def model_duplicate_view(feedback: dict, observation: dict, source: str) -> dict:
+    """Bind a rejected duplicate to the failed parent actually being repaired.
+
+    Runtime identifies the archived match; this projection cannot infer that an
+    older candidate has the latest parent's diagnostic.
+    """
+    if not isinstance(feedback, dict) or not isinstance(observation, dict):
+        raise ValueError("Duplicate feedback requires a candidate observation")
+    fields = ("parent_attempt_id", "parent_candidate_hash", "repeated_attempt_id",
+              "repeated_candidate_hash", "observation_ref")
+    if any(not isinstance(feedback.get(key), str) or not feedback[key] for key in fields):
+        raise ValueError("Duplicate feedback requires complete candidate identities")
+    for key in ("parent_attempt_id", "repeated_attempt_id"):
+        if not re.fullmatch(r"attempt_[0-9]{3}", feedback[key]):
+            raise ValueError("Duplicate feedback has an invalid attempt identity")
+    for key in ("parent_candidate_hash", "repeated_candidate_hash"):
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", feedback[key]):
+            raise ValueError("Duplicate feedback has an invalid candidate hash")
+    cause = observation.get("cause") or {}
+    digest = "sha256:" + hashlib.sha256(source.encode("utf-8")).hexdigest()
+    if (feedback["parent_attempt_id"] != observation.get("attempt_id")
+            or feedback["parent_candidate_hash"] != digest
+            or observation.get("candidate_hash") != digest
+            or feedback["observation_ref"] != observation.get("archive_ref")
+            or observation.get("outcome", observation.get("status")) != "failed"
+            or cause.get("owner") != "candidate"
+            or cause.get("actionable") is not True or cause.get("retryable") is not True):
+        raise ValueError("Duplicate feedback does not identify the actionable failed parent")
+    same_parent = feedback["repeated_attempt_id"] == feedback["parent_attempt_id"]
+    if (same_parent != (feedback["repeated_candidate_hash"] == digest)
+            or feedback["repeated_attempt_id"] > feedback["parent_attempt_id"]):
+        raise ValueError("Duplicate feedback has inconsistent historical identity")
+    return {"same_parent": same_parent,
+            "parent_attempt_id": feedback["parent_attempt_id"],
+            "repeated_attempt_id": feedback["repeated_attempt_id"]}
+
+
 def model_repair_focus(observation: dict, view: dict, source: str) -> dict | None:
     """Locate the primary error only when both records identify this exact source.
 
