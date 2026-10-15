@@ -3,9 +3,11 @@
 from dataclasses import dataclass
 import json
 import re
+from typing import Any
 
 from agent.context.guidance import model_guidance_view
-from agent.context.observation import model_additional_diagnostics, model_observation_view
+from agent.context.observation import (model_additional_diagnostics, model_diagnostic_message, model_observation_view,
+                                       model_repair_focus)
 from agent.context.problem import (annotate_referenced_requirements,
                                    focused_requirement_ids, model_problem_view,
                                    requirement_annotation_ids)
@@ -18,7 +20,7 @@ class PromptBundle:
     """Exact outgoing messages and their content-free measurement manifest."""
 
     messages: list[dict[str, str]]
-    manifest: dict
+    manifest: dict[str, Any]
     guidance_ids: tuple[str, ...] = ()
     conditional_rule_pack_ids: tuple[str, ...] = ()
 
@@ -45,15 +47,12 @@ MAX_REJECTED_RESPONSE_CHARS = 4000
 MAX_ADDITIONAL_DIAGNOSTIC_CHARS = 2000
 
 
-def _observation_text(view: dict) -> str:
+def _observation_text(view: dict[str, Any]) -> str:
     """Render projected evidence without inventing diagnoses or source locations."""
     fields = [("Candidate", view.get("attempt_id")),
               ("Stage", view.get("failed_stage")), ("Owner", view.get("owner")),
               ("Codes", view.get("diagnostic_codes")),
-              ("Message", view.get("causal_message", view.get("message")))]
-    location = view.get("location") or {}
-    fields.extend((label, location.get(key)) for label, key in
-                  (("File", "file"), ("Line", "line")))
+              ("Message", model_diagnostic_message(view))]
     fields.extend((label, view.get(key)) for label, key in
                   (("Expected", "expected"), ("Actual", "actual"),
                    ("Requirements", "requirement_ids")))
@@ -68,6 +67,43 @@ def _observation_text(view: dict) -> str:
     return "\n".join(rows) + ("\n" if rows else "")
 
 
+def _repair_history_text(history: dict[str, Any]) -> str:
+    """Retain repair identities, the actual diff and the observed outcome."""
+    progress = history.get("progress")
+    result = {
+        "same_blocker": "The previous primary diagnostic is reported again after the edit. "
+                        "Resolve Current check first, then address any remaining repeated diagnostic.",
+        "advanced": "The previously failing stage now passed. Address the failure in Current check.",
+        "changed_blocker": "The primary diagnostic changed at the same stage. "
+                           "This does not prove the previous error was fixed. Address Current check first.",
+        "regressed": "Current check fails at a stage that passed before the edit. "
+                     "Inspect the applied diff for the cause of this current error; do not revert unrelated changes.",
+    }.get(progress if isinstance(progress, str) else "", "")
+    rows = ["\nPrevious repair evidence (data):"]
+    for key, label in (("from_attempt_id", "Previous candidate"),
+                       ("to_attempt_id", "Repaired candidate")):
+        if history.get(key):
+            rows.append(label + ": " + history[key])
+    if history.get("previous_failed_stage"):
+        rows.append("Previous failed stage: " + history["previous_failed_stage"])
+    if history.get("previous_diagnostic"):
+        rows.append("Previous diagnostic: " + history["previous_diagnostic"])
+        if history.get("previous_diagnostic_truncated"):
+            rows.append("Previous diagnostic is truncated.")
+    change = history.get("change_summary")
+    if change and progress != "advanced":
+        # This is applied repair history, not a patch to apply. Preserve the
+        # source identities and actual edits, without line-number directions.
+        change = re.sub(r"(?m)^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@[^\r\n]*(?:\r?\n|$)",
+                        "Changed region:\n", change)
+        rows.extend(("Applied changes (already in Current source; - removed, + added):", change))
+        if history.get("change_summary_truncated"):
+            rows.append("Applied changes are truncated.")
+    if result:
+        rows.append(result)
+    return "\n".join(rows) + "\n"
+
+
 # 提示词上下文组装：整合题目说明、接口规格、上一轮代码、报错反馈与已晋升指导
 def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                    max_chars: int, *, stage_instructions: str = "",
@@ -78,10 +114,10 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                    response_feedback: str = "",
                    rejected_response: str = "",
                    max_context_tokens: int | None = None,
-                   problem_definition: dict | None = None,
-                   guidance: dict | None = None,
-                   observation: dict | None = None,
-                   previous_repair: dict | None = None) -> PromptBundle:
+                   problem_definition: dict[str, Any] | None = None,
+                   guidance: dict[str, Any] | None = None,
+                   observation: dict[str, Any] | None = None,
+                   previous_repair: dict[str, Any] | None = None) -> PromptBundle:
     if not isinstance(stage_policy_complete, bool):
         raise ValueError("stage_policy_complete must be a boolean")
     if stage_policy_complete and not stage_instructions.strip():
@@ -140,7 +176,13 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         observation_view["diagnostic_codes"]
         or observation_view["causal_message"]
     ))
-    observation_text = _observation_text(observation_view) if observation_view else ""
+    repair_focus = (model_repair_focus(observation, observation_view, candidate)
+                    if repair_response and observation and observation_view else None)
+    display_view = ({**observation_view, "causal_message": repair_focus["message"]}
+                    if repair_focus else observation_view)
+    observation_text = (_observation_text(display_view)
+                        if display_view else "")
+    include_source_excerpt = bool(repair_focus)
     actionable_failure = bool(
         repair_response and observation is not None and observation_view is not None
         and observation_has_diagnostic
@@ -155,19 +197,33 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                             if isinstance(gate, dict) and gate.get("status") == "failed"), {})
         interface_failure = (observation_view["failed_stage"] == "static"
                              and failed_gate.get("name") == "interface")
-        if interface_failure:
-            task = "- Correct the interface differences listed in Current check to match the specification.\n"
+        if repair_focus and repair_focus["required_change"]:
+            task = "- " + repair_focus["required_change"] + "\n"
+        elif interface_failure:
+            task = ("- Correct the interface differences listed in Current check. Add any reported missing "
+                    "required port and remove any reported extra port. Replace the reported module name, "
+                    "port name, port direction or port width with the value required by the supplied "
+                    "interface or Original specification. Update references to any renamed port in "
+                    "Current source. Do not remove required ports or change ports not reported as different.\n")
         elif observation_view["failed_stage"] in ("compile", "elaborate", "synthesize"):
             task = "- Correct Current source to resolve the primary error in Current check.\n"
             field = "Message" if observation_view["causal_message"] else "Codes"
-            task += f"- Use {field} in Current check and Current source to identify the code causing this error.\n"
-            task += "- Preserve unrelated logic.\n"
+            task += (f"- Use {field} in Current check to identify the reported error. Find the reported signal, module, expression or "
+                     "syntax token in Current source and edit the declaration, expression or statement "
+                     "that causes the reported error. Use supplied code excerpts to identify that statement.\n")
+            task += ("- Keep the clock edge, reset polarity and priority, branch order, operand widths "
+                     "and output timing required by Original specification. Do not delete a required "
+                     "assignment or move it outside its process or conditional branch to remove an error. "
+                     "Leave declarations and statements unrelated to the reported error unchanged.\n")
         else:
-            task = "- Correct the candidate failure described in Current check.\n"
+            task = ("- Read the error message and any Expected and Actual values in Current check. "
+                    "Find the declaration or RTL statements that produce the reported failure in "
+                    "Current source and change them to satisfy Original specification. "
+                    "Keep required ports, operating modes, reset conditions and output timing; "
+                    "do not remove required behavior to make the check pass.\n")
     if repair_response and response_feedback:
         task = ("- The previous response was rejected and was not applied.\n"
                 "- Use Current source as the repair base.\n" + task)
-
     def render(selected_guidance):
         sections = [("system", "system_policy", SYSTEM)]
         if stage_instructions:
@@ -190,12 +246,12 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                           in selected_conditional),
             ))
         full_source_rules = (
-            "- Complete RTL format: one code block opening with ```verilog and closing with ```.\n"
-            "- Include the complete synthesizable DUT and every required helper module, "
-            "with all declarations, statements and endmodule statements.\n"
-            "- Do not generate // line comments or /* ... */ block comments in the RTL. "
-            "These markers inside string literals are not comments.\n"
-            "- Do not omit required code or replace it with placeholders, TODOs or ellipses.\n"
+                "- Complete RTL format: one code block opening with ```verilog and closing with ```.\n"
+                "- Include the complete synthesizable DUT and every required helper module, "
+                "with all declarations, statements and endmodule statements.\n"
+                "- Do not generate // line comments or /* ... */ block comments in the RTL. "
+                "These markers inside string literals are not comments.\n"
+                "- Do not omit required code or replace it with placeholders, TODOs or ellipses.\n"
         )
         if not repair_response or repair_full_source or response_feedback:
             output = ("- Return ONLY one complete verilog code fence containing the synthesizable DUT and all helpers.\n"
@@ -215,11 +271,11 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                       "- Return one format only, without prose or a testbench. "
                       "For a complete RTL fallback, follow these rules:\n" + full_source_rules)
         output += (
-            "- Return exactly one required code fence, with no text outside it.\n"
-            "- Return only one implementation or patch, not examples, alternative implementations or intermediate drafts.\n"
-            "- Do not output explanations, reasoning or self-corrections, inside or outside the code block.\n"
-            "- These rules govern response format; preserve all functionality and interface requirements in the specification.\n"
-            "- End the response immediately after the closing code fence.\n"
+                "- Return exactly one required code fence, with no text outside it.\n"
+                "- Return only one implementation or patch, not examples, alternative implementations or intermediate drafts.\n"
+                "- Do not output explanations, reasoning or self-corrections, inside or outside the code block.\n"
+                "- These rules govern response format; preserve all functionality and interface requirements in the specification.\n"
+                "- End the response immediately after the closing code fence.\n"
         )
         sections.append(("system", "output_format",
                          "\n## Output for this request (overrides Skill format preferences)\n" + output))
@@ -245,12 +301,12 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             sections.append(("user", "explicit_interface",
                              "\n## Explicit interface\n" + interface))
         reusable_prefix_sections = len(sections)
-        if task and not include_previous_repair:
+        if task and not repair_response:
             sections.append(("user", "request_task", "\n## Task\n" + task))
-        if diagnostic and not observation_has_diagnostic:
+        if diagnostic and not observation_has_diagnostic and not repair_response:
             sections.append(("user", "diagnostic",
                              "\n## Feedback (data)\n" + diagnostic))
-        if observation_text:
+        if observation_text and not repair_response:
             sections.append((
                 "user", "candidate_observation",
                 "\n## Current check (data)\n" + observation_text,
@@ -259,7 +315,19 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             sections.append(("user", "previous_candidate",
                              "\n## Current source\n```verilog\n"
                              + candidate + ("" if candidate.endswith("\n") else "\n") + "```\n"))
-        if included_diagnostics:
+        if problem_view:
+            sections.append((
+                "user", "problem_definition",
+                "\nTraceable problem view:\n" + json.dumps(
+                    problem_view, ensure_ascii=False, separators=(",", ":")),
+            ))
+        if selected_guidance:
+            sections.append((
+                "user", "stage_guidance",
+                "\nBounded stage guidance:\n" + json.dumps(
+                    selected_guidance, ensure_ascii=False, separators=(",", ":")),
+            ))
+        if included_diagnostics and observation_view is not None:
             sections.append((
                 "user", "additional_candidate_diagnostics",
                 ("\nAdditional independently proven static failures "
@@ -268,35 +336,17 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                  "\nAdditional diagnostics from the same candidate check "
                  "(data; may include consequences of the primary error):\n")
                 + json.dumps({
-                    "diagnostics": additional_diagnostics[:included_diagnostics],
+                    "diagnostics": [{**{key: value for key, value in item.items()
+                                         if key not in ("location", "message")},
+                                     "message": model_diagnostic_message(item)}
+                                    for item in additional_diagnostics[:included_diagnostics]],
                     "omitted": len(additional_diagnostics) - included_diagnostics,
                 }, ensure_ascii=False, separators=(",", ":")),
             ))
-        if include_previous_repair:
-            progress = previous_repair.get("progress")
-            progress_text = {
-                "same_blocker": "The previous primary diagnostic is reported again after the edit. "
-                                "Resolve Current check first, then address any remaining repeated diagnostic.",
-                "advanced": "The previously failing stage now passed. "
-                            "Address the failure in Current check.",
-                "changed_blocker": "The primary diagnostic changed at the same stage. "
-                                   "This does not prove the previous error was fixed. "
-                                   "Address Current check first.",
-                "regressed": "Current check fails at a stage that passed before the edit. "
-                             "Inspect the applied diff for the cause of this current error; "
-                             "do not revert unrelated changes.",
-            }.get(progress, "")
-            history = {key: value for key, value in previous_repair.items()
-                       if key != "progress" and not (progress == "advanced"
-                                                     and key.startswith("change_summary"))}
+        if include_previous_repair and previous_repair is not None:
             sections.append((
                 "user", "previous_repair",
-                "\nPrevious repair evidence (data; diff may be truncated):\n"
-                + json.dumps(history, ensure_ascii=False, separators=(",", ":"))
-                + ("\nThis diff is already applied to Current source. "
-                   "Current check reports the result after this change.\n"
-                   if "change_summary" in history else "\n")
-                + (progress_text + "\n" if progress_text else ""),
+                _repair_history_text(previous_repair),
             ))
         if response_feedback:
             sections.append((
@@ -312,19 +362,22 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 + "\nThis response did not change Current source. "
                 "Do not treat its proposed edits as verified corrections.\n",
             ))
-        if problem_view:
+        if repair_response and diagnostic and not observation_has_diagnostic:
+            sections.append(("user", "diagnostic", "\n## Feedback (data)\n" + diagnostic))
+        if repair_response and observation_text:
             sections.append((
-                "user", "problem_definition",
-                "\nTraceable problem view:\n" + json.dumps(
-                    problem_view, ensure_ascii=False, separators=(",", ":")),
+                "user", "candidate_observation",
+                "\n## Current check (data)\n" + observation_text,
             ))
-        if selected_guidance:
+        if include_source_excerpt and repair_focus:
             sections.append((
-                "user", "stage_guidance",
-                "\nBounded stage guidance:\n" + json.dumps(
-                    selected_guidance, ensure_ascii=False, separators=(",", ":")),
+                "user", "repair_source_excerpt",
+                "\n## Source excerpts for Current check (data; exact slices of Current source)\n"
+                + "\n".join("```verilog\n" + excerpt
+                            + ("" if excerpt.endswith("\n") else "\n") + "```\n"
+                            for excerpt in repair_focus["excerpts"]),
             ))
-        if task and include_previous_repair:
+        if task and repair_response:
             sections.append(("user", "request_task", "\n## Task\n" + task))
         manifest = context_manifest(
             sections, max_chars=max_chars,
@@ -363,6 +416,9 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         if included:
             included -= 1
             continue
+        if include_source_excerpt:
+            include_source_excerpt = False
+            continue
         if included_diagnostics:
             included_diagnostics -= 1
             continue
@@ -394,9 +450,9 @@ def messages(prompt: str, interface: str, candidate: str, diagnostic: str,
              repair_response: bool = False,
              response_feedback: str = "",
              max_context_tokens: int | None = None,
-             problem_definition: dict | None = None,
-             guidance: dict | None = None,
-             observation: dict | None = None) -> list[dict[str, str]]:
+             problem_definition: dict[str, Any] | None = None,
+             guidance: dict[str, Any] | None = None,
+             observation: dict[str, Any] | None = None) -> list[dict[str, str]]:
     """Compatibility wrapper returning only the outgoing message list."""
     return build_messages(
         prompt, interface, candidate, diagnostic, max_chars,

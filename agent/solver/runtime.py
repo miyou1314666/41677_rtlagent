@@ -248,7 +248,7 @@ class Runtime:
             if number not in candidates:
                 raise ValueError("Publication record has no selected candidate")
             verified = candidates[number]["verified"]
-            source = archive.attempt_path(number).read_text(encoding="utf-8")
+            source = archive.attempt_path(number).read_bytes().decode("utf-8")
             digest = "sha256:" + hashlib.sha256(source.encode()).hexdigest()
             if (record.get("status") != "published"
                     or record.get("selected_attempt_id") != f"attempt_{number:03d}"
@@ -310,7 +310,7 @@ class Runtime:
             archive.validate_stage_evidence(
                 selected_number, require_static=selected_verified,
                 require_verification=selected_number in observations)
-            selected = archive.attempt_path(selected_number).read_text(encoding="utf-8")
+            selected = archive.attempt_path(selected_number).read_bytes().decode("utf-8")
             if selected_verified:
                 archive.select_final(
                     selected_number,
@@ -732,7 +732,7 @@ class Runtime:
                     raise ValueError("Repair handoff does not identify the failed candidate")
                 archive.validate_stage_evidence(parent_attempt,
                                                 require_verification=parent_attempt in observations)
-                candidate = archive.attempt_path(parent_attempt).read_text(encoding="utf-8")
+                candidate = archive.attempt_path(parent_attempt).read_bytes().decode("utf-8")
             tool_repair = None
             if parent_attempt is not None:
                 tool_repair = repair_candidate_declarations(candidate, repair_observation, top=top)
@@ -967,7 +967,7 @@ class Runtime:
             repair_record = None
             if parent_attempt is not None:
                 next_attempt = len(archive.summary["attempts"]) + 1
-                parent_code = archive.attempt_path(parent_attempt).read_text(encoding="utf-8")
+                parent_code = archive.attempt_path(parent_attempt).read_bytes().decode("utf-8")
                 source_diff = "".join(difflib.unified_diff(
                     parent_code.splitlines(keepends=True), candidate.splitlines(keepends=True),
                     fromfile=f"attempt_{parent_attempt:03d}", tofile=f"attempt_{next_attempt:03d}",
@@ -1016,7 +1016,7 @@ class Runtime:
             if candidate_next != "static_check":
                 raise ValueError(f"Unsupported transition from {code_stage} to {candidate_next}")
             use_stage(candidate_next)
-            archived_code = archived_source.read_text(encoding="utf-8")
+            archived_code = archived_source.read_bytes().decode("utf-8")
             (standalone, interface_result, arithmetic_result,
              counter_result) = review_text(
                 archived_code, prompt, interface, top,

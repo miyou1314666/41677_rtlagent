@@ -614,6 +614,10 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
             "stages": stages,
             "diagnostic": {"summary": diagnostic,
                            "source_ref": structured.get("source_ref"),
+                           **({"source_sha256": repair_diagnostic["source_sha256"]}
+                              if "source_sha256" in repair_diagnostic else {}),
+                           **({"repair_detail": repair_diagnostic["repair_detail"]}
+                              if "repair_detail" in repair_diagnostic else {}),
                            **({"log_lines": primary.get("log_lines", [])}
                               if primary is not None else {}),
                            "location": repair_diagnostic.get("location"),

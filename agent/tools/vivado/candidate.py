@@ -11,6 +11,7 @@ import time
 
 from agent.tools.types import Status, ToolResult
 from agent.tools.rtl import code_tokens
+from agent.tools.rtl_structure import assignment_scope_feedback
 from agent.tools.execution import native
 from agent.tools.vivado.flow import (ERROR_LINE, IDENTIFIER, tcl_quote, discover_tools,
                                      filesystem_error, tcl_error_handler, tcl_resource_error)
@@ -329,7 +330,8 @@ def _candidate_compile_diagnostic(details: dict, staged_source: Path) -> bool:
         return False
 
 
-def _rtl_failure_evidence(log: str, stage: str, staged_source: Path) -> list[dict]:
+def _rtl_failure_evidence(log: str, stage: str, staged_source: Path,
+                          source: str | None = None) -> list[dict]:
     """Find HDL diagnostics in the actual failed invocation, before truncation.
 
     Severity alone and arbitrary diagnostic families do not establish ownership.
@@ -348,6 +350,10 @@ def _rtl_failure_evidence(log: str, stage: str, staged_source: Path) -> list[dic
         r"|undefined system (?:function|task)|is not declared)\b", re.I)
     lines = log.splitlines()
     caught = _tcl_diagnostic_index(lines, stage)
+    source_lines = (re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", source)
+                    if source is not None else [])
+    source_location_reliable = source is not None and not re.search(
+        r"`line(?![A-Za-z0-9_$])", code_tokens(source))
     evidence = []
     for index, line in enumerate(lines):
         if not (ERROR_LINE.search(line) or index == caught) or not coded.match(line.strip()):
@@ -368,8 +374,17 @@ def _rtl_failure_evidence(log: str, stage: str, staged_source: Path) -> list[dic
                 continue
         elif not unlocated_hdl.search(line):
             continue
-        evidence.append({"owner": "candidate", "kind": "rtl_diagnostic",
-                         **primary})
+        issue = {"owner": "candidate", "kind": "rtl_diagnostic", **primary}
+        if (source is not None and source_location_reliable and location
+                and not isinstance(location.get("line"), bool)
+                and location["line"] <= len(source_lines)):
+            issue["source_sha256"] = hashlib.sha256(source.encode("utf-8")).hexdigest()
+            if (not evidence and stage == "compile"
+                    and re.search(r"\bsyntax error\b", primary["summary"], re.I)):
+                detail = assignment_scope_feedback(source, location["line"])
+                if detail is not None:
+                    issue["repair_detail"] = detail
+        evidence.append(issue)
     return evidence
 
 
@@ -515,10 +530,10 @@ exit 0
             elif result.cleanup_error:
                 message = f"{name} process cleanup failed: {result.cleanup_error}"
             elif process_failure:
-                code = process_exit.get("hex_code", str(result.returncode))
+                exit_code = process_exit.get("hex_code", str(result.returncode))
                 exception = process_exit.get("name")
                 message = (f"{name} process terminated abnormally with exit code "
-                           f"{result.returncode} ({code}"
+                           f"{result.returncode} ({exit_code}"
                            + (f" {exception}" if exception else "") + ")")
             elif not has_error and not license_error:
                 message = (f"{name} exited with code {result.returncode} without an error diagnostic"
@@ -544,7 +559,7 @@ exit 0
             environment = (name == "preflight" or result.timed_out or result.cleanup_error
                            or license_error or file_error or resource_error
                            or process_failure or not has_error)
-            rtl_issues = _rtl_failure_evidence(log, name, work / "solution.sv")
+            rtl_issues = _rtl_failure_evidence(log, name, work / "solution.sv", source=code)
             execution_issues = []
             for kind, present in (
                     ("preflight", name == "preflight"),

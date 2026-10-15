@@ -509,6 +509,22 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(extracted[-1]["response_format"], "unified_diff")
         self.assertEqual(extracted[-1]["candidate_chars"], len(GOOD))
 
+    def test_delimiter_failure_enters_repair_with_exact_expression_and_no_location_directions(self):
+        bad = "module TopModule(input a, output y);\nassign y = (a;\nendmodule\n"
+        for enabled in (False, True):
+            with self.subTest(skills_enabled=enabled):
+                result, output, model, calls, _ = self.run_solve(
+                    [bad, GOOD], [ToolResult("passed", "checked")], skills_enabled=enabled)
+                feedback = model.contexts[1][-1]["content"]
+                self.assertIn("Complete the `(` / `)` pair", feedback)
+                self.assertIn("assign y = (a;", feedback)
+                self.assertIn("operator grouping", feedback)
+                self.assertNotIn("- Line:", feedback)
+                self.assertNotRegex(feedback, r"(?:at|from) line \d+")
+                self.assertEqual(calls, [GOOD])
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(output.read("solution.v"), GOOD)
+
     def test_invalid_patch_is_not_archived_and_format_feedback_reaches_retry(self):
         invalid = ("```diff\n--- previous.sv\n+++ revised.sv\n"
                    "@@ -1 +1 @@\n-module Missing(); endmodule\n"
@@ -760,18 +776,17 @@ class RuntimeTests(unittest.TestCase):
                             ToolResult("passed", "checked")], skills_enabled=enabled)
                     self.assertNotIn("Previous repair evidence", model.contexts[1][-1]["content"])
                     prompt = model.contexts[2][-1]["content"]
-                    history = json.loads(prompt.split(
-                        "Previous repair evidence (data; diff may be truncated):\n", 1)[1].splitlines()[0])
-                    self.assertEqual(history["from_attempt_id"], "attempt_001")
-                    self.assertEqual(history["to_attempt_id"], "attempt_002")
-                    self.assertEqual(history["previous_diagnostic"], "syntax error near ':'")
-                    self.assertIn("-" + GOOD.rstrip(), history["change_summary"])
-                    self.assertIn("+" + second.rstrip(), history["change_summary"])
+                    history = prompt.split("Previous repair evidence (data):\n", 1)[1].split(
+                        "## Current check", 1)[0]
+                    self.assertIn("Previous diagnostic: syntax error near ':'", history)
+                    self.assertIn("-" + GOOD.rstrip(), history)
+                    self.assertIn("+" + second.rstrip(), history)
+                    self.assertIn("Applied changes (already in Current source", history)
                     self.assertIn(second_error, prompt)
                     if second_error == "syntax error near ':'":
                         self.assertIn("reported again after the edit", prompt)
                     else:
-                        self.assertIn("primary diagnostic changed at the same stage", prompt)
+                        self.assertIn("diagnostic changed at the same stage", prompt)
                     self.assertNotIn('"progress":', prompt)
                     self.assertEqual(calls, [GOOD, second, third])
                     self.assertEqual(result["selected_attempt"], 3)
@@ -782,9 +797,9 @@ class RuntimeTests(unittest.TestCase):
             [BAD, GOOD, third], [ToolResult("failed", "new synthesis error", True),
                                  ToolResult("passed", "checked")])
         prompt = model.contexts[2][-1]["content"]
-        history = json.loads(prompt.split(
-            "Previous repair evidence (data; diff may be truncated):\n", 1)[1].splitlines()[0])
-        self.assertEqual(history["previous_failed_stage"], "static")
+        history = prompt.split("Previous repair evidence (data):\n", 1)[1].split(
+            "## Current check", 1)[0]
+        self.assertIn("Previous failed stage: static", history)
         current = prompt.split("## Current check (data)\n", 1)[1].split("\n## Current source", 1)[0]
         self.assertIn("- Stage: synthesize\n", current)
         self.assertIn("- Message: new synthesis error\n", current)
@@ -1060,6 +1075,12 @@ class RuntimeTests(unittest.TestCase):
                 archive_result = json.loads((output.root / "runs/test/result.json").read_text())
                 self.assertEqual(len(archive_result["attempts"]), 1)
                 self.assertEqual(output.read("solution.v"), BAD)
+
+
+
+
+
+
 
     def test_known_failed_rtl_not_published_in_strict_mode(self):
         result, output, _, _, _ = self.run_solve(

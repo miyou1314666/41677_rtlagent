@@ -68,7 +68,10 @@ class PromptContextTests(unittest.TestCase):
                                 repair_response=True, observation=observation)
         user = bundle.messages[-1]["content"]
         self.assertIn("- Message: first line\n  second line\n", user)
-        self.assertIn("- File: rtl.sv\n- Line: 4\n", user)
+        self.assertNotIn("- File:", user)
+        self.assertNotIn("- Line:", user)
+        self.assertEqual(model_observation_view(observation)["location"],
+                         {"file": "rtl.sv", "line": 4})
         self.assertIn("- Expected: [0, 1]\n- Actual: 0\n", user)
         self.assertNotIn("- Stage:", user)
         self.assertNotIn("## Explicit interface", user)
@@ -90,8 +93,8 @@ class PromptContextTests(unittest.TestCase):
             self.assertIn("Correct the interface differences", user)
             self.assertIn("was rejected and was not applied", user)
             self.assertIn("Use Current source as the repair base", user)
-            self.assertLess(user.index("## Task"), user.index("## Current check"))
-            self.assertLess(user.index("## Current check"), user.index("## Current source"))
+            self.assertLess(user.index("## Current source"), user.index("## Current check"))
+            self.assertLess(user.index("## Current check"), user.index("## Task"))
             self.assertEqual(user.count(parent), 1)
             self.assertEqual(user.count("Missing output tick"), 1)
             self.assertIn("ONLY one complete verilog code fence", system)
@@ -179,13 +182,15 @@ class PromptContextTests(unittest.TestCase):
                         content = bundle.messages[-1]["content"]
                         task = content.split("## Task\n", 1)[1].split("## Current check", 1)[0]
                         self.assertIn("Use Message" if summary else "Use Codes", task)
-                        self.assertIn("Preserve unrelated logic", task)
+                        self.assertIn("Leave declarations and statements unrelated to the reported error unchanged", task)
+                        self.assertIn("clock edge, reset polarity and priority, branch order, operand widths", task)
+                        self.assertIn("Do not delete a required assignment or move it outside its process", task)
                         self.assertNotIn("related declarations", task)
                         self.assertNotIn("type conversion", task)
                         self.assertNotIn("Start at line", task)
                         self.assertNotIn("File in Current check", task)
-                        if location and location.get("line", 0) > 0:
-                            self.assertIn(f"- Line: {location['line']}\n", content)
+                        self.assertNotIn("- Line:", content)
+                        self.assertNotIn("- File:", content)
                         if summary:
                             self.assertEqual(content.count(summary), 1)
                         self.assertEqual(content.count(parent), 1)
@@ -210,8 +215,10 @@ class PromptContextTests(unittest.TestCase):
         payload = self.additional_payload(bundle)
         self.assertEqual([item["message"] for item in payload["diagnostics"]],
                          [same_code["summary"], other_line["summary"], unlocated["summary"]])
-        self.assertEqual([item["location"] for item in payload["diagnostics"]],
+        self.assertEqual([item["location"] for item in model_additional_diagnostics(
+            observation, model_observation_view(observation))],
                          [same_code["location"], other_line["location"], None])
+        self.assertTrue(all("location" not in item for item in payload["diagnostics"]))
         self.assertEqual(payload["diagnostics"][-1]["expected"], "4")
         self.assertEqual(payload["diagnostics"][-1]["actual"], "9")
         self.assertEqual(payload["omitted"], 0)
@@ -282,7 +289,9 @@ class PromptContextTests(unittest.TestCase):
         self.assertEqual(len(extra), 1)
         self.assertEqual(extra[0]["message"], "Missing port y")
         self.assertEqual(extra[0]["diagnostic_codes"], ["PORT"])
-        self.assertEqual(extra[0]["location"], {"file": "solution.sv", "line": 3})
+        self.assertNotIn("location", extra[0])
+        self.assertEqual(model_additional_diagnostics(observation, main)[0]["location"],
+                         {"file": "solution.sv", "line": 3})
         self.assertEqual(json.dumps(observation, sort_keys=True), original)
 
     def test_additional_diagnostics_have_a_separate_rendered_length_limit(self):
@@ -398,6 +407,16 @@ class PromptContextTests(unittest.TestCase):
                           "location": repeated["diagnostic"]["location"],
                           "diagnostic_codes": ["VRFC 10-4982"]}]
         self.assertEqual(compare_repair_progress(old, new), "same_blocker")
+        history = {"to_attempt_id": "attempt_002", "progress": "same_blocker",
+                   "previous_diagnostic": old["diagnostic"]["summary"],
+                   "change_summary": "-old\n+new"}
+        request = build_messages(PROMPT, "", "module Demo; endmodule", "", 20000,
+                                 repair_response=True, observation=new, previous_repair=history)
+        task = request.messages[-1]["content"].split("## Task\n", 1)[1]
+        self.assertIn("The previous primary diagnostic is reported again", request.messages[-1]["content"])
+        self.assertIn("Resolve Current check first", request.messages[-1]["content"])
+        self.assertIn("resolve the primary error in Current check", task)
+        self.assertNotIn("The diagnostic in Current check is still reported", task)
         new["issues"][0]["owner"] = "environment"
         self.assertEqual(compare_repair_progress(old, new), "changed_blocker")
 
@@ -449,9 +468,10 @@ class PromptContextTests(unittest.TestCase):
                 content = rich.messages[-1]["content"]
                 self.assertIn(text, content)
                 self.assertNotIn('"progress":', content)
-                self.assertIn(current["diagnostic"]["summary"], content)
+                self.assertIn("ERROR: [VRFC 10-4982] error near " + token, content)
+                self.assertNotIn("solution.sv:12", content)
                 if progress == "advanced":
-                    self.assertNotIn('"change_summary":', content)
+                    self.assertNotIn("Applied changes (already in Current source", content)
                 for budget in ({"max_chars": base.manifest["total_chars"]},
                                {"max_chars": 20000, "max_context_tokens": base.manifest[
                                    "estimated_input_tokens"]}):
@@ -474,7 +494,7 @@ class PromptContextTests(unittest.TestCase):
                                  previous_repair=history).messages[-1]["content"]
         self.assertIn("stage that passed before the edit", content)
         self.assertIn("do not revert unrelated changes", content)
-        self.assertIn('"change_summary":', content)
+        self.assertIn("Applied changes (already in Current source", content)
 
     def test_progress_unknown_preserves_original_feedback(self):
         current = self.progress_observation()
@@ -692,7 +712,8 @@ class PromptContextTests(unittest.TestCase):
         self.assertEqual(user.count("Remove both drivers."), 1)
         self.assertEqual(user.count("Clear the old result."), 1)
         self.assertIn('"diagnostic_codes":["START"]', user)
-        self.assertIn('"location":{"file":"candidate.sv","line":20}', user)
+        self.assertNotIn('"location":', user)
+        self.assertNotIn('"line":', user)
 
     def test_structured_observation_replaces_duplicate_feedback_in_prompt(self):
         observation = {

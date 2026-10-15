@@ -15,3 +15,8 @@ tests/fixtures/runtime_error_experience/failed_candidate.sv text eol=lf
 tests/fixtures/runtime_error_experience/repaired_candidate.sv text eol=lf
 tests/fixtures/runtime_error_experience/ansi_failed.sv text eol=lf
 tests/fixtures/runtime_error_experience/ansi_repaired.sv text eol=lf
+
+# 这些回归样本按原始内容校验；保留 LF 和历史 RTL 中的行尾空格。
+tests/fixtures/initial_system_policy_020.txt text eol=lf
+tests/fixtures/rtl_structure/* text eol=lf
+tests/fixtures/rtl_structure/*.sv whitespace=-blank-at-eol

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 
@@ -26,6 +27,23 @@ def _model_location(value) -> dict | None:
     if isinstance(line, int) and not isinstance(line, bool) and line > 0:
         location["line"] = line
     return location or None
+
+
+def model_diagnostic_message(view: dict) -> str:
+    """Remove diagnostic location directions, preserving quoted RTL and codes."""
+    message = view.get("causal_message", view.get("message")) or ""
+    location = _model_location(view.get("location")) or {}
+    filename, line = location.get("file"), location.get("line")
+    if filename and line:
+        path = re.escape(filename)
+        number = str(line)
+        message = re.sub(r"\s*\[" + path + ":" + number + r"(?::\d+)?\](?=\s*$)", "", message)
+        message = re.sub(r'File\s+"' + path + r'"\s+Line\s+' + number + r'\s*:\s*', "", message)
+    # Human location hints are not source text. Quoted tokens/literals remain
+    # unchanged, including bit widths, array indices and strings containing 'line'.
+    message = re.sub(r'"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])*\x27|`[^`]*`|(?P<hint>\s+(?:at|from) line \d+\b)',
+                     lambda match: "" if match.group("hint") else match[0], message)
+    return message
 
 
 def model_observation_view(observation: dict) -> dict:
@@ -146,6 +164,109 @@ def model_additional_diagnostics(observation: dict, primary: dict) -> list[dict]
     return result
 
 
+def model_repair_focus(observation: dict, view: dict, source: str) -> dict | None:
+    """Locate the primary error only when both records identify this exact source.
+
+    Tool offsets are character offsets into the unmodified source. Compiler line
+    locations are usable only after the tool has bound them to its staged RTL.
+    This projection neither parses RTL nor guesses a replacement or insertion.
+    """
+    digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+    if (view.get("owner") != "candidate"
+            or observation.get("cause", {}).get("actionable") is not True
+            or observation.get("outcome", observation.get("status")) != "failed"
+            or observation.get("candidate_hash") != "sha256:" + digest):
+        return None
+    if view.get("failed_stage") == "static":
+        gate = next((item for item in observation.get("gates", [])
+                     if isinstance(item, dict) and item.get("status") == "failed"), {})
+        evidence = gate.get("evidence") or {}
+        if (not isinstance(evidence, dict) or evidence.get("source_sha256") != digest
+                or gate.get("summary") != view.get("causal_message")
+                or evidence.get("diagnostic_code") not in (
+                    "FODEX-STATIC-STRUCTURE-001", "FODEX-STATIC-DELIMITER-001")):
+            return None
+        excerpts = _detail_excerpts(evidence, source, digest)
+        if excerpts is None:
+            return None
+        spans = evidence["source_spans"]
+        for name in ("opening", "closing"):
+            word, span = evidence.get(name), evidence.get(name + "_span")
+            if word is None and span is None:
+                continue
+            if (not isinstance(word, str) or not _valid_span(span, source)
+                    or source[span["start"]:span["end"]] != word
+                    or not any(area["start"] <= span["start"] < span["end"] <= area["end"]
+                               for area in spans)):
+                return None
+        error, action = evidence.get("error_message"), evidence.get("required_change")
+        if not isinstance(error, str) or not error or not isinstance(action, str) or not action:
+            return None
+        expected = ("Error: " + error + "\nCode excerpts:\n" + "\n---\n".join(excerpts)
+                    + "\nRequired change: " + action)
+        if gate["summary"] != expected:
+            return None
+        return {"message": error, "excerpts": excerpts, "required_change": action}
+    if view.get("failed_stage") not in ("compile", "elaborate", "synthesize"):
+        return None
+    diagnostic = observation.get("diagnostic") or {}
+    if diagnostic.get("source_sha256") != digest:
+        return None
+    location = view.get("location") or {}
+    line = location.get("line")
+    lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", source)
+    if (not isinstance(line, int) or isinstance(line, bool) or not 0 < line <= len(lines)
+            or not location.get("file")):
+        return None
+    message = model_diagnostic_message(view)
+    detail = diagnostic.get("repair_detail")
+    if isinstance(detail, dict) and detail.get("kind") == "module_scope_assignment":
+        excerpts = _detail_excerpts(detail, source, digest)
+        statement = detail.get("statement_span")
+        error, action = detail.get("error_message"), detail.get("required_change")
+        line_start = sum(len(item) for item in lines[:line - 1])
+        if (excerpts is not None and _valid_span(statement, source)
+                and statement["start"] < line_start + len(lines[line - 1])
+                and statement["end"] > line_start
+                and any(span["start"] <= statement["start"] < statement["end"] <= span["end"]
+                        for span in detail["source_spans"])
+                and isinstance(error, str) and error and isinstance(action, str) and action):
+            return {"message": message + "\n" + error, "excerpts": excerpts,
+                    "required_change": action}
+    # Whole lines only; an overlong line stays available in Current source.
+    start, end = line - 1, line
+    if len(lines[start]) > 600:
+        return None
+    # Include preceding closers even when a blank line/comment precedes the error.
+    for neighbor in range(4):
+        if start > 0 and len("".join(lines[start - 1:end])) <= 600:
+            start -= 1
+        if neighbor < 2 and end < len(lines) and len("".join(lines[start:end + 1])) <= 600:
+            end += 1
+    return {"message": message, "excerpts": ["".join(lines[start:end])],
+            "required_change": None}
+
+
+def _detail_excerpts(evidence: dict, source: str, digest: str) -> list[str] | None:
+    if evidence.get("source_sha256") != digest:
+        return None
+    spans, excerpts = evidence.get("source_spans"), evidence.get("excerpts")
+    if (not isinstance(spans, list) or not isinstance(excerpts, list)
+            or not 0 < len(spans) == len(excerpts) <= 2):
+        return None
+    for span, excerpt in zip(spans, excerpts):
+        if (not _valid_span(span, source) or source[span["start"]:span["end"]] != excerpt
+                or len(excerpt) > 600):
+            return None
+    return excerpts
+
+
+def _valid_span(span, source: str) -> bool:
+    return (isinstance(span, dict)
+            and type(span.get("start")) is int and type(span.get("end")) is int
+            and 0 <= span["start"] < span["end"] <= len(source))
+
+
 def _diagnostic_identity(view: dict) -> tuple | None:
     """Compare reported diagnostics, not inferred root causes or source identity."""
     message = view.get("causal_message", view.get("message"))
@@ -256,7 +377,7 @@ def model_previous_repair_view(attempt: dict, observation: dict, *,
     view = model_observation_view(observation)
     cause = observation.get("cause", {})
     change = repair.get("change_summary")
-    summary = view["causal_message"]
+    summary = model_diagnostic_message(view)
     if (view["owner"] != "candidate" or not cause.get("actionable")
             or not view["failed_stage"] or not summary
             or not isinstance(change, str) or not change):

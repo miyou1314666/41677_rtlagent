@@ -4,6 +4,7 @@ import re
 
 from agent.tools import rtl
 from agent.tools.rtl import code_tokens
+from agent.tools.rtl_structure import check_source_structure
 
 
 def interface_ports(source: str, top: str):
@@ -34,12 +35,20 @@ def review_text(code: str, prompt: str, interface: str, top: str, *, features=()
 def review_semantics(code: str, prompt: str, top: str, *, features=()):
     """Run conservative requirement-triggered source hazards after interface review."""
     delimiters = rtl.check_source_delimiters(code)
+    structure = check_source_structure(code)
+    source_checks = tuple((name, result) for name, result in (
+        ("source_delimiters", delimiters), ("source_structure", structure))
+        if result is not None)
+    if any(result.status == "failed" for _, result in source_checks):
+        # Semantic patterns assume well-formed scopes. Do not derive secondary
+        # behavioral diagnoses from a structurally broken candidate.
+        return source_checks
     scoped = rtl.module_code_view(code, top)
     if scoped is None:
-        return (("source_delimiters", delimiters),) if delimiters is not None else ()
+        return source_checks
     code = scoped
     checks = (
-        ("source_delimiters", delimiters),
+        *source_checks,
         ("reset_event_control",
          rtl.check_reset_event_control(code, prompt, top, features)),
         ("mixed_output_drivers", rtl.check_mixed_output_drivers(code, top)),

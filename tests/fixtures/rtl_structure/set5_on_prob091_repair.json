@@ -1,0 +1,7 @@
+{
+  "to_attempt_id": "attempt_002",
+  "previous_failed_stage": "static",
+  "previous_diagnostic": "Error: `endmodule` is reached while `begin` remains unclosed; its closing keyword is `end`.\nCode excerpts:\nalways @(posedge clk) begin\n---\nendmodule\nRequired change: Correct the nesting of `begin` / `end` and `endmodule`. Preserve branch and process ownership of assignments.",
+  "change_summary": "--- attempt_001\n+++ attempt_002\n@@ -38,14 +38,15 @@\n         endcase\n     end\n+end\n \n-    // Compute population count of history\n-    q <= (history[7] ? 4'h1 : 4'h0) +\n-         (history[6] ? 4'h1 : 4'h0) +\n-         (history[5] ? 4'h1 : 4'h0) +\n-         (history[4] ? 4'h1 : 4'h0) +\n-         (history[3] ? 4'h1 : 4'h0) +\n-         (history[2] ? 4'h1 : 4'h0) +\n-         (history[1] ? 4'h1 : 4'h0) +\n-         (history[0] ? 4'h1 : 4'h0);\n+// Compute population count of history\n+q <= (history[7] ? 4'h1 : 4'h0) +\n+     (history[6] ? 4'h1 : 4'h0) +\n+     (history[5] ? 4'h1 : 4'h0) +\n+     (history[4] ? 4'h1 : 4'h0) +\n+     (history[3] ? 4'h1 : 4'h0) +\n+     (history[2] ? 4'h1 : 4'h0) +\n+     (history[1] ? 4'h1 : 4'h0) +\n+     (history[0] ? 4'h1 : 4'h0);\n \n endmodule\n",
+  "change_summary_truncated": false
+}

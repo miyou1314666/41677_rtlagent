@@ -125,9 +125,12 @@ class ToolFailureRepairTests(unittest.TestCase):
                     self.assertEqual(result["selected_attempt"], 2)
                     self.assertEqual((root / "solution.v").read_text(encoding="utf-8"), repaired)
                     sent = "\n".join(message["content"] for message in model.contexts[1])
-                    self.assertIn(diagnostic, sent)
+                    visible_diagnostic = diagnostic.rsplit(" [solution.sv:", 1)[0]
+                    self.assertIn(visible_diagnostic, sent)
+                    self.assertNotIn("[solution.sv:", sent)
+                    self.assertIn(diagnostic, outcomes[0].evidence["report"]["diagnostic"]["primary"]["summary"])
                     check = sent.split("## Current check (data)\n", 1)[1].split("## Current source", 1)[0]
-                    self.assertIn("- Message: " + diagnostic, check.splitlines())
+                    self.assertIn("- Message: " + visible_diagnostic, check.splitlines())
                     self.assertTrue(any(row.get("stage") == "rtl-candidate-repair"
                                         for row in trace if row.get("tool") == "llm"))
 
