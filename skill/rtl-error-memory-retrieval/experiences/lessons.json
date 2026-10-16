@@ -227,6 +227,66 @@
         "policy_version": "bounded-declaration-repair-14b-review-v1",
         "evaluation_ref": "experience-review/reviews/procedural-assignment-variable-target.json"
       }
+    },
+    {
+      "id": "slang-sized-literal-negative-sign",
+      "kind": "error_lesson",
+      "applicability": [
+        "slang ExpectedVectorDigits with a minus sign between the base marker and digits of a sized integer literal; confirm this spelling in the reported source."
+      ],
+      "diagnostic_codes": [],
+      "stable_phrases": [
+        "pyslang DiagCode(ExpectedVectorDigits): expected vector literal digits"
+      ],
+      "match_conditions": {
+        "stages": [
+          "static"
+        ],
+        "tools": [
+          "fodex-static"
+        ],
+        "tool_versions": [
+          "1"
+        ],
+        "languages": [
+          "systemverilog"
+        ],
+        "rtl_constructs": [
+          "module_declaration"
+        ]
+      },
+      "cause": "A minus sign between a based integer literal's base marker and digits is invalid syntax.",
+      "actions": [
+        "Locate the minus sign after the base marker in the reported literal. Move it before the complete literal: 5'sd-8 becomes -5'sd8. Keep the original width, base, signed marker and digits.",
+        "Correct every reported literal with this sign placement. Preserve the value and surrounding operators."
+      ],
+      "counterindications": [],
+      "limitations": [
+        "This lesson covers misplaced minus signs in sized integer literals."
+      ],
+      "verification_scope": [
+        "static"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:66239fe990f1e7526a9549404d9655dd94ddec65ed70480ab4c496962fb19614",
+          "sha256:8df255096f946228f5a3e3e638c8d51f91887ba19cb7faf82bff825bc020ac4d",
+          "sha256:9302e9a4d21f02cee2d734bda0a250a612feeea82b1e3c7e98ba5225d840a097",
+          "sha256:b1dcd0cc9b5a66af154af9412d4a396882e636e2fff5ba89ac1f9c6dbc1cba65",
+          "sha256:0b81e9652715fe66136ed646321e08aef89ac35b0953a6c2ff4da90196037646",
+          "sha256:386c1a0fbc10eebd669a6cc86d6e047c5ee8c157be31fe01631f4ce1ca6b5903"
+        ],
+        "evidence_refs": [
+          "tests/integration/test_negative_literal_knowledge.py",
+          "tests/fixtures/runtime_error_experience/negative_literal_review.json"
+        ]
+      },
+      "trust_state": "promoted",
+      "promotion": {
+        "reviewer": "Codex; explicitly authorized by project user",
+        "policy_version": "user-authorized-literal-syntax-v1",
+        "evaluation_ref": "tests/fixtures/runtime_error_experience/negative_literal_review.json"
+      }
     }
   ]
 }
