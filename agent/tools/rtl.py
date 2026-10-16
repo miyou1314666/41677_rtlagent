@@ -231,10 +231,12 @@ def check_saturating_add_width(code: str, top: str,
     if "saturating_arithmetic" not in set(features or ()):
         return None
     ports = module_ports(code, top)
-    clean = code_tokens(code)
+    clean = module_code_view(code, top)
+    if clean is None:
+        return None
     pattern = re.compile(
-        r"(?:\(\s*)?(?P<left>" + IDENT + r")\s*\+\s*(?P<right>" + IDENT + r")"
-        r"\s*(?:\))?\s*(?P<operator>>=?)\s*(?P<width>\d+)\s*'\s*"
+        r"(?P<sum_open>\(\s*)?(?P<left>" + IDENT + r")\s*\+\s*(?P<right>" + IDENT + r")"
+        r"\s*(?(sum_open)\))\s*(?P<operator>>=?)\s*(?P<width>\d+)\s*'\s*"
         r"(?P<base>[bBdDhHoO])\s*(?P<digits>[0-9a-fA-F_xXzZ?]+)")
     if ports is not None:
         for match in pattern.finditer(clean):
@@ -242,8 +244,20 @@ def check_saturating_add_width(code: str, top: str,
             value = _sized_literal_value(match["base"], match["digits"])
             operands = (ports.get(match["left"]), ports.get(match["right"]))
             if (width <= 0 or value != (1 << width) - 1
+                    or match['left'] == match['right']
                     or any(port is None or port.signed or port.width != width
                            for port in operands)):
+                continue
+            # Admit complete if conditions / assignment RHS comparisons only.
+            # A textual substring can otherwise hide wider operands, casts or
+            # surrounding operators that change expression sizing and meaning.
+            before, after = clean[:match.start()].rstrip(), clean[match.end():].lstrip()
+            while before.endswith("(") and after.startswith(")"):
+                before, after = before[:-1].rstrip(), after[1:].lstrip()
+            if not ((re.search(r"\bif$", before)
+                     and re.match(r"(?:begin\b|;|" + IDENT + r"\s*(?:<=|=(?!=)))", after))
+                    or (re.search(r"(?<![<>=!])(?:=|<=)$", before)
+                        and after.startswith((";", "?")))):
                 continue
             line = clean.count("\n", 0, match.start()) + 1
             expression = (f"{match['left']} + {match['right']} "
@@ -251,14 +265,20 @@ def check_saturating_add_width(code: str, top: str,
                           f"{match['base']}{match['digits']}")
             return ToolResult(
                 "failed",
-                f"Unsigned saturating-add comparison at line {line} uses the "
-                f"same-width expression `{expression}`; its carry can be discarded "
-                f"before the comparison. Zero-extend both {width}-bit operands, add "
-                f"them into an explicit {width + 1}-bit intermediate, compare that "
-                "full value with the widened maximum, then narrow only the selected result",
+                f"Unsigned comparison `{expression}` evaluates the addition at {width} bits. "
+                f"For `{match['left']}={value}` and `{match['right']}=1`, the sum wraps to 0: "
+                f"the comparison is false although the full sum {value + 1} "
+                f"{match['operator']} {value} is true. "
+                f"Zero-extend both operands and add into an explicit {width + 1}-bit intermediate. "
+                f"Compare that full sum with the original upper bound {value}, represented at "
+                f"{width + 1} bits; preserve its numeric value and the `{match['operator']}` operator. "
+                "Narrow the sum only in the selected non-saturating result.",
                 True,
                 {"diagnostic_code": "FODEX-STATIC-ARITH-WIDTH-001",
-                 "location": {"file": "candidate.sv", "line": line}})
+                 "location": {"file": "candidate.sv", "line": line},
+                 "operand_width": width, "upper_bound": value,
+                 "counterexample": {match['left']: value, match['right']: 1},
+                 "truncated_sum": 0, "full_sum": value + 1})
     return ToolResult(
         "passed",
         "No proven same-width add-versus-maximum saturation comparison detected")
