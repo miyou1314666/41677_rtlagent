@@ -1,6 +1,7 @@
 """Create concrete model and verification dependencies at the startup boundary."""
 
 import os
+import sys
 from dataclasses import replace
 from functools import partial
 
@@ -8,6 +9,7 @@ from agent.models import chat
 from agent import config
 from agent.solver.runtime import Runtime
 from agent.tools.vivado.candidate import PART
+from agent.tools.slang import check_source
 from agent.verification import candidate, selftest_flow
 
 
@@ -29,6 +31,7 @@ def build_runtime(limits):
                        verify_candidate, part=target_part, required_version=required_version,
                        verification_scope="compile_elaborate") if execution == "native" else None),
                    configuration_model=configuration_model,
+                   source_checker=partial(check_source, python=sys.executable),
                    # 两个开关独立传入，本次运行不再读取环境变量。
                    skills_enabled=skills_enabled,
                    # 测试台默认 generate 开启生成；按需设 AGENT_SELFTEST=off 关闭，

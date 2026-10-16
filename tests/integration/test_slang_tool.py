@@ -1,0 +1,392 @@
+"""Real pyslang checks, enabled only by FODEX_TEST_STATIC_PYTHON."""
+
+import os
+from functools import partial
+from pathlib import Path
+import tempfile
+import unittest
+
+from agent.tools.slang import check_source
+from agent.context.observation import compare_repair_progress, model_observation_view, model_repair_focus
+from agent.context.prompts import build_messages
+from agent.solver.stages import static_observation
+from agent.tools.types import ToolResult
+from tests.unit import test_runtime as runtime_fixtures
+
+
+@unittest.skipUnless(os.environ.get("FODEX_TEST_STATIC_PYTHON"), "Real pyslang not configured")
+class SlangToolTests(unittest.TestCase):
+    def observation(self, source, result):
+        return static_observation(
+            "attempt_001", result.evidence["source_sha256"],
+            ToolResult("passed", "source support checked"), None,
+            semantic_results=(("slang", result),), source=source)
+
+    def feedback(self, source, result, budget=100000):
+        observation = self.observation(source, result)
+        return build_messages("Implement the specified module.", "", source, "", budget,
+                              repair_response=True, observation=observation)
+
+    def check(self, code):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "solution.sv"
+            source.write_bytes(code.encode("utf-8"))
+            return check_source(source, top="TopModule", timeout=10,
+                                python=os.environ["FODEX_TEST_STATIC_PYTHON"])
+
+    def test_missing_end_is_a_specific_error(self):
+        result = self.check("module TopModule(input a, output logic y); "
+                            "always_comb begin y=a; endmodule")
+        self.assertEqual(result.status, "failed")
+        self.assertIn("expected 'end'", result.summary)
+        self.assertTrue(result.evidence.get("source_spans"))
+
+    def test_native_index_policy_reaches_repair_without_inventing_an_edit(self):
+        source = "module TopModule(input [3:0] a, output y); assign y=a[4]; endmodule"
+        result = self.check(source)
+        self.assertEqual(result.status, "failed", result.summary)
+        diagnostic = next(d for d in result.evidence["diagnostics"]
+                          if d["code"] == "DiagCode(IndexOOB)")
+        self.assertEqual(diagnostic["severity"], "error")
+        self.assertIn("error: cannot refer to element 4", diagnostic["compiler_diagnostic"])
+        user = self.feedback(source, result).messages[-1]["content"]
+        self.assertIn("cannot refer to element 4", user)
+        self.assertNotIn("Required edit for errors", user)
+        self.assertNotIn("Apply each Required edit", user)
+        self.assertEqual(self.check(source.replace("a[4]", "a[3]")).status, "passed")
+
+    def test_index_policy_accepts_guarded_and_parameterized_accesses(self):
+        sources = [
+            "module TopModule(input [3:0] a,input [1:0] i,output y);assign y=a[i];endmodule",
+            "module TopModule(input [3:0] a,output y);generate if(0)begin:g "
+            "assign y=a[4];end else begin:h assign y=a[3];end endgenerate endmodule",
+            "module TopModule #(parameter N=4)(input [N-1:0] a,output reg y);"
+            "always_comb begin if(N>4)y=a[4];else y=a[N-1];end endmodule",
+            "module TopModule(input [3:0] a,output reg y);always_comb begin "
+            "if(0)y=a[4];else y=a[3];end endmodule",
+            "module TopModule #(parameter N=4)(input [N-1:0] a,output [N-1:0] y);"
+            "for(genvar k=0;k<N;k++)begin:g assign y[k]=a[k];end endmodule",
+        ]
+        for source in sources:
+            with self.subTest(source=source):
+                result = self.check(source)
+                self.assertEqual(result.status, "passed", result.summary)
+
+    def test_index_policy_checks_renamed_objects_and_generate_iterations(self):
+        for source in [
+            "module TopModule(input [7:4] payload,output y);assign y=payload[3];endmodule",
+            "module TopModule(input [3:0] a,output [4:0] y);"
+            "for(genvar k=0;k<5;k++)begin:g assign y[k]=a[k];end endmodule",
+        ]:
+            with self.subTest(source=source):
+                result = self.check(source)
+                self.assertEqual(result.status, "failed", result.summary)
+                self.assertTrue(any(d["code"] == "DiagCode(IndexOOB)"
+                                    and d["severity"] == "error"
+                                    for d in result.evidence["diagnostics"]))
+
+    def test_out_of_bounds_candidate_is_repaired_before_vivado(self):
+        harness = runtime_fixtures.RuntimeTests(methodName="runTest")
+        self.addCleanup(harness.doCleanups)
+        bad = ("module TopModule(input a,output y);wire [0:0] bits;"
+               "assign bits=a;assign y=bits[1];endmodule")
+        result, _, model, verified, _ = harness.run_solve(
+            [bad, runtime_fixtures.GOOD], [ToolResult("passed", "DUT checks passed")],
+            source_checker=partial(check_source, python=os.environ["FODEX_TEST_STATIC_PYTHON"]))
+        self.assertEqual(result["selected_attempt"], 2)
+        self.assertEqual(verified, [runtime_fixtures.GOOD])
+        self.assertIn("cannot refer to element 1", model.contexts[1][-1]["content"])
+
+    def test_slang_progress_uses_types_not_source_excerpt_changes(self):
+        before = ("module TopModule(input [7:0] a,input [1:0] sh,output [7:0] y);"
+                  "assign y={a[sh-1:0],a[7:sh]};endmodule")
+        after = before.replace("a[sh-1:0],a[7:sh]", "a[sh:0],a[7:sh+1]")
+        old = self.observation(before, self.check(before))
+        new = self.observation(after, self.check(after))
+        progress = compare_repair_progress(old, new)
+        self.assertEqual(progress, "same_diagnostic_kind")
+        user = build_messages("Implement the specified module.", "", after, "", 100000,
+                              repair_response=True, observation=new,
+                              previous_repair={"to_attempt_id": "attempt_001", "progress": progress}
+                              ).messages[-1]["content"]
+        self.assertNotIn("still reports an error type", user)
+        self.assertIn("a[sh:0],a[7:sh+1]", user)
+        self.assertIn("ConstEvalNonConstVariable", user)
+        self.assertNotIn("primary diagnostic changed", user)
+        self.assertNotIn("previous primary diagnostic is reported again", user)
+        # Equal codes can describe a different object: claim only equal types.
+        renamed = after.replace("sh", "amount")
+        other = self.observation(renamed, self.check(renamed))
+        self.assertEqual(compare_repair_progress(old, other), "same_diagnostic_kind")
+        different = "module TopModule(output y);assign y=missing;endmodule"
+        changed = self.observation(different, self.check(different))
+        self.assertEqual(compare_repair_progress(old, changed), "unmatched_diagnostics")
+        changed_user = build_messages(
+            "Implement the specified module.", "", different, "", 100000,
+            repair_response=True, observation=changed,
+            previous_repair={"to_attempt_id": "attempt_001", "progress": "unmatched_diagnostics"}
+        ).messages[-1]["content"]
+        self.assertNotIn("diagnostic codes differ", changed_user)
+        self.assertIn("missing", changed_user)
+        changed["candidate_hash"] = "sha256:wrong"
+        self.assertEqual(compare_repair_progress(old, changed), "indeterminate")
+
+    def test_valid_generate_function_and_macro_are_accepted(self):
+        result = self.check("`define WIDTH 4\nmodule TopModule(input [`WIDTH-1:0] a, "
+            "output [`WIDTH-1:0] y); function automatic bit inv(input bit x); "
+            "return ~x; endfunction for(genvar i=0;i<`WIDTH;i++) begin:g "
+            "assign y[i]=inv(a[i]); end endmodule")
+        self.assertEqual(result.status, "passed", result.summary)
+
+    def test_undriven_output_is_reported(self):
+        result = self.check("module TopModule(output logic [7:0] count); endmodule")
+        self.assertEqual(result.status, "passed")
+        self.assertTrue(any("UndrivenPort" in d["code"]
+                            for d in result.evidence["diagnostics"]))
+
+    def test_width_truncation_is_reported_without_automatic_rejection(self):
+        result = self.check("module TopModule(input [7:0] a, output [7:0] y); "
+                            "assign y={a[7],a}; endmodule")
+        self.assertEqual(result.status, "passed")
+        self.assertTrue(any("WidthTruncate" in d["code"]
+                            for d in result.evidence["diagnostics"]))
+
+    def test_real_diagnostic_reaches_feedback_with_exact_source_without_line_hints(self):
+        source = ("// 中文字符，检查字符偏移\r\n"
+                  "module TopModule(input a, output logic y);\r\n"
+                  "always_comb begin y=a;\r\nendmodule\r\n")
+        result = self.check(source)
+        observation = static_observation(
+            "attempt_001", result.evidence["source_sha256"],
+            ToolResult("passed", "source support checked"), None,
+            semantic_results=(("slang", result),), source=source)
+        view = model_observation_view(observation)
+        focus = model_repair_focus(observation, view, source)
+        self.assertIsNotNone(focus)
+        self.assertIn("expected 'end'", focus["message"])
+        self.assertTrue(all(excerpt in source for excerpt in focus["excerpts"]))
+        self.assertNotIn("line", result.summary)
+        self.assertIsNone(model_repair_focus(observation, view, source + "\n"))
+
+    def test_real_frontend_repair_handoff_uses_only_repaired_code_for_vivado(self):
+        # Model replies and Vivado are fakes; only the professional frontend is real.
+        harness = runtime_fixtures.RuntimeTests(methodName="runTest")
+        self.addCleanup(harness.doCleanups)
+        bad = "module TopModule(input a, output y); assign y = ; endmodule\n"
+        result, _, model, verified, _ = harness.run_solve(
+            [bad, runtime_fixtures.GOOD], [ToolResult("passed", "DUT checks passed")],
+            source_checker=partial(check_source, python=os.environ["FODEX_TEST_STATIC_PYTHON"]))
+        self.assertEqual(result["selected_attempt"], 2)
+        self.assertEqual(verified, [runtime_fixtures.GOOD])
+        self.assertIn("expected expression", model.contexts[1][-1]["content"])
+
+    def test_missing_interpreter_is_tool_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "solution.sv"
+            source.write_text("module TopModule; endmodule", encoding="utf-8")
+            result = check_source(source, top="TopModule", timeout=10,
+                                  python=str(Path(directory) / "absent-python"))
+        self.assertEqual(result.status, "unavailable")
+        self.assertFalse(result.retryable)
+
+    def test_all_35_independent_errors_reach_repair_input(self):
+        source = ("module TopModule(output logic y);\nalways_comb begin\n"
+                  + "\n".join(f"y=missing_{i};" for i in range(35)) + "\nend\nendmodule")
+        result = self.check(source)
+        errors = [d for d in result.evidence["diagnostics"] if d["severity"] == "error"]
+        self.assertEqual(len(errors), 35)
+        user = self.feedback(source, result).messages[-1]["content"]
+        for i in range(35):
+            self.assertIn(f"undeclared identifier 'missing_{i}'", user)
+        self.assertIn("Resolve all listed errors", user)
+        self.assertIn("slang Verilog/SystemVerilog compiler", user)
+        self.assertNotIn("resolve the primary error", user)
+
+    def test_output_net_guidance_has_compiler_bound_declaration(self):
+        source = ("// 中文\nmodule TopModule(input a, output y);\n"
+                  "always_comb y=a;\nendmodule")
+        result = self.check(source)
+        error = next(d for d in result.evidence["diagnostics"] if "AssignToNet" in d["code"])
+        self.assertEqual(source[error["declaration_offset"]], "y")
+        self.assertTrue(error["output_net"])
+        user = self.feedback(source, result).messages[-1]["content"]
+        self.assertIn("Output 'y' is declared as a net", user)
+        self.assertIn("correct the declaration or assignment", user)
+        self.assertIn("required behavior and output timing", user)
+        self.assertNotIn("If retaining procedural assignment", user)
+        self.assertNotIn("declaration to a variable", user)
+        self.assertNotIn("Change the existing declaration of output 'y'", user)
+        self.assertIn("## Source excerpts", user)
+        self.assertNotRegex(user, r"(?:at|from) line \d+")
+        repaired = self.check(source.replace("output y", "output reg y"))
+        self.assertEqual(repaired.status, "passed")
+        # Both implement this combinational example; feedback must allow either.
+        repaired_assignment = self.check(source.replace("always_comb y=a;", "assign y=a;"))
+        self.assertEqual(repaired_assignment.status, "passed")
+
+    def test_duplicate_net_repair_retains_compiler_errors_and_bound_declaration(self):
+        source = ("module TopModule(input a, output y);\n"
+                  "always_comb begin\nif(a)y=1'b1;else y=1'b0;\nend\nendmodule")
+        result = self.check(source)
+        observation = self.observation(source, result)
+        observation["archive_ref"] = "attempts/attempt_001/observations/static.json"
+        digest = "sha256:" + result.evidence["source_sha256"]
+        feedback = {"parent_attempt_id": "attempt_001", "parent_candidate_hash": digest,
+                    "repeated_attempt_id": "attempt_001", "repeated_candidate_hash": digest,
+                    "observation_ref": observation["archive_ref"]}
+        user = build_messages(
+            "Implement the specified module.", "", source, "", 100000,
+            repair_response=True, observation=observation, duplicate_feedback=feedback
+        ).messages[-1]["content"]
+        self.assertIn("Tool: slang Verilog/SystemVerilog compiler", user)
+        self.assertEqual(user.count("cannot assign to a net within a procedural context"), 2)
+        self.assertIn("output y", user)
+        self.assertIn("Output 'y' is declared as a net", user)
+        self.assertEqual(user.count(source), 1)
+        self.assertEqual(user.count("## Task"), 1)
+        self.assertIn("declaration, expression or statement to modify", user)
+        self.assertNotIn("attempt_001", user)
+        self.assertNotIn("Do not return Current source unchanged", user)
+        self.assertNotIn("Modify Current source to resolve the slang", user)
+
+    def test_same_name_in_nested_scope_is_not_mistaken_for_output(self):
+        source = ("module TopModule(input a, output y);\nassign y=a;\n"
+                  "if (1) begin:g\nwire y;\nalways_comb y=a;\nend\nendmodule")
+        result = self.check(source)
+        error = next(d for d in result.evidence["diagnostics"] if "AssignToNet" in d["code"])
+        self.assertEqual(error["declaration_offset"], source.index("wire y") + len("wire "))
+        self.assertNotIn("output_net", error)
+        self.assertNotIn("Output 'y' is declared as a net", self.feedback(source, result).messages[-1]["content"])
+
+    def test_input_net_is_not_instructed_to_become_output_variable(self):
+        source = "module TopModule(input a, output y); assign y=a; always_comb a=1'b0; endmodule"
+        result = self.check(source)
+        self.assertEqual(result.status, "failed")
+        self.assertNotIn("Output 'a' is declared as a net", self.feedback(source, result).messages[-1]["content"])
+
+    def test_budget_omissions_are_explicit_and_do_not_change_archive(self):
+        source = ("module TopModule(output logic y); always_comb begin\n"
+                  + "\n".join(f"y=missing_{i};" for i in range(35)) + "\nend endmodule")
+        result = self.check(source)
+        user = self.feedback(source, result, 6500).messages[-1]["content"]
+        self.assertIn("additional errors are omitted", user)
+        self.assertEqual(len(result.evidence["repair_errors"]), 35)
+
+    def test_redefinition_warning_is_not_upgraded_by_feedback(self):
+        source = "module TopModule(output logic y); reg y; endmodule"
+        result = self.check(source)
+        self.assertEqual(result.status, "passed")
+        self.assertTrue(any(d["code"] == "DiagCode(Redefinition)" for d in result.evidence["diagnostics"]))
+        self.assertNotIn("repair_errors", result.evidence)
+
+    def test_archived_missing_end_failures_and_complete_repairs(self):
+        fixtures = Path(__file__).parents[1] / "fixtures/rtl_structure"
+        for case in ("set5_on_prob079.sv", "set5_on_prob092.sv"):
+            with self.subTest(case=case):
+                source = (fixtures / case).read_bytes().decode("utf-8")
+                bad = self.check(source)
+                self.assertEqual(bad.status, "failed")
+                self.assertIn("expected 'end'", bad.summary)
+                fixed = self.check(source.replace("endmodule", "end\nendmodule"))
+                self.assertEqual(fixed.status, "passed", fixed.summary)
+
+    def test_archived_expression_and_all_delimiter_pairs_are_checked(self):
+        fixture = Path(__file__).parents[1] / "fixtures/rtl_structure/set5_on_prob016_unclosed_expression.sv"
+        self.assertEqual(self.check(fixture.read_bytes().decode("utf-8")).status, "failed")
+        header = "module TopModule(input [1:0] a, output [1:0] y);\n"
+        for bad, good in (("(a", "(a)"), ("a[0", "a[0]"), ("{a", "{a}")):
+            with self.subTest(expression=bad):
+                self.assertEqual(self.check(header + f"assign y={bad};\nendmodule").status, "failed")
+                fixed = self.check(header + f"assign y={good};\nendmodule")
+                self.assertEqual(fixed.status, "passed", fixed.summary)
+
+    def test_wrong_keyword_order_and_extra_closers_are_rejected(self):
+        header = "module TopModule(input a, output logic y);\n"
+        for body in ("end", "always_comb begin endcase", "always_comb case(a) 0:y=0; end",
+                     "always_comb begin case(a) 0:y=0; end endcase"):
+            with self.subTest(body=body):
+                self.assertEqual(self.check(header + body + "\nendmodule").status, "failed")
+
+    def test_comments_strings_and_escaped_identifiers_do_not_act_as_keywords(self):
+        source = ('module TopModule(input a, output y);\n'
+                  '// begin case endmodule\n/* end endcase */\n'
+                  'wire \\begin ; wire \\endcase ;\n'
+                  'initial $display("begin endcase endmodule");\nassign y=a;\nendmodule')
+        result = self.check(source)
+        self.assertEqual(result.status, "passed", result.summary)
+
+    def test_different_legal_repairs_are_not_restricted_to_one_scope(self):
+        source = ("module TopModule(input clk, a, output logic q);\n"
+                  "always @(posedge clk) begin\nif (a) begin\n"
+                  "if (q) begin q<=1; end\nq<=0;\nend\nendmodule\n")
+        self.assertEqual(self.check(source).status, "failed")
+        for fixed in (source.replace("endmodule", "end\nendmodule"),
+                      source.replace("q<=0;", "end\nq<=0;")):
+            result = self.check(fixed)
+            self.assertEqual(result.status, "passed", result.summary)
+
+    def test_long_source_and_eof_keep_exact_bounded_excerpts(self):
+        for source in ("module TopModule;\ninitial begin\n",
+                       "module TopModule;\ninitial begin " + " " * 2000 + "\nendmodule"):
+            with self.subTest(length=len(source)):
+                result = self.check(source)
+                self.assertEqual(result.status, "failed")
+                for span, excerpt in zip(result.evidence["source_spans"], result.evidence["excerpts"]):
+                    self.assertEqual(source[span["start"]:span["end"]], excerpt)
+                    self.assertLessEqual(len(excerpt), 600)
+
+    def test_native_matching_note_reaches_model_without_line_numbers(self):
+        source = ("// 中文\r\nmodule TopModule(input clk, a, output logic q);\r\n"
+                  "always @(posedge clk) begin\r\n"
+                  "if (a) begin\r\nq<=a;\r\nend\r\nendmodule\r\n")
+        result = self.check(source)
+        error = result.evidence["repair_errors"][0]
+        native = error["compiler_diagnostic"]
+        self.assertIn("expected 'end'", native)
+        self.assertIn("to match this 'begin'", native)
+        self.assertIn("always @(posedge clk) begin", native)
+        user = self.feedback(source, result).messages[-1]["content"]
+        self.assertIn("to match this 'begin'", user)
+        self.assertNotRegex(user, r"candidate\.sv:\d+|(?:at|from) line \d+")
+        self.assertNotIn("## Source excerpts", user)
+
+    def test_parenthesis_note_stays_with_its_error(self):
+        source = ("module TopModule(input a, output y);\n"
+                  "assign y=(a;\nassign y=missing;\nendmodule")
+        result = self.check(source)
+        errors = result.evidence["repair_errors"]
+        matching = next(e for e in errors if "expected ')'" in e["message"])
+        undeclared = next(e for e in errors if "undeclared" in e["message"])
+        self.assertIn("to match this '('", matching["compiler_diagnostic"])
+        self.assertNotIn("to match this", undeclared["compiler_diagnostic"])
+        user = self.feedback(source, result).messages[-1]["content"]
+        self.assertIn(matching["message"], user)
+        self.assertIn(undeclared["message"], user)
+
+    def test_macro_diagnostic_preserves_expansion_context(self):
+        source = ("`define BAD missing\nmodule TopModule(output y);\n"
+                  "assign y=`BAD;\nendmodule")
+        result = self.check(source)
+        native = next(e["compiler_diagnostic"] for e in result.evidence["repair_errors"]
+                      if "undeclared" in e["message"])
+        self.assertIn("missing", native)
+        self.assertIn("BAD", native)
+        self.assertNotRegex(native, r"candidate\.sv:\d+")
+
+    def test_budget_never_splits_an_error_from_its_note(self):
+        source = ("module TopModule(input a, output logic y);\n"
+                  "always_comb begin\n"
+                  + "\n".join("y=(a;" for _ in range(30)) + "\nend endmodule")
+        result = self.check(source)
+        bundle = self.feedback(source, result, 6500)
+        user = bundle.messages[-1]["content"]
+        included = bundle.manifest["packing"]["slang_errors_included"]
+        self.assertGreater(included, 0)
+        self.assertLess(included, 30)
+        self.assertEqual(user.count("expected ')'"), included)
+        self.assertEqual(user.count("to match this '('"), included)
+        self.assertEqual(len(result.evidence["repair_errors"]), 30)
+
+
+if __name__ == "__main__":
+    unittest.main()

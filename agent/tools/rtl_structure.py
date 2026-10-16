@@ -1,10 +1,9 @@
-"""Source-proven keyword nesting defects; no preprocessing or RTL rewriting."""
+"""Bounded source-scope evidence for existing compiler diagnostics, not a gate."""
 
 import hashlib
 import re
 
-from agent.tools.rtl import code_tokens, source_excerpt_span
-from agent.tools.types import ToolResult
+from agent.tools.rtl import code_tokens
 
 
 _PAIRS = {
@@ -13,8 +12,6 @@ _PAIRS = {
     "function": "endfunction", "task": "endtask", "package": "endpackage",
 }
 _CLOSERS = frozenset(_PAIRS.values())
-_OPENERS = {closing: tuple(opening for opening, paired in _PAIRS.items()
-                          if paired == closing) for closing in _CLOSERS}
 _UNSUPPORTED = frozenset({
     "class", "interface", "program", "primitive", "config", "checker",
     "property", "sequence", "covergroup", "extern", "pure", "import",
@@ -61,105 +58,6 @@ def _statement_boundaries(clean):
         elif character == ";" and not delimiters:
             boundaries.add(position + 1)
     return None if delimiters else boundaries
-
-
-def _opening_label(clean, token):
-    """Name a literal adjacent header, without inferring an intended scope."""
-    start, end = token.start(), token.end()
-    if token[0] in ("case", "casex", "casez"):
-        following = re.match(r"\s*\(", clean[end:])
-        if following:
-            end = _parenthesis_end(clean, end + following.end() - 1) or end
-    elif token[0] == "begin":
-        prefix = clean[:start].rstrip()
-        header = re.search(r"(?<![A-Za-z0-9_$])(?:always(?:_(?:ff|comb|latch))?|initial|final|else)\s*$", prefix)
-        if prefix.endswith(")"):
-            depth, opening = 0, None
-            for position in range(len(prefix) - 1, -1, -1):
-                depth += (prefix[position] == ")") - (prefix[position] == "(")
-                if depth == 0:
-                    opening = position
-                    break
-            if opening is not None:
-                header = re.search(r"(?<![A-Za-z0-9_$])(?:if|for|while|repeat|always(?:_ff)?\s*@)\s*$", prefix[:opening])
-        if header:
-            start = header.start()
-    label = clean[start:end].strip()
-    return " ".join(label.split()) if len(label) <= 200 else token[0]
-
-
-def check_source_structure(source: str) -> ToolResult | None:
-    """Check lexical nesting only where every recognized keyword is paired.
-
-    A mismatched closer proves broken nesting, not the intended insertion point.
-    Prototypes, assertions, fork references and preprocessing require a compiler.
-    Stop at the first defect to avoid speculative recovery/cascade diagnostics.
-    """
-    scanned = _scan(source)
-    if scanned is None:
-        return None
-    clean, _, pairs, stack, mismatch = scanned
-
-    def failure(message, opening, closing, requirement):
-        if opening is not None:
-            unclosed = [item for item in stack if item[0] != "module"]
-            chain = "; ".join(f"`{_opening_label(clean, item)}` needs `{_PAIRS[item[0]]}`"
-                              for item in unclosed[-4:])
-            if len(unclosed) > 1:
-                label = "Innermost 4 open constructs" if len(unclosed) > 4 else "Open constructs"
-                message += f" {label} (outer to inner): " + chain + "."
-            recent = [pair for pair in pairs if pair[0].start() > opening.start()][-2:]
-            for paired, closer in recent:
-                message += (f" The existing `{closer[0]}` pairs with "
-                            f"`{_opening_label(clean, paired)}` in the current source.")
-        excerpts = []
-        source_spans = []
-        for token in (opening, closing):
-            if token is not None:
-                start, end = source_excerpt_span(source, token.start(), len(token[0]))
-                span = {"start": start, "end": end}
-                if span not in source_spans:
-                    excerpts.append(source[start:end])
-                    source_spans.append(span)
-        requirement += (" Keep every assignment in the process and conditional branch required by "
-                        "Original specification, including its clock/reset controls. Do not move "
-                        "an assignment outside its process merely to balance the keywords.")
-        summary = ("Error: " + message + "\nCode excerpts:\n"
-                   + "\n---\n".join(excerpts) + "\nRequired change: " + requirement)
-        return ToolResult("failed", summary, True, {
-            "diagnostic_code": "FODEX-STATIC-STRUCTURE-001",
-            "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
-            "error_message": message,
-            "required_change": requirement,
-            "opening": opening[0] if opening is not None else None,
-            "closing": closing[0] if closing is not None else None,
-            "opening_span": ({"start": opening.start(), "end": opening.end()}
-                             if opening is not None else None),
-            "closing_span": ({"start": closing.start(), "end": closing.end()}
-                             if closing is not None else None),
-            "excerpts": excerpts,
-            "source_spans": source_spans,
-        })
-
-    if mismatch is not None:
-        word = mismatch[0]
-        if not stack:
-            opener_names = " / ".join(f"`{name}`" for name in _OPENERS[word])
-            return failure(f"`{word}` has no matching opening keyword.", None, mismatch,
-                           f"Restore a matching {opener_names} / `{word}` pair in the required scope. "
-                           f"Remove `{word}` only if it is extra; otherwise restore the missing opening construct.")
-        opening = stack[-1]
-        expected = _PAIRS[opening[0]]
-        return failure(
-            f"`{word}` is reached while `{_opening_label(clean, opening)}` remains unclosed; "
-            f"its `{opening[0]}` / `{expected}` pair is incomplete.", opening, mismatch,
-            f"Close `{_opening_label(clean, opening)}` with `{expected}`.")
-    if stack:
-        opening = stack[-1]
-        return failure(f"Source ends with unclosed `{opening[0]}`.", opening, None,
-                       f"Close the open `{opening[0]}` with `{_PAIRS[opening[0]]}` for "
-                       f"`{_opening_label(clean, opening)}`, then recheck the remaining enclosing constructs.")
-    return ToolResult("passed", "Supported structural keywords are balanced; syntax and behavior unverified")
 
 
 def assignment_scope_feedback(source: str, line: int) -> dict | None:

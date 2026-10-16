@@ -1,6 +1,5 @@
 """Conservative RTL text checks, explicitly not a Verilog parser or simulator."""
 
-import hashlib
 import re
 from typing import Any, Iterator, NamedTuple
 
@@ -434,59 +433,6 @@ def source_excerpt_span(source: str, position: int, length: int) -> tuple[int, i
         start = max(start, position - (600 - length) // 2)
         end = min(end, start + 600)
     return start, end
-
-
-def check_source_delimiters(code: str) -> ToolResult | None:
-    """Reject unmatched literal delimiters in simple, non-macro candidate source."""
-    clean = code_tokens(code)
-    if re.search(r"`(?!timescale\b|default_nettype\b)", clean):
-        return None
-    pairs = {")": "(", "]": "[", "}": "{"}
-    closers = {opening: closing for closing, opening in pairs.items()}
-
-    def failure(message, requirement, opening=None, closing=None):
-        spans = []
-        for token in (opening, closing):
-            if token is not None:
-                start, end = source_excerpt_span(code, token[1], 1)
-                span = {"start": start, "end": end}
-                if span not in spans:
-                    spans.append(span)
-        excerpts = [code[span["start"]:span["end"]] for span in spans]
-        requirement += (" Preserve the expression's operands, operator grouping and specified behavior; "
-                        "do not delete part of the calculation or change unrelated assignments to balance symbols.")
-        return ToolResult("failed", "Error: " + message + "\nCode excerpts:\n"
-                          + "\n---\n".join(excerpts) + "\nRequired change: " + requirement, True, {
-            "diagnostic_code": "FODEX-STATIC-DELIMITER-001",
-            "source_sha256": hashlib.sha256(code.encode("utf-8")).hexdigest(),
-            "error_message": message, "required_change": requirement,
-            "opening": opening[0] if opening else None,
-            "closing": closing[0] if closing else None,
-            "opening_span": {"start": opening[1], "end": opening[1] + 1} if opening else None,
-            "closing_span": {"start": closing[1], "end": closing[1] + 1} if closing else None,
-            "source_spans": spans, "excerpts": excerpts})
-
-    stack = []
-    for index, character in enumerate(clean):
-        if character in "([{":
-            stack.append((character, index))
-        elif character in pairs:
-            if not stack or stack[-1][0] != pairs[character]:
-                opening = stack[-1] if stack else None
-                message = f"Unmatched `{character}` in the shown expression."
-                requirement = (f"Correct the unmatched `{character}`: remove it only if it is extra, "
-                               f"otherwise restore its missing `{pairs[character]}`.")
-                if opening:
-                    message += f" The open `{opening[0]}` requires `{closers[opening[0]]}`, not `{character}`."
-                    requirement += f" Complete the `{opening[0]}` / `{closers[opening[0]]}` pair."
-                return failure(message, requirement, opening, (character, index))
-            stack.pop()
-    if stack:
-        character, index = stack[-1]
-        return failure(f"Unclosed `{character}` in the shown expression; its matching symbol is `{closers[character]}`.",
-                       f"Complete the `{character}` / `{closers[character]}` pair in the shown expression.",
-                       (character, index))
-    return ToolResult("passed", "Literal source delimiters are balanced")
 
 
 def _continuous_assignment_spans(clean: str) -> tuple[tuple[int, int], ...]:

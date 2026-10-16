@@ -9,16 +9,16 @@ from agent.context.observation import (model_diagnostic_message, model_observati
                                        model_previous_repair_view, model_repair_focus)
 from agent.context.prompts import build_messages
 from agent.solver.stages import static_observation
-from agent.tools.rtl import check_source_delimiters
 from agent.tools.types import ToolResult
+from tests.unit.test_runtime import source_error
 
 
 class DirectRepairFeedbackTests(unittest.TestCase):
-    def observation(self, source):
+    def observation(self, source, message="expected ')'"):
         return static_observation(
             "attempt_001", hashlib.sha256(source.encode()).hexdigest(),
             ToolResult("passed", "supported"), None,
-            semantic_results=(("source_delimiters", check_source_delimiters(source)),),
+            semantic_results=(("slang", source_error(source, message)),),
             source=source)
 
     def test_real_prob016_parenthesis_failure_names_the_pair_and_shows_actual_expression(self):
@@ -28,14 +28,14 @@ class DirectRepairFeedbackTests(unittest.TestCase):
         before = deepcopy(observation)
         focus = model_repair_focus(observation, model_observation_view(observation), source)
         self.assertIsNotNone(focus)
-        self.assertIn("Complete the `(` / `)` pair", focus["required_change"])
-        self.assertIn("operator grouping", focus["required_change"])
+        self.assertEqual(focus["message"], "expected ')'")
+        self.assertIsNone(focus["required_change"])
         user = build_messages("Implement the specified priority encoder.", "", source, "", 30000,
                               repair_response=True, observation=observation).messages[-1]["content"]
         for excerpt in focus["excerpts"]:
             self.assertIn(excerpt, source)
             self.assertIn(excerpt, user)
-        self.assertIn(focus["required_change"], user)
+        self.assertIn("expected ')'", user)
         self.assertNotRegex(user, r"(?:at|from) line \d+")
         self.assertNotIn("- Line:", user)
         self.assertNotIn("- File:", user)
@@ -45,12 +45,11 @@ class DirectRepairFeedbackTests(unittest.TestCase):
         for opening, closing in (("(", ")"), ("[", "]"), ("{", "}")):
             with self.subTest(opening=opening):
                 source = "module x;\nassign q = " + opening + "a + b;\nendmodule\n"
-                result = check_source_delimiters(source)
-                self.assertEqual(result.status, "failed")
-                self.assertIn(f"`{opening}` / `{closing}`", result.evidence["required_change"])
-                self.assertIn("a + b", "".join(result.evidence["excerpts"]))
-                self.assertIsNotNone(model_repair_focus(
-                    self.observation(source), model_observation_view(self.observation(source)), source))
+                observation = self.observation(source, f"expected '{closing}'")
+                focus = model_repair_focus(observation, model_observation_view(observation), source)
+                self.assertIsNotNone(focus)
+                self.assertEqual(focus["message"], f"expected '{closing}'")
+                self.assertIn("a + b", "".join(focus["excerpts"]))
 
     def test_stale_delimiter_evidence_does_not_produce_an_excerpt_for_another_candidate(self):
         source = "module x;\nassign q = (a;\nendmodule\n"
