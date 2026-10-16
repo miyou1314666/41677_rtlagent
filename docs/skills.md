@@ -82,6 +82,16 @@ ANSI 端口重复声明；后者支持静态门禁和 Vivado 编译两种诊断�
 完整常量前并保留原位宽和数值；首版输入不加载该经验。编译器及路由验证见
 [负数常量检查记录](../tests/fixtures/runtime_error_experience/negative_literal_review.json)。
 
+结构闭合修复知识保存在同一错误目录，按 slang `ExpectedToken` 中明确的
+`end`、`endcase`、`endmodule`、`endfunction`、`endtask`、`endgenerate` 报错加载。
+它指导模型从内向外核对嵌套结构、按题意确认语句所属分支并修正闭合位置；
+普通缺分号或括号报错不加载该知识。沿用现有诊断、完整源码和知识预算，
+Skill 关闭时不附加。六类语法与实际修复输入的检查见
+[闭合知识测试](../tests/integration/test_closure_knowledge.py)及
+[检查记录](../tests/fixtures/runtime_error_experience/closure_review.json)。
+参考外部 Verilog Skill 的语法示例后，修复指令和测试示例按本项目独立编写；
+参考来源保存在检查记录中。检查通过表示编译器与加载流程验证通过，模型修复效果需另行实测。
+
 初始化通过 `agent.context.experience` 一次读取两份目录，以有长度边界的原始内容
 计算组合哈希，并严格校验条目的类型、晋升状态、证据与审查元数据后形成只读快照。
 设计与错误检索各自按类型和适用条件选择少量条目，不增加模型调用。

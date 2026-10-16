@@ -287,6 +287,79 @@
         "policy_version": "user-authorized-literal-syntax-v1",
         "evaluation_ref": "tests/fixtures/runtime_error_experience/negative_literal_review.json"
       }
+    },
+    {
+      "id": "slang-missing-structure-closer",
+      "kind": "error_lesson",
+      "applicability": [
+        "slang reports an expected end, endcase, endmodule, endfunction, endtask or endgenerate in the candidate RTL."
+      ],
+      "diagnostic_codes": [],
+      "stable_phrases": [
+        "pyslang DiagCode(ExpectedToken): expected 'end'",
+        "pyslang DiagCode(ExpectedToken): expected 'endcase'",
+        "pyslang DiagCode(ExpectedToken): expected 'endmodule'",
+        "pyslang DiagCode(ExpectedToken): expected 'endfunction'",
+        "pyslang DiagCode(ExpectedToken): expected 'endtask'",
+        "pyslang DiagCode(ExpectedToken): expected 'endgenerate'"
+      ],
+      "match_conditions": {
+        "stages": [
+          "static"
+        ],
+        "tools": [
+          "fodex-static"
+        ],
+        "tool_versions": [
+          "1"
+        ],
+        "languages": [
+          "systemverilog"
+        ],
+        "rtl_constructs": [
+          "module_declaration"
+        ]
+      },
+      "cause": "The slang Verilog/SystemVerilog compiler expected a structure-closing keyword. A closing keyword may be missing, misplaced or of the wrong kind.",
+      "actions": [
+        "Locate the reported closing-keyword error in Current source. Use the compiler's opening-token note when present; otherwise trace the enclosing construct in the complete source.",
+        "Match nested blocks from the innermost outward: begin/end, case/casex/casez/endcase, module/endmodule, function/endfunction, task/endtask, generate/endgenerate. An if, else or loop with a single statement needs no begin/end pair.",
+        "Identify which statements belong to the affected block from the task requirements. Insert the missing closer, or correct the misplaced or wrong-kind closer, at that block's boundary. Keep each assignment in its required branch and execution order; pair each else with its intended if.",
+        "Check the repaired block and its enclosing blocks for matching closing keywords. Preserve the specified clock and reset events, public ports and expressions."
+      ],
+      "counterindications": [],
+      "limitations": [
+        "Compiler closure diagnostics identify syntax requirements; statement ownership is determined from the task and source."
+      ],
+      "verification_scope": [
+        "static"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:087066ed09f46cedb076456b4c93854485fd50384cc9b8b8faf53e9a801d7934",
+          "sha256:4112e05833fae2a26f3699ecd5d2f53d15c32008fc5a56d6a2c4179875f76534",
+          "sha256:6afaf144df638187177ab935e40a2c620ad76dc3280ddf38d058c8d654c5a44b",
+          "sha256:377e5710a1b1731eb315a1cb92e2a54b35015f0402162af311883e259f9f8719",
+          "sha256:939ea12ee0b6e316f2f6deec838069a134e89a6f3aa125943e1eb5bf1b466f3b",
+          "sha256:f47b394bb04b812d231f253190191dbfc63656c589eb62c423c9a71451c6d227",
+          "sha256:5314a6688e919ab91015e6823331505edc6b6119137eda2eaa91d3794ab62705",
+          "sha256:6b3c4766a95b867fea5243f8ae7b2786fd489ed130595e8bbdafb80c9598ce92",
+          "sha256:329cb2c7baa3317c0bdd953d9ee50c45f05d147644a3080c5c50076a4c944b09",
+          "sha256:715d889a5a968f4feb9b15a89267c64b1cc09d9858939c7b0332f5faeb0c8cd7",
+          "sha256:ce80e7736de8539fcece1688bca8e001ccf7a3d6e268e24378f1e1dbbba4a2b6",
+          "sha256:2128d3f6b96f851af8cce71c7ee72d45b5aad150d4c2deceb2c99a52db6c2390"
+        ],
+        "evidence_refs": [
+          "tests/fixtures/runtime_error_experience/closure_review.json",
+          "tests/integration/test_closure_knowledge.py"
+        ]
+      },
+      "trust_state": "promoted",
+      "promotion": {
+        "reviewer": "Codex; explicitly authorized by project user",
+        "policy_version": "user-authorized-closure-syntax-v1",
+        "evaluation_ref": "tests/fixtures/runtime_error_experience/closure_review.json"
+      }
     }
   ]
 }
