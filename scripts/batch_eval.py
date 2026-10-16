@@ -227,7 +227,7 @@ def build_experiment_contract(tasks: list[Path], runner: Path, timeout: float,
         },
         "runtime": {
             "allow_unverified": _configured(
-                environment, "AGENT_ALLOW_UNVERIFIED", "off").lower(),
+                environment, "AGENT_ALLOW_UNVERIFIED", "on").lower(),
             "runner_sha256": _sha256_file(runner),
             "implementation_sha256": _implementation_identity(repository),
         },

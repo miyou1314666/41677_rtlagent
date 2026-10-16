@@ -114,6 +114,9 @@ class DeclarationRepairTests(unittest.TestCase):
                                 repair_response=True, repair_full_source=True)
         self.assertIn('ONLY one complete verilog code fence', bundle.messages[0]['content'])
         self.assertIn(MISSING, bundle.messages[1]['content'])
-        self.assertIn('repair_output_format', [s['name'] for s in bundle.manifest['sections']])
+        self.assertIn('output_format', [s['name'] for s in bundle.manifest['sections']])
+        self.assertIn('Do not return a diff, prose or a testbench.',
+                      bundle.messages[0]['content'])
+        self.assertEqual(bundle.messages[1]['content'].count(MISSING), 1)
         with self.assertRaises(ValueError):
             build_messages('register', '', '', '', 20000, repair_full_source=True)

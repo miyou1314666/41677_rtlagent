@@ -28,6 +28,7 @@ MODEL_EXECUTION_SKILL_IDS = frozenset({
 
 CONDITIONAL_RULE_PACK_IDS = (
     "combinational",
+    "sequential_base",
     "sequential",
     "arithmetic_signedness",
     "counter",
@@ -41,8 +42,10 @@ CONDITIONAL_RULE_PACK_IDS = (
     "retry_controller",
 )
 MAX_CONDITIONAL_RULE_PACKS = 2
+REQUIRED_RULE_PACK_IDS = frozenset({"sequential_base"})
 _CONDITIONAL_RULE_PACK_FEATURES = {
     "combinational": frozenset({"combinational", "mixed"}),
+    "sequential_base": frozenset({"sequential", "pipeline", "mixed"}),
     "sequential": frozenset({"sequential", "pipeline", "mixed"}),
     "arithmetic_signedness": frozenset({
         "arithmetic_signedness", "saturating_arithmetic", "modulo_arithmetic",
@@ -311,6 +314,8 @@ def select_conditional_rule_packs(
     ranked = []
     for pack_id, text in packs:
         normalized_id = pack_id.strip().lower()
+        if normalized_id in REQUIRED_RULE_PACK_IDS:
+            continue
         matched_features = _CONDITIONAL_RULE_PACK_FEATURES[normalized_id] & normalized_features
         if not matched_features:
             continue
@@ -327,3 +332,15 @@ def select_conditional_rule_packs(
                 order[item[0]],
             )))
     return matched, selected
+
+def select_model_rule_packs(packs, features):
+    """Keep affirmed foundations outside the existing specialist cap."""
+    # The specialist selector validates every pack, including foundation IDs.
+    features = tuple(features)
+    matched, selected = select_conditional_rule_packs(packs, features)
+    normalized = {value.strip().lower() for value in features
+                  if isinstance(value, str) and value.strip()}
+    required = tuple((identifier, text) for identifier, text in packs
+                     if identifier.strip().lower() in REQUIRED_RULE_PACK_IDS
+                     and _CONDITIONAL_RULE_PACK_FEATURES[identifier.strip().lower()] & normalized)
+    return required, matched, selected

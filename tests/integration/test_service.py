@@ -6,15 +6,17 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from agent.models.chat import ChatClient
 from serve.health import Readiness
+from serve import job
 from serve.job import JobResult, JobRunner, run_job
 from serve.service import ServiceConfig, ServiceError, SolveRequest, SolveService
 from serve.api import create_server
@@ -85,6 +87,98 @@ class SolveRequestTests(unittest.TestCase):
 
 
 class ServiceHTTPTests(unittest.TestCase):
+    def recovered_runner(self, result, *, valid_hash=True, record_present=True,
+                         own_archive=True, cancelled=True):
+        def run(**kwargs):
+            output = kwargs["out_dir"]
+            output.joinpath("solution.v").write_bytes(SOLUTION.encode())
+            output.joinpath("trace.jsonl").write_text(TRACE, encoding="utf-8")
+            archive = output / "runs" / "recovered"
+            (archive / "final").mkdir(parents=True)
+            digest = "sha256:" + hashlib.sha256(SOLUTION.encode()).hexdigest()
+            record = {"schema_version": 1, "status": "published",
+                      "selected_attempt_id": "attempt_001", "selected_candidate_hash": digest,
+                      "selection": {"eligible": True, "verification_status": "unverified",
+                                    "required_plan_complete": False, "unverified_publication": True},
+                      "publication": {"output_ref": "solution.v",
+                                      "output_hash": digest if valid_hash else "sha256:" + "0" * 64}}
+            if record_present:
+                (archive / "final/selection-record.json").write_text(json.dumps(record), encoding="utf-8")
+            output.joinpath("solve-result.json").write_text(json.dumps({
+                "stop_reason": "cancelled" if cancelled else "checks_passed",
+                "archive": str(archive if own_archive else self.root / "other-run")}), encoding="utf-8")
+            return result
+        return run
+
+    def test_soft_worker_timeout_keeps_completed_agent_publication(self):
+        self.service.runner = self.recovered_runner(JobResult(0, True, 0.01))
+        status, result = self.http("POST", "/v1/solve", payload=request_body(nonce="recovered"))
+        self.assertEqual(status, 200)
+        self.assertEqual(result["solution"], SOLUTION)
+
+    def test_timeout_racing_with_normal_exit_keeps_completed_publication(self):
+        self.service.runner = self.recovered_runner(JobResult(0, True, 0.01), cancelled=False)
+        status, result = self.http("POST", "/v1/solve", payload=request_body(nonce="timeout-race"))
+        self.assertEqual(status, 200)
+        self.assertEqual(result["solution"], SOLUTION)
+
+    def test_actual_entry_recovery_reaches_service_response_after_soft_timeout(self):
+        from agent.main import Cancelled, main
+        from agent.solver.runtime import Limits, Runtime
+        from tests.unit.test_runtime import GOOD, INTERFACE, PROMPT, SequenceModel
+        model = SequenceModel([GOOD])
+        tool_calls = []
+
+        def cancelled_tool(source, **kwargs):
+            tool_calls.append(source.read_text(encoding="utf-8"))
+            raise Cancelled()
+
+        def run(**kwargs):
+            limits = Limits(deadline_s=15)
+            runtime = Runtime(model, cancelled_tool, limits, selftest_mode="off",
+                              skills_enabled=False, allow_unverified=True)
+            with patch("agent.main.bootstrap.build_runtime", return_value=runtime), \
+                    patch("agent.main.config.limits_from_env", return_value=limits), \
+                    patch("agent.main.signal.signal"), \
+                    patch("agent.main.signal.setitimer", create=True), \
+                    patch("agent.main.signal.SIGALRM", 14, create=True), \
+                    patch("agent.main.signal.ITIMER_REAL", 0, create=True):
+                code = main(["--input", str(kwargs["task_dir"]), "--output", str(kwargs["out_dir"]),
+                             "--experience-review-root", str(self.root / "review")])
+            return JobResult(code, True, 0.01)
+
+        self.service.runner = run
+        status, result = self.http("POST", "/v1/solve", payload=request_body(
+            nonce="actual-recovery", prompt=PROMPT, interface=INTERFACE))
+        self.assertEqual(status, 200)
+        self.assertEqual(result["solution"], GOOD)
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(tool_calls, [GOOD])
+        events = [json.loads(line) for line in result["trace"].splitlines()]
+        self.assertTrue(any(event.get("event") == "cancelled" and event.get("publication_preserved") is True
+                            for event in events))
+
+    def test_timeout_publication_requires_clean_exit_and_current_run_proof(self):
+        cases = [
+            (JobResult(1, True, 0.01), {}),
+            (JobResult(0, True, 0.01, "worker still running"), {}),
+            (JobResult(0, True, 0.01), {"valid_hash": False}),
+            (JobResult(0, True, 0.01), {"record_present": False}),
+            (JobResult(0, True, 0.01), {"own_archive": False}),
+        ]
+        for index, (job_result, kwargs) in enumerate(cases):
+            with self.subTest(index=index):
+                self.service.runner = self.recovered_runner(job_result, **kwargs)
+                status, result = self.http("POST", "/v1/solve", payload=request_body(nonce=f"invalid-{index}"))
+                self.assertEqual(status, 200)
+                self.assertEqual(result["solution"], "")
+
+    def test_baseline_timeout_keeps_existing_empty_output_policy(self):
+        self.service.runner = self.recovered_runner(JobResult(0, True, 0.01))
+        status, result = self.http("POST", "/v1/solve", payload=request_body(mode="baseline", nonce="baseline-timeout"))
+        self.assertEqual(status, 200)
+        self.assertEqual(result["solution"], "")
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -344,7 +438,8 @@ class JobTests(unittest.TestCase):
             agent_out.mkdir()
             baseline_out.mkdir()
             runner = JobRunner(Path(__file__).resolve().parents[2])
-            with patch("serve.job.run_job", return_value=JobResult(0, False, 0.01)) as run:
+            with patch("serve.job.run_job", return_value=JobResult(0, False, 0.01)) as run, \
+                    patch("serve.job.time.monotonic", return_value=100.0):
                 common = {"task_dir": task, "deadline_s": 20,
                           "environment": {"MODEL_NAME": MODEL, "LLM_API_KEY": "test-key"}}
                 runner(mode="agent", out_dir=agent_out, **common)
@@ -357,7 +452,14 @@ class JobTests(unittest.TestCase):
             environments = [item.kwargs["environment"] for item in run.call_args_list]
             self.assertEqual(environments[0]["MODEL_NAME"], environments[1]["MODEL_NAME"])
             self.assertEqual(environments[0]["LLM_API_KEY"], environments[1]["LLM_API_KEY"])
-            self.assertEqual(environments[0]["AGENT_DEADLINE_S"], "20")
+            self.assertEqual(environments[0]["AGENT_DEADLINE_S"], "20.0")
+            self.assertEqual(environments[0]["AGENT_RESERVE_S"], "5.0")
+            agent_call, baseline_call = run.call_args_list
+            self.assertEqual((agent_call.kwargs["timeout"], agent_call.kwargs["grace_s"],
+                              agent_call.kwargs["hard_timeout"]), (15.0, 5.0, 20.0))
+            self.assertEqual((baseline_call.kwargs["timeout"], baseline_call.kwargs["grace_s"]),
+                             (18.5, 0.5))
+            self.assertNotIn("hard_timeout", baseline_call.kwargs)
             self.assertIn("EDA_TMP", environments[0])
             self.assertNotIn("EDA_TMP", environments[1])
             self.assertEqual(len(list(root.glob("eda-*"))), 1)
@@ -365,6 +467,119 @@ class JobTests(unittest.TestCase):
                 "returncode": 0, "timed_out": False, "elapsed_s": 0.01,
                 "cleanup_error": None,
             })
+
+    def test_agent_preparation_consumes_the_shared_deadline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runner = JobRunner(Path(__file__).resolve().parents[2])
+            with patch("serve.job.time.monotonic", side_effect=[100.0, 102.0]), \
+                    patch("serve.job.run_job", return_value=JobResult(0, False, 0.01)) as run:
+                runner(mode="agent", task_dir=root / "task", out_dir=root / "out",
+                       deadline_s=360, environment={})
+            options = run.call_args.kwargs
+            self.assertEqual(float(options["environment"]["AGENT_DEADLINE_S"]), 358.0)
+            self.assertEqual(float(options["environment"]["AGENT_RESERVE_S"]), 5.0)
+            self.assertEqual((options["timeout"], options["hard_timeout"], options["grace_s"]),
+                             (353.0, 358.0, 5.0))
+
+    def test_expired_agent_preparation_does_not_start_a_worker(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runner = JobRunner(Path(__file__).resolve().parents[2])
+            with patch("serve.job.time.monotonic", side_effect=[100.0, 120.0, 120.0]), \
+                    patch("serve.job.run_job") as run:
+                result = runner(mode="agent", task_dir=root / "task", out_dir=root / "out",
+                                deadline_s=20, environment={})
+            run.assert_not_called()
+            self.assertTrue(result.timed_out)
+            self.assertEqual(result.elapsed_s, 20.0)
+
+    def test_worker_recovery_and_cleanup_share_the_hard_deadline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            clock = {"now": 100.0}
+            process = Mock(returncode=-9, args=["worker"])
+            process.poll.return_value = None
+
+            def start(*args, **kwargs):
+                clock["now"] = 102.0
+                return process
+
+            def wait(*, timeout):
+                clock["now"] += timeout
+                raise subprocess.TimeoutExpired(process.args, timeout)
+
+            def cleanup(worker, *, deadline):
+                self.assertIs(worker, process)
+                self.assertEqual(deadline, 108.0)
+                self.assertEqual(clock["now"], 107.0)
+                clock["now"] = deadline
+                return None
+
+            process.wait.side_effect = wait
+            with patch("serve.job.time.monotonic", side_effect=lambda: clock["now"]), \
+                    patch("serve.job.subprocess.Popen", side_effect=start), \
+                    patch("serve.job._kill_group", side_effect=cleanup):
+                result = run_job(["worker"], cwd=root, log=root / "worker.log", environment={},
+                                 timeout=2, grace_s=6, hard_timeout=8)
+            process.terminate.assert_called_once()
+            process.wait.assert_called_once_with(timeout=5.0)
+            self.assertTrue(result.timed_out)
+            self.assertEqual(result.elapsed_s, 8.0)
+
+    def test_cleanup_fallback_does_not_get_a_new_wait_budget(self):
+        clock = {"now": 100.0}
+        process = Mock(returncode=None, pid=42, args=["worker"])
+        process.poll.return_value = None
+
+        def taskkill(*args, timeout, **kwargs):
+            self.assertEqual(timeout, 3.0)
+            clock["now"] += 2.0
+            return Mock(returncode=0)
+
+        def wait(*, timeout):
+            self.assertEqual(timeout, 2.0)
+            clock["now"] += timeout
+            raise subprocess.TimeoutExpired(process.args, timeout)
+
+        process.wait.side_effect = wait
+        with patch("serve.job.time.monotonic", side_effect=lambda: clock["now"]), \
+                patch("serve.job.os.name", "nt"), \
+                patch("serve.job.subprocess.run", side_effect=taskkill):
+            error = job._kill_group(process, deadline=104.0)
+        self.assertEqual(error, "Process-group cleanup could not be confirmed")
+        process.kill.assert_called_once()
+        process.wait.assert_called_once_with(timeout=2.0)
+        self.assertEqual(clock["now"], 104.0)
+
+    def test_early_cancellation_uses_only_the_recovery_window(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            clock = {"now": 100.0}
+            cancelled = threading.Event()
+            cancelled.set()
+            process = Mock(returncode=-9, args=["worker"])
+            process.poll.return_value = None
+
+            def wait(*, timeout):
+                clock["now"] += timeout
+                raise subprocess.TimeoutExpired(process.args, timeout)
+
+            def cleanup(worker, *, deadline):
+                self.assertEqual(deadline, 105.0)
+                self.assertEqual(clock["now"], 104.0)
+                clock["now"] = deadline
+                return None
+
+            process.wait.side_effect = wait
+            with patch("serve.job.time.monotonic", side_effect=lambda: clock["now"]), \
+                    patch("serve.job.subprocess.Popen", return_value=process), \
+                    patch("serve.job._kill_group", side_effect=cleanup):
+                result = run_job(["worker"], cwd=root, log=root / "worker.log", environment={},
+                                 timeout=15, grace_s=5, hard_timeout=20, cancelled=cancelled)
+            process.wait.assert_called_once_with(timeout=4.0)
+            self.assertTrue(result.timed_out)
+            self.assertEqual(result.elapsed_s, 5.0)
 
     def test_baseline_script_hash_matches_official_contract(self):
         repository = Path(__file__).resolve().parents[2]

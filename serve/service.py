@@ -12,6 +12,7 @@ import uuid
 
 from serve.job import JobRunner
 from agent.run.workspace import Workspace
+from agent.run.publication import published_selection
 
 
 class ServiceError(ValueError):
@@ -62,6 +63,7 @@ class ServiceConfig:
     environment: dict[str, str] = field(repr=False)
     max_deadline_s: float = 360
     max_body_bytes: int = 262_144
+    response_reserve_s: float = 1.0
 
     def __post_init__(self):
         if (not isinstance(self.token, str) or not self.token
@@ -69,6 +71,8 @@ class ServiceConfig:
             raise ValueError("A service token and model name are required")
         if not 2 <= self.max_deadline_s <= 3600 or not 1024 <= self.max_body_bytes <= 1_048_576:
             raise ValueError("Invalid service limits")
+        if not math.isfinite(self.response_reserve_s) or self.response_reserve_s < 0:
+            raise ValueError("Invalid response reserve")
         # One startup snapshot for both modes; caller changes cannot alter an active service.
         env = dict(self.environment)
         if not all(isinstance(key, str) and isinstance(value, str) for key, value in env.items()):
@@ -107,12 +111,14 @@ class SolveService:
         except Exception:
             return {"ready": False, "track": "rtl", "model": self.config.model, "vram_gb": None}
 
-    def solve(self, request: SolveRequest) -> dict:
+    def solve(self, request: SolveRequest, *, started_at: float | None = None) -> dict:
         if self._closing.is_set():
             raise ServiceError(503, "service_stopping")
         if not self._slot.acquire(blocking=False):
             raise ServiceError(503, "service_busy")
-        started = time.monotonic()
+        started = time.monotonic() if started_at is None else started_at
+        deadline = started + request.deadline_s - min(
+            self.config.response_reserve_s, request.deadline_s / 4)
         try:
             if request.nonce in self._nonces:
                 raise ServiceError(409, "nonce_reused")
@@ -133,16 +139,33 @@ class SolveService:
                 "deadline_s": request.deadline_s, "model": self.config.model,
             }))
             try:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return {"task_id": request.task_id, "solution": "", "trace": "",
+                            "elapsed_s": round(time.monotonic() - started, 3)}
                 result = self.runner(mode=request.mode, task_dir=task_dir, out_dir=out_dir,
-                                     deadline_s=max(0.1, request.deadline_s - (time.monotonic() - started)),
+                                     deadline_s=remaining, hard_deadline=deadline,
                                      environment=dict(self.config.environment))
                 solution = workspace.read("output/solution.v", limit=200_000)
                 trace = workspace.read("output/trace.jsonl", limit=2_000_000)
                 # Validate framing so one corrupt worker cannot corrupt the HTTP contract.
                 if any(not isinstance(json.loads(line), dict) for line in trace.splitlines() if line.strip()):
                     raise ValueError("Malformed trace")
-                if result.returncode != 0 or result.cleanup_error or result.timed_out:
+                if result.returncode != 0 or result.cleanup_error:
                     solution = ""
+                elif result.timed_out:
+                    # A soft worker timeout may have returned through the agent's
+                    # cancellation handler with a fully committed answer.
+                    completed = None
+                    if request.mode == "agent":
+                        output = Workspace(out_dir)
+                        try:
+                            outcome = json.loads(output.read("solve-result.json"))
+                            completed = published_selection(output, Path(outcome["archive"]))
+                        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                            pass
+                    if completed is None:
+                        solution = ""
                 replacements = [
                     (str(workspace.root), "[run]"),
                     (str(Path(__file__).resolve().parents[1]), "[repository]"),

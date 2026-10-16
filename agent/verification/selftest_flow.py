@@ -5,7 +5,7 @@ import json
 import re
 
 from agent.tools.vivado import candidate as native_candidate
-from agent.tools.vivado.flow import ERROR_LINE
+from agent.tools.vivado.flow import ERROR_LINE, filesystem_error, tcl_resource_error
 from agent.verification.candidate import availability
 from agent.verification.base import ToolResult
 from agent.verification.selftest import TestbenchArtifact
@@ -24,7 +24,7 @@ def _metadata_diagnostics(report: dict) -> tuple[dict, ...]:
     for item in report.get("stages", []):
         if not isinstance(item, dict):
             continue
-        for key in ("first_check", "first_error"):
+        for key in ("first_check", "first_error", "filesystem_error", "tcl_resource_error"):
             record = item.get(key)
             if (isinstance(record, dict) and isinstance(record.get("text"), str)
                     and record["text"].strip()):
@@ -196,13 +196,26 @@ def verify_selftest(source: Path, *, testbench: TestbenchArtifact,
                                  for s in report.get("stages", []))
                           or native_candidate.license_failure(scan_text if configured else logs)
                           or "wall clock timeout" in report.get("error", "").lower())
-    if configured and environment_broken:
+    filesystem_broken = bool(filesystem_error(scan_text))
+    resource_errors = []
+    for record in report.get("stages", []):
+        name = record.get("name")
+        metadata = record.get("tcl_resource_error") or {}
+        resource = tcl_resource_error(stage_logs.get(name, ""), name)
+        if resource is None and isinstance(metadata, dict):
+            resource = tcl_resource_error(metadata.get("text", ""), name)
+        if resource:
+            resource_errors.append(resource)
+    environment_broken = environment_broken or filesystem_broken or bool(resource_errors)
+    if (configured and environment_broken) or filesystem_broken or resource_errors:
         # Startup, version, part, license, timeout, cancellation and cleanup stay environment
         # outcomes even when a report also claims success; they are never a candidate failure.
         evidence["outcome_conflict"] = bool(report.get("success"))
         details = native_candidate.diagnostic_record(
             report.get("error", "") + "\n" + scan_text, stage=stage)
         report["diagnostic"] = details
+        if resource_errors:
+            details["tcl_resource_errors"] = resource_errors
         return ToolResult("unavailable", "Verification backend is unavailable: "
                                          + (details["summary"] or report.get("error")
                                             or "stage evidence incomplete"),

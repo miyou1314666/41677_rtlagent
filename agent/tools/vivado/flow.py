@@ -1,5 +1,6 @@
 """Native Vivado batch execution with retained evidence and fail-closed gates."""
 
+from collections import deque
 import csv
 import hashlib
 import io
@@ -96,21 +97,89 @@ def tcl_quote(value):
     return '"' + value.replace("\n", "\\n").replace("\r", "\\r") + '"'
 
 
+def tcl_error_handler(stage):
+    """Retain catch options in the stage log without interpreting their cause."""
+    return f'''puts stderr "ERROR: $message"
+puts stderr "FODEX_TCL_STAGE={stage}"
+if {{[dict exists $options -errorcode]}} {{
+    puts stderr "FODEX_TCL_ERRORCODE=[dict get $options -errorcode]"
+}}
+if {{[dict exists $options -errorinfo]}} {{
+    puts stderr "FODEX_TCL_ERRORINFO_BEGIN"
+    puts stderr [dict get $options -errorinfo]
+    puts stderr "FODEX_TCL_ERRORINFO_END"
+}}
+exit 1'''
+
+
+_FILESYSTEM_ERROR = re.compile(
+    r"^[ \t]*(?:ERROR|FATAL)[ \t]*:[ \t]*(?:ERROR[ \t]*:[ \t]*)?"
+    r"(?:\[[^\]\r\n]+\][ \t]*)?"
+    r"(?:failed to create directory\b"
+    r"|(?:could not|cannot|unable to) (?:create|make) (?:directory|folder)\b"
+    r"|(?:could not|couldn't|cannot|unable to) (?:open|write|create) .+:[ \t]*"
+    r"(?:permission denied|read-only file system|no space left on device)[ \t]*$)",
+    re.I | re.M)
+
+
+def filesystem_error(log):
+    """Recognize explicit OS file-operation diagnostics, not RTL identifiers."""
+    match = _FILESYSTEM_ERROR.search(log)
+    if match is None:
+        return None
+    start = log.rfind("\n", 0, match.start()) + 1
+    end = log.find("\n", match.end())
+    return {"line": log.count("\n", 0, match.start()) + 1,
+            "text": log[start:end if end >= 0 else len(log)].strip()}
+
+
+_TCL_RESOURCE_ERROR = re.compile(
+    r"^FODEX_TCL_STAGE=(preflight|synthesize)\r?\n"
+    r"FODEX_TCL_ERRORCODE=POSIX (EACCES|EPERM|EROFS|ENOSPC|EDQUOT)"
+    r"(?:[ \t]+[^\r\n]*)?\r?\nFODEX_TCL_ERRORINFO_BEGIN\r?$", re.M)
+
+
+def tcl_resource_error(log, stage):
+    """Use only the matching catch header and explicit resource errno subset.
+
+    No Tcl evaluation or inference from stack text. Missing input files and
+    unknown error codes retain their existing attribution and repair policy.
+    """
+    if not isinstance(log, str) or stage not in ("preflight", "synthesize"):
+        return None
+    for match in _TCL_RESOURCE_ERROR.finditer(log):
+        if match[1] == stage:
+            return {"stage": stage, "error_code": match[2],
+                    "line": log.count("\n", 0, match.start()) + 2,
+                    "text": match[0]}
+    return None
+
+
 def _write(path, text):
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def _retain_stage_log(path, marker, limit):
+def _retain_stage_log(path, marker, limit, *, stage=None):
     """Decide from the complete log before retaining bounded head/tail evidence."""
     first_error, first_check, marker_found = None, None, False
+    first_filesystem_error = None
+    resource_error = None
+    recent = deque(maxlen=3)
     warnings, warning_count = [], 0
     with path.open("rb") as stream:
         for number, raw in enumerate(stream, 1):
             line = raw.decode("utf-8", errors="replace")
+            recent.append(line.rstrip("\r\n"))
+            if resource_error is None and recent[-1] == "FODEX_TCL_ERRORINFO_BEGIN":
+                resource_error = tcl_resource_error("\n".join(recent), stage)
+                if resource_error:
+                    resource_error["line"] = number - 1
             if first_error is None and ERROR_LINE.search(line):
                 first_error = {"line": number, "text": line.rstrip()}
             if first_check is None and "FODEX_CHECK id=" in line:
                 first_check = {"line": number, "text": line.rstrip()}
+            if first_filesystem_error is None and filesystem_error(line):
+                first_filesystem_error = {"line": number, "text": line.rstrip()}
             marker_found |= marker is not None and line.strip() == marker
             if "WARNING:" in line:
                 warning_count += 1
@@ -130,6 +199,8 @@ def _retain_stage_log(path, marker, limit):
         path.write_bytes(head + annotation + tail)
         retained = [[0, head_size], [size-tail_size, size]]
     return {"first_error": first_error, "first_check": first_check,
+            "filesystem_error": first_filesystem_error,
+            "tcl_resource_error": resource_error,
             "marker_found": marker_found, "warnings": warnings,
             "warning_count": warning_count,
             "warnings_truncated": warning_count > MAX_RETAINED_WARNINGS,
@@ -145,13 +216,15 @@ def run_stage(name, executable, args, workdir, timeout,
     log = workdir / f"{name}.console.log"
     result = execute_command([executable, *args], cwd=workdir, log=log, timeout=timeout)
     if max_log_bytes is not None:
-        metadata = _retain_stage_log(log, pass_marker, max_log_bytes)
-        error_found = metadata["first_error"] is not None
+        metadata = _retain_stage_log(log, pass_marker, max_log_bytes, stage=name)
+        error_found = metadata["first_error"] is not None or metadata["tcl_resource_error"] is not None
         content = log.read_text(encoding="utf-8", errors="replace") if retain_content else None
     else:
         content = log.read_text(encoding="utf-8", errors="replace")
         metadata = {}
-        error_found = bool(ERROR_LINE.search(content))
+        metadata["tcl_resource_error"] = tcl_resource_error(content, name)
+        error_found = bool(ERROR_LINE.search(content)) or metadata["tcl_resource_error"] is not None
+        metadata["filesystem_error"] = filesystem_error(content)
         warning_lines = [line for line in content.splitlines() if "WARNING:" in line]
         metadata.update({"warnings": warning_lines[:MAX_RETAINED_WARNINGS],
                          "warning_count": len(warning_lines),
@@ -276,7 +349,9 @@ def run_flow(*, rtl, testbench, top, tb_top, part, constraints=(),
     puts "FODEX_VERSION=[version -short]"
     if {{[llength [get_parts -quiet {tcl_quote(part)}]] != 1}} {{error "Requested part is not installed"}}
     puts "FODEX_PREFLIGHT_PASS"
-}} message]}} {{puts stderr "ERROR: $message"; exit 1}}
+}} message options]}} {{
+{tcl_error_handler('preflight')}
+}}
 exit 0
 '''
         _write(workdir / "preflight.tcl", preflight)
@@ -321,7 +396,9 @@ exit 0
     write_verilog -force synthesized.v
     write_checkpoint -force synthesized.dcp
     puts "FODEX_SYNTH_PASS"
-}} message]}} {{puts stderr "ERROR: $message"; exit 1}}
+}} message options]}} {{
+{tcl_error_handler('synthesize')}
+}}
 exit 0
 '''
         _write(workdir / "synthesize.tcl", synth)

@@ -20,6 +20,11 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
 
+        def handle_one_request(self):
+            self.request_started = time.monotonic()
+            self.response_deadline = None
+            super().handle_one_request()
+
         def setup(self):
             super().setup()
             self.connection.settimeout(5)
@@ -54,12 +59,14 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
 
         def reply(self, status: int, value: dict):
             raw = json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
             try:
+                if self.response_deadline is not None:
+                    self.connection.settimeout(max(0.001, self.response_deadline - time.monotonic()))
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
                 self.wfile.write(raw)
             except (BrokenPipeError, ConnectionResetError, TimeoutError):
                 pass
@@ -110,7 +117,8 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
                     raise ServiceError(400, "incomplete_body")
                 self.body_consumed = True
                 request = SolveRequest.parse(json.loads(raw), max_deadline_s=config.max_deadline_s)
-                response = service.solve(request)
+                self.response_deadline = self.request_started + request.deadline_s
+                response = service.solve(request, started_at=self.request_started)
             except ServiceError as exc:
                 self.reply(exc.status, {"error": exc.code})
             except (ValueError, UnicodeError, TimeoutError):
@@ -130,6 +138,9 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=7860)
     parser.add_argument("--work-root", type=Path, default=Path("/tmp/fodex-service"))
     parser.add_argument("--telemetry-file", type=Path)
+    parser.add_argument("--response-reserve-s", type=float,
+                        default=os.environ.get("FODEX_RESPONSE_RESERVE_S", "1"),
+                        help="Reserve for response assembly and transport; deployment-tunable")
     parser.add_argument("--max-deadline-s", type=float,
                         default=os.environ.get("FODEX_MAX_DEADLINE_S", "360"),
                         help="Accepted task deadline ceiling, 2..3600 seconds; "
@@ -140,7 +151,8 @@ def main(argv=None):
     try:
         client = ChatClient.from_env()
         config = ServiceConfig(args.work_root, client.name, os.environ.get("FPGACHINA_TOKEN", ""),
-                               dict(os.environ), max_deadline_s=args.max_deadline_s)
+                               dict(os.environ), max_deadline_s=args.max_deadline_s,
+                               response_reserve_s=args.response_reserve_s)
         service = SolveService(config, health_provider=Readiness(client, args.telemetry_file))
         server = create_server(config, service, port=args.port)
     except ValueError as exc:

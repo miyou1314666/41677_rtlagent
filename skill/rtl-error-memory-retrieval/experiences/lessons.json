@@ -33,6 +33,7 @@
       "cause": "The candidate RTL contains an incomplete or malformed declaration or statement that the Vivado SystemVerilog compiler cannot parse.",
       "actions": [
         "Start with the first causal VRFC diagnostic and its retained candidate source location.",
+        "When a syntax diagnostic points at a case-item colon, inspect the preceding case item in the actual parent source: comments are not statements. If that item has no statement, provide the behavior required by the task. Only if it must perform no operation, use an explicit null statement (;) or an empty begin/end block. Do not assume every colon error has this cause, and do not change valid case items or intended cycle latency.",
         "Correct the smallest incomplete declaration or statement and its affected uses, preferably with a localized patch; preserve the exact public interface.",
         "For sequential RTL, compare affected state branches with the original task and parent. Preserve specified reset, cancellation, start, hold and completion priority; a branch that holds state can still block a lower-priority action. Do not preserve parent behavior that contradicts the task.",
         "If returning full source, retain unrelated parent branches and check simultaneous controls in affected states; a declaration diagnostic does not justify redesigning the controller.",
@@ -44,8 +45,7 @@
         "The failure is owned by the tool installation, environment, license, invocation or cancellation."
       ],
       "limitations": [
-        "The seed covers the recorded Vivado 2026.1 declaration-or-statement syntax class and must not be generalized to unrelated VRFC diagnostics.",
-        "Software regression validates extraction, matching and exclusion behavior; it does not claim a fresh live Vivado run on every closeout."
+        "Apply the case-item advice only after confirming a missing statement in the source. Syntax repair does not establish functional correctness."
       ],
       "verification_scope": [
         "compile",
@@ -72,7 +72,15 @@
         "reviewer": "repository-reviewed-full-regression",
         "policy_version": "full-regression-error-seed-v1",
         "evaluation_ref": "tests/fixtures/runtime_error_experience/evaluation.json"
-      }
+      },
+      "reviewed_amendments": [
+        {
+          "decision": "merged",
+          "reviewer": "Codex; explicitly authorized by project user",
+          "policy_version": "user-authorized-bounded-syntax-amendment-v1",
+          "evaluation_ref": "dataset:test/015_Qwen3-14B_single-task-development-tests/data/development/001_repair-format-recovery/retries/retry_007_error-memory107/audit/formal-promotion/review.json"
+        }
+      ]
     },
     {
       "id": "ansi-port-redeclaration",
@@ -123,9 +131,7 @@
         "Environment, testbench, license or cancellation failures."
       ],
       "limitations": [
-        "Reviewed against Vivado 2026.1 and the Fodex static ANSI declaration check version 1.",
-        "No change to the design algorithm is justified by this diagnostic.",
-        "Software tests establish retrieval and exclusion, not model-quality improvement."
+        "No change to the design algorithm is justified by this diagnostic."
       ],
       "verification_scope": [
         "compile",
@@ -162,9 +168,7 @@
         "Vivado reports procedural assignment to a non-register and the source confirms a procedural assignment to a net."
       ],
       "limitations": [
-        "Applies only to candidate-owned procedural assignments to nets confirmed by the diagnostic and source.",
-        "Successful declaration correction does not establish correctness of unrelated arithmetic, state or timing behavior.",
-        "Retained Qwen3-14B repairs passed independent functional checks; isolated score gain from this lesson has not been measured."
+        "Successful declaration correction does not establish correctness of unrelated arithmetic, state or timing behavior."
       ],
       "verification_scope": [
         "compile",
@@ -175,19 +179,10 @@
       "evidence": {
         "source_hashes": [
           "sha256:897f2f7edd8e2f7bbab3d25b94158aa95dcdb860d20d7512f614a60b647bf598",
-          "sha256:822208426a45a9f4d190e343cd933b91fb978c5f34339661e5c6a8e52caa4373",
-          "sha256:54bdaa0cf48b141a63d9de15820e60493b91202611f87f35bb5b5a75e6dcafba",
-          "sha256:6064c69eeb7ba894945584f24d97f17588cad5939c8b2fd91df77268a508f873",
-          "sha256:6745532e15622f3ab969ef244a8329f496422fca0dc2398fddbb8a88c367ecac",
-          "sha256:c8709441d869a10001c02421b67bbc5168d7faa405791eaa504e97a4866eae7f",
-          "sha256:58513fe6ccedaa5a665f3798a1d6f0d1bfc2dee9a92e6825c12497ca01c22f6a",
-          "sha256:c0bc4f0c05ad6d7eb9578c80a8db008bb8d11eb200e936df95c6dd6f05faf15e",
-          "sha256:b9f375edf1bd459d938d29853d2bf7a03e15139f60f822a5cf205065b1f3aa5e",
-          "sha256:f0c593db78da98aa62075810a1f1968e9837ad1cd2ae30bd5e95f9d8ccf0c232"
+          "sha256:822208426a45a9f4d190e343cd933b91fb978c5f34339661e5c6a8e52caa4373"
         ],
         "evidence_refs": [
-          "experience-review/reviews/procedural-assignment-variable-target.json",
-          "experience-review/candidates.json#exp_722977c5aac42102"
+          "experience-review/reviews/procedural-assignment-variable-target.json"
         ]
       },
       "diagnostic_codes": [

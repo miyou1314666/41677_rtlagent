@@ -53,6 +53,17 @@ dependent calculations. Select transformed versus raw input before its consumers
 and preserve any consumer that explicitly requires the raw value. Changing a
 temporary does not recompute an expression that was already evaluated.
 
+### sequential_base
+
+For each next-state expression, distinguish current sampled inputs from
+pre-update registers and required pipeline stages. Nonblocking assignments
+schedule updates; writing `temp <= expr; out <= temp;` reads the pre-update
+`temp`, not the newly computed `expr`. When the task requires a transformation
+of the current input on this edge, use that expression directly or a
+combinational intermediate without adding storage. When a previous-cycle value
+is required, retain its register stage. Keep nonblocking assignments for state;
+do not change assignment operators merely to bypass old-value semantics.
+
 ### sequential
 
 Treat reset timing as observable cycle behavior. For a synchronous reset, use
@@ -234,7 +245,10 @@ sample the old shadow state and can override the branch result on the same edge.
 The loader hashes this complete UTF-8 Skill file for runtime identity and archives
 that full-file hash. The body of `Model Instructions` is the `core` pack projected
 into every generation call. `Conditional Model Instructions` is the canonical
-shared source for twelve specialist packs. The host ranks positive
+shared source for a conditional sequential foundation and twelve specialist packs.
+The foundation is included once for affirmed sequential or pipeline behavior,
+outside the two-specialist cap, and remains subject to the whole-call budget.
+The host ranks positive
 ProblemDefinition feature matches and injects at most two packs into generation
 and later repair calls in the same candidate chain; it never expands them into
 another full Skill. A one-entry ready/valid contract selects the generic

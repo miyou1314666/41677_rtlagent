@@ -15,6 +15,15 @@ from tests.unit import test_selftest as selftest_fixtures
 
 
 class SkillSwitchTests(unittest.TestCase):
+    def test_best_effort_default_and_explicit_strict_override_are_frozen_at_startup(self):
+        with patch.dict(os.environ, {"LLM_BACKEND": "mock", "AGENT_SELFTEST": "off"}, clear=True):
+            default_runtime = bootstrap.build_runtime(Limits())
+            self.assertTrue(default_runtime.allow_unverified)
+            os.environ["AGENT_ALLOW_UNVERIFIED"] = "off"
+            strict_runtime = bootstrap.build_runtime(Limits())
+            self.assertFalse(strict_runtime.allow_unverified)
+            self.assertTrue(default_runtime.allow_unverified)
+
     def test_guidance_context_budget_is_loaded_from_environment(self):
         with patch.dict(os.environ, {
                 "AGENT_CONTEXT_CHARS": "12000",

@@ -7,7 +7,7 @@ from typing import Protocol
 
 @dataclass(frozen=True)
 class ProcessResult:
-    returncode: int
+    returncode: int | None
     timed_out: bool
     elapsed_s: float
     log: str

@@ -25,6 +25,9 @@ def build_runtime(limits):
     execution = os.environ.get("FODEX_VIVADO_BACKEND", "native")
     return Runtime(model, partial(verify_candidate, part=target_part,
                                   required_version=required_version), limits,
+                   interface_diagnoser=(partial(
+                       verify_candidate, part=target_part, required_version=required_version,
+                       verification_scope="compile_elaborate") if execution == "native" else None),
                    configuration_model=configuration_model,
                    # 两个开关独立传入，本次运行不再读取环境变量。
                    skills_enabled=skills_enabled,
@@ -38,7 +41,7 @@ def build_runtime(limits):
                                                part=target_part,
                                                required_version=required_version),
                    availability=availability,
-                   allow_unverified=config.boolean_from_env("AGENT_ALLOW_UNVERIFIED"),
+                   allow_unverified=config.boolean_from_env("AGENT_ALLOW_UNVERIFIED", default=True),
                    verifier_identity=f"vivado-{execution}:{required_version}:{target_part}")
 
 

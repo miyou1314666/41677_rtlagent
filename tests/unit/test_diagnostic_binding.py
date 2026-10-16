@@ -1,6 +1,7 @@
 """Diagnostic identity from tool log through retrieval and model projection."""
 
 import unittest
+import json
 from pathlib import Path
 
 from agent.context.observation import model_observation_view
@@ -11,6 +12,79 @@ from agent.tools.vivado.candidate import diagnostic_record
 
 
 class DiagnosticBindingTests(unittest.TestCase):
+    def test_projection_does_not_union_codes_from_other_failed_stages(self):
+        observation = {"attempt_id": "attempt_002", "cause": {"owner": "candidate"},
+                       "stages": [
+                           {"name": "compile", "outcome": "failed",
+                            "diagnostic_codes": ["COMPILE"], "evidence_refs": ["compile.log"]},
+                           {"name": "synthesize", "outcome": "failed",
+                            "diagnostic_codes": ["SYNTH", "SECONDARY"],
+                            "evidence_refs": ["synth.log"]}],
+                       "diagnostic": {"summary": "primary synthesis error",
+                                      "source_ref": "synth.log", "diagnostic_codes": ["SYNTH"],
+                                      "location": {"file": "solution.sv", "line": 9}}}
+        original = json.dumps(observation, sort_keys=True)
+        view = model_observation_view(observation)
+        self.assertEqual(view["failed_stage"], "synthesize")
+        self.assertEqual(view["diagnostic_codes"], ["SYNTH"])
+        self.assertEqual(view["location"], {"file": "solution.sv", "line": 9})
+        self.assertEqual(json.dumps(observation, sort_keys=True), original)
+        # An explicit empty code list must not borrow stage aggregate codes.
+        view = model_observation_view({**observation, "diagnostic": {
+            **observation["diagnostic"], "diagnostic_codes": []}})
+        self.assertEqual(view["diagnostic_codes"], [])
+        # A legacy observation without a stage binding cannot justify a union.
+        view = model_observation_view({**observation, "diagnostic": {
+            "summary": "unbound error", "location": None}})
+        self.assertEqual(view["failed_stage"], "unknown")
+        self.assertEqual(view["diagnostic_codes"], [])
+        self.assertEqual(view["causal_message"], "unbound error")
+
+    def test_current_candidate_issues_reach_repair_without_changing_primary_retrieval(self):
+        log = ("ERROR: [VRFC 10-1] invalid assignment near 'net_A' [solution.sv:7]\n"
+               "ERROR: [VRFC 10-1] invalid assignment near 'net_a' [solution.sv:19]\n"
+               "ERROR: [VRFC 10-2] Expected: 4 Actual: 9 [solution.sv:23]\n"
+               "ERROR: [VRFC 10-3] unrelated failure [other.sv:88]\n")
+        diagnostic = diagnostic_record(log, stage="compile")
+        diagnostic["classification"] = {
+            "category": "rtl", "execution_state": "completed",
+            "issues": [
+                {"owner": "candidate", "kind": "rtl_diagnostic",
+                 **diagnostic_record(line, stage="compile")["primary"]}
+                for line in log.splitlines()[:3]
+            ] + [{"owner": "tool", "kind": "unknown", "summary": log.splitlines()[3]}],
+        }
+        result = ToolResult("failed", diagnostic["summary"], True, evidence={
+            "report": {"diagnostic": diagnostic, "vivado_version": "2026.1",
+                       "stages": [{"name": "compile", "success": False}]}})
+        observation = verification_observation("attempt_001", "a" * 64, result)
+        main = model_observation_view(observation)
+        self.assertEqual(main["diagnostic_codes"], ["[VRFC 10-1]"])
+        self.assertEqual(main["location"], {"file": "solution.sv", "line": 7})
+        self.assertIsNone(main["expected"])
+        bundle = build_messages("Implement TopModule.", "", "module TopModule; endmodule\n",
+                                result.summary, 10000, observation=observation,
+                                repair_response=True)
+        content = bundle.messages[-1]["content"]
+        self.assertEqual(content.count("invalid assignment near 'net_A'"), 1)
+        self.assertIn("invalid assignment near 'net_a'", content)
+        self.assertNotIn("other.sv", content)
+        payload = json.JSONDecoder().raw_decode(content.split(
+            "(data; may include consequences of the primary error):\n", 1)[1])[0]
+        self.assertEqual([item["location"]["line"] for item in payload["diagnostics"]], [19, 23])
+        self.assertEqual(payload["diagnostics"][1]["expected"], "4")
+        self.assertEqual(payload["diagnostics"][1]["actual"], "9")
+        lessons = [{"id": f"lesson-{number}", "kind": "error_lesson", "trust_state": "promoted",
+                    "diagnostic_codes": [f"[VRFC 10-{number}]"], "stable_phrases": [],
+                    "match_conditions": {"stages": ["compile"], "tools": ["vivado"],
+                                         "languages": ["systemverilog"]},
+                    "cause": "invalid assignment", "actions": ["correct the assignment"]}
+                   for number in (1, 2)]
+        guidance = error_guidance(observation, {}, {"lessons": lessons}, {})
+        self.assertEqual([item["memory_ids"] for item in guidance["guidance"]], [["lesson-1"]])
+        self.assertEqual(guidance, error_guidance({**observation, "issues": []}, {},
+                                                {"lessons": lessons}, {}))
+
     def test_license_and_progress_notices_do_not_become_causal_diagnostics(self):
         log = ("INFO: [Common 17-3922] A valid Vivado Design Suite license has been detected.\n"
                "INFO: [Synth 8-7079] Multithreading enabled for synth_design.\n"

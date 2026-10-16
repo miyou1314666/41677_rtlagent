@@ -65,6 +65,15 @@ class BundleTests(unittest.TestCase):
 
 
 class RoutingTests(unittest.TestCase):
+    def test_candidate_timing_is_explicitly_forwarded(self):
+        response = {'observation': {'status': 'passed', 'summary': 'checked', 'retryable': False},
+                    'transport_dir': 'external-test-evidence'}
+        for enabled in (False, True):
+            with patch('adapter.windows.bridge.invoke', return_value=response) as invoke:
+                bridge.verify_candidate(Path('rtl.sv'), top='top', timeout=10,
+                                        timing_report=enabled)
+            self.assertIs(invoke.call_args.kwargs['timing_report'], enabled)
+
     def test_backends_share_observation_type(self):
         self.assertIs(base.ToolResult, ToolResult)
         with patch('agent.tools.vivado.candidate.discover_tools', side_effect=ValueError('missing tools')):

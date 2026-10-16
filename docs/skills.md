@@ -37,7 +37,9 @@
 完整文件哈希、`SolveState`、各阶段结构化交接、选择记录和经验提取处置。生成和
 修复主文件明确区分模型执行内容与 `Maintainer Reference`；加载器把
 `Model Instructions` 常驻段投影给模型，并按高置信度肯定题目特征选择生成 Skill
-`Conditional Model Instructions` 中相关性最高的至多两个专项包；同一候选链的修复调用复用入选包，
+`Conditional Model Instructions` 中相关性最高的至多两个专项包；时序/流水线/混合题另投影一次
+`sequential_base` 基础段，不占专项名额，整次请求仍受上下文预算约束。旧值与流水级说明只在
+基础段维护，时序专项不重复。预算不足时可以省略完整专项段。相同规则源供同一候选链的修复调用复用，
 不在修复 Skill 重复维护。维护段及 `references/` 仍供审计，
 不进入提示词。它不会扫描
 `.agents/skills/`。阶段 10 仍按设计留在活动求解之外，不会自动晋升或修改共享知识。
@@ -125,5 +127,5 @@ python3 -B .agents/skills/rtl-development-workflow/scripts/check_skill_sync.py
 路由或工具能力。
 
 初稿内容、已加入的路由及待审核事项见[Skill 初稿与路由接入（待审核）](skill-draft.md)。
-只有生成与修复投影模型执行内容；两者共享按题目特征选择且至多两个的条件规则包，其余阶段
+只有生成与修复投影模型执行内容；两者共享条件基础指导和按题目特征选择的至多两个专项包，其余阶段
 按现有 Python 函数执行。完整 Skill 文件哈希仍作为运行时身份归档。

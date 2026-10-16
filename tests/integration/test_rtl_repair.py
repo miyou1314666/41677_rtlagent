@@ -40,7 +40,7 @@ class RecordingModel:
 
 class RepairRuntimeTests(unittest.TestCase):
     def solve(self, replies, outcomes, *, rounds=3, skills_enabled=False,
-              deadline_s=360, allow_unverified=False):
+              deadline_s=360, allow_unverified=False, limits=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -74,7 +74,7 @@ class RepairRuntimeTests(unittest.TestCase):
             return ToolResult('passed' if passed else 'failed', diagnostic, not passed,
                               {'report': report})
 
-        runtime = Runtime(model, verify, Limits(rounds=rounds, deadline_s=deadline_s),
+        runtime = Runtime(model, verify, limits or Limits(rounds=rounds, deadline_s=deadline_s),
                           selftest_mode='off', skills_enabled=skills_enabled,
                           allow_unverified=allow_unverified)
         result = runtime.solve(prompt=PROMPT, interface=INTERFACE, output=output,
@@ -138,14 +138,16 @@ class RepairRuntimeTests(unittest.TestCase):
         probe = json.loads((archive.path / 'repairs/002-declarations.json').read_text())
         self.assertEqual(len(probe['edits']), 2)
 
-    def test_failed_tool_child_is_not_published_even_with_unverified_policy(self):
+    def test_failed_tool_child_is_only_a_best_effort_fallback(self):
         result, output, archive, model, calls, _ = self.solve(
             [SOURCE], [('compile', MISSING), ('compile', SYNTAX)],
             rounds=2, allow_unverified=True)
         self.assertEqual(calls, [SOURCE, CORRECT])
         self.assertEqual(len(model.calls), 1)
-        self.assertEqual(output.read('solution.v'), '')
-        self.assertIsNone(result['selected_attempt'])
+        self.assertEqual(output.read('solution.v'), CORRECT)
+        self.assertEqual(result['selected_attempt'], 2)
+        self.assertTrue(result['unverified_publication'])
+        self.assertEqual(result['verification'], 'failed')
         self.assertEqual(len(archive.summary['attempts']), 2)
 
     def test_tool_failure_returns_to_the_model_with_the_child_as_parent(self):
@@ -172,10 +174,13 @@ class RepairRuntimeTests(unittest.TestCase):
         for stage, cap in (('compile', 45.0), ('synthesize', 90.0)):
             with self.subTest(stage=stage):
                 result, _, archive, model, calls, _ = self.solve(
-                    [SOURCE, CORRECT], [(stage, SYNTAX), (None, 'checked')])
+                    [SOURCE, CORRECT], [(stage, SYNTAX), (None, 'checked')],
+                    limits=Limits(repair_compile_timeout_s=45, repair_other_timeout_s=90))
                 self.assertEqual(result['selected_attempt'], 2)
                 self.assertIn('ONLY one complete verilog code fence', model.calls[1][0][0]['content'])
-                self.assertEqual(model.calls[1][1]['timeout'], cap)
+                # Preparing/recording the call consumes its allowance too.
+                self.assertGreater(model.calls[1][1]['timeout'], 0)
+                self.assertLessEqual(model.calls[1][1]['timeout'], cap)
                 self.assertEqual(model.calls[1][1]['max_tokens'], 8192)
                 self.assertEqual(calls, [SOURCE, CORRECT])
                 record = json.loads((archive.path / 'calls/002.json').read_text())
@@ -207,6 +212,10 @@ class RepairRuntimeTests(unittest.TestCase):
         self.assertNotIn('ONLY one complete verilog code fence', model.calls[1][0][0]['content'])
         self.assertIn('ONLY one complete verilog code fence', model.calls[2][0][0]['content'])
         self.assertIn(source, model.calls[2][0][-1]['content'])
+        recovery = model.calls[2][0][-1]['content']
+        self.assertIn(SYNTAX, recovery)
+        self.assertIn('was rejected and was not applied', recovery)
+        self.assertIn('patch context does not exactly match', recovery)
         self.assertEqual(len(archive.summary['attempts']), 2)
         self.assertEqual(calls, [source, corrected])
         rejected = [event for event in trace if event['tool'] == 'extract_rtl'

@@ -145,6 +145,62 @@ class AttributionTests(FakeBackend):
         self.assertIn("requirements unreviewed", result.summary)
         self.assertIn("must not be edited to pass", result.summary)
 
+    def test_directory_error_cannot_be_candidate_failure_or_false_pass(self):
+        for configured in (True, False):
+            for success in (True, False):
+                with self.subTest(configured=configured, success=success):
+                    original = self.artifact
+                    if not configured:
+                        self.artifact = TestbenchArtifact(original.path, original.sha256,
+                                                         original.requirements)
+                    try:
+                        report = self.configured(
+                            success=success, current_stage="synthesize", logs={"synthesize":
+                                "ERROR: [Common 17-1257] Failed to create directory '/scratch'.\nFODEX_SYNTH_PASS\n"})
+                        result = self.verify(report)
+                        self.assertEqual(result.status, "unavailable")
+                        self.assertFalse(result.retryable)
+                        self.assertEqual(result.evidence["outcome_conflict"], success)
+                        self.assertNotEqual(self.observation(result, report)["cause"]["owner"], "candidate")
+                    finally:
+                        self.artifact = original
+
+    def test_pretruncation_filesystem_cause_prevents_rtl_repair(self):
+        report = self.configured(success=False, current_stage="synthesize",
+                                 logs={"synthesize": "ERROR: earlier diagnostic\n"})
+        report["stages"][-1]["filesystem_error"] = {
+            "line": 1002, "text": "ERROR: couldn't open \"utilization.rpt\": permission denied"}
+        result = self.verify(report)
+        self.assertEqual(result.status, "unavailable")
+        self.assertFalse(result.retryable)
+        self.assertIn("permission denied", result.summary)
+
+    def test_tcl_resource_context_requires_matching_stage_even_in_metadata(self):
+        header = ('FODEX_TCL_STAGE=synthesize\n'
+                  'FODEX_TCL_ERRORCODE=POSIX EROFS {OS message}\n'
+                  'FODEX_TCL_ERRORINFO_BEGIN')
+        for stage, code, expected in (("synthesize", "EROFS", "unavailable"),
+                                       ("preflight", "EROFS", "unknown"),
+                                       ("synthesize", "ENOENT", "unknown")):
+            with self.subTest(stage=stage, code=code):
+                report = self.configured(success=False, current_stage="synthesize",
+                    logs={"synthesize": "ERROR: [Common 17-69] Command failed\n"})
+                report["stages"][-1]["tcl_resource_error"] = {
+                    "line": 1002, "text": header.replace("synthesize",stage).replace("EROFS",code)}
+                result = self.verify(report)
+                self.assertEqual(result.status, expected)
+                self.assertFalse(result.retryable)
+        original = self.artifact
+        self.artifact = TestbenchArtifact(original.path, original.sha256, original.requirements)
+        try:
+            report = self.configured(success=False, current_stage="synthesize",
+                                     logs={"synthesize": header})
+            result = self.verify(report)
+            self.assertEqual(result.status, "unavailable")
+            self.assertFalse(result.retryable)
+        finally:
+            self.artifact = original
+
     def test_unknown_check_id_is_not_attributed_to_the_candidate(self):
         line = ('FODEX_CHECK id=ghost req=R9 cycle=1 compare_cycle=1 port=q '
                 'time=1 expected=0 actual=1')
