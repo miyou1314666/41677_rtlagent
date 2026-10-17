@@ -18,6 +18,7 @@ from agent.tools.rtl import (
     check_mixed_output_drivers,
     check_one_cycle_done_pulse_clear,
     check_priority_selection_encoding,
+    check_sequence_match_state_reachability,
     check_retry_attempt_bound,
     check_retry_idle_scope,
     check_retry_latched_limits,
@@ -717,6 +718,87 @@ endmodule
         self.assertIn("`q`", aggregate.summary)
         self.assertIn("`pulse`", aggregate.summary)
         self.assertIn("every listed", aggregate.summary)
+
+    def test_sequence_match_state_must_be_assignable(self):
+        prompt = (
+            "Detect the accepted-bit sequence 1,0,1,1 with overlap. On enabled "
+            "edges retain the longest suffix that is also a prefix.")
+        bad = """module TopModule(
+input logic clk,rst,en,bit_in, output logic match_pulse);
+logic [3:0] state;
+always_ff @(posedge clk) begin
+  if (rst) begin state <= 4'b0000; match_pulse <= 1'b0; end
+  else if (en) begin
+    case (state)
+      4'b0000: begin if (bit_in) state <= 4'b1000; else state <= 4'b0000; match_pulse <= 0; end
+      4'b1000: begin if (bit_in) state <= 4'b0000; else state <= 4'b1000; match_pulse <= 0; end
+      4'b1001: begin state <= 4'b1011; match_pulse <= 1'b1; end
+      4'b1011: begin state <= 4'b0011; match_pulse <= 0; end
+      default: begin state <= 4'b0000; match_pulse <= 0; end
+    endcase
+  end else match_pulse <= 0;
+end
+endmodule
+"""
+        result = check_sequence_match_state_reachability(
+            bad, prompt, "TopModule", ["sequence_detector"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(
+            result.evidence["diagnostic_code"],
+            "FODEX-STATIC-SEQUENCE-UNREACHABLE-MATCH-001")
+        self.assertIn("only branch that asserts the match pulse", result.summary)
+
+        reachable = bad.replace(
+            "else state <= 4'b1000; match_pulse <= 0; end",
+            "else state <= 4'b1001; match_pulse <= 0; end", 1)
+        self.assertEqual(check_sequence_match_state_reachability(
+            reachable, prompt, "TopModule", ["sequence_detector"]).status,
+            "passed")
+
+        window = """module TopModule(
+input logic clk,rst,en,bit_in, output logic match_pulse);
+logic [2:0] history;
+always_ff @(posedge clk) begin
+  if (rst) begin history <= '0; match_pulse <= 0; end
+  else begin
+    match_pulse <= 0;
+    if (en) begin
+      match_pulse <= ({history, bit_in} == 4'b1011);
+      history <= {history[1:0], bit_in};
+    end
+  end
+end
+endmodule
+"""
+        self.assertEqual(check_sequence_match_state_reachability(
+            window, prompt, "TopModule", ["sequence_detector"]).status,
+            "passed")
+        self.assertIsNone(check_sequence_match_state_reachability(
+            bad, prompt, "TopModule", []))
+
+        delayed = """module TopModule(
+input logic clk,rst,en,bit_in, output logic match_pulse);
+logic [3:0] accepted_history;
+always_ff @(posedge clk) begin
+  if (rst) begin accepted_history <= 0; match_pulse <= 0; end
+  else begin
+    match_pulse <= 0;
+    if (en) begin
+      if (accepted_history == 4'b1011) begin match_pulse <= 1; end
+      accepted_history <= {accepted_history[2:0], bit_in};
+    end
+  end
+end
+endmodule
+"""
+        delayed_result = check_sequence_match_state_reachability(
+            delayed, prompt, "TopModule", ["sequence_detector"])
+        self.assertEqual(delayed_result.status, "failed")
+        self.assertEqual(
+            delayed_result.evidence["diagnostic_code"],
+            "FODEX-STATIC-SEQUENCE-MATCH-OMITS-CURRENT-001")
+        self.assertIn("later accepted edge", delayed_result.summary)
+
 
     def test_write_branch_cannot_suppress_independent_memory_read(self):
         prompt = ("Implement a synchronous read memory. If a legal read and write target "

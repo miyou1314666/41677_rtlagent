@@ -63,6 +63,9 @@ def review_semantics(code: str, prompt: str, top: str, *, features=()):
         ("gray_uses_new_binary",
          rtl.check_gray_uses_new_binary(code, prompt, top, features)),
         ("mixed_output_drivers", rtl.check_mixed_output_drivers(code, top)),
+        ("sequence_match_reachability",
+         rtl.check_sequence_match_state_reachability(
+             code, prompt, top, features)),
         ("memory_read_write_exclusion",
          rtl.check_memory_read_write_exclusion(code, prompt, features)),
         ("elastic_consume_first",

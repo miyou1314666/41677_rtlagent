@@ -1774,6 +1774,18 @@ def _begin_block(clean: str, start: int) -> tuple[str, int, int] | None:
     return None
 
 
+def _case_block(clean: str, start: int) -> tuple[str, int, int] | None:
+    """Read a balanced case/endcase body after a simple case header."""
+    body_start = start
+    depth = 1
+    for token in re.finditer(r"\b(?:case|casex|casez|endcase)\b", clean[body_start:]):
+        depth += 1 if token[0].lower() != "endcase" else -1
+        if depth == 0:
+            body_end = body_start + token.start()
+            return clean[body_start:body_end], body_start, body_start + token.end()
+    return None
+
+
 def _if_begin_branches(clean: str):
     """Yield structurally balanced if-begin branches and their immediate else arm."""
     for keyword in re.finditer(r"\bif\b", clean):
@@ -2490,6 +2502,140 @@ def check_retry_public_state_ownership(code: str, top: str,
             {"diagnostic_code": "FODEX-STATIC-RETRY-PUBLIC-MIRROR-001",
              "location": {"file": "candidate.sv", "line": findings[0][2]}})
     return ToolResult("passed", "No registered retry public-state mirror detected")
+
+
+def check_sequence_match_state_reachability(code: str, prompt: str, top: str,
+                                            features=()) -> ToolResult | None:
+    """Reject a provably delayed history match or unassignable literal match state.
+
+    This is deliberately narrower than FSM reachability analysis. It acts only
+    when a sequence detector uses a simple identifier as the case selector and
+    every assignment to that identifier has a known integer literal RHS. In that
+    supported shape, a case label absent from every assignment is provably
+    unreachable. Symbolic, computed, enum and next-state encodings are deferred.
+    """
+    if "sequence_detector" not in set(features or ()):
+        return None
+    ports = module_ports(code, top)
+    if ports is None:
+        return None
+    match_outputs = tuple(
+        name for name, port in ports.items()
+        if (port.direction == "output" and port.width == 1
+            and re.search(r"(?:match|detect).*pulse|pulse.*(?:match|detect)",
+                          name, re.I)))
+    if not match_outputs:
+        return None
+
+    clean = code_tokens(code)
+    literal = (r"(?:\d+\s*'\s*[bBdDhHoO]\s*[0-9a-fA-F_xXzZ?]+|\d+)")
+
+    def literal_value(text: str) -> int | None:
+        value = text.strip()
+        while (value.startswith("(") and value.endswith(")")
+               and value.count("(") == value.count(")")):
+            value = value[1:-1].strip()
+        plain = re.fullmatch(r"\d+", value)
+        if plain is not None:
+            return int(value)
+        sized = re.fullmatch(
+            r"\d+\s*'\s*(?P<base>[bBdDhHoO])\s*"
+            r"(?P<digits>[0-9a-fA-F_xXzZ?]+)", value)
+        if sized is None:
+            return None
+        return _sized_literal_value(sized["base"], sized["digits"])
+
+    delayed_condition = re.compile(
+        r"^\s*(?P<history>" + IDENT + r")\s*(?:==|===)\s*(?P<pattern>"
+        + literal + r")\s*$", re.I)
+    for _, condition, body, body_start, _, _ in _if_begin_branches(clean):
+        delayed = delayed_condition.match(condition)
+        if (delayed is None
+                or not re.search(r"(?:history|prefix)", delayed["history"], re.I)):
+            continue
+        asserting_output = next((output for output in match_outputs if re.search(
+            r"\b" + re.escape(output) + r"\s*(?:<=|=(?!=))\s*"
+            r"(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", body)), None)
+        if asserting_output is None:
+            continue
+        line = clean.count("\n", 0, body_start) + 1
+        return ToolResult(
+            "failed",
+            f"Sequence match branch at line {line} asserts `{asserting_output}` "
+            f"only after `{delayed['history']}` already equals the full literal "
+            f"pattern `{delayed['pattern'].strip()}`. This delays the pulse until "
+            "a later accepted edge. Retain only the previous L-1 accepted bits "
+            "and compare `{history, current_bit}` with the L-bit pattern on the "
+            "edge that accepts its final bit",
+            True,
+            {"diagnostic_code":
+             "FODEX-STATIC-SEQUENCE-MATCH-OMITS-CURRENT-001",
+             "location": {"file": "candidate.sv", "line": line}})
+
+    case_header = re.compile(
+        r"\bcase\s*\(\s*(?P<state>" + IDENT + r")\s*\)", re.I)
+    item_pattern = re.compile(
+        r"(?m)^[ \t]*(?P<label>" + literal
+        + r")[ \t]*:[ \t]*(?:begin\b)?")
+    for header in case_header.finditer(clean):
+        case = _case_block(clean, header.end())
+        if case is None:
+            continue
+        body, body_start, _ = case
+        items = tuple(item_pattern.finditer(body))
+        if not items:
+            continue
+        state = header["state"]
+        assignments = tuple(re.finditer(
+            r"\b" + re.escape(state)
+            + r"\s*(?:<=|=(?!=))\s*(?P<rhs>[^;]+);", clean))
+        if not assignments:
+            continue
+        assigned_values = []
+        unsupported = False
+        for assignment in assignments:
+            value = literal_value(assignment["rhs"])
+            if value is None:
+                unsupported = True
+                break
+            assigned_values.append(value)
+        if unsupported:
+            continue
+
+        for index, item in enumerate(items):
+            label_value = literal_value(item["label"])
+            if label_value is None:
+                continue
+            item_end = items[index + 1].start() if index + 1 < len(items) else len(body)
+            item_body = body[item.end():item_end]
+            raises_match = False
+            for output in match_outputs:
+                for assignment in re.finditer(
+                        r"\b" + re.escape(output)
+                        + r"\s*(?:<=|=(?!=))\s*(?P<value>" + literal + r")\s*;",
+                        item_body):
+                    if literal_value(assignment["value"]) == 1:
+                        raises_match = True
+                        break
+                if raises_match:
+                    break
+            if raises_match and label_value not in assigned_values:
+                line = clean.count("\n", 0, body_start + item.start()) + 1
+                return ToolResult(
+                    "failed",
+                    f"Sequence match branch at line {line} uses literal state "
+                    f"`{item['label'].strip()}`, but every assignment to "
+                    f"`{state}` has a known literal RHS and none can write that "
+                    "value. The only branch that asserts the match pulse is "
+                    "therefore unreachable. Use an accepted-history window, or "
+                    "give every matched-prefix state an actually reachable "
+                    "transition from reset",
+                    True,
+                    {"diagnostic_code":
+                     "FODEX-STATIC-SEQUENCE-UNREACHABLE-MATCH-001",
+                     "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult(
+        "passed", "No proven delayed-history or unreachable literal sequence match detected")
 
 
 def check_retry_attempt_bound(code: str, prompt: str,
