@@ -39,6 +39,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=()):
          rtl.check_one_cycle_done_pulse_clear(code, prompt, top)),
         ("handshake_timeout_progress",
          rtl.check_handshake_timeout_progress(code, prompt, top)),
+        ("handshake_timeout_busy_hold",
+         rtl.check_handshake_timeout_busy_hold(code, prompt, top)),
         ("reset_event_control",
          rtl.check_reset_event_control(code, prompt, top, features)),
         ("cleared_output_values",

@@ -1499,6 +1499,65 @@ def check_handshake_timeout_progress(code: str, prompt: str,
          "location": {"file": "candidate.sv", "line": line}})
 
 
+def check_handshake_timeout_busy_hold(code: str, prompt: str,
+                                      top: str) -> ToolResult | None:
+    """Reject an unconditional non-reset busy clear with no busy-arm reassertion."""
+    if not (re.search(r"\bnext\s+elapsed\s+value\b", prompt, re.I)
+            and re.search(r"\bwhile\s+busy\s*,\s*ignore\s+start\b", prompt, re.I)):
+        return None
+    ports = module_ports(code, top)
+    if ports is None or "busy" not in ports:
+        return None
+    clean = code_tokens(code)
+    busy = "busy"
+    alias = re.search(
+        r"\bassign\s+busy\s*=\s*(?P<alias>" + IDENT + r")\s*;", clean)
+    if alias is not None:
+        busy = alias["alias"]
+    low = re.compile(r"\b" + re.escape(busy) + r"\s*<=\s*"
+                     r"(?:\d+\s*'\s*[bBdDhH]\s*)?0+\s*;")
+    any_write = _assignment_pattern(busy)
+
+    def depth(text, offset):
+        return sum(1 if token[0] == "begin" else -1
+                   for token in re.finditer(r"\b(?:begin|end)\b", text[:offset]))
+
+    for _, body, body_start, _ in _procedural_processes(clean):
+        for reset in _if_begin_branches(body):
+            if (depth(body, reset[0]) != 0
+                    or re.search(r"\brst\w*\b", reset[1], re.I) is None
+                    or reset[4] != "begin" or reset[5] is None):
+                continue
+            active, active_start, _ = reset[5]
+            default = next((m for m in low.finditer(active)
+                            if depth(active, m.start()) == 0), None)
+            if default is None:
+                continue
+            for idle in _if_begin_branches(active):
+                if (depth(active, idle[0]) != 0
+                        or re.fullmatch(r"\s*!\s*" + re.escape(busy) + r"\s*",
+                                        idle[1]) is None
+                        or idle[4] != "begin" or idle[5] is None):
+                    continue
+                busy_body = idle[5][0]
+                # Only constant-zero writes (or no write) prove the loss of busy.
+                masked = low.sub("", busy_body)
+                if any_write.search(masked) is not None:
+                    continue
+                line = clean.count("\n", 0, body_start + active_start + default.start()) + 1
+                return ToolResult(
+                    "failed",
+                    f"The unconditional non-reset `{busy} <= 0` near line {line} "
+                    "clears an active operation on every waiting edge; the busy "
+                    "arm contains no assignment that can retain it high. Remove "
+                    "that busy default. Only done_pulse defaults low each edge; "
+                    "busy holds until ack or the specified timeout completion",
+                    True,
+                    {"diagnostic_code": "FODEX-STATIC-TIMEOUT-BUSY-HOLD-001",
+                     "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "No unconditional waiting-state busy clear was found")
+
+
 def check_source_delimiters(code: str) -> ToolResult | None:
     """Reject unmatched literal delimiters in simple, non-macro candidate source."""
     clean = code_tokens(code)

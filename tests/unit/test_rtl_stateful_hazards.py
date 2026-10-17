@@ -11,6 +11,7 @@ from agent.tools.rtl import (
     check_elastic_consume_first,
     check_gray_uses_new_binary,
     check_handshake_timeout_progress,
+    check_handshake_timeout_busy_hold,
     check_invalid_procedural_syntax,
     check_memory_read_write_exclusion,
     check_mixed_output_drivers,
@@ -368,6 +369,56 @@ endmodule
         self.assertEqual(old_result.status, "failed")
         self.assertEqual(old_result.evidence["diagnostic_code"],
                          "FODEX-STATIC-TIMEOUT-OLD-ELAPSED-001")
+
+
+    def test_timeout_rejects_old_increment_shadow_and_premature_busy_clear(self):
+        prompt = (
+            "While busy, ignore start. Complete when the next elapsed value "
+            "would equal timeout_limit, with ack priority.")
+        bad = """module TopModule(input logic clk, rst, start, ack,
+input logic [7:0] timeout_limit, output logic busy, done_pulse, success,
+output logic [7:0] elapsed);
+logic [7:0] elapsed_reg;
+always_ff @(posedge clk) begin
+ if(rst) begin busy<=0; done_pulse<=0; success<=0; elapsed<=0; end
+ else begin
+  busy<=0; done_pulse<=0;
+  if(!busy) begin if(start) begin busy<=1; elapsed<=0; success<=0; end end
+  else begin
+   if(ack) begin busy<=0; done_pulse<=1; success<=1; end
+   else if(timeout_limit==0) begin busy<=0; done_pulse<=1; success<=0; end
+   else begin
+    elapsed_reg<=elapsed+1'b1;
+    if(elapsed_reg+1'b1==timeout_limit) begin busy<=0; done_pulse<=1; success<=0; end
+    else begin elapsed<=elapsed_reg; end
+   end
+  end
+ end
+end
+endmodule
+"""
+        shadow = check_handshake_timeout_progress(bad, prompt, "TopModule")
+        self.assertEqual(shadow.status, "failed")
+        self.assertEqual(shadow.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-NEXT-ELAPSED-001")
+        hold = check_handshake_timeout_busy_hold(bad, prompt, "TopModule")
+        self.assertEqual(hold.status, "failed")
+        self.assertEqual(hold.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-BUSY-HOLD-001")
+        good = bad.replace("busy<=0; done_pulse<=0;\n  if(!busy)",
+                           "done_pulse<=0;\n  if(!busy)").replace(
+            "elapsed_reg<=elapsed+1'b1;", "elapsed<=elapsed+1'b1;").replace(
+                "if(elapsed_reg+1'b1==timeout_limit)",
+                "if(elapsed+1'b1==timeout_limit)").replace(
+                    "else begin elapsed<=elapsed_reg; end", "")
+        self.assertEqual(check_handshake_timeout_progress(
+            good, prompt, "TopModule").status, "passed")
+        self.assertEqual(check_handshake_timeout_busy_hold(
+            good, prompt, "TopModule").status, "passed")
+        explicit_keep = bad.replace("else begin\n   if(ack)",
+                                    "else begin busy<=1;\n   if(ack)")
+        self.assertEqual(check_handshake_timeout_busy_hold(
+            explicit_keep, prompt, "TopModule").status, "passed")
 
 
     def test_timeout_zero_based_counter_mirror_is_old_in_either_source_order(self):
