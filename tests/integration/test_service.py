@@ -65,7 +65,7 @@ class SolveRequestTests(unittest.TestCase):
     def test_parses_defaults_and_preserves_required_fields(self):
         request = SolveRequest.parse({"task_id": "t", "nonce": "n", "prompt": "p"})
         self.assertEqual((request.task_id, request.nonce, request.mode), ("t", "n", "agent"))
-        self.assertEqual((request.interface, request.deadline_s), ("", 360.0))
+        self.assertEqual((request.interface, request.deadline_s), ("", 900.0))
 
     def test_rejects_invalid_mode_deadline_and_required_text(self):
         invalid = [
@@ -73,7 +73,7 @@ class SolveRequestTests(unittest.TestCase):
             {**request_body(), "deadline_s": True},
             {**request_body(), "deadline_s": float("nan")},
             {**request_body(), "deadline_s": 1},
-            {**request_body(), "deadline_s": 361},
+            {**request_body(), "deadline_s": 901},
             {**request_body(), "task_id": "  "},
             {**request_body(), "nonce": ""},
             {**request_body(), "prompt": ""},

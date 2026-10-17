@@ -133,7 +133,10 @@ class RuntimeTests(unittest.TestCase):
                               {**result.evidence, "report": report})
 
         archive = RunArtifacts(root / "runs", "test", {"problem": prompt})
-        runtime = Runtime(model, verify, limits or Limits(), allow_unverified=allow_unverified,
+        # Budget/cancellation scenarios use a fixed 360-second fixture, independent
+        # of the deployment defaults tested in test_startup_config.
+        limits = limits or Limits(deadline_s=360, max_tokens=8192)
+        runtime = Runtime(model, verify, limits, allow_unverified=allow_unverified,
                           skills_enabled=skills_enabled, selftest_mode="off",
                           source_checker=source_checker,
                           interface_diagnoser=diagnose if diagnostic_outcomes is not None else None)
@@ -144,7 +147,7 @@ class RuntimeTests(unittest.TestCase):
                 (source / "prompt.txt").write_text(prompt, encoding="utf-8")
                 (source / "interface.txt").write_text(interface, encoding="utf-8")
                 with patch("agent.main.bootstrap.build_runtime", return_value=runtime), \
-                        patch("agent.main.config.limits_from_env", return_value=limits or Limits()):
+                        patch("agent.main.config.limits_from_env", return_value=limits):
                     self.assertEqual(main([
                         "--input", str(source), "--output", str(root),
                         "--experience-review-root", str(root / "experience-review"),
@@ -1964,7 +1967,7 @@ class RuntimeTests(unittest.TestCase):
             source.mkdir()
             (source / "prompt.txt").write_text(PROMPT, encoding="utf-8")
             with patch("agent.main.time.monotonic", side_effect=lambda: clock[0]), \
-                    patch("agent.main.config.limits_from_env", return_value=Limits()), \
+                    patch("agent.main.config.limits_from_env", return_value=Limits(deadline_s=360)), \
                     patch("agent.main.bootstrap.build_runtime", side_effect=build), \
                     patch("agent.main.signal.setitimer", create=True) as timer, \
                     patch("agent.main.signal.SIGALRM", 14, create=True), \
@@ -1994,7 +1997,7 @@ class RuntimeTests(unittest.TestCase):
             source.mkdir()
             (source / "prompt.txt").write_text(PROMPT, encoding="utf-8")
             with patch("agent.main.time.monotonic", side_effect=lambda: clock[0]), \
-                    patch("agent.main.config.limits_from_env", return_value=Limits()), \
+                    patch("agent.main.config.limits_from_env", return_value=Limits(deadline_s=360)), \
                     patch("agent.main.bootstrap.build_runtime", return_value=runtime), \
                     patch.object(Workspace, "write", slow_initial_write), \
                     patch("agent.main.signal.setitimer", create=True), \

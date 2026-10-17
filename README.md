@@ -109,3 +109,9 @@ python -B -m agent.vivado_agent --candidate-only --rtl /path/to/solution.v --top
 - 报告素材：[lxm](docs/report-materials/lxm积累的report.md)、[zyl](docs/report-materials/zyl积累的report.md)、[lg](docs/report-materials/lg积累的report.md)
 
 项目仓库：[GitHub](https://github.com/miyou1314666/Fodex)。赛事接口与评分：[官方仓库](https://gitee.com/Vickyiii/rtlagent2026)、[API 契约](https://gitee.com/Vickyiii/rtlagent2026/blob/main/docs/API_CONTRACT.md)、[评分规则](https://gitee.com/Vickyiii/rtlagent2026/blob/main/SCORING.md)。
+
+## 统一启动配置
+
+CLI 与 HTTP 的默认模型、端点、思考设置和预算来自根目录 `manifest.json`，显式环境覆盖优先。
+当前整题默认 900 秒、输出上限 16384 tokens；自测默认 off，Skills 默认 on。
+官方 Agent 与基线使用同一 manifest 的思考设置。

@@ -25,8 +25,8 @@ def _usage_count(value, name: str) -> int | None:
     return value
 
 
-def _optional_boolean_from_env(name: str) -> bool | None:
-    value = os.environ.get(name)
+def _optional_boolean_from_env(name: str, environment=None) -> bool | None:
+    value = (os.environ if environment is None else environment).get(name)
     if value is None or not value.strip():
         return None
     normalized = value.strip().lower()
@@ -169,8 +169,18 @@ class ChatClient:
     top_p: float = 1.0
     top_k: int | None = None
     min_p: float | None = None
+    chat_template_kwargs: dict = field(default_factory=dict)
+    reasoning_effort: str | None = None
 
     def __post_init__(self):
+        if (not isinstance(self.chat_template_kwargs, dict)
+                or any(not isinstance(key, str) or not isinstance(value, (bool, int, float, str))
+                       for key, value in self.chat_template_kwargs.items())):
+            raise ValueError("chat_template_kwargs must contain scalar values")
+        self.chat_template_kwargs = dict(self.chat_template_kwargs)
+        if self.reasoning_effort is not None and (
+                not isinstance(self.reasoning_effort, str) or not self.reasoning_effort):
+            raise ValueError("reasoning_effort must be a nonempty string or None")
         for name, value, low, high in (
                 ("temperature", self.temperature, 0, 2),
                 ("top_p", self.top_p, 0, 1),
@@ -202,22 +212,35 @@ class ChatClient:
 
     # 从系统环境变量中读取服务地址、模型名称与 API Key
     @classmethod
-    def from_env(cls):
-        budget = os.environ.get("LLM_THINKING_BUDGET")
-        return cls(os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8000/v1"),
-                   os.environ.get("MODEL_NAME") or os.environ.get("LLM_MODEL", ""),
-                   os.environ.get("LLM_API_KEY")
-                   or os.environ.get("SILICONFLOW_API_KEY")
-                   or os.environ.get("AMD_API_KEY", ""),
-                   enable_thinking=_optional_boolean_from_env("LLM_ENABLE_THINKING"),
-                   thinking_format=os.environ.get(
+    def from_env(cls, *, environment=None, generation=None):
+        environment = dict(os.environ if environment is None else environment)
+        generation = generation or {}
+        kwargs = generation.get("chat_template_kwargs")
+        kwargs = ({key: value for key, value in kwargs.items()
+                   if isinstance(key, str) and isinstance(value, (bool, int, float, str))}
+                  if isinstance(kwargs, dict) else {})
+        # Accept injected generation data without depending on file loading.
+        declared_thinking = kwargs.pop("enable_thinking", None)
+        enabled = (_optional_boolean_from_env("LLM_ENABLE_THINKING", environment)
+                   if "LLM_ENABLE_THINKING" in environment else declared_thinking)
+        effort = generation.get("reasoning_effort")
+        effort = effort if isinstance(effort, str) and effort else None
+        budget = environment.get("LLM_THINKING_BUDGET")
+        return cls(environment.get("LLM_BASE_URL", "http://127.0.0.1:8000/v1"),
+                   environment.get("MODEL_NAME") or environment.get("LLM_MODEL", ""),
+                   environment.get("LLM_API_KEY")
+                   or environment.get("SILICONFLOW_API_KEY")
+                   or environment.get("AMD_API_KEY", ""),
+                   enable_thinking=enabled,
+                   thinking_format=environment.get(
                        "LLM_THINKING_FORMAT", "chat_template_kwargs").strip().lower(),
-                   stream=_optional_boolean_from_env("LLM_STREAM") or False,
+                   stream=_optional_boolean_from_env("LLM_STREAM", environment) or False,
                    thinking_budget=int(budget) if budget is not None else None,
-                   temperature=float(os.environ.get("LLM_TEMPERATURE", "0")),
-                   top_p=float(os.environ.get("LLM_TOP_P", "1")),
-                   top_k=int(os.environ["LLM_TOP_K"]) if "LLM_TOP_K" in os.environ else None,
-                   min_p=float(os.environ["LLM_MIN_P"]) if "LLM_MIN_P" in os.environ else None)
+                   temperature=float(environment.get("LLM_TEMPERATURE", "0")),
+                   top_p=float(environment.get("LLM_TOP_P", "1")),
+                   top_k=int(environment["LLM_TOP_K"]) if "LLM_TOP_K" in environment else None,
+                   min_p=float(environment["LLM_MIN_P"]) if "LLM_MIN_P" in environment else None,
+                   chat_template_kwargs=kwargs, reasoning_effort=effort)
 
     # 发送 HTTP POST 请求执行推理并解析返回结果
     def complete(self, messages, *, timeout, max_tokens, thinking_budget=None):
@@ -236,12 +259,16 @@ class ChatClient:
             payload["min_p"] = self.min_p
         if self.stream:
             payload["stream_options"] = {"include_usage": True}
+        kwargs = dict(self.chat_template_kwargs)
         if self.enable_thinking is not None:
             if self.thinking_format == "top_level":
                 payload["enable_thinking"] = self.enable_thinking
             else:
-                payload["chat_template_kwargs"] = {
-                    "enable_thinking": self.enable_thinking}
+                kwargs["enable_thinking"] = self.enable_thinking
+        if kwargs:
+            payload["chat_template_kwargs"] = kwargs
+        if self.reasoning_effort is not None:
+            payload["reasoning_effort"] = self.reasoning_effort
         if budget is not None:
             payload["thinking_budget"] = budget
         headers = {"Content-Type": "application/json", "User-Agent": "FodexAgent/1.0"}

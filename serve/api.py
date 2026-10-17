@@ -11,6 +11,7 @@ import socket
 import time
 
 from agent.models.chat import ChatClient
+import agent.config as runtime_config
 from serve.health import Readiness
 from serve.service import ServiceConfig, ServiceError, SolveRequest, SolveService
 
@@ -116,7 +117,8 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
                 if len(raw) != length:
                     raise ServiceError(400, "incomplete_body")
                 self.body_consumed = True
-                request = SolveRequest.parse(json.loads(raw), max_deadline_s=config.max_deadline_s)
+                request = SolveRequest.parse(json.loads(raw), max_deadline_s=config.max_deadline_s,
+                                             default_deadline_s=config.default_deadline_s)
                 self.response_deadline = self.request_started + request.deadline_s
                 response = service.solve(request, started_at=self.request_started)
             except ServiceError as exc:
@@ -134,6 +136,8 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
 
 
 def main(argv=None):
+    manifest = runtime_config.load_manifest()
+    environment = runtime_config.resolve_environment(manifest=manifest)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=7860)
     parser.add_argument("--work-root", type=Path, default=Path("/tmp/fodex-service"))
@@ -142,16 +146,18 @@ def main(argv=None):
                         default=os.environ.get("FODEX_RESPONSE_RESERVE_S", "1"),
                         help="Reserve for response assembly and transport; deployment-tunable")
     parser.add_argument("--max-deadline-s", type=float,
-                        default=os.environ.get("FODEX_MAX_DEADLINE_S", "360"),
+                        default=environment.get("FODEX_MAX_DEADLINE_S", environment["AGENT_DEADLINE_S"]),
                         help="Accepted task deadline ceiling, 2..3600 seconds; "
-                             "default: FODEX_MAX_DEADLINE_S or 360")
+                             "default: FODEX_MAX_DEADLINE_S, AGENT_DEADLINE_S, then manifest")
     args = parser.parse_args(argv)
     if os.name != "posix":
         parser.error("The managed HTTP service requires Linux/WSL; standalone CLI also supports Windows")
     try:
-        client = ChatClient.from_env()
+        runtime_config.validate_official_environment(environment, manifest=manifest)
+        environment["FODEX_OFFICIAL_RUN"] = "1"
+        client = ChatClient.from_env(environment=environment, generation=manifest.get("generation"))
         config = ServiceConfig(args.work_root, client.name, os.environ.get("FPGACHINA_TOKEN", ""),
-                               dict(os.environ), max_deadline_s=args.max_deadline_s,
+                               environment, max_deadline_s=args.max_deadline_s,
                                response_reserve_s=args.response_reserve_s)
         service = SolveService(config, health_provider=Readiness(client, args.telemetry_file))
         server = create_server(config, service, port=args.port)

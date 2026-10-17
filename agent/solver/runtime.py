@@ -49,9 +49,9 @@ REPAIR_COMPILE_TIMEOUT_CAP_S = 45.0
 @dataclass(frozen=True)
 class Limits:
     rounds: int = 3
-    deadline_s: float = 360
+    deadline_s: float = 900
     reserve_s: float = 5
-    max_tokens: int = 8192
+    max_tokens: int = 16384
     context_chars: int = 60_000
     context_tokens: int = 60_000
     guidance_chars: int = DEFAULT_GUIDANCE_CONTEXT_CHARS
@@ -88,7 +88,7 @@ class Runtime:
     """Inject model/tool capabilities while the host enforces stage transitions."""
 
     def __init__(self, model: Model, verifier: Callable[..., ToolResult], limits: Limits,
-                 *, selftest_mode: str = "generate", simulation_verifier=None,
+                 *, selftest_mode: str = "off", simulation_verifier=None,
                  skills_enabled: bool = True,
                  availability=None, skill_catalog: RuntimeSkillCatalog | None = None,
                  knowledge_catalog: Path | tuple[Path, ...] = DEFAULT_CATALOGS,

@@ -286,7 +286,7 @@ class RuntimeSelftestTests(unittest.TestCase):
             return result
 
         availability = ToolResult(availability_status, "injected availability")
-        result = Runtime(model, default_verifier, Limits(rounds=rounds),
+        result = Runtime(model, default_verifier, Limits(rounds=rounds, deadline_s=360),
                          skills_enabled=skills_enabled,
                          selftest_mode=mode,
                          availability=availability_probe or (lambda: availability),

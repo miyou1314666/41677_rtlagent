@@ -11,6 +11,7 @@ from types import MappingProxyType
 import uuid
 
 from serve.job import JobRunner
+import agent.config as runtime_config
 from agent.run.workspace import Workspace
 from agent.run.publication import published_selection
 
@@ -31,10 +32,16 @@ class SolveRequest:
     deadline_s: float
 
     @classmethod
-    def parse(cls, value: object, *, max_deadline_s: float = 360):
+    def parse(cls, value: object, *, max_deadline_s: float | None = None,
+              default_deadline_s: float | None = None):
         if not isinstance(value, dict):
             raise ServiceError(400, "invalid_request")
-        defaults = {"mode": "agent", "interface": "", "deadline_s": 360}
+        if max_deadline_s is None:
+            max_deadline_s = runtime_config.http_max_deadline_s()
+        if default_deadline_s is None:
+            default_deadline_s = runtime_config.default_deadline_s()
+        defaults = {"mode": "agent", "interface": "",
+                    "deadline_s": min(default_deadline_s, max_deadline_s)}
         data = {**defaults, **value}
         for name, limit in (("task_id", 256), ("nonce", 512), ("prompt", 100_000), ("interface", 10_000)):
             text = data.get(name)
@@ -61,20 +68,29 @@ class ServiceConfig:
     model: str
     token: str = field(repr=False)
     environment: dict[str, str] = field(repr=False)
-    max_deadline_s: float = 360
+    max_deadline_s: float | None = None
     max_body_bytes: int = 262_144
     response_reserve_s: float = 1.0
+    default_deadline_s: float | None = None
 
     def __post_init__(self):
         if (not isinstance(self.token, str) or not self.token
                 or not isinstance(self.model, str) or not self.model.strip()):
             raise ValueError("A service token and model name are required")
-        if not 2 <= self.max_deadline_s <= 3600 or not 1024 <= self.max_body_bytes <= 1_048_576:
+        env = runtime_config.resolve_environment(self.environment)
+        maximum = (runtime_config.http_max_deadline_s(env)
+                   if self.max_deadline_s is None else self.max_deadline_s)
+        default = (runtime_config.default_deadline_s(env)
+                   if self.default_deadline_s is None else self.default_deadline_s)
+        if (not math.isfinite(maximum) or not 2 <= maximum <= 3600
+                or not math.isfinite(default) or not 2 <= default <= 3600
+                or not 1024 <= self.max_body_bytes <= 1_048_576):
             raise ValueError("Invalid service limits")
+        object.__setattr__(self, "max_deadline_s", maximum)
+        object.__setattr__(self, "default_deadline_s", min(default, maximum))
         if not math.isfinite(self.response_reserve_s) or self.response_reserve_s < 0:
             raise ValueError("Invalid response reserve")
         # One startup snapshot for both modes; caller changes cannot alter an active service.
-        env = dict(self.environment)
         if not all(isinstance(key, str) and isinstance(value, str) for key, value in env.items()):
             raise ValueError("Worker environment keys and values must be strings")
         env.pop("FPGACHINA_TOKEN", None)

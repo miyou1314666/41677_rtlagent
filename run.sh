@@ -17,6 +17,8 @@ output_dir="$(cd "$2" && pwd)"
 export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-2100@vivado-lic.fpgachina.svc.cluster.local}"
 export FLEXLM_TIMEOUT="${FLEXLM_TIMEOUT:-300000000}"
 
+export FODEX_OFFICIAL_RUN=1
+
 # 定位并切到项目根目录
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$repo_dir"

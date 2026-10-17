@@ -15,11 +15,16 @@ from agent.verification import candidate, selftest_flow
 
 # 依赖装配工厂：根据环境变量组装 Model、Verifier 与求解器运行时
 def build_runtime(limits):
+    manifest = config.load_manifest()
+    environment = config.resolve_environment(manifest=manifest)
+    if config.boolean_from_env("FODEX_OFFICIAL_RUN"):
+        config.validate_official_environment(environment, manifest=manifest)
     skills_enabled = config.skills_from_env()
     backend = os.environ.get("LLM_BACKEND", "openai")
     if backend not in ("openai", "mock"):
         raise ValueError("LLM_BACKEND must be openai or mock")
-    model = chat.MockModel() if backend == "mock" else chat.ChatClient.from_env()
+    model = (chat.MockModel() if backend == "mock" else chat.ChatClient.from_env(
+        environment=environment, generation=manifest.get("generation")))
     configuration_model = (model if backend == "mock" else replace(model, enable_thinking=False))
     availability, verify_candidate, run_flow = verification_backend(freeze=True)
     target_part = os.environ.get("FODEX_TARGET_PART", PART)
@@ -34,10 +39,10 @@ def build_runtime(limits):
                    source_checker=partial(check_source, python=sys.executable),
                    # 两个开关独立传入，本次运行不再读取环境变量。
                    skills_enabled=skills_enabled,
-                   # 测试台默认 generate 开启生成；按需设 AGENT_SELFTEST=off 关闭，
+                   # 测试台默认关闭；按需显式设 generate 开启生成，
                    # auto 在工具可用时生成，config 让模型只返回配置并由工具发射测试台。
                    # 环境变量覆盖默认值，重启后生效；三种模式共用同一 Model 与验证后端。
-                   selftest_mode=os.environ.get("AGENT_SELFTEST", "generate"),
+                   selftest_mode=environment["AGENT_SELFTEST"],
                    simulation_verifier=partial(selftest_flow.verify_selftest,
                                                run_design=run_flow,
                                                check_availability=availability,

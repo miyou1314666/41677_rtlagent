@@ -116,17 +116,17 @@ class SkillSwitchTests(unittest.TestCase):
             self.assertTrue(config.skills_from_env())
             runtime = bootstrap.build_runtime(Limits())
             self.assertTrue(runtime.skills_enabled)
-            self.assertEqual(runtime.selftest_mode, "generate")
+            self.assertEqual(runtime.selftest_mode, "off")
             os.environ["AGENT_SKILLS"] = "off"
-            os.environ["AGENT_SELFTEST"] = "off"
+            os.environ["AGENT_SELFTEST"] = "generate"
             self.assertTrue(runtime.skills_enabled)
-            self.assertEqual(runtime.selftest_mode, "generate")
+            self.assertEqual(runtime.selftest_mode, "off")
             disabled = bootstrap.build_runtime(Limits())
             self.assertFalse(disabled.skills_enabled)
-            self.assertEqual(disabled.selftest_mode, "off")
+            self.assertEqual(disabled.selftest_mode, "generate")
         direct = Runtime(runtime.model, runtime.verifier, Limits())
         self.assertTrue(direct.skills_enabled)
-        self.assertEqual(direct.selftest_mode, "generate")
+        self.assertEqual(direct.selftest_mode, "off")
 
     def test_invalid_mode_rejected_before_building_model(self):
         for value in ("", "false", "auto", "enabled"):

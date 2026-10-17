@@ -997,6 +997,17 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(self.requests[0]["chat_template_kwargs"], {"enable_thinking": False})
         self.assertIsNone(self.client.enable_thinking, "ordinary generation/baseline must keep its original payload")
 
+    def test_injected_manifest_generation_reaches_the_model_request(self):
+        client = ChatClient.from_env(
+            environment={"MODEL_NAME": "fixture", "LLM_BASE_URL": self.client.base_url},
+            generation={"chat_template_kwargs": {"enable_thinking": False, "custom": 3},
+                        "reasoning_effort": "medium"})
+        client.complete([], timeout=3, max_tokens=16384)
+        self.assertEqual(self.requests[0]["chat_template_kwargs"],
+                         {"enable_thinking": False, "custom": 3})
+        self.assertEqual(self.requests[0]["reasoning_effort"], "medium")
+        self.assertEqual(self.requests[0]["max_tokens"], 16384)
+
     def test_siliconflow_environment_uses_top_level_thinking_parameter(self):
         environment = {
             "LLM_BASE_URL": self.client.base_url,
