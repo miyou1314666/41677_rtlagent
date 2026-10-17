@@ -6,6 +6,7 @@ from agent.solver.routing import next_stage
 from agent.solver.stages import static_observation
 from agent.tools.rtl import (
     check_arithmetic_right_shift_signedness,
+    check_bcd_increment_encoding,
     check_cleared_output_values,
     check_elastic_consume_first,
     check_invalid_procedural_syntax,
@@ -220,6 +221,51 @@ endmodule
         wide_literal = check_invalid_procedural_syntax(
             bad_literal.replace("8'd-128", "16'sd-128"))
         self.assertIn("`-16'sd128`", wide_literal.summary)
+
+
+    def test_bcd_binary_increment_and_invalid_carry_are_repairable(self):
+        prompt = (
+            "Treat bcd[7:4] and bcd[3:0] as decimal tens and ones. If either "
+            "digit is greater than 9, output 00 and clear carry. 09 becomes 10.")
+        bad = """module TopModule(
+input logic [7:0] bcd, input logic enable,
+output logic [7:0] next_bcd, output logic carry);
+always_comb begin
+  carry = 0;
+  if (bcd[7:4] > 9 || bcd[3:0] > 9) begin next_bcd = 0; carry = 1; end
+  else if (enable) next_bcd = bcd + 1;
+  else next_bcd = bcd;
+end
+endmodule
+"""
+        invalid = check_bcd_increment_encoding(
+            bad, prompt, "TopModule", ["combinational"])
+        self.assertEqual(invalid.status, "failed")
+        self.assertEqual(invalid.evidence["diagnostic_code"],
+                         "FODEX-STATIC-BCD-INVALID-CARRY-001")
+        binary_only = bad.replace("carry = 1", "carry = 0")
+        binary = check_bcd_increment_encoding(
+            binary_only, prompt, "TopModule", ["combinational"])
+        self.assertEqual(binary.status, "failed")
+        self.assertEqual(binary.evidence["diagnostic_code"],
+                         "FODEX-STATIC-BCD-BINARY-INCREMENT-001")
+        good = """module TopModule(
+input logic [7:0] bcd, input logic enable,
+output logic [7:0] next_bcd, output logic carry);
+always_comb begin
+  next_bcd = bcd; carry = 0;
+  if (bcd[7:4] > 9 || bcd[3:0] > 9) next_bcd = 0;
+  else if (enable && bcd == 8'h99) begin next_bcd = 0; carry = 1; end
+  else if (enable && bcd[3:0] == 9) begin
+    next_bcd[7:4] = bcd[7:4] + 1; next_bcd[3:0] = 0;
+  end else if (enable) next_bcd[3:0] = bcd[3:0] + 1;
+end
+endmodule
+"""
+        self.assertEqual(check_bcd_increment_encoding(
+            good, prompt, "TopModule", ["combinational"]).status, "passed")
+        self.assertIsNone(check_bcd_increment_encoding(
+            bad, prompt, "TopModule", []))
 
 
     def test_priority_order_and_round_robin_encoding_are_repairable(self):

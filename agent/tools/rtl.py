@@ -909,6 +909,111 @@ def check_priority_selection_encoding(code: str, prompt: str, top: str,
         "passed", "No reversed priority overwrite or round-robin encoding hazard was found")
 
 
+def check_bcd_increment_encoding(code: str, prompt: str, top: str,
+                                 features=()) -> ToolResult | None:
+    """Reject direct contradictions in an explicit packed-BCD increment."""
+    if ("combinational" not in set(features or ())
+            or not re.search(r"\bbcd\s*\[\s*7\s*:\s*4\s*\].*"
+                             r"\bbcd\s*\[\s*3\s*:\s*0\s*\]",
+                             prompt, re.I | re.S)
+            or not re.search(r"\b09\s+becomes\s+10\b", prompt, re.I)
+            or not re.search(r"\bgreater\s+than\s+9\b.*\bclear\s+carry\b",
+                             prompt, re.I | re.S)):
+        return None
+    ports = module_ports(code, top)
+    if ports is None or "bcd" not in ports or "carry" not in ports:
+        return None
+    clean = code_tokens(code)
+    module = re.search(r"\bmodule\s+" + re.escape(top)
+                       + r"\b(?P<body>.*?)\bendmodule\b", clean, re.S)
+    if module is not None and not re.search(
+            r"`|\b(?:function|task)\b", module["body"]):
+        body = module["body"]
+        declarations = {}
+        for name, width, _ in _simple_packed_declarations(body):
+            declarations.setdefault(name, []).append(width)
+        for extraction in re.finditer(
+                r"\b(?P<digit>" + IDENT + r")\s*(?:<=|=(?!=))\s*"
+                r"bcd\s*\[\s*(?:7\s*:\s*4|3\s*:\s*0)\s*\]\s*;", body):
+            digit = extraction["digit"]
+            widths = declarations.get(digit, [])
+            if (len(widths) != 1 or widths[0] >= 4 or not re.search(
+                    r"\b" + re.escape(digit)
+                    + r"\s*(?:[<>]=?|==|!=)\s*(?:\d+\s*'\s*[dD]\s*)?0*9\b",
+                    body)):
+                continue
+            line = clean.count("\n", 0, module.start("body")
+                               + extraction.start()) + 1
+            return ToolResult(
+                "failed",
+                f"BCD digit `{digit}` at line {line} copies a four-bit nibble "
+                f"into a {widths[0]}-bit variable before comparing it to nine. "
+                "This truncates both valid and invalid digits. Use at least four "
+                "bits for each decimal digit and its next value; validate the "
+                "original nibbles before enable/pass-through and preserve decimal "
+                "09/99 rollover and the specified invalid carry value",
+                True,
+                {"diagnostic_code": "FODEX-STATIC-BCD-DIGIT-WIDTH-001",
+                 "location": {"file": "candidate.sv", "line": line}})
+    carry_state = "carry"
+    alias = re.search(
+        r"\bassign\s+carry\s*=\s*(?P<alias>" + IDENT + r")\s*;", clean)
+    if alias is not None:
+        carry_state = alias["alias"]
+
+    # A computed next digit exceeding nine is not the original invalid-input
+    # predicate: its carry can be legitimate or its branch unreachable. Only
+    # recognize raw nibbles and single-assignment continuous aliases of them.
+    original_digits = [r"bcd\[7:4\]", r"bcd\[3:0\]"]
+    if module is not None and not re.search(r"`|\b(?:function|task)\b", module["body"]):
+        for digit_alias in re.finditer(
+                r"\bassign\s+(?P<name>" + IDENT + r")\s*=\s*"
+                r"bcd\s*\[\s*(?:7\s*:\s*4|3\s*:\s*0)\s*\]\s*;", module["body"]):
+            name = digit_alias["name"]
+            writes = re.findall(r"\b" + re.escape(name) + r"\s*(?:<=|=(?!=))",
+                                module["body"])
+            if len(writes) == 1:
+                original_digits.append(re.escape(name))
+    invalid_digit = re.compile(
+        r"(?:" + "|".join(original_digits) + r")>(?:\d+'[dD])?0*9")
+    for _, condition, body, body_start, _, _ in _if_begin_branches(clean):
+        terms = re.sub(r"[\s()]", "", condition).split("||")
+        if not all(invalid_digit.fullmatch(term) for term in terms):
+            continue
+        bad_carry = re.search(
+            r"\b" + re.escape(carry_state)
+            + r"\s*(?:<=|=(?!=))\s*(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;",
+            body)
+        if bad_carry is None:
+            continue
+        line = clean.count("\n", 0, body_start + bad_carry.start()) + 1
+        return ToolResult(
+            "failed",
+            f"The invalid-BCD branch near line {line} asserts `{carry_state}`, "
+            "but the task requires any digit above nine to produce 00 with carry "
+            "cleared. Clear carry for invalid digits, then implement decimal "
+            "ones rollover (09 to 10) and assert carry only for 99 to 00",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-BCD-INVALID-CARRY-001",
+             "location": {"file": "candidate.sv", "line": line}})
+
+    binary_increment = re.search(
+        r"\b(?P<target>" + IDENT + r")\s*(?:<=|=(?!=))\s*"
+        r"bcd\s*\+\s*(?:\d+\s*'\s*[dDhHbB]\s*)?0*1\s*;", clean, re.I)
+    if binary_increment is not None:
+        line = clean.count("\n", 0, binary_increment.start()) + 1
+        return ToolResult(
+            "failed",
+            f"Packed BCD is incremented as a binary byte at line {line}. That "
+            "makes 09 become 0A instead of 10. Update the ones nibble, roll it "
+            "from nine to zero while incrementing tens, and map 99 to 00 with "
+            "carry; preserve invalid-digit and disabled behavior",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-BCD-BINARY-INCREMENT-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "No direct packed-BCD increment contradiction was found")
+
+
 def check_invalid_procedural_syntax(code: str) -> ToolResult:
     """Reject narrow compiler-invalid forms, without claiming to parse SV."""
     clean = code_tokens(code)
