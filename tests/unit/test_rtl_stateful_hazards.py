@@ -24,6 +24,7 @@ from agent.tools.rtl import (
     check_reset_event_control,
     check_same_edge_next_shadow,
     check_transparent_latch_structure,
+    check_uncommitted_next_state,
     check_retry_undriven_state,
     check_source_delimiters,
     check_two_entry_fifo_structure,
@@ -251,6 +252,31 @@ endmodule
             check_transparent_latch_structure(generic, prompt).status, "passed")
         self.assertIsNone(check_transparent_latch_structure(
             bad, "Implement an edge-triggered register."))
+
+
+    def test_fsm_next_state_must_be_committed(self):
+        bad = """module TopModule(input logic clk, start, output logic busy);
+typedef enum logic {IDLE, ACTIVE} state_t;
+state_t state, next_state;
+always_ff @(posedge clk) begin
+  if (!start) state <= IDLE;
+  else begin
+    next_state = state;
+    if (state == IDLE) next_state = ACTIVE;
+  end
+end
+assign busy = state == ACTIVE;
+endmodule
+"""
+        result = check_uncommitted_next_state(bad, ["sequential"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-NEXT-STATE-COMMIT-001")
+        self.assertIn("`state <= next_state`", result.summary)
+        good = bad.replace("else begin", "else begin\n    state <= next_state;")
+        self.assertEqual(check_uncommitted_next_state(
+            good, ["sequential"]).status, "passed")
+        self.assertIsNone(check_uncommitted_next_state(bad, []))
 
 
     def test_bcd_binary_increment_and_invalid_carry_are_repairable(self):

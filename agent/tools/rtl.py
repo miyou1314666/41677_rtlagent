@@ -1157,6 +1157,35 @@ def check_transparent_latch_structure(code: str, prompt: str) -> ToolResult | No
         "passed", "No edge-triggered substitute for the required transparent latch was found")
 
 
+def check_uncommitted_next_state(code: str, features=()) -> ToolResult | None:
+    """Reject the narrow FSM form that computes next_state but never commits it."""
+    if "sequential" not in set(features or ()):
+        return None
+    clean = code_tokens(code)
+    declaration = re.search(
+        r"\b(?:logic|reg|[A-Za-z_][A-Za-z0-9_$]*_t)\b[^;]*"
+        r"\bstate\s*,\s*next_state\b[^;]*;", clean)
+    if declaration is None:
+        return None
+    next_write = _assignment_pattern("next_state").search(clean)
+    state_used = re.search(r"\b(?:if\s*\(\s*state\b|case\s*\(\s*state\b)", clean)
+    state_commit = re.search(r"\bstate\s*(?:<=|=(?!=))\s*next_state\b", clean)
+    if next_write is None or state_used is None or state_commit is not None:
+        return ToolResult(
+            "passed", "No uncommitted `next_state` FSM pattern was found")
+    line = clean.count("\n", 0, next_write.start()) + 1
+    return ToolResult(
+        "failed",
+        f"`next_state` is assigned at line {line} and `state` controls the FSM, but "
+        "the candidate never commits `state <= next_state`. Add exactly one clocked "
+        "state update after synchronous reset, or remove `next_state` and update "
+        "`state` directly in the transition branches; do not leave `state` held at "
+        "its reset value",
+        True,
+        {"diagnostic_code": "FODEX-STATIC-NEXT-STATE-COMMIT-001",
+         "location": {"file": "candidate.sv", "line": line}})
+
+
 def check_source_delimiters(code: str) -> ToolResult | None:
     """Reject unmatched literal delimiters in simple, non-macro candidate source."""
     clean = code_tokens(code)
