@@ -683,6 +683,12 @@ endmodule
             "always_comb begin q = d; end\nendmodule\n")
         self.assertEqual(check_mixed_output_drivers(
             two_processes, "TopModule").status, "failed")
+        two_process_result = check_mixed_output_drivers(
+            two_processes, "TopModule")
+        self.assertIn("one `always_ff`", two_process_result.summary)
+        self.assertIn("delete writes to those signals from `always_comb`",
+                      two_process_result.summary)
+        self.assertIn("one-cycle pulse", two_process_result.summary)
         aliased_two_processes = (
             "module TopModule(input logic clk, input logic d, output logic q);\n"
             "logic q_reg; assign q = q_reg;\n"
@@ -690,6 +696,16 @@ endmodule
             "always_comb begin q_reg = d; end\nendmodule\n")
         self.assertEqual(check_mixed_output_drivers(
             aliased_two_processes, "TopModule").status, "failed")
+        internal_two_processes = (
+            "module TopModule(input logic clk, d, output logic q);\n"
+            "logic state_reg; assign q=state_reg;\n"
+            "always_ff @(posedge clk) state_reg <= d;\n"
+            "always_comb state_reg = d;\nendmodule\n")
+        internal_result = check_mixed_output_drivers(
+            internal_two_processes, "TopModule")
+        self.assertEqual(internal_result.status, "failed")
+        self.assertIn("retained internal signal `state_reg`",
+                      internal_result.summary)
         repeated_self_assignments = (
             "module TopModule(input logic clk, input logic d, "
             "output logic q, output logic pulse);\n"

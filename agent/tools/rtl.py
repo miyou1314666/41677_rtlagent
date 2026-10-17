@@ -1833,7 +1833,7 @@ def _procedural_processes(clean: str):
 
 
 def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
-    """Reject a public output driven continuously and procedurally or by two processes."""
+    """Reject public-output conflicts and simple retained signals with two writers."""
     ports = module_ports(code, top)
     if ports is None:
         return None
@@ -1885,14 +1885,101 @@ def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
                 f"which is assigned from multiple procedural processes (another starts "
                 f"at line {line})",
             ))
+    internal_names = set()
+    for declaration in re.finditer(r"\b(?:logic|reg)\b(?P<body>[^;]*);", clean):
+        body = re.sub(r"\b(?:signed|unsigned)\b|\[[^\]]+\]", " ",
+                      declaration["body"])
+        for item in body.split(","):
+            name = item.strip()
+            if re.fullmatch(IDENT, name):
+                internal_names.add(name)
+    already_reported = {finding[0] for finding in findings}
+    for name in sorted(internal_names - set(ports) - already_reported):
+        assignment = _assignment_pattern(name)
+        process_writes = [item for item in _procedural_processes(clean)
+                          if assignment.search(item[1])]
+        if len(process_writes) < 2:
+            continue
+        line = clean.count("\n", 0, process_writes[1][0]) + 1
+        findings.append((
+            name, line,
+            f"retained internal signal `{name}` is assigned from multiple procedural "
+            f"processes (another process starts at line {line})",
+        ))
     if findings:
         details = "; ".join(finding[2] for finding in findings)
+        retained_aliases = {}
+        for name, _, _ in findings:
+            if name not in ports or ports[name].direction != "output":
+                continue
+            alias = re.search(r"\bassign\s+" + re.escape(name)
+                              + r"\s*=\s*(?P<state>" + IDENT + r")\s*;", clean)
+            if (alias is None or alias["state"] not in internal_names
+                    or alias["state"] in ports):
+                continue
+            writers = [item for item in _procedural_processes(clean)
+                       if _assignment_pattern(alias["state"]).search(item[1])]
+            public_writers = [item for item in _procedural_processes(clean)
+                              if _assignment_pattern(name).search(item[1])]
+            if (len(writers) != 1 or len(public_writers) != 1
+                    or writers[0][0] != public_writers[0][0]
+                    or not re.search(r"\b(?:pos|neg)edge\b",
+                                     clean[writers[0][0]:writers[0][2]])):
+                continue
+            body = writers[0][1]
+            literal_writes = list(re.finditer(
+                r"\b" + re.escape(name) + r"\s*(?:<=|=(?!=))\s*"
+                r"(?:\d+\s*'\s*[bBdDhHoO]\s*[0-9a-fA-F_]+|'[01]|\d+)\s*;", body))
+            if len(literal_writes) != len(list(_assignment_pattern(name).finditer(body))):
+                continue
+            controls = [signal for signal, port in ports.items()
+                        if port.direction == "input" and re.fullmatch(
+                            r"(?:rst|reset)(?:_n)?|clear", signal, re.I)]
+            reset_spans = [(start, start + len(branch))
+                           for _, condition, branch, start, _, _ in _if_begin_branches(body)
+                           if any(re.fullmatch(
+                               (r"\s*!\s*" + re.escape(control) + r"\s*|\s*"
+                                + re.escape(control) + r"\s*===?\s*(?:1\s*'[bB]\s*0|0)\s*")
+                               if control.lower().endswith("_n") else
+                               (r"\s*" + re.escape(control)
+                                + r"\s*(?:===?\s*(?:1\s*'[bB]\s*1|1))?\s*"), condition)
+                               for control in controls)]
+            if literal_writes and all(any(start <= write.start() < end
+                                          for start, end in reset_spans)
+                                      for write in literal_writes):
+                retained_aliases[name] = alias["state"]
         summary = (
-            "Public outputs have conflicting owners: " + details + ". Remove every "
+            "Signals have conflicting owners: " + details + ". Remove every "
             "listed continuous self/alias assignment or extra procedural writer in this "
-            "repair. Each retained output must have one driver and one state owner; do "
-            "not stop after repairing only the first listed output"
+            "repair. Each retained signal/output must have one driver and one state owner; do "
+            "not stop after repairing only the first listed output. For a clocked design, "
+            "the direct repair is to put all retained state and output writes in one "
+            "`always_ff`, delete writes to those signals from `always_comb`, and default "
+            "each one-cycle pulse to zero at the start of every non-reset clock edge. "
+            "Drive a public output directly, or continuously alias it to one internal "
+            "register exactly once; never do both. If retaining internal registers, "
+            "reset/clear and update those registers, remove procedural writes to their "
+            "public aliases, and keep one continuous connection. Do not replace that "
+            "connection with a separate clocked `output <= internal_state` when the "
+            "internal state also updates nonblocking on that edge: it adds an old-value "
+            "cycle and can restore stale data after clear. If using public registers, "
+            "remove the redundant internal storage/copies instead"
         )
+        if len(retained_aliases) == len(findings):
+            plan = " ".join(
+                f"Keep `assign {output} = {state};` and remove every procedural write "
+                f"to `{output}`. In reset, clear and update branches write only `{state}` "
+                "using the values required by the problem."
+                for output, state in sorted(retained_aliases.items()))
+            summary = (
+                "Signals have conflicting owners: " + details + ". The existing "
+                "internal states already have one clocked owner; use this concrete "
+                "one-owner repair for every listed output: " + plan + " Do not remove "
+                "these continuous connections or add a clocked public copy. Do not "
+                "retain even reset-only procedural writes to the public aliases. "
+                "Clocked registers hold implicitly; do not append self-copies that "
+                "override an accepted update. Preserve first-sample initialization, "
+                "specified reset/clear values, control priorities and invalid-edge holds")
         return ToolResult(
             "failed", summary, True,
             {"diagnostic_code": "FODEX-STATIC-MIXED-DRIVER-001",
