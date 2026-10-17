@@ -237,7 +237,8 @@ class BatchEvaluationTests(unittest.TestCase):
             "LLM_ENABLE_THINKING": "on", "LLM_THINKING_FORMAT": "top_level",
             "AGENT_SKILLS": "off", "AGENT_SELFTEST": "off",
             "AGENT_MAX_ROUNDS": "3", "AGENT_DEADLINE_S": "360",
-            "AGENT_RESERVE_S": "5", "AGENT_MAX_TOKENS": "8192",
+            "AGENT_RESERVE_S": "5", "AGENT_VERIFICATION_RESERVE_S": "30",
+            "AGENT_MAX_TOKENS": "8192",
             "AGENT_CONTEXT_CHARS": "60000", "AGENT_CONTEXT_TOKENS": "60000",
             "AGENT_GUIDANCE_CHARS": "4000", "FODEX_VIVADO_BACKEND": "native",
             "FODEX_VIVADO_ROOT": "/vivado/2026.1",
@@ -253,9 +254,16 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertIs(contract["model"]["enable_thinking"], True)
         self.assertEqual(contract["model"]["thinking_format"], "top_level")
         self.assertEqual(contract["budgets"]["max_rounds"], 3)
+        self.assertEqual(contract["budgets"]["verification_reserve_s"], 30.0)
         self.assertEqual(contract["vivado"]["part"], "part-one")
         self.assertEqual(contract["skill"]["mode"], "off")
         self.assertEqual(len(contract["contract_sha256"]), 64)
+
+        missing_reserve = dict(environment)
+        del missing_reserve["AGENT_VERIFICATION_RESERVE_S"]
+        with self.assertRaisesRegex(ValueError, "AGENT_VERIFICATION_RESERVE_S"):
+            build_experiment_contract(
+                [task], runner, 420.0, missing_reserve, strict=True)
 
         del environment["FODEX_MODEL_SERVICE_VERSION"]
         with self.assertRaisesRegex(ValueError, "FODEX_MODEL_SERVICE_VERSION"):

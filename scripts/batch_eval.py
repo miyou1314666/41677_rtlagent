@@ -141,7 +141,8 @@ def build_experiment_contract(tasks: list[Path], runner: Path, timeout: float,
     """Freeze all inputs that must be equal across a Skill A/B experiment."""
     required = (
         "AGENT_SKILLS", "AGENT_SELFTEST", "AGENT_MAX_ROUNDS",
-        "AGENT_DEADLINE_S", "AGENT_RESERVE_S", "AGENT_MAX_TOKENS",
+        "AGENT_DEADLINE_S", "AGENT_RESERVE_S", "AGENT_VERIFICATION_RESERVE_S",
+        "AGENT_MAX_TOKENS",
         "AGENT_CONTEXT_CHARS", "AGENT_CONTEXT_TOKENS", "AGENT_GUIDANCE_CHARS",
         "FODEX_VIVADO_BACKEND", "FODEX_REQUIRED_VIVADO_VERSION",
         "FODEX_TARGET_PART", "FODEX_MODEL_SERVICE_VERSION", "LLM_BASE_URL",
@@ -207,6 +208,8 @@ def build_experiment_contract(tasks: list[Path], runner: Path, timeout: float,
             "max_rounds": int(_configured(environment, "AGENT_MAX_ROUNDS", "3")),
             "agent_deadline_s": float(_configured(environment, "AGENT_DEADLINE_S", "360")),
             "reserve_s": float(_configured(environment, "AGENT_RESERVE_S", "5")),
+            "verification_reserve_s": float(_configured(
+                environment, "AGENT_VERIFICATION_RESERVE_S", "0")),
             "max_output_tokens": int(_configured(environment, "AGENT_MAX_TOKENS", "8192")),
             "context_chars": int(_configured(environment, "AGENT_CONTEXT_CHARS", "60000")),
             "context_tokens": int(_configured(environment, "AGENT_CONTEXT_TOKENS", "60000")),
