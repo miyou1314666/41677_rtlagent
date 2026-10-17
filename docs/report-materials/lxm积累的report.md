@@ -395,6 +395,15 @@ main 的 `generate` 仍在 RTL 生成前准备测试台；`auto` 在工具可用
 - 验证：相关检查 225 项通过、3 项跳过，两项经验 5 项通过；全量回归仍有 10 处断言失败、2 处异常。输出增加示例后，旧格式断言尚未处理。
 - 后续：处理回归问题，比较同一批题目的得分、修复成功率和耗时，检查比赛环境的离线依赖。简要说明见[本次改进](../branch-improvements-20261016.md)。
 
+#### 2026-10-17：整合专项知识、静态检查与声明修复经验
+
+- 团队已有能力与本分支适配：BCD 加一、串行发送、握手超时专项包通过 `agent/solver/stages.py` 的特征、`agent/context/runtime_skills.py` 的注册和选包进入生成及修复；仍限制至多两个专项包。阶段职责、工具反馈和候选发布继续沿用原有接口，没有新建求解入口。整合取舍见[前四项记录](../integration-first-four.md)和[修复提示词记录](../integration-step-five.md)，不将团队能力记为本人独立新增。
+- 静态检查沿用 slang 语法检查及 `agent/tools/rtl.py` 的需求语义检查；保留合法扩宽、分支覆盖与流水状态，明确缺陷才进入修复。透明锁存器许可随冻结的验证计划传给原生与 Windows 后端，工具层不重新决定策略。修复知识只处理已证实缺陷，保留完整父源码和原有补丁合同。
+- 当前工作树补充序列检测的肯定关系识别，排除发送数据、并行字比较、否定和分句拼接；生成包明确历史窗口位宽、首个合法匹配的计数边界与 FSM 接受沿。重试包区分 WAIT/GAP，说明输出与目标状态同沿更新、连续确认和计数边界；常驻规则区分高电平资格与上升沿资格。这些是已接入的模型指导，未证明真实模型得分提升。
+- 已有 `procedural-assignment-variable-target` 经验扩展到确切的 slang `AssignToNet` 诊断，保留原 Vivado 路径与修复动作。新集成测试通过真实 pyslang 检查组合/时序赋值、声明修正、合法 net 输出及错误归属、版本、工具、阶段等排除条件，并验证经验进入修复消息；未调用模型或 Vivado。
+- 本次命令：设置 `FODEX_TEST_STATIC_PYTHON` 为当前 Python 后，运行 `python -B -m unittest tests.unit.test_runtime_skills tests.unit.test_runtime_error_knowledge tests.unit.test_specialist_pack_integration tests.integration.test_assign_to_net_knowledge`。81 项中 80 通过、1 失败、0 跳过；失败为已有 mod10 修复输入 9624 字符超过 8000 门禁，保留断言，不在本次 Git 交接中修复。日志在系统临时目录 `fodex-handoff-20261017/focused.log`。
+- 边界检查 171 个模块无错误，维护指南 30 篇无坏链。前四项和第五项记录的全量回归及故障审计仍未通过，不能用本次聚焦检查覆盖该状态。模型客户端、HTTP 服务、部署文件和官方基线本次未修改，900 秒异步协议与本地模型部署仍待后续适配。
+
 ## 6. 实测结果
 
 #### 2026-10-15：22题复测，开启组提高，关闭组未超过中午
