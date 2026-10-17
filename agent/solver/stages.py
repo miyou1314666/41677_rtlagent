@@ -282,6 +282,8 @@ _FEATURE_PATTERNS = {
     'serial_transmitter': (
         r"\bserial\s+transmitter\b",
         r"\bpresent\s+one\s+captured\s+bit\s+per\s+cycle\s+in\s+lsb-first\s+order\b"),
+    'handshake_timeout': (
+        r"\bnext\s+elapsed\s+value\b[^.;!?]{0,100}\btimeout_limit\b",),
     "parameter_edge_cases": (r"\bparameters?\b", r"\bparameteri[sz](?:e|ed|ation)\b",
                              r"\bnon(?:\s+|-)power(?:\s+|-)of(?:\s+|-)two\b"),
 }

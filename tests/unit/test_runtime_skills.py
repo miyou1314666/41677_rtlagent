@@ -1123,6 +1123,10 @@ class StructuredStageTests(unittest.TestCase):
                 "While busy, present one captured bit per cycle in LSB-first order.",
                 "module S(input logic clk, start, input logic [7:0] data, "
                 "output logic tx, busy);"),
+            "handshake_timeout": ("handshake_timeout",
+                "Complete when the next elapsed value would equal timeout_limit.",
+                "module H(input logic clk, ack, input logic [7:0] timeout_limit, "
+                "output logic [7:0] elapsed);")
         }
         packs = RuntimeSkillCatalog().load(
             "rtl-candidate-generation").conditional_rule_packs

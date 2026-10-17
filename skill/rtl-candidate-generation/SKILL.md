@@ -409,6 +409,46 @@ its full cycle. Ignore start throughout busy and complete on the edge after the
 last bit's full cycle. In repair, replace the entire diagnosed bit-progression
 anti-pattern with this structure while preserving the original contract.
 
+### handshake_timeout
+
+For a next-elapsed timeout with idle/start, busy, ack priority and retained result,
+use one clocked owner and the public `busy`, `done_pulse`, `success`, and `elapsed`
+as the state. Do not add an FSM, a shadow counter or registered limit/output
+mirrors. Adapt names and reset timing to the original task. Reset every specified
+output. Inside the non-reset arm, first default `done_pulse <= 0`, then use:
+
+```systemverilog
+if (!busy) begin
+    if (start) begin
+        busy <= 1'b1;
+        success <= 1'b0;
+        elapsed <= '0;
+    end
+end else if (ack) begin
+    busy <= 1'b0;
+    done_pulse <= 1'b1;
+    success <= 1'b1;
+end else if (timeout_limit == 0) begin
+    busy <= 1'b0;
+    done_pulse <= 1'b1;
+    success <= 1'b0;
+end else begin
+    elapsed <= elapsed + 1'b1;
+    if (elapsed + 1'b1 == timeout_limit) begin
+        busy <= 1'b0;
+        done_pulse <= 1'b1;
+        success <= 1'b0;
+    end
+end
+```
+
+Both the register and boundary decision use the same next value. This finishes
+limit one on the first busy edge and limit N on its Nth non-ack edge. Idle ignores
+ack and retains success/elapsed until accepted start or reset; busy ignores start.
+Keep the input live unless the task explicitly requires capturing its limit.
+In repair, remove the diagnosed shadow-counter/FSM progression completely before
+using this branch structure; do not leave later assignments that override it.
+
 ## Maintainer Reference
 
 The loader hashes this complete UTF-8 Skill file for runtime identity and archives
