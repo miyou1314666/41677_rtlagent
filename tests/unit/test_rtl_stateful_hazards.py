@@ -17,23 +17,12 @@ from agent.tools.rtl import (
     check_retry_timeout_path,
     check_reset_event_control,
     check_retry_undriven_state,
-    check_source_delimiters,
     check_two_entry_fifo_structure,
 )
 from agent.verification.rtl import review_semantics
 
 
 class StatefulHazardTests(unittest.TestCase):
-    def test_unmatched_literal_delimiter_is_repairable_source_error(self):
-        bad = ("module TopModule(input logic a, output logic y);\n"
-               "always_comb if ((a) == 1'b1)) y = 1'b1;\nendmodule\n")
-        result = check_source_delimiters(bad)
-        self.assertEqual(result.status, "failed")
-        self.assertEqual(result.evidence["diagnostic_code"],
-                         "FODEX-STATIC-DELIMITER-001")
-        self.assertEqual(check_source_delimiters(
-            bad.replace("1'b1))", "1'b1)" )).status, "passed")
-
     def test_synchronous_reset_rejects_reset_edge_in_event_control(self):
         prompt = "rst_n is an active-low synchronous reset. All state uses clk."
         bad = ("module TopModule(input logic clk, input logic rst_n, output logic q);\n"

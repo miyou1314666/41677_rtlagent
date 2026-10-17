@@ -149,6 +149,18 @@ def _has_affirmed_feature(text: str, *patterns: str) -> bool:
     )
 
 
+_LATCH_INTENT = r"(?:implement|design|infer|require|use)\s+(?:(?:a|an)\s+)?"
+_LATCH_WIDTH = (r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|"
+                r"sixteen|thirty-two|sixty-four)[ -]bits?")
+_LATCH_MODIFIERS = r"(?:(?:active[- ](?:high|low)|" + _LATCH_WIDTH + r")\s+){0,2}"
+_LATCH_BODY = (r"(?:(?:transparent\s+)?(?:d|sr|jk|transparent|level[- ]sensitive)\s+"
+               r"(?:" + _LATCH_WIDTH + r"\s+)?latch(?:es)?|"
+               r"level[- ]sensitive\s+storage)")
+_LATCH_REQUIREMENT = (r"\b(?:" + _LATCH_INTENT + _LATCH_MODIFIERS
+                      + r"(?:" + _LATCH_BODY + r"|latch(?:es)?)|"
+                      + _LATCH_MODIFIERS + _LATCH_BODY + r")\b")
+
+
 # 拆题和查经验使用同一套判断规则，例如都不能把“不要时钟”当成“需要时钟”。
 _FEATURE_PATTERNS = {
     "sequential": (r"\bposedge\b", r"\bnegedge\b", r"\bclock(?:s|ed|ing)?\b",
@@ -179,10 +191,7 @@ _FEATURE_PATTERNS = {
     "vector_packing": (r"\bconcatenat\w*\b", r"\bupper\s+half\b",
                        r"\blower\s+half\b", r"\bbit\s+packing\b",
                        r"\b(?:pack|unpack)(?:ed|ing|s)?\s+(?:bits?|fields?)\b"),
-    "level_sensitive_storage": (
-        r"\b(?:d|sr|jk|transparent|level[- ]sensitive)\s+latch(?:es)?\b",
-        r"\b(?:implement|design|infer|require|use)\s+(?:a\s+)?"
-        r"(?:transparent\s+)?latch(?:es)?\b"),
+    "level_sensitive_storage": (_LATCH_REQUIREMENT,),
     "arithmetic_signedness": (
         r"\bsigned\b", r"\bunsigned\b", r"\barithmetic\b",
         r"\b(?:sign|zero)(?:\s+|-)exten(?:d|ds|ded|sion)\b",
@@ -232,8 +241,30 @@ _FEATURE_PATTERNS = {
     "sequence_detector": (
         r"\bdetect(?:s|ed|ing|or)?\b[^.;:!?]{0,100}\bsequence\b",
         r"\bsequence\b[^.;:!?]{0,100}\b(?:detect|match|overlap)\w*\b",
-        r"\baccepted(?:\s+|-)bits?\s+sequence\b"),
+        r"\baccepted(?:\s+|-)bits?\s+sequence\b",
+        # Keep the action, serial input and target in one explicit relationship.
+        # Bare mentions of patterns (e.g. a transmitter payload) are insufficient.
+        r"\b(?:classify|match|detect)\s+(?:a\s+|the\s+)?"
+        r"serial\s+(?:bit\s+)?stream\s+(?:using|against|for)\s+"
+        r"(?:(?:a|the|two|multiple|target|bit)\s+){0,3}patterns?\b",
+        r"\b(?:accepted\s+(?:input\s+)?bits|serial\s+(?:bit\s+)?stream|"
+        r"accepted\s+input\s+history)\s+match(?:es)?\s+"
+        r"(?:(?:a|the|target|specified|bit)\s+){0,3}patterns?\b",
+        r"\b(?:detect|match)\s+(?:(?:a|the|target|specified|bit)\s+){0,3}"
+        r"patterns?\s+(?:in|within)\s+(?:a\s+|the\s+)?"
+        r"serial\s+(?:bit\s+)?stream\b"),
     "retry_controller": (r"\bretr(?:y|ies|ied|ying)\b", r"\bmax_retries\b"),
+    "packed_bcd_increment": (
+        r"\b(?:packed\s+)?bcd\s+increment(?:er)?\b",
+        r"\bincrement(?:s|ed|ing)?\s+(?:the\s+)?(?:packed\s+)?bcd\b",
+        r"\bdecimal\s+00\s*(?:through|to|\.\.)\s*99\b"),
+    "serial_transmitter": (
+        r"\bserial\s+transmitter\b",
+        r"\bpresent\s+one\s+captured\s+bit\s+per\s+cycle\s+in\s+lsb-first\s+order\b"),
+    "handshake_timeout": (
+        r"\b(?:(?:compare\s+(?:the\s+)?|complete\s+when\s+(?:the\s+)?))?"
+        r"next\s+elapsed\s+value\s*(?:==\s*|"
+        r"(?:would\s+|will\s+)?(?:equals?|reaches?)\s+(?:the\s+)?)timeout_limit\b",),
     "parameter_edge_cases": (r"\bparameters?\b", r"\bparameteri[sz](?:e|ed|ation)\b",
                              r"\bnon(?:\s+|-)power(?:\s+|-)of(?:\s+|-)two\b"),
 }
@@ -248,6 +279,11 @@ def decompose_problem(prompt: str, interface: str) -> dict:
     sequential = "sequential" in affirmed
     combinational = "combinational" in affirmed
     classification = "mixed" if sequential and combinational else "sequential" if sequential else "combinational" if combinational else "ambiguous"
+    if ("packed_bcd_increment" in affirmed
+            and (classification != "combinational"
+                 or not _has_affirmed_feature(lowered, r"\bbcd\b")
+                 or not _has_affirmed_feature(lowered, r"\bincrement(?:s|ed|ing|er)?\b"))):
+        affirmed.remove("packed_bcd_increment")
     requirements = source_requirements(prompt)
     ambiguities = []
     status = "ready"

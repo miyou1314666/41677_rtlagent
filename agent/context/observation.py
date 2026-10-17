@@ -201,8 +201,24 @@ def model_duplicate_view(feedback: dict, observation: dict, source: str) -> dict
             "repeated_attempt_id": feedback["repeated_attempt_id"]}
 
 
+def slang_feedback_text(errors: list[dict]) -> str:
+    """Keep every error; share identical editing instructions without implying causality."""
+    messages, edits = [], {}
+    for index, error in enumerate(errors, 1):
+        compiler_text = error.get("compiler_diagnostic")
+        if compiler_text:
+            messages.append(f"Error {index} [{error['code']}], compiler output:\n{compiler_text}")
+        else:
+            messages.append(f"Error {index} [{error['code']}]: {error['message']}")
+        if error.get("required_change"):
+            edits.setdefault(error["required_change"], []).append(index)
+    for instruction, indices in edits.items():
+        messages.append("Required edit for errors " + ", ".join(map(str, indices)) + ": " + instruction)
+    return "\n\n".join(messages)
+
+
 def model_repair_focus(observation: dict, view: dict, source: str) -> dict | None:
-    """Locate the primary error only when both records identify this exact source.
+    """Locate repair evidence only when both records identify this exact source.
 
     Tool offsets are character offsets into the unmodified source. Compiler line
     locations are usable only after the tool has bound them to its staged RTL.
@@ -218,32 +234,65 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
         gate = next((item for item in observation.get("gates", [])
                      if isinstance(item, dict) and item.get("status") == "failed"), {})
         evidence = gate.get("evidence") or {}
-        if (not isinstance(evidence, dict) or evidence.get("source_sha256") != digest
-                or gate.get("summary") != view.get("causal_message")
-                or evidence.get("diagnostic_code") not in (
-                    "FODEX-STATIC-STRUCTURE-001", "FODEX-STATIC-DELIMITER-001")):
-            return None
-        excerpts = _detail_excerpts(evidence, source, digest)
-        if excerpts is None:
-            return None
-        spans = evidence["source_spans"]
-        for name in ("opening", "closing"):
-            word, span = evidence.get(name), evidence.get(name + "_span")
-            if word is None and span is None:
-                continue
-            if (not isinstance(word, str) or not _valid_span(span, source)
-                    or source[span["start"]:span["end"]] != word
-                    or not any(area["start"] <= span["start"] < span["end"] <= area["end"]
-                               for area in spans)):
-                return None
-        error, action = evidence.get("error_message"), evidence.get("required_change")
-        if not isinstance(error, str) or not error or not isinstance(action, str) or not action:
-            return None
-        expected = ("Error: " + error + "\nCode excerpts:\n" + "\n---\n".join(excerpts)
-                    + "\nRequired change: " + action)
-        if gate["summary"] != expected:
-            return None
-        return {"message": error, "excerpts": excerpts, "required_change": action}
+        if (isinstance(evidence, dict)
+                and evidence.get("diagnostic_code") == "FODEX-STATIC-SLANG-001"
+                and evidence.get("source_sha256") == digest
+                and gate.get("summary") == view.get("causal_message")):
+            errors = evidence.get("repair_errors")
+            if isinstance(errors, list) and errors:
+                regions = []
+                for index, error in enumerate(errors, 1):
+                    if (not isinstance(error, dict) or error.get("source_sha256") != digest
+                            or not isinstance(error.get("code"), str)
+                            or not isinstance(error.get("message"), str)):
+                        return None
+                    excerpts = (_detail_excerpts(error, source, digest)
+                                if error.get("source_spans") else [])
+                    if excerpts is None:
+                        return None
+                    # Native rendering includes error/note code. Preserve the
+                    # separately resolved declaration when the compiler omits it.
+                    for span in error.get("source_spans", []):
+                        declaration = error.get("declaration_offset")
+                        if error.get("compiler_diagnostic") and not (
+                                type(declaration) is int
+                                and span["start"] <= declaration < span["end"]):
+                            continue
+                        regions.append((span["start"], span["end"], index))
+                merged = []
+                for start, end, index in sorted(regions):
+                    if (merged and start <= merged[-1][1]
+                            and max(end, merged[-1][1]) - merged[-1][0] <= 600):
+                        merged[-1][1] = max(end, merged[-1][1])
+                        merged[-1][2].add(index)
+                    else:
+                        merged.append([start, end, {index}])
+                snippets = [source[start:end] for start, end, _ in merged]
+                excerpt_errors = [sorted(indices) for _, _, indices in merged]
+                return {"message": slang_feedback_text(errors), "excerpts": snippets,
+                        "required_change": (
+                            "Modify Current source to resolve the slang Verilog/SystemVerilog compiler errors "
+                            "listed in Current check.\n"
+                            "- Use each error message, its source code and attached compiler notes to locate "
+                            "the expression, declaration or statement to modify. Read each note with its parent error.\n"
+                            "- Read the complete Current source to check related declarations and references; "
+                            "the displayed snippets may not include every affected statement.\n"
+                            "- Resolve all listed errors. When multiple errors involve the same code, "
+                            "coordinate the edits to that code.\n"
+                            "- Preserve the functionality, module interface, widths, clock events, reset behavior "
+                            "and output timing required by Original specification. Update references affected "
+                            "by the repair and preserve unrelated code."),
+                        "slang_errors": errors, "excerpt_errors": excerpt_errors}
+            excerpts = _detail_excerpts(evidence, source, digest)
+            message, compiler_code = evidence.get("error_message"), evidence.get("compiler_code")
+            if (excerpts is not None and len(excerpts) == 1
+                    and isinstance(message, str) and message
+                    and isinstance(compiler_code, str) and compiler_code
+                    and gate["summary"] == f"pyslang {compiler_code}: {message}"
+                    + "\nCode excerpt:\n" + excerpts[0]):
+                return {"message": message, "excerpts": excerpts,
+                        "required_change": None}
+        return None
     if view.get("failed_stage") not in ("compile", "elaborate", "synthesize"):
         return None
     diagnostic = observation.get("diagnostic") or {}
@@ -321,6 +370,26 @@ def _diagnostic_identity(view: dict) -> tuple | None:
             view.get("expected"), view.get("actual"))
 
 
+def _slang_error_codes(observation: dict) -> set[str] | None:
+    """Read source-bound compiler types, without comparing rendered snippets."""
+    gate = next((item for item in observation.get("gates", [])
+                 if isinstance(item, dict) and item.get("status") == "failed"), {})
+    evidence = gate.get("evidence") or {}
+    if (not isinstance(evidence, dict)
+            or evidence.get("diagnostic_code") != "FODEX-STATIC-SLANG-001"
+            or not isinstance(evidence.get("source_sha256"), str)
+            or observation.get("candidate_hash") != "sha256:" + evidence["source_sha256"]):
+        return None
+    errors = evidence.get("repair_errors")
+    if not isinstance(errors, list) or not errors:
+        return None
+    if any(not isinstance(error, dict) or not isinstance(error.get("code"), str)
+           or not error["code"] or error.get("source_sha256") != evidence["source_sha256"]
+           for error in errors):
+        return None
+    return {error["code"] for error in errors}
+
+
 def compare_repair_progress(previous: dict, current: dict) -> str:
     """Describe observed diagnostic/stage changes without controlling the loop.
 
@@ -345,6 +414,13 @@ def compare_repair_progress(previous: dict, current: dict) -> str:
     if old_stage not in ("static", "compile", "elaborate", "synthesize") or new_stage not in (
             "static", "compile", "elaborate", "synthesize"):
         return "indeterminate"
+    if (old_stage == new_stage == "static"
+            and "FODEX-STATIC-SLANG-001" in old["diagnostic_codes"]
+            and "FODEX-STATIC-SLANG-001" in new["diagnostic_codes"]):
+        old_codes, new_codes = _slang_error_codes(previous), _slang_error_codes(current)
+        if old_codes is None or new_codes is None:
+            return "indeterminate"
+        return "same_diagnostic_kind" if old_codes & new_codes else "unmatched_diagnostics"
     old_key, new_key = _diagnostic_identity(old), _diagnostic_identity(new)
     if old_key is None or new_key is None:
         return "indeterminate"

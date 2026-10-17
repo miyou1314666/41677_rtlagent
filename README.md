@@ -33,6 +33,9 @@ main整合后的UTF-8软件回归共1220项：1192项通过，27项按平台或�
 
 安装依赖：
 
+使用 Python 3.11 或以上；固定的 `pyslang 12.0.0` 安装到启动 Agent 的同一个
+Python 环境。比赛离线运行前完成依赖安装，运行时不联网下载。
+
 ```sh
 python -m pip install -r requirements.txt
 ```

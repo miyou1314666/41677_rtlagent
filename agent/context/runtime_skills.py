@@ -28,6 +28,7 @@ MODEL_EXECUTION_SKILL_IDS = frozenset({
 
 CONDITIONAL_RULE_PACK_IDS = (
     "combinational",
+    "packed_bcd_increment",
     "sequential_base",
     "sequential",
     "arithmetic_signedness",
@@ -40,6 +41,8 @@ CONDITIONAL_RULE_PACK_IDS = (
     "two_entry_fifo",
     "sequence_detector",
     "retry_controller",
+    "serial_transmitter",
+    "handshake_timeout",
 )
 MAX_CONDITIONAL_RULE_PACKS = 2
 REQUIRED_RULE_PACK_IDS = frozenset({"sequential_base"})
@@ -63,11 +66,15 @@ _CONDITIONAL_RULE_PACK_FEATURES = {
     "two_entry_fifo": frozenset({"two_entry_fifo", "handshake"}),
     "sequence_detector": frozenset({"sequence_detector"}),
     "retry_controller": frozenset({"retry_controller"}),
+    "packed_bcd_increment": frozenset({"packed_bcd_increment"}),
+    "serial_transmitter": frozenset({"serial_transmitter"}),
+    "handshake_timeout": frozenset({"handshake_timeout"}),
 }
 
 _TRAILING_SPECIALTY_PACKS = frozenset({
     "memory_parameter", "fsm_handshake", "elastic_buffer", "two_entry_fifo",
     "sequence_detector", "retry_controller",
+    "packed_bcd_increment", "serial_transmitter", "handshake_timeout",
 })
 
 _MODEL_INSTRUCTIONS_TITLE = "Model Instructions"

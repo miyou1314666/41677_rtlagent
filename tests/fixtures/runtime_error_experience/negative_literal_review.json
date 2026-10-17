@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "scope": "Sized integer literal minus-sign placement only",
+  "tool": "pyslang 12.0.0",
+  "checks": [
+    {
+      "before_literal": "5'sd-8",
+      "after_literal": "-5'sd8",
+      "before": "failed",
+      "after": "passed"
+    },
+    {
+      "before_literal": "9'sh-20",
+      "after_literal": "-9'sh20",
+      "before": "failed",
+      "after": "passed"
+    },
+    {
+      "before_literal": "6'sb-101",
+      "after_literal": "-6'sb101",
+      "before": "failed",
+      "after": "passed"
+    }
+  ],
+  "verification_scope": [
+    "static"
+  ],
+  "model_evaluation": "Not run; compiler and routing checks do not establish model repair success",
+  "historical_failure": "dataset:test/045-set5-repeat4-off/data/runs/Prob051",
+  "validation_test": "tests/integration/test_negative_literal_knowledge.py"
+}

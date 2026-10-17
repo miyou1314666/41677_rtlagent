@@ -4,7 +4,6 @@ import re
 
 from agent.tools import rtl
 from agent.tools.rtl import code_tokens
-from agent.tools.rtl_structure import check_source_structure
 
 
 def interface_ports(source: str, top: str):
@@ -32,14 +31,10 @@ def review_text(code: str, prompt: str, interface: str, top: str, *, features=()
             rtl.check_counter_transition_pulse(code, prompt, top, features))
 
 
-def review_semantics(code: str, prompt: str, top: str, *, features=()):
+def review_semantics(code: str, prompt: str, top: str, *, features=(), source_result=None):
     """Run conservative requirement-triggered source hazards after interface review."""
-    delimiters = rtl.check_source_delimiters(code)
-    structure = check_source_structure(code)
-    source_checks = tuple((name, result) for name, result in (
-        ("source_delimiters", delimiters), ("source_structure", structure))
-        if result is not None)
-    if any(result.status == "failed" for _, result in source_checks):
+    source_checks = (("slang", source_result),) if source_result is not None else ()
+    if any(result.status != "passed" for _, result in source_checks):
         # Semantic patterns assume well-formed scopes. Do not derive secondary
         # behavioral diagnoses from a structurally broken candidate.
         return source_checks
@@ -49,9 +44,41 @@ def review_semantics(code: str, prompt: str, top: str, *, features=()):
     code = scoped
     checks = (
         *source_checks,
+        ("transparent_latch_structure",
+         rtl.check_transparent_latch_structure(code, prompt, features)),
+        ("uncommitted_next_state",
+         rtl.check_uncommitted_next_state(code, features)),
+        ("one_cycle_done_pulse_clear",
+         rtl.check_one_cycle_done_pulse_clear(code, prompt, top)),
+        ("handshake_timeout_progress",
+         rtl.check_handshake_timeout_progress(code, prompt, top)),
+        ("handshake_timeout_busy_hold",
+         rtl.check_handshake_timeout_busy_hold(code, prompt, top)),
+        ("handshake_timeout_limit_use",
+         rtl.check_handshake_timeout_limit_use(code, prompt, top)),
+        ("serial_transmitter_progress",
+         rtl.check_serial_transmitter_progress(code, prompt, top)),
         ("reset_event_control",
          rtl.check_reset_event_control(code, prompt, top, features)),
+        ("cleared_output_values",
+         rtl.check_cleared_output_values(code, prompt, top, features)),
+        ("unreferenced_cleared_outputs",
+         rtl.check_unreferenced_cleared_outputs(code, prompt, top, features)),
+        ("arithmetic_right_shift_signedness",
+         rtl.check_arithmetic_right_shift_signedness(
+             code, prompt, top, features)),
+        ("same_edge_next_shadow",
+         rtl.check_same_edge_next_shadow(code, prompt, top, features)),
+        ("priority_selection_encoding",
+         rtl.check_priority_selection_encoding(code, prompt, top, features)),
+        ("bcd_increment_encoding",
+         rtl.check_bcd_increment_encoding(code, prompt, top, features)),
+        ("gray_uses_new_binary",
+         rtl.check_gray_uses_new_binary(code, prompt, top, features)),
         ("mixed_output_drivers", rtl.check_mixed_output_drivers(code, top)),
+        ("sequence_match_reachability",
+         rtl.check_sequence_match_state_reachability(
+             code, prompt, top, features)),
         ("memory_read_write_exclusion",
          rtl.check_memory_read_write_exclusion(code, prompt, features)),
         ("elastic_consume_first",
@@ -68,6 +95,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=()):
          rtl.check_retry_latched_limits(code, prompt, features)),
         ("retry_idle_scope",
          rtl.check_retry_idle_scope(code, prompt, features)),
+        ("retry_event_pulse_defaults",
+         rtl.check_retry_event_pulse_defaults(code, prompt, top, features)),
         ("retry_timeout_path",
          rtl.check_retry_timeout_path(code, prompt, features)),
         ("retry_terminal_wait_clear",

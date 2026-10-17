@@ -28,6 +28,16 @@ BOARD_CHECKS = {"NSTD-1", "UCIO-1", "CFGBVS-1"}
 MAX_RETAINED_WARNINGS = 100
 
 
+def latch_guard(allow_latches: bool) -> str:
+    """Share the explicit synthesis latch policy across verification paths."""
+    if not isinstance(allow_latches, bool):
+        raise ValueError("allow_latches must be an explicit boolean policy")
+    if allow_latches:
+        return ""
+    return '''
+    if {[llength [get_cells -hierarchical -quiet -filter {REF_NAME =~ LD*}]] > 0} {error "Latches require explicit design review. Assign every combinational next-state signal on every path; default retained next state to current state before conditional overrides, and keep stored state in its clocked owner"}'''
+
+
 # 解析 DRC 报告表格，结构化提取规则与违规计数
 def read_drc(path):
     """Read the report summary table, retaining the original report as evidence."""
@@ -381,8 +391,7 @@ exit 0
         # --- 阶段 5: 逻辑综合 (synthesize) - 执行综合，排查锁存器、黑盒与引脚 DRC ---
         reads = "\n".join(f"read_verilog -sv {tcl_quote(p)}" for p in staged["rtl"])
         reads += "\n" + "\n".join(f"read_xdc {tcl_quote(p)}" for p in staged["xdc"])
-        latch_gate = "" if allow_latches else '''
-    if {[llength [get_cells -hierarchical -quiet -filter {REF_NAME =~ LD*}]] > 0} {error "Latches require explicit design review"}'''
+        latch_gate = latch_guard(allow_latches)
         synth = f'''if {{[catch {{
     set_param general.maxThreads 2
     {reads}

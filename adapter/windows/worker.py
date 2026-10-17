@@ -81,7 +81,8 @@ def serve_request(folder):
         result = verify_candidate(groups['rtl'][0], top=request['top'], timeout=timeout,
                                   part=request['part'],
                                   required_version=request['required_version'],
-                                  timing_report=request.get('timing_report', False))
+                                  timing_report=request.get('timing_report', False),
+                                  allow_latches=request.get('allow_latches', False))
         response = {'observation': {k: v for k, v in asdict(result).items() if k != 'evidence'}}
         report = result.evidence.get('report')
         if report is not None:

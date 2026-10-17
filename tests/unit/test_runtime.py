@@ -33,6 +33,19 @@ INTERFACE = "module TopModule(input a, output y);"
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def source_error(source, message="expected 'end'"):
+    """A fixed compiler-response fixture; no parsing or real-tool invocation."""
+    offset = source.rfind("endmodule")
+    start, end = max(0, offset - 200), min(len(source), offset + 100)
+    excerpt = source[start:end]
+    return ToolResult("failed", f"pyslang DiagCode(ExpectedToken): {message}"
+                      + "\nCode excerpt:\n" + excerpt, True, {
+        "diagnostic_code": "FODEX-STATIC-SLANG-001",
+        "compiler_code": "DiagCode(ExpectedToken)", "error_message": message,
+        "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
+        "source_spans": [{"start": start, "end": end}], "excerpts": [excerpt]})
+
+
 class SequenceModel:
     name = "test-model"
 
@@ -52,7 +65,7 @@ class RuntimeTests(unittest.TestCase):
     def run_solve(self, replies, outcomes, *, limits=None, allow_unverified=False,
                   hard_deadline=None, through_entry=False, skills_enabled=True,
                   prompt=PROMPT, interface=INTERFACE, diagnostic_outcomes=None,
-                  diagnostic_calls=None):
+                  diagnostic_calls=None, source_checker=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -122,6 +135,7 @@ class RuntimeTests(unittest.TestCase):
         archive = RunArtifacts(root / "runs", "test", {"problem": prompt})
         runtime = Runtime(model, verify, limits or Limits(), allow_unverified=allow_unverified,
                           skills_enabled=skills_enabled, selftest_mode="off",
+                          source_checker=source_checker,
                           interface_diagnoser=diagnose if diagnostic_outcomes is not None else None)
         if through_entry:
             from agent.main import main
@@ -142,6 +156,38 @@ class RuntimeTests(unittest.TestCase):
                 hard_deadline=hard_deadline)
         trace = [json.loads(line) for line in (root / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
         return result, output, model, verifier_calls, trace
+
+    def test_professional_static_error_is_repaired_before_vivado(self):
+        bad = "module TopModule(input a, output y); assign y = ; endmodule\n"
+        checked = []
+
+        def checker(path, **kwargs):
+            code = path.read_text(encoding="utf-8")
+            checked.append(code)
+            if code == bad:
+                return ToolResult("failed", "pyslang: expected expression after '='", True,
+                                  {"source_sha256": hashlib.sha256(code.encode()).hexdigest(),
+                                   "diagnostic_code": "FODEX-STATIC-SLANG-001"})
+            return ToolResult("passed", "pyslang completed")
+
+        result, _, model, calls, _ = self.run_solve(
+            [bad, GOOD], [ToolResult("passed", "DUT checks passed")],
+            source_checker=checker)
+        self.assertEqual(checked, [bad, GOOD])
+        self.assertEqual(calls, [GOOD])
+        self.assertEqual(result["selected_attempt"], 2)
+        self.assertIn("expected expression after '='", model.contexts[1][-1]["content"])
+
+    def test_professional_tool_failure_is_not_passed_or_sent_for_rtl_repair(self):
+        for status in ("unavailable", "unknown"):
+            with self.subTest(status=status):
+                result, _, model, calls, trace = self.run_solve(
+                    [GOOD], [],
+                    source_checker=lambda *a, **k: ToolResult(status, "pyslang did not complete"))
+                self.assertEqual(calls, [])
+                self.assertEqual(len(model.contexts), 1)
+                self.assertEqual(result["stop_reason"], "static_" + status)
+                self.assertTrue(any("pyslang did not complete" in json.dumps(item) for item in trace))
 
     def test_explicit_prompt_port_error_repairs_before_verification(self):
         prompt = ("I would like you to implement a module named TopModule with the following\n"
@@ -514,11 +560,14 @@ class RuntimeTests(unittest.TestCase):
         for enabled in (False, True):
             with self.subTest(skills_enabled=enabled):
                 result, output, model, calls, _ = self.run_solve(
-                    [bad, GOOD], [ToolResult("passed", "checked")], skills_enabled=enabled)
+                    [bad, GOOD], [ToolResult("passed", "checked")], skills_enabled=enabled,
+                    source_checker=lambda path, **kwargs: (
+                        source_error(path.read_bytes().decode("utf-8"), "expected ')'")
+                        if path.read_bytes().decode("utf-8") == bad else ToolResult("passed", "checked")))
                 feedback = model.contexts[1][-1]["content"]
-                self.assertIn("Complete the `(` / `)` pair", feedback)
+                self.assertIn("expected ')'", feedback)
                 self.assertIn("assign y = (a;", feedback)
-                self.assertIn("operator grouping", feedback)
+                self.assertIn("Keep required ports, operating modes, reset conditions and output timing", feedback)
                 self.assertNotIn("- Line:", feedback)
                 self.assertNotRegex(feedback, r"(?:at|from) line \d+")
                 self.assertEqual(calls, [GOOD])
@@ -1086,10 +1135,10 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(output.read("solution.v"), GOOD)
                 self.assertEqual(calls, [GOOD])
                 self.assertEqual(len(model.contexts), 3)
-                self.assertIn("exactly repeats", str(model.contexts[2]))
+                self.assertIn("identical to Current source", str(model.contexts[2]))
                 self.assertIn("Current check", str(model.contexts[2]))
-                self.assertIn("no RTL edit was made", str(model.contexts[2]))
-                self.assertIn("remains unresolved", str(model.contexts[2]))
+                self.assertIn("no code modification was made", str(model.contexts[2]))
+                self.assertIn("Required module TopModule is missing", str(model.contexts[2]))
                 duplicates = [row for row in trace if row["tool"] == "candidate_duplicate"]
                 self.assertEqual(len(duplicates), 1)
                 self.assertTrue(duplicates[0]["retry"])
@@ -1108,20 +1157,23 @@ class RuntimeTests(unittest.TestCase):
             with self.subTest(skills_enabled=enabled):
                 result, output, model, calls, _ = self.run_solve(
                     [bad, bad, good], [ToolResult("passed", "checked")],
-                    skills_enabled=enabled)
+                    skills_enabled=enabled,
+                    source_checker=lambda path, **kwargs: (
+                        source_error(path.read_bytes().decode("utf-8"))
+                        if path.read_bytes().decode("utf-8") == bad else ToolResult("passed", "checked")))
                 self.assertEqual(result["stop_reason"], "checks_passed")
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(output.read("solution.v"), good)
                 self.assertIn(bad, model.contexts[2][-1]["content"])
-                self.assertIn("exactly repeats Current source", model.contexts[2][-1]["content"])
-                self.assertIn("`begin` / `end`", model.contexts[2][-1]["content"])
+                self.assertIn("identical to Current source", model.contexts[2][-1]["content"])
+                self.assertIn("expected 'end'", model.contexts[2][-1]["content"])
                 archive = RunArtifacts.open(output.root / "runs", "test")
                 observation = json.loads((archive.path /
                     "attempts/attempt_001/observations/static.json").read_text(encoding="utf-8"))
                 digest = hashlib.sha256(bad.encode("utf-8")).hexdigest()
                 self.assertEqual(observation["candidate_hash"], "sha256:" + digest)
                 structure = next(gate for gate in observation["gates"]
-                                 if gate["name"] == "source_structure")
+                                 if gate["name"] == "slang")
                 self.assertEqual(structure["evidence"]["source_sha256"], digest)
                 output.write("solution.v", "")
                 runtime = Runtime(SequenceModel([]), self.fail, Limits(), skills_enabled=enabled,
@@ -1146,9 +1198,9 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "checks_passed")
         self.assertEqual(calls, [GOOD])
         self.assertIn("WrongAgain", str(model.contexts[3]))
-        self.assertIn("returned the earlier attempt_001", str(model.contexts[3]))
-        self.assertIn("Repair Current source (attempt_002)", str(model.contexts[3]))
-        self.assertNotIn("exactly repeats Current source", str(model.contexts[3]))
+        self.assertIn("matches an earlier rejected version", str(model.contexts[3]))
+        self.assertIn("Use Current source as the repair base", str(model.contexts[3]))
+        self.assertNotIn("identical to Current source", str(model.contexts[3]))
         archive_result = json.loads((output.root / "runs/test/result.json").read_text())
         self.assertEqual(len(archive_result["attempts"]), 3)
         self.assertEqual(archive_result["attempts"][2]["parent_attempt_id"], "attempt_002")
@@ -1162,7 +1214,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "checks_passed")
         self.assertEqual(output.read("solution.v"), GOOD)
         self.assertEqual(calls, [GOOD])
-        self.assertIn("exactly repeats", str(model.contexts[2]))
+        self.assertIn("identical to Current source", str(model.contexts[2]))
 
     def test_format_error_after_duplicate_does_not_reuse_stale_repeat_feedback(self):
         result, output, model, calls, _ = self.run_solve(
@@ -1171,8 +1223,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "checks_passed")
         self.assertEqual(output.read("solution.v"), GOOD)
         self.assertEqual(calls, [GOOD])
-        self.assertIn("exactly repeats Current source", str(model.contexts[2]))
-        self.assertNotIn("exactly repeats Current source", str(model.contexts[3]))
+        self.assertIn("identical to Current source", str(model.contexts[2]))
+        self.assertNotIn("identical to Current source", str(model.contexts[3]))
         self.assertIn("No corrected RTL", str(model.contexts[3]))
         self.assertIn(BAD, model.contexts[3][-1]["content"])
 
@@ -1967,6 +2019,43 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(model.contexts)
         self.assertFalse(calls)
         self.assertFalse(any(row.get("tool") == "skill_projection" for row in trace))
+
+    def test_dut_only_latch_exception_requires_an_explicit_public_latch_contract(self):
+        latch = ("module TopModule(input logic gate, input logic d, output logic q); "
+                 "always_latch if (gate) q = d; endmodule\n")
+        cases = (("Implement a transparent D latch. When gate is high q follows d; "
+                  "otherwise q holds its value.",
+                  "module TopModule(input logic gate, input logic d, output logic q);",
+                  latch, True),
+                 ("Implement an active-high transparent eight-bit latch with an active-low "
+                  "asynchronous reset. Implement level-sensitive storage, not an "
+                  "edge-triggered flip-flop.",
+                  "module TopModule(input logic gate, input logic d, output logic q);",
+                  latch, True),
+                 ("Do not implement level-sensitive storage. " + PROMPT, INTERFACE, GOOD, False),
+                 (PROMPT, INTERFACE, GOOD, False))
+        for (prompt, interface, source, allowed), skills_enabled in (
+                (case, enabled) for case in cases for enabled in (False, True)):
+            with self.subTest(allowed=allowed, skills_enabled=skills_enabled, prompt=prompt), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                calls = []
+                def verify(path, **kwargs):
+                    calls.append(kwargs)
+                    return ToolResult("unavailable", "Policy propagation probe complete")
+                events = Events(root / "trace.jsonl")
+                try:
+                    Runtime(SequenceModel([source]), verify, Limits(), selftest_mode="off",
+                            skills_enabled=skills_enabled).solve(
+                        prompt=prompt, interface=interface, output=Workspace(root), events=events,
+                        archive=RunArtifacts(root / "runs", "policy", {"problem": prompt}))
+                finally:
+                    events.close()
+                self.assertEqual(len(calls), 1)
+                if allowed:
+                    self.assertIs(calls[0].get("allow_latches"), True)
+                else:
+                    self.assertNotIn("allow_latches", calls[0])
+
 
 
 class EntryTests(unittest.TestCase):

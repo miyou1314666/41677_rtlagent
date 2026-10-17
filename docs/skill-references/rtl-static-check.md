@@ -1,5 +1,124 @@
 # 静态检查
 
+> 当前状态以[前四项整合记录](../integration-first-four.md)为准。
+> 下列初次第 3/4 项记录保留当时范围；暂缓的 BCD 位宽、双模式移位和独立状态检查
+> 已在复审后补入，临时 `rtl_semantics` 模块已合回 `agent.tools.rtl`。
+
+## 队友整合第 4 项：双方重叠的状态检查（2026-10-17）
+
+比较基准为本分支 `813b749` 与队友 `accf669` 的函数实现，保留前 1–3 项未提交改动。
+本项围绕已有状态检查吸收增量，生产修改集中在 `agent/tools/rtl.py`，沿原有
+`review_semantics → static_observation → repair → recheck → selection` 执行。
+没有新增兼容层、降级分支、求解入口或模型调用类型。
+
+| 双方重叠能力 | 整合决定及理由 |
+| --- | --- |
+| 存储器读写、双入口 FIFO | 实现相同，保留，避免重复注册 |
+| 弹性缓冲器 | 保留我们的三元分支信息解包，与现有块读取接口一致 |
+| 复位事件控制 | 保留题面明确命名复位信号的绑定；不采用凭 rst/reset 名称猜测复位对象 |
+| 多驱动 | 吸收内部变量多过程写入；只读模块级简单声明并排除局部同名变量，不强制整个设计改成单个 always_ff |
+| 未驱动重试状态 | 保留我们的作用域、部分写入、拼接写入和复杂声明边界；未声明错误由 slang 处理 |
+| 公共状态镜像 | 保留提示性记录；仅出现旧值读取不能证明违反题目要求的延迟 |
+| 重试次数 | 吸收多一次 `used <= 1 + R`，保留少一次 `used < R`；只用于明确从 1 起计的总尝试计数，不凭变量名称改写零起计重试数 |
+| 限值锁存 | 吸收单独指定 max_retries 或 timeout_limit；按肯定要求分别检查，不把实时限值改为锁存限值 |
+| 空闲事件范围 | 保留我们的 else 数据存在性检查，与现有接口一致 |
+| 超时重试、开始清结果、结束清等待计数 | 实现相同，保留 |
+| 倒计数完成脉冲 | 实现相同，保留 |
+
+这张表记录双方已有能力的整合，不代表队友所有新增静态检查已接入。
+独立新增的握手超时、串行发送、序列可达性等规则没有在本项自动注册；透明锁存器策略
+也仍属后续条目。饱和算术和接口检查的差异不混入本项状态规则修改。
+
+次数上界检查还排除其他条件已提供约束、循环/case 控制，以及同一分支后续写入覆盖递增的
+情况；不能只看到一个宽松比较就断言实际多发了一次。
+
+验证要求：新增行为、合法替代和原有证据边界均需通过；全链路用真实 pyslang、固定模型
+回复、模拟验证器，分别验证 Skill off/on 的初版拒绝、修复输入、源码哈希归档、重新检查、
+只验证修正版及最终发布。这是软件整合证据，不是模型修复效果、RTL 功能仿真或官方成绩。
+
+验证环境：Windows，`PYTHONUTF8=1`，显式设置
+`FODEX_TEST_STATIC_PYTHON=D:\tools\python\python3.13.7\python.exe`。执行：
+
+```text
+python -B -m unittest tests.unit.test_stateful_merge tests.unit.test_independent_rtl_semantics tests.unit.test_rtl_static_evidence tests.unit.test_rtl_stateful_hazards tests.unit.test_rtl_arithmetic tests.unit.test_rtl_counter tests.unit.test_rtl_interface tests.unit.test_rtl_interface_declarations tests.unit.test_slang tests.unit.test_routing tests.unit.test_runtime tests.integration.test_runtime_safety tests.integration.test_slang_tool
+```
+
+282 项中 276 通过、6 项 POSIX/Linux 专用测试跳过、0 失败。随后补充其他边界约束与
+覆盖写入的反例并收紧对应推断，最终重跑：
+
+```text
+python -B -m unittest tests.unit.test_stateful_merge tests.unit.test_rtl_static_evidence tests.unit.test_rtl_stateful_hazards tests.integration.test_slang_tool.SlangToolTests.test_merged_stateful_guards_complete_runtime_repair_chain
+python -B -m scripts.check_boundaries
+python -B -m scripts.check_docs_links
+git diff --check
+```
+
+最终聚焦 43 项全部通过；其中 Runtime 用例包含三个增量 × Skill off/on 的六条闭环。
+165 个模块无依赖越界或循环、30 份维护文档无本地坏链、diff 无空白错误。
+求解循环、基础 prompt、slang 实现和官方 baseline 无本项修改。未执行全仓回归；
+前两项已记录的修复上下文预算问题仍未处理，不把本项检查通过解释为全仓无已知问题。
+
+## 队友整合第 3 项（2026-10-17）
+
+参考队友 `feat/stateful-rtl-guards` 的 `accf669` 中 BCD、Gray、右移检查，
+保留诊断编号和可执行的修复方向，按本分支的证据边界重新限定识别条件。
+实现位于 [`agent/tools/rtl_semantics.py`](../../agent/tools/rtl_semantics.py)，
+由既有 `review_semantics` 在 slang 成功后调用，新增检查排在原有检查之后，
+不改变原有失败优先级。slang failed/unknown/unavailable 时不推断二次语义错误。
+
+| 检查 | 当前可拒绝的范围 | 不作错误推断的情况 |
+| --- | --- | --- |
+| BCD 二进制加一 | 题目明确两位 BCD 和 09→10；唯一多位输出直接取原始 BCD+1；无条件或可确定的标量输入分支 | 中间计算、按低位条件加一、后续校正、部分写入、多输出用途不明 |
+| BCD 非法 carry | 题目明确原始数位大于 9 要清 carry；对应分支最终赋 carry=1 | 计算后数位溢出、别名、否定条件、嵌套条件不明或随后覆盖 |
+| Gray 旧值 | 题目明确新 binary 的 reflected Gray；同一时钟分支将 binary 加一，却由旧 binary 直接生成 gray | 正确共享 next 值、内联新值、不同分支、保持、重复赋值、复杂状态或时钟条件 |
+| 算术右移 | 题目明确有符号算术右移，单输出直接对无符号输入执行 >>> | signed 输入、显式 cast/符号填充、别名、双模式任务或上下文不明 |
+
+新检查复用原有顶层隔离、注释/字符串掩码和块边界读取。仅分析完整可识别的
+简单连续赋值或单过程分支树；复杂声明、实例、局部变量遮蔽、函数和 generate
+保留给编译器及后续行为验证。检查通过只代表没有识别到上述反模式。
+
+未原样移植队友“见到 BCD+1 即拒绝”“Gray RHS 含 binary 即旧值”及
+“未找到 signed 写法就认定双模式缺失”的推断。这些模式分别可能误伤十进制校正、
+内联新值表达式和其他等价符号扩展。窄数位复制后比较 9 的启发式也未升级为硬门禁：
+它尚不能证明该局部计算决定题目输出。未驱动重试状态复用本分支已有检查；
+未声明标识符交给 slang，不按命名模式另造语法检查。
+
+软件验证覆盖反模式、合法替代、需求否定、源码位置、slang 前置状态和既有修复提示投影；
+原生 pyslang 集成用例确认三类反模式可以编译，但由对应语义门禁拒绝。
+本项没有调用模型或 Vivado，也没有证明 14B 的功能通过率或泛化收益。
+
+验证记录（显式配置 `FODEX_TEST_STATIC_PYTHON=D:\tools\python\python3.13.7\python.exe`，
+`PYTHONUTF8=1`，仅启动本机 pyslang 子进程）：
+
+```text
+python -B -m unittest tests.unit.test_independent_rtl_semantics tests.unit.test_rtl_static_evidence tests.unit.test_rtl_stateful_hazards tests.unit.test_rtl_arithmetic tests.unit.test_rtl_counter tests.unit.test_rtl_interface tests.unit.test_rtl_interface_declarations tests.unit.test_slang tests.unit.test_routing tests.unit.test_runtime tests.integration.test_runtime_safety tests.integration.test_slang_tool
+```
+
+该轮 267 项：261 通过、6 项 POSIX/Linux 专用测试在 Windows 跳过、0 失败。
+随后增加零位移分支和深层嵌套保护，并将新增门禁放在已有门禁之后，重跑：
+
+```text
+python -B -m unittest tests.unit.test_independent_rtl_semantics tests.unit.test_rtl_static_evidence tests.integration.test_slang_tool
+python -B -m scripts.check_boundaries
+python -B -m scripts.check_docs_links
+git diff --check
+```
+
+最终聚焦检查 66 项全部通过；164 个模块无依赖越界或循环，30 份维护文档无损坏本地链接，
+diff 无空白错误。未执行全仓测试；第 1/2 项已记录的修复提示预算超限问题不在本项修复范围。
+
+### 全链路复核
+
+补充 `tests.integration.test_slang_tool.SlangToolTests.test_semantic_guards_complete_existing_runtime_repair_chain`：
+分别覆盖 BCD 二进制加一、非法 carry、Gray 旧值、无符号算术右移，在 Skill off/on
+各走一次，共 8 条真实 Runtime 路径。使用真实 pyslang、固定的两次模型回复和模拟验证器，
+不调用付费 API 或 Vivado。逐条断言初版静态失败、修复输入含原题/原始源码/对应诊断、
+两版静态归档绑定各自源码哈希、修正版静态通过、仅修正版进入验证且最终发布修正版。
+这补足检查函数到候选发布的接线证据，不代表模型会自行产生该修正版，也不冒充功能仿真。
+
+同一聚焦命令加入该用例后共 67 项；检查内容仍包含原有的合法替代与误报反例。
+本次复核仅补充测试与记录，未再改变生产规则、模型提示、求解策略或前两项改动。
+
 对应 skill：[`rtl-static-check`](../../skill/rtl-static-check/SKILL.md)。[返回流程总览](workflow.md)。
 
 ## 做什么

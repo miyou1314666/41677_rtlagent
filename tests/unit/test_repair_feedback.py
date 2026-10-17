@@ -10,8 +10,9 @@ from agent.context.observation import model_observation_view, model_repair_focus
 from agent.context.prompts import build_messages
 from agent.run.context_metrics import ContextBudgetExceeded
 from agent.solver.stages import static_observation, verification_observation
-from agent.tools.rtl_structure import assignment_scope_feedback, check_source_structure
+from agent.tools.rtl_structure import assignment_scope_feedback
 from agent.tools.types import ToolResult
+from tests.unit.test_runtime import source_error
 
 
 FIXTURES = Path(__file__).parents[1] / "fixtures/rtl_structure"
@@ -25,7 +26,7 @@ def digest(source):
 def structural(source):
     return static_observation(
         "attempt_002", digest(source), ToolResult("passed", "supported"), None,
-        semantic_results=(("structure", check_source_structure(source)),), source=source)
+        semantic_results=(("slang", source_error(source)),), source=source)
 
 
 def compiler(source, line):
@@ -42,6 +43,24 @@ def compiler(source, line):
 
 
 class RepairFeedbackTests(unittest.TestCase):
+    def test_first_repair_requires_actual_edit_without_conversation_history(self):
+        source = "module x;\nq <= 1;\nendmodule\n"
+        observation = compiler(source, 2)
+        for instructions in ("", "Preserve the required behavior."):
+            with self.subTest(skills=bool(instructions)):
+                bundle = build_messages(
+                    SPEC, "", source, "", 30000, repair_response=True,
+                    observation=observation, stage_instructions=instructions)
+                user = bundle.messages[-1]["content"]
+                self.assertIn("Fix the reported errors in Current source.", user)
+                self.assertIn("Do not return the source unchanged or only change whitespace.", user)
+                self.assertIn("Do not add // ... or /* ... */ comments.", user)
+                self.assertIn(source, user)
+                self.assertIn("syntax error near '<='", user)
+                self.assertNotIn("Previous repair evidence", user)
+        generation = build_messages(SPEC, "", "", "", 30000)
+        self.assertNotIn("Fix the reported errors in Current source.", generation.messages[-1]["content"])
+
     def setUp(self):
         self.source = (FIXTURES / "set5_on_prob092.sv").read_text(encoding="utf-8")
         self.observation = structural(self.source)
@@ -55,12 +74,8 @@ class RepairFeedbackTests(unittest.TestCase):
     def test_prob092_current_error_source_and_action_are_last_in_both_arms(self):
         focus = model_repair_focus(self.observation, model_observation_view(self.observation), self.source)
         self.assertIsNotNone(focus)
-        self.assertEqual(focus["required_change"],
-                         "Close `always @(posedge clk) begin` with `end`. "
-                         "Keep every assignment in the process and conditional branch required by "
-                         "Original specification, including its clock/reset controls. Do not move "
-                         "an assignment outside its process merely to balance the keywords.")
-        self.assertNotIn("before `endmodule`", focus["required_change"])
+        self.assertEqual(focus["message"], "expected 'end'")
+        self.assertIsNone(focus["required_change"])
         tails = []
         for instructions in ("", "Preserve the required state transitions."):
             bundle = self.request(stage_instructions=instructions,
@@ -73,8 +88,7 @@ class RepairFeedbackTests(unittest.TestCase):
             self.assertLess(user.index("## Current check"), user.index("## Source excerpts"))
             self.assertLess(user.index("## Source excerpts"), user.index("## Task"))
             self.assertEqual(user.count(focus["message"]), 1)
-            self.assertEqual(user.count(focus["required_change"]), 1)
-            self.assertTrue(user.endswith("- " + focus["required_change"] + "\n"))
+            self.assertIn("Keep required ports, operating modes, reset conditions and output timing", user)
             self.assertNotIn("- Line:", user)
             self.assertNotIn("source_sha256", user)
             for excerpt in focus["excerpts"]:
@@ -112,9 +126,9 @@ class RepairFeedbackTests(unittest.TestCase):
             lambda record: record["gates"][-1]["evidence"].update(source_sha256="other"),
             lambda record: record["gates"][-1]["evidence"]["source_spans"][0].update(start=True),
             lambda record: record["gates"][-1]["evidence"]["source_spans"][0].update(end=999999),
-            lambda record: record["gates"][-1]["evidence"]["opening_span"].update(start=0),
+            lambda record: record["gates"][-1]["evidence"].update(compiler_code="other"),
             lambda record: record["gates"][-1]["evidence"]["excerpts"].__setitem__(0, "other code"),
-            lambda record: record["gates"][-1]["evidence"].update(required_change="guessed replacement"),
+            lambda record: record["gates"][-1]["evidence"].update(error_message="guessed replacement"),
         ]
         for mutate in mutations:
             with self.subTest(mutation=mutations.index(mutate)):
@@ -148,7 +162,7 @@ class RepairFeedbackTests(unittest.TestCase):
         user = compact.messages[-1]["content"]
         self.assertIn(SPEC, user)
         self.assertIn(self.source, user)
-        self.assertIn("`begin` / `end`", user)
+        self.assertIn("expected 'end'", user)
         self.assertNotIn("## Source excerpts", user)
         self.assertEqual(compact.manifest["total_chars"], minimum)
         with self.assertRaises(ContextBudgetExceeded):

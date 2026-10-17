@@ -94,7 +94,8 @@ class Runtime:
                  knowledge_catalog: Path | tuple[Path, ...] = DEFAULT_CATALOGS,
                  allow_unverified: bool = True,
                  verifier_identity: str = "injected-verifier", configuration_model: Model | None = None,
-                 interface_diagnoser: Callable[..., ToolResult] | None = None):
+                 interface_diagnoser: Callable[..., ToolResult] | None = None,
+                 source_checker: Callable[..., ToolResult] | None = None):
         self.model, self.verifier, self.limits = model, verifier, limits
         self.configuration_model = configuration_model if configuration_model is not None else model
         if not isinstance(skills_enabled, bool):
@@ -112,6 +113,7 @@ class Runtime:
         self.allow_unverified = bool(allow_unverified)
         self.verifier_identity = verifier_identity
         self.interface_diagnoser = interface_diagnoser
+        self.source_checker = source_checker
 
     @staticmethod
     def _validate_routes() -> None:
@@ -1051,9 +1053,21 @@ class Runtime:
                 features=problem.get("retrieval_features", []))
             semantic_results = ()
             if standalone.status != "failed":
+                source_result = None
+                if self.source_checker is not None:
+                    events.emit("check_slang", "started", round=round_number)
+                    checked = self.source_checker(
+                        archived_source, top=top, timeout=max(0.0, min(10.0, remaining())))
+                    events.result("check_slang", checked, round=round_number)
+                    source_result = checked
+                    if checked.status != "passed":
+                        # Do not derive requirement diagnoses from a source that
+                        # has not completed compilation successfully.
+                        interface_result = arithmetic_result = counter_result = None
                 semantic_results = review_semantics(
                     archived_code, prompt, top,
-                    features=problem.get("retrieval_features", []))
+                    features=problem.get("retrieval_features", []),
+                    source_result=source_result)
             observation = static_observation(attempt_record["attempt_id"], digest,
                                              standalone, interface_result,
                                              arithmetic_result=arithmetic_result,
@@ -1074,6 +1088,8 @@ class Runtime:
                 events.result("check_counter_transition_pulse", counter_result,
                               round=round_number)
             for check_name, check_result in semantic_results:
+                if check_name == "slang":
+                    continue  # Already recorded at the process boundary.
                 events.result("check_" + check_name, check_result,
                               round=round_number)
             static_next = advance("static_check", observation, round_number)
@@ -1190,7 +1206,10 @@ class Runtime:
                                                   allow_latches=allow_latches)
                 bench.check_integrity()
             else:
-                result = self.verifier(archived_source, top=top, timeout=tool_timeout)
+                # The native and bridged DUT verifier share the full-flow policy.
+                # Preserve custom verifiers' default call shape for non-latch tasks.
+                policy = {"allow_latches": True} if allow_latches else {}
+                result = self.verifier(archived_source, top=top, timeout=tool_timeout, **policy)
             result, report, verification_ref = self._retain_verification_result(
                 result, verification_plan=verification_plan, attempt=attempt,
                 attempt_record=attempt_record, archive=archive)

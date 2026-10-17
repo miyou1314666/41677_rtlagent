@@ -43,6 +43,8 @@
 不在修复 Skill 重复维护。维护段及 `references/` 仍供审计，
 不进入提示词。它不会扫描
 `.agents/skills/`。阶段 10 仍按设计留在活动求解之外，不会自动晋升或修改共享知识。
+专项注册现包含组合 BCD 加一、串行发送和 next-elapsed 握手超时；由拆题的肯定特征选择，
+按同一两个专项上限装入，并沿候选链供修复复用。模板适用条件在各包正文中说明。
 生成、修复以及 Skill 开/关共享同一基础 `system_policy`；开启 Skill 只追加上述模型
 执行内容，避免消融实验同时改变基础提示词。
 设计检索要求具体特征相关性并按匹配强度排序、合并重复决定；验证通过的所选源码
@@ -76,6 +78,21 @@ ANSI 端口重复声明；后者支持静态门禁和 Vivado 编译两种诊断�
 仍未批量迁移，也未冒充新策略要求的 `promoted` 条目。加载器从不读取开发经验库或
 编码 Skill。任务失败证据保留在各自运行中；共享知识只接受显式审查发布或通过全量
 回归门禁的仓库审查种子。
+
+错误目录另含显式审查发布的带位宽负数常量语法经验。现有错误检索按静态阶段、
+工具及 slang `ExpectedVectorDigits` 诊断选择，修复输入说明将进制标记后的负号移至
+完整常量前并保留原位宽和数值；首版输入不加载该经验。编译器及路由验证见
+[负数常量检查记录](../tests/fixtures/runtime_error_experience/negative_literal_review.json)。
+
+结构闭合修复知识保存在同一错误目录，按 slang `ExpectedToken` 中明确的
+`end`、`endcase`、`endmodule`、`endfunction`、`endtask`、`endgenerate` 报错加载。
+它指导模型从内向外核对嵌套结构、按题意确认语句所属分支并修正闭合位置；
+普通缺分号或括号报错不加载该知识。沿用现有诊断、完整源码和知识预算，
+Skill 关闭时不附加。六类语法与实际修复输入的检查见
+[闭合知识测试](../tests/integration/test_closure_knowledge.py)及
+[检查记录](../tests/fixtures/runtime_error_experience/closure_review.json)。
+参考外部 Verilog Skill 的语法示例后，修复指令和测试示例按本项目独立编写；
+参考来源保存在检查记录中。检查通过表示编译器与加载流程验证通过，模型修复效果需另行实测。
 
 初始化通过 `agent.context.experience` 一次读取两份目录，以有长度边界的原始内容
 计算组合哈希，并严格校验条目的类型、晋升状态、证据与审查元数据后形成只读快照。

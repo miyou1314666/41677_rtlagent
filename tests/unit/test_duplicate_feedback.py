@@ -39,16 +39,17 @@ class DuplicateFeedbackTests(unittest.TestCase):
             self.observation, model_observation_view(self.observation), self.source)
         user = self.request().messages[-1]["content"]
         self.assertIn(self.source, user)
-        self.assertIn("exactly repeats Current source", user)
-        self.assertRegex(user, r"[Nn]o (?:RTL |source )?edit")
-        self.assertRegex(user, r"Current check.{0,70}(?:unresolved|not resolved)")
+        self.assertIn("identical to Current source; no code modification was made", user)
         self.assertEqual(user.count(focus["message"]), 1)
-        self.assertEqual(user.count(focus["required_change"]), 1)
-        self.assertIn("`begin` / `end`", user)
-        self.assertGreater(user.index("exactly repeats Current source"),
+        self.assertIn("declaration, expression or statement to modify", user)
+        self.assertIn("reset behavior and output timing required by Original specification", user)
+        self.assertIn("expected 'end'", user)
+        self.assertGreater(user.index("identical to Current source"),
                            user.index("## Current check"))
-        self.assertLess(user.index("exactly repeats Current source"),
-                        user.index(focus["required_change"]))
+        self.assertEqual(user.count("## Task"), 1)
+        self.assertEqual(user.count(self.source), 1)
+        self.assertIn("slang Verilog/SystemVerilog compiler", user)
+        self.assertNotIn("Apply the correction required above to the RTL statements", user)
         self.assertNotIn("Previous model response was rejected before candidate creation", user)
         self.assertEqual((self.observation, self.feedback), before)
 
@@ -56,14 +57,15 @@ class DuplicateFeedbackTests(unittest.TestCase):
         feedback = {**self.feedback, "repeated_attempt_id": "attempt_001",
                     "repeated_candidate_hash": "sha256:" + digest("earlier source")}
         user = self.request(duplicate_feedback=feedback).messages[-1]["content"]
-        self.assertRegex(user, r"earlier.{0,40}attempt_001")
+        self.assertIn("matches an earlier rejected version and was not applied", user)
         self.assertRegex(user, r"rejected|not applied")
         self.assertIn("Current source", user)
-        self.assertNotIn("exactly repeats Current source", user)
+        self.assertNotIn("identical to Current source", user)
         self.assertNotRegex(user, r"(?:attempt_001|earlier candidate).{0,70}(?:same error|same diagnostic)")
         self.assertIn(self.source, user)
-        self.assertIn("- Candidate: attempt_002", user)
-        self.assertIn("`begin` / `end`", user)
+        self.assertNotIn("attempt_001", user)
+        self.assertNotIn("attempt_002", user)
+        self.assertIn("expected 'end'", user)
 
     def test_feedback_must_match_current_candidate_and_archived_observation(self):
         changes = [
@@ -81,6 +83,17 @@ class DuplicateFeedbackTests(unittest.TestCase):
             with self.subTest(observation_field=field):
                 with self.assertRaises(ValueError):
                     self.request(observation={**self.observation, field: "stale"})
+
+    def test_duplicate_request_uses_current_evidence_without_old_repair_history(self):
+        history = {"to_attempt_id": "attempt_002", "from_attempt_id": "attempt_001",
+                   "previous_diagnostic": "historical error", "progress": "changed_blocker",
+                   "change_summary": "historical edit"}
+        user = self.request(previous_repair=history).messages[-1]["content"]
+        self.assertIn(self.source, user)
+        self.assertIn("expected 'end'", user)
+        self.assertNotIn("historical error", user)
+        self.assertNotIn("historical edit", user)
+        self.assertNotIn("Previous repair evidence", user)
 
     def test_missing_identity_or_inconsistent_repeated_candidate_is_rejected(self):
         for field in self.feedback:
@@ -138,9 +151,9 @@ class DuplicateFeedbackTests(unittest.TestCase):
             user = bundle.messages[-1]["content"]
             self.assertIn(SPEC, user)
             self.assertIn(self.source, user)
-            self.assertIn("exactly repeats Current source", user)
+            self.assertIn("identical to Current source", user)
             self.assertEqual(user.count(focus["message"]), 1)
-            self.assertEqual(user.count(focus["required_change"]), 1)
+            self.assertIn("reset behavior and output timing required by Original specification", user)
             self.assertNotIn("## Source excerpts", user)
         self.assertEqual(compact.manifest["total_chars"], minimum)
         with self.assertRaises(ContextBudgetExceeded):
@@ -156,10 +169,10 @@ class DuplicateFeedbackTests(unittest.TestCase):
                     "observation_ref": observation["archive_ref"]}
         user = self.request(candidate=source, observation=observation,
                             duplicate_feedback=feedback).messages[-1]["content"]
-        self.assertIn("exactly repeats Current source", user)
+        self.assertIn("identical to Current source", user)
         self.assertIn("syntax error near '<='", user)
         self.assertIn("q <= 1;", user)
-        self.assertIn("resolve the primary error in Current check", user)
+        self.assertIn("declaration, expression or statement to modify", user)
         self.assertNotIn("`begin` / `end`", user)
 
     def test_omitting_duplicate_feedback_leaves_generation_and_regular_repair_unchanged(self):

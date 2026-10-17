@@ -7,7 +7,7 @@ from typing import Any
 
 from agent.context.guidance import model_guidance_view
 from agent.context.observation import (model_additional_diagnostics, model_diagnostic_message, model_duplicate_view, model_observation_view,
-                                       model_repair_focus)
+                                       model_repair_focus, slang_feedback_text)
 from agent.context.problem import (annotate_referenced_requirements,
                                    focused_requirement_ids, model_problem_view,
                                    requirement_annotation_ids)
@@ -47,12 +47,13 @@ MAX_REJECTED_RESPONSE_CHARS = 4000
 MAX_ADDITIONAL_DIAGNOSTIC_CHARS = 2000
 
 
-def _observation_text(view: dict[str, Any]) -> str:
+def _observation_text(view: dict[str, Any], *, tool_name: str | None = None) -> str:
     """Render projected evidence without inventing diagnoses or source locations."""
-    fields = [("Candidate", view.get("attempt_id")),
+    fields = ([("Tool", tool_name)] if tool_name else [
+              ("Candidate", view.get("attempt_id")),
               ("Stage", view.get("failed_stage")), ("Owner", view.get("owner")),
-              ("Codes", view.get("diagnostic_codes")),
-              ("Message", model_diagnostic_message(view))]
+              ("Codes", view.get("diagnostic_codes"))])
+    fields.append(("Message", model_diagnostic_message(view)))
     fields.extend((label, view.get(key)) for label, key in
                   (("Expected", "expected"), ("Actual", "actual"),
                    ("Requirements", "requirement_ids")))
@@ -149,7 +150,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             not repair_response or not observation_view
             or previous_repair.get("to_attempt_id") != observation_view["attempt_id"]):
         raise ValueError("Previous repair must end at the current failed candidate")
-    include_previous_repair = previous_repair is not None
+    include_previous_repair = previous_repair is not None and duplicate_view is None
     include_rejected_response = bool(
         rejected_response and len(rejected_response) <= MAX_REJECTED_RESPONSE_CHARS)
     if observation_view and problem_definition:
@@ -188,6 +189,8 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                     if repair_focus else observation_view)
     observation_text = (_observation_text(display_view)
                         if display_view else "")
+    slang_errors = repair_focus.get("slang_errors", []) if repair_focus else []
+    included_slang_errors = len(slang_errors)
     include_source_excerpt = bool(repair_focus)
     actionable_failure = bool(
         repair_response and observation is not None and observation_view is not None
@@ -196,8 +199,16 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         and observation.get("outcome", observation.get("status")) == "failed"
         and observation.get("cause", {}).get("actionable") is True)
     task = ""
+    interface_failure = False
     if not candidate:
-        task = "- Implement the RTL described in Original specification.\n"
+        task = (
+            "- Implement the RTL described in Original specification.\n"
+            "- For an ANSI output assigned in a procedural block, declare it once in the port list "
+            "as output reg (or output logic in SystemVerilog); do not redeclare it in the module body. "
+            "Preserve port names, directions, widths and signedness. If the required interface fixes "
+            "the output as a net or fixes the header verbatim, use a distinct internal variable "
+            "and a continuous assignment to that output.\n"
+        )
     elif actionable_failure and observation is not None and observation_view is not None:
         failed_gate = next((gate for gate in observation.get("gates", [])
                             if isinstance(gate, dict) and gate.get("status") == "failed"), {})
@@ -227,22 +238,51 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                     "Current source and change them to satisfy Original specification. "
                     "Keep required ports, operating modes, reset conditions and output timing; "
                     "do not remove required behavior to make the check pass.\n")
+    if actionable_failure and not duplicate_view:
+        task = (
+            "- Fix the reported errors in Current source. "
+            "Do not return the source unchanged or only change whitespace. "
+            "Do not add // ... or /* ... */ comments.\n"
+            + task
+        )
     if repair_response and response_feedback:
         task = ("- The previous response was rejected and was not applied.\n"
                 "- Use Current source as the repair base.\n" + task)
+    duplicate_tool = None
     if duplicate_view:
+        duplicate_tool = ("slang Verilog/SystemVerilog compiler"
+                          if "FODEX-STATIC-SLANG-001" in observation_view["diagnostic_codes"] else
+                          "Fodex static RTL checks" if observation_view["failed_stage"] == "static" else
+                          (observation.get("producer") or {}).get("tool", "RTL verification tool"))
+        # Keep evidence-backed editing requirements; replace generic retry prose.
+        if not (interface_failure or (repair_focus and repair_focus["required_change"]
+                                      and not slang_errors)):
+            task = (f"- Repair Current source using the errors reported by the {duplicate_tool} "
+                    "in Current check. Use each diagnostic message, its source code and related "
+                    "declarations to locate the declaration, expression or statement to modify.\n"
+                    "- Resolve all listed errors and update references affected by the repair. "
+                    "Coordinate edits when multiple errors involve the same code.\n"
+                    "- Preserve the functionality, ports, operating modes, widths, clock events, "
+                    "reset behavior and output timing required by Original specification.\n")
         if duplicate_view["same_parent"]:
-            task = ("- The last response exactly repeats Current source; no RTL edit was made. "
-                    "The error in Current check remains unresolved.\n" + task)
+            task = ("- The returned code is identical to Current source; no code modification was made.\n"
+                    + task)
         else:
-            task = (f"- The last response returned the earlier {duplicate_view['repeated_attempt_id']} "
-                    f"and was rejected. Repair Current source ({duplicate_view['parent_attempt_id']}) "
-                    "using its Current check; do not restore the earlier candidate.\n" + task)
-        task += ("- Do not return Current source unchanged or resubmit any earlier rejected candidate. "
-                 "Apply the correction required above to the RTL statements; changes limited to "
-                 "comments or whitespace do not resolve the diagnostic.\n")
+            task = ("- The returned code matches an earlier rejected version and was not applied. "
+                    "Use Current source as the repair base.\n" + task)
 
     def render(selected_guidance):
+        current_observation_text = (_observation_text(display_view, tool_name=duplicate_tool)
+                                    if duplicate_tool else observation_text)
+        if slang_errors:
+            omitted = len(slang_errors) - included_slang_errors
+            message = slang_feedback_text(slang_errors[:included_slang_errors])
+            if omitted:
+                message += (f"\n\n{omitted} additional errors are omitted from this input because of "
+                            "the context budget. The complete diagnostic report remains archived. "
+                            "The displayed errors are not a complete list or a priority ranking.")
+            current_observation_text = _observation_text(
+                {**display_view, "causal_message": message}, tool_name=duplicate_tool)
         sections = [("system", "system_policy", SYSTEM)]
         if stage_instructions:
             sections.append((
@@ -271,7 +311,9 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 "These markers inside string literals are not comments.\n"
                 "- Do not omit required code or replace it with placeholders, TODOs or ellipses.\n"
         )
-        if not repair_response or repair_full_source or response_feedback or duplicate_view:
+        full_source_response = (
+            not repair_response or repair_full_source or response_feedback or duplicate_view)
+        if full_source_response:
             output = ("- Return ONLY one complete verilog code fence containing the synthesizable DUT and all helpers.\n"
                       "- Do not return a diff, prose or a testbench.\n" + full_source_rules)
         else:
@@ -295,6 +337,49 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 "- These rules govern response format; preserve all functionality and interface requirements in the specification.\n"
                 "- End the response immediately after the closing code fence.\n"
         )
+        output += (
+                "\nFollow the response format shown below. Implement Original specification; "
+                "do not copy the example's module name, ports or logic.\n"
+        )
+        if full_source_response:
+            output += (
+                "Example response:\n"
+                "```verilog\n"
+                "module FormatExample (\n"
+                "    input wire clk,\n"
+                "    input wire reset,\n"
+                "    input wire d,\n"
+                "    output reg q\n"
+                ");\n"
+                "    always @(posedge clk) begin\n"
+                "        if (reset)\n"
+                "            q <= 1'b0;\n"
+                "        else\n"
+                "            q <= d;\n"
+                "    end\n"
+                "endmodule\n"
+                "```\n"
+            )
+        else:
+            output += (
+                "Example Current source:\n"
+                "```text\n"
+                "module FormatExample(input wire a, output wire y);\n"
+                "    assign y = a;\n"
+                "endmodule\n"
+                "```\n"
+                "Example task: invert a before assigning y.\n"
+                "Example response:\n"
+                "```diff\n"
+                "--- previous.sv\n"
+                "+++ revised.sv\n"
+                "@@ -1,3 +1,3 @@\n"
+                " module FormatExample(input wire a, output wire y);\n"
+                "-    assign y = a;\n"
+                "+    assign y = ~a;\n"
+                " endmodule\n"
+                "```\n"
+            )
         sections.append(("system", "output_format",
                          "\n## Output for this request (overrides Skill format preferences)\n" + output))
         referenced_ids = []
@@ -382,18 +467,23 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             ))
         if repair_response and diagnostic and not observation_has_diagnostic:
             sections.append(("user", "diagnostic", "\n## Feedback (data)\n" + diagnostic))
-        if repair_response and observation_text:
+        if repair_response and current_observation_text:
             sections.append((
                 "user", "candidate_observation",
-                "\n## Current check (data)\n" + observation_text,
+                "\n## Current check (data)\n" + current_observation_text,
             ))
-        if include_source_excerpt and repair_focus:
+        visible_excerpts = ([(index, excerpt)
+                             for index, excerpt in enumerate(repair_focus["excerpts"])
+                             if not duplicate_view or excerpt.strip() != candidate.strip()]
+                            if include_source_excerpt and repair_focus else [])
+        if visible_excerpts:
             sections.append((
                 "user", "repair_source_excerpt",
                 "\n## Source excerpts for Current check (data; exact slices of Current source)\n"
-                + "\n".join("```verilog\n" + excerpt
+                + "\n".join(("Errors " + ", ".join(map(str, repair_focus["excerpt_errors"][index]))
+                             + ":\n" if slang_errors else "") + "```verilog\n" + excerpt
                             + ("" if excerpt.endswith("\n") else "\n") + "```\n"
-                            for excerpt in repair_focus["excerpts"]),
+                            for index, excerpt in visible_excerpts),
             ))
         if task and repair_response:
             sections.append(("user", "request_task", "\n## Task\n" + task))
@@ -413,6 +503,10 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         }
         if required_rules:
             manifest["packing"]["required_rule_pack_ids"] = [pack_id for pack_id, _ in required_rules]
+        if slang_errors:
+            manifest["packing"].update(slang_errors_available=len(slang_errors),
+                                       slang_errors_included=included_slang_errors,
+                                       slang_errors_omitted=len(slang_errors) - included_slang_errors)
         return sections, manifest
 
     included = len(model_guidance)
@@ -439,6 +533,9 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             continue
         if included_diagnostics:
             included_diagnostics -= 1
+            continue
+        if included_slang_errors > 1:
+            included_slang_errors -= 1
             continue
         if selected_conditional:
             selected_conditional = selected_conditional[:-1]

@@ -303,6 +303,14 @@ main 的 `generate` 仍在 RTL 生成前准备测试台；`auto` 在工具可用
 
 `SKILL.md` 使用英文，保留名称、描述、输入、步骤、输出和交接条件。补充规则放在 `references/`，资料来源和适配说明放在中文 docs，便于队友审查。各 Skill 是流程中不同职责的入口，设计经验和错误经验是检索内容，不再保留“总知识库 Skill”这一层。
 
+#### 2026-10-17：首轮声明提示与序列检测指导补充
+
+状态：已实现，模型效果待验证。全仓覆盖复核包含入口、求解器、上下文、工具、归档、12 项运行时 Skill、服务与适配及现有测试资料；既有能力已有对应素材，本次补记新增内容。
+
+- `agent/context/prompts.py` 在首轮生成任务中明确过程赋值输出的变量声明和 ANSI 端口单次声明；固定 net 接口时使用独立内部变量及连续赋值。基础提示适用于 Skill 开关两组，不改变端口合同。
+- `skill/rtl-candidate-generation/SKILL.md` 的序列检测专项区分重叠与命中后丢弃历史，补充计数位宽、饱和、同拍多模式命中及非阻塞赋值旧值规则。沿用现有专项投影，不新增模型调用或工具阶段。
+- 本次软件检查：`python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_runtime_skills tests.unit.test_specialist_pack_integration tests.unit.test_output_format`，134 项测试，10 个失败断言，涉及输出格式预期和上下文长度上限。失败原样保留，未在本次备份任务修复。未执行真实模型或 Vivado，不能据此声称正确率提高。
+
 ### 5.2 提炼过程
 
 *每条技能是从哪些失败样本中总结出来的。给出具体的失败现象（错误码、日志片段）比
@@ -383,6 +391,26 @@ main 的 `generate` 仍在 RTL 生成前准备测试台；`auto` 在工具可用
 - 尚无同一批题、同一配置的 Skill 开关对照，也没有完整真实三轮成功修复的成绩记录。下一步应保留初版和最终版各自成绩，再判断生成指导、修复或经验分别产生的作用。
 
 ---
+
+
+#### 2026-10-16：语法检查和修复反馈改进
+
+- 已接入：用 slang 替换括号和关键字配对检查。工具放在 `agent/tools/`，由启动层传给求解器；报错和日志保存在当前候选目录。
+- 已接入：修复输入保留编译器报错、相关代码和补充说明；多条报错一起提供，重复返回旧代码时保留完整题目和当前报错。
+- 已接入：错误经验增加负数常量写法和六类结束关键字修复，按当前报错选择，Skill 关闭时不附加。
+- 已改进：饱和加法检查限定顶层完整表达式，用具体反例说明溢出，并保留原来的比较上限。
+- 实现和检查入口：`agent/tools/slang.py`、`agent/context/observation.py`、`agent/context/prompts.py`、`tests/integration/test_slang_tool.py`、`test_negative_literal_knowledge.py`、`test_closure_knowledge.py`。
+- 验证：相关检查 225 项通过、3 项跳过，两项经验 5 项通过；全量回归仍有 10 处断言失败、2 处异常。输出增加示例后，旧格式断言尚未处理。
+- 后续：处理回归问题，比较同一批题目的得分、修复成功率和耗时，检查比赛环境的离线依赖。简要说明见[本次改进](../branch-improvements-20261016.md)。
+
+#### 2026-10-17：整合专项知识、静态检查与声明修复经验
+
+- 团队已有能力与本分支适配：BCD 加一、串行发送、握手超时专项包通过 `agent/solver/stages.py` 的特征、`agent/context/runtime_skills.py` 的注册和选包进入生成及修复；仍限制至多两个专项包。阶段职责、工具反馈和候选发布继续沿用原有接口，没有新建求解入口。整合取舍见[前四项记录](../integration-first-four.md)和[修复提示词记录](../integration-step-five.md)，不将团队能力记为本人独立新增。
+- 静态检查沿用 slang 语法检查及 `agent/tools/rtl.py` 的需求语义检查；保留合法扩宽、分支覆盖与流水状态，明确缺陷才进入修复。透明锁存器许可随冻结的验证计划传给原生与 Windows 后端，工具层不重新决定策略。修复知识只处理已证实缺陷，保留完整父源码和原有补丁合同。
+- 当前工作树补充序列检测的肯定关系识别，排除发送数据、并行字比较、否定和分句拼接；生成包明确历史窗口位宽、首个合法匹配的计数边界与 FSM 接受沿。重试包区分 WAIT/GAP，说明输出与目标状态同沿更新、连续确认和计数边界；常驻规则区分高电平资格与上升沿资格。这些是已接入的模型指导，未证明真实模型得分提升。
+- 已有 `procedural-assignment-variable-target` 经验扩展到确切的 slang `AssignToNet` 诊断，保留原 Vivado 路径与修复动作。新集成测试通过真实 pyslang 检查组合/时序赋值、声明修正、合法 net 输出及错误归属、版本、工具、阶段等排除条件，并验证经验进入修复消息；未调用模型或 Vivado。
+- 本次命令：设置 `FODEX_TEST_STATIC_PYTHON` 为当前 Python 后，运行 `python -B -m unittest tests.unit.test_runtime_skills tests.unit.test_runtime_error_knowledge tests.unit.test_specialist_pack_integration tests.integration.test_assign_to_net_knowledge`。81 项中 80 通过、1 失败、0 跳过；失败为已有 mod10 修复输入 9624 字符超过 8000 门禁，保留断言，不在本次 Git 交接中修复。日志在系统临时目录 `fodex-handoff-20261017/focused.log`。
+- 边界检查 171 个模块无错误，维护指南 30 篇无坏链。前四项和第五项记录的全量回归及故障审计仍未通过，不能用本次聚焦检查覆盖该状态。模型客户端、HTTP 服务、部署文件和官方基线本次未修改，900 秒异步协议与本地模型部署仍待后续适配。
 
 ## 6. 实测结果
 
