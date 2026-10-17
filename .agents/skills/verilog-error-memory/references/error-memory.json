@@ -2,20 +2,57 @@
   "schema_version": 1,
   "lessons": [
     {
-      "id": "http-shell-entry-fixture-coreutils-path",
-      "stage": "integration",
+      "id": "staged-test-future-feature-import",
+      "stage": "test_import",
       "keywords": [
-        "run.sh",
-        "mkdir: command not found"
+        "ImportError",
+        "cannot import name",
+        "measure_vram_gb",
+        "staged tests"
       ],
-      "cause": "An HTTP end-to-end fixture hid Vivado by replacing PATH with an empty directory. After workers were correctly routed through the shell entry point, that fixture also hid mkdir and dirname, so the entry failed before invoking the model.",
+      "cause": "A protocol test module also imported and tested the independent GPU health-sampling feature. Copying the complete final test module into the earlier protocol commit introduced an import of a provider that was intentionally scheduled for the next commit.",
       "actions": [
-        "Preserve the shell entry point; do not bypass it to make the test pass.",
-        "Give the fixture coreutils and the selected Python interpreter without adding Vivado installation directories.",
-        "Rerun HTTP submission, authenticated polling, agent and unchanged baseline requests against the loopback fake model; retain output, trace and configuration assertions."
+        "Retain the intermediate failing import log; do not claim that only the final working tree being green validates every commit.",
+        "Stage the protocol tests independently and defer health-specific imports and cases until their provider is present.",
+        "Run the corrected intermediate tests, then add back the deferred cases with the health implementation."
       ],
-      "verification": "2026-10-17: restricted-PATH reproduction reported mkdir: command not found. tests.integration.test_service.ManagedServiceEndToEndTests and tests.integration.test_official_http then passed all 8 tests, including three fake-model completions, unchanged baseline isolation, concurrent nonce deduplication, queued expiration, 210 sequential requests and grandchild reaping.",
-      "limitations": "Developer HTTP fixture configuration only; this does not prove real GPU, Vivado, Docker or public-tunnel deployment."
+      "verification": "2026-10-17: the initial intermediate invocation had one import error for measure_vram_gb. After deferring the two health cases and their import, the protocol group ran 54 tests in 34.193s, OK. Evidence: /home/yl/fodex-foundation-validation/pr-publication/07-dependency-error.txt and 07-tests.txt.",
+      "limitations": "Git staging/test organization only. Does not imply the final production module was missing or establish GPU deployment behavior."
+    },
+    {
+      "id": "unittest-dotted-selector-class-name",
+      "stage": "test_invocation",
+      "keywords": [
+        "unittest.loader._FailedTest",
+        "has no attribute",
+        "SolveRequestTests"
+      ],
+      "cause": "The unittest command selected a class name that does not exist in the module. This creates a loader error before the intended tests execute; it does not identify an implementation regression.",
+      "actions": [
+        "Keep the original command and loader traceback before changing the invocation.",
+        "Inspect the real class name in the source and select its exact dotted path, or select the whole maintained module.",
+        "Rerun the intended suite and verify the executed count before using its result as commit evidence."
+      ],
+      "verification": "2026-10-17: RequestTests was incorrectly selected instead of SolveRequestTests; the initial 121-test invocation had one loader error. The corrected startup/configuration suite ran 122 tests in 9.373s, OK. Evidence: /home/yl/fodex-foundation-validation/pr-publication/02-invocation-error.txt and 02-tests.txt.",
+      "limitations": "Developer test invocation only. A corrected selector does not resolve unrelated suite failures or prove real model/Vivado behavior."
+    },
+    {
+      "id": "sandbox-local-regression-permissions",
+      "stage": "regression",
+      "keywords": [
+        "PermissionError: [Errno 1] Operation not permitted",
+        "socket.socket",
+        "Read-only file system",
+        "/var/tmp/eda"
+      ],
+      "cause": "The restricted execution sandbox forbids local socket creation and writes to the default /var/tmp/eda root. Loopback protocol tests fail before exercising the service and a mock CLI exits before creating its archive. This is an execution-environment failure, not evidence that RTL or service logic is defective.",
+      "actions": [
+        "Retain the original test output and distinguish denied socket/path operations from assertions caused by the implementation.",
+        "Run the same local fake-model regression in an approved execution context that permits loopback listeners and temporary EDA directories; do not weaken protocol checks or silently turn real tools on.",
+        "Record both the restricted result and the verified rerun; retain failed full-suite gates separately."
+      ],
+      "verification": "2026-10-17: the restricted focused run reported 1 failure and 36 errors over 354 tests; CLI reproduction retained Errno 30 for /var/tmp/eda. After using an approved execution context, the expanded affected suite ran 371 tests in 35.840s, OK. Evidence: /home/yl/fodex-foundation-validation/selftest-removal-validation/focused-unrestricted.txt.",
+      "limitations": "Applies only when the current traceback proves sandbox socket/path denial. This is software-test execution evidence, not cloud, Docker, model or Vivado acceptance."
     },
     {
       "id": "model-call-archive-actual-timeout",
@@ -32,6 +69,22 @@
       ],
       "verification": "2026-10-17: the joint regression retained nominal-versus-actual failures for both compile and synthesize repairs. After asserting exact agreement with the captured invocation, tests.integration.test_rtl_repair and tests.integration.test_model_deadline ran 25 tests successfully. Evidence: /tmp/fodex-pr-preparation/fixture-verification.txt.",
       "limitations": "Software fixture and archive-contract verification only; does not establish real model latency, RTL correctness or target deployment."
+    },
+    {
+      "id": "http-shell-entry-fixture-coreutils-path",
+      "stage": "integration",
+      "keywords": [
+        "run.sh",
+        "mkdir: command not found"
+      ],
+      "cause": "An HTTP end-to-end fixture hid Vivado by replacing PATH with an empty directory. After workers were correctly routed through the shell entry point, that fixture also hid mkdir and dirname, so the entry failed before invoking the model.",
+      "actions": [
+        "Preserve the shell entry point; do not bypass it to make the test pass.",
+        "Give the fixture coreutils and the selected Python interpreter without adding Vivado installation directories.",
+        "Rerun HTTP submission, authenticated polling, agent and unchanged baseline requests against the loopback fake model; retain output, trace and configuration assertions."
+      ],
+      "verification": "2026-10-17: restricted-PATH reproduction reported mkdir: command not found. tests.integration.test_service.ManagedServiceEndToEndTests and tests.integration.test_official_http then passed all 8 tests, including three fake-model completions, unchanged baseline isolation, concurrent nonce deduplication, queued expiration, 210 sequential requests and grandchild reaping.",
+      "limitations": "Developer HTTP fixture configuration only; this does not prove real GPU, Vivado, Docker or public-tunnel deployment."
     },
     {
       "id": "skill-validator-missing-pyyaml",
