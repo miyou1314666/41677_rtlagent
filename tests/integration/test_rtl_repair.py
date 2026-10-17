@@ -19,6 +19,9 @@ from tests.integration.test_configured_selftest import (
 SOURCE = ("module TopModule(input clk, input [7:0] d, output [7:0] q);\n"
           " always @(posedge clk) q <= d;\nendmodule\n")
 CORRECT = SOURCE.replace('output ', 'output reg ')
+BAD_LITERAL = SOURCE.replace(
+    'q <= d;', "if (d[7]) q <= 8'd-128; else q <= d;")
+CORRECT_LITERAL = BAD_LITERAL.replace("8'd-128", "-9'sd128")
 PROMPT = 'Implement TopModule. At each rising edge of clk, q receives the 8-bit input d.'
 INTERFACE = 'module TopModule(input clk, input [7:0] d, output [7:0] q);'
 MISSING = 'ERROR: [VRFC 10-1280] procedural assignment to a non-register q is not permitted'
@@ -124,6 +127,28 @@ class RepairRuntimeTests(unittest.TestCase):
                 self.assertEqual(len(projections), 1 if skills_enabled else 0)
                 self.assertFalse(any(event['stage'] == 'candidate_repair'
                                      for event in projections))
+
+    def test_negative_literal_tool_repairs_all_static_evidence_before_model_retry(self):
+        result, output, archive, model, calls, trace = self.solve(
+            [BAD_LITERAL], [(None, 'checked')])
+
+        self.assertEqual(output.read('solution.v'), CORRECT_LITERAL)
+        self.assertEqual(result['selected_attempt'], 2)
+        self.assertEqual(calls, [CORRECT_LITERAL])
+        self.assertEqual(len(model.calls), 1)
+        generation = json.loads((archive.path /
+            'attempts/attempt_002/generation.json').read_text())
+        self.assertEqual(generation['method'], 'negative_literal_tool')
+        child = json.loads((archive.path /
+            'attempts/attempt_002/candidate-attempt.json').read_text())
+        self.assertEqual(child['repair']['method'], 'negative_literal_tool')
+        probe = json.loads((archive.path /
+            'repairs/002-negative-literals.json').read_text())
+        self.assertEqual(probe['status'], 'proposed')
+        self.assertEqual(len(probe['edits']), 1)
+        self.assertTrue(any(event.get('phase') == 'candidate_repair'
+                            and event.get('execution') == 'host'
+                            for event in trace))
 
     def test_duplicate_ansi_declaration_is_repaired_and_reverified(self):
         # A declaration after the process reaches the compiler: the static
