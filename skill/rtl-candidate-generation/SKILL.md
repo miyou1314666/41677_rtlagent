@@ -17,8 +17,8 @@ signedness and exact public interface. Declare signals legally and once; use
 complete synthesizable RTL with no overlapping drivers.
 
 - Derive the event predicate from the specification, not stored history alone.
-  Level acceptance permits `old=1,input=1`; rising-edge acceptance does not.
-  Preserve sample enable; update history only on its stated edge.
+  "High" accepts `old=1,input=1`; add `!previous` only for a specified rise.
+  History update is separate: preserve its sampling enable and old-value use.
 - Give each retry counter one meaning: for `R` retries after the initial attempt,
   issued attempts start at one. Retry with `consumed<R` from zero, or
   `remaining>0` from R; preserve the specified public count and gap boundary.
