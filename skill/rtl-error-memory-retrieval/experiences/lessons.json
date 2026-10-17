@@ -165,7 +165,7 @@
       "id": "procedural-assignment-variable-target",
       "kind": "error_lesson",
       "applicability": [
-        "Vivado reports procedural assignment to a non-register and the source confirms a procedural assignment to a net."
+        "Vivado reports procedural assignment to a non-register or slang reports AssignToNet, and the source confirms a procedural assignment to a net."
       ],
       "limitations": [
         "Successful declaration correction does not establish correctness of unrelated arithmetic, state or timing behavior."
@@ -182,14 +182,16 @@
           "sha256:822208426a45a9f4d190e343cd933b91fb978c5f34339661e5c6a8e52caa4373"
         ],
         "evidence_refs": [
-          "experience-review/reviews/procedural-assignment-variable-target.json"
+          "experience-review/reviews/procedural-assignment-variable-target.json",
+          "tests/integration/test_assign_to_net_knowledge.py"
         ]
       },
       "diagnostic_codes": [
         "[VRFC 10-1280]"
       ],
       "stable_phrases": [
-        "procedural assignment to a non-register"
+        "procedural assignment to a non-register",
+        "pyslang DiagCode(AssignToNet): cannot assign to a net within a procedural context"
       ],
       "cause": "An object assigned in an always block is declared as a wire or default net port and cannot be a procedural assignment target.",
       "actions": [
@@ -205,13 +207,16 @@
       ],
       "match_conditions": {
         "stages": [
-          "compile"
+          "compile",
+          "static"
         ],
         "tools": [
-          "vivado"
+          "vivado",
+          "fodex-static"
         ],
         "tool_versions": [
-          "2026.1"
+          "2026.1",
+          "1"
         ],
         "languages": [
           "systemverilog"
@@ -226,7 +231,16 @@
         "reviewer": "user-authorized-evidence-review",
         "policy_version": "bounded-declaration-repair-14b-review-v1",
         "evaluation_ref": "experience-review/reviews/procedural-assignment-variable-target.json"
-      }
+      },
+      "reviewed_amendments": [
+        {
+          "decision": "merged",
+          "reviewer": "Codex; explicitly authorized by project user",
+          "policy_version": "bounded-slang-diagnostic-adaptation-v1",
+          "evaluation_ref": "tests/integration/test_assign_to_net_knowledge.py",
+          "scope": "Extend the existing declaration repair to the exact slang AssignToNet phrase; retain existing actions and Vivado matching. Local compiler and prompt-routing verification only; no model gain claim."
+        }
+      ]
     },
     {
       "id": "slang-sized-literal-negative-sign",
