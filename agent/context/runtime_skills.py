@@ -40,7 +40,7 @@ CONDITIONAL_RULE_PACK_IDS = (
     "two_entry_fifo",
     "sequence_detector",
     "retry_controller",
-
+    "serial_transmitter",
 
 )
 MAX_CONDITIONAL_RULE_PACKS = 2
@@ -63,13 +63,14 @@ _CONDITIONAL_RULE_PACK_FEATURES = {
     "two_entry_fifo": frozenset({"two_entry_fifo", "handshake"}),
     "sequence_detector": frozenset({"sequence_detector"}),
     "retry_controller": frozenset({"retry_controller"}),
+    "serial_transmitter": frozenset({"serial_transmitter"}),
     "packed_bcd_increment": frozenset({"packed_bcd_increment"}),
 }
 
 _TRAILING_SPECIALTY_PACKS = frozenset({
     "memory_parameter", "fsm_handshake", "elastic_buffer", "two_entry_fifo",
     "sequence_detector", "retry_controller",
-
+    "serial_transmitter",
     "packed_bcd_increment",
 })
 

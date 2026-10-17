@@ -1118,7 +1118,11 @@ class StructuredStageTests(unittest.TestCase):
                 "module S(input logic clk, input logic bit_in, output logic hit);"),
             "retry_controller": ("retry_controller",
                 "Build a retry controller with max_retries after the initial attempt.",
-                "module R(input logic clk, output logic busy);")
+                "module R(input logic clk, output logic busy);"),
+            "serial_transmitter": ("serial_transmitter",
+                "While busy, present one captured bit per cycle in LSB-first order.",
+                "module S(input logic clk, start, input logic [7:0] data, "
+                "output logic tx, busy);"),
         }
         packs = RuntimeSkillCatalog().load(
             "rtl-candidate-generation").conditional_rule_packs
@@ -1160,6 +1164,13 @@ class StructuredStageTests(unittest.TestCase):
         self.assertNotIn("retry_controller", negated["retrieval_features"])
         self.assertNotIn("elastic_buffer", negated["retrieval_features"])
         self.assertNotIn("two_entry_fifo", negated["retrieval_features"])
+        unrelated = decompose_problem(
+            "Implement a register with no serial transmitter. "
+            "A timeout_limit input is only forwarded to elapsed.",
+            "module N(input logic clk, input logic [7:0] timeout_limit, "
+            "output logic [7:0] elapsed);")
+        self.assertNotIn("serial_transmitter", unrelated["retrieval_features"])
+        self.assertNotIn("handshake_timeout", unrelated["retrieval_features"])
 
     def test_decrement_count_transition_pulse_selects_counter_rules(self):
         problem = decompose_problem(

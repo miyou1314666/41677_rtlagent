@@ -370,6 +370,45 @@ body. Do not introduce `state_t`, `current_*` shadows, or trailing assignments
 such as `wait_count <= current_wait_count` or `busy <= (state == BUSY)`; those
 sample the old shadow state and can override the branch result on the same edge.
 
+### serial_transmitter
+
+For the captured, one-bit-per-clock LSB-first transmitter whose accepting start
+immediately presents input bit zero, use one clocked owner for the public `tx`,
+`busy`, `done_pulse`, captured word and a next-bit index. Do not create an FSM,
+public-output mirrors or a second bit counter. Adapt signal names, widths and
+reset timing to the specification. The index must represent the data width as
+well as every bit index (four bits for an eight-bit word).
+
+Inside the non-reset arm, default `done_pulse <= 0` before all branches. Use this
+complete branch structure, replacing WIDTH with the actual word width:
+
+```systemverilog
+if (!busy) begin
+    tx <= 1'b1;
+    if (start) begin
+        captured_data <= data;
+        tx <= data[0];
+        next_bit <= 1;
+        busy <= 1'b1;
+    end
+end else if (next_bit == WIDTH) begin
+    tx <= 1'b1;
+    busy <= 1'b0;
+    done_pulse <= 1'b1;
+end else begin
+    tx <= captured_data[next_bit];
+    next_bit <= next_bit + 1'b1;
+end
+```
+
+Reset tx high and busy/done low when specified; initialize private state in the
+same owner. Start launches the live input bit, since the captured register still
+contains old data on that edge. When the next-bit index starts at one, select
+`captured_data[next_bit]`, never `[next_bit - 1]`: bit zero has already occupied
+its full cycle. Ignore start throughout busy and complete on the edge after the
+last bit's full cycle. In repair, replace the entire diagnosed bit-progression
+anti-pattern with this structure while preserving the original contract.
+
 ## Maintainer Reference
 
 The loader hashes this complete UTF-8 Skill file for runtime identity and archives

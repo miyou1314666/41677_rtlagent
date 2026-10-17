@@ -3,8 +3,8 @@
   "purpose": "mod10_runtime_skill_projection_regression",
   "skills": {
     "rtl-candidate-generation": {
-      "full_skill_chars": 22481,
-      "full_skill_sha256": "sha256:66297ccf311d9ba04ca2d943c11b079f550896cbdb8f55a976793772e70becb8",
+      "full_skill_chars": 24034,
+      "full_skill_sha256": "sha256:015d13ecd48792b4de044ec5e1445710f7974ce3724afd2472be51573eb0a4b7",
       "model_instructions_chars": 2198,
       "context_total_chars": 6503,
       "context_sections": {
