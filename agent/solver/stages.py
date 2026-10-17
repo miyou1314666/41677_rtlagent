@@ -241,7 +241,18 @@ _FEATURE_PATTERNS = {
     "sequence_detector": (
         r"\bdetect(?:s|ed|ing|or)?\b[^.;:!?]{0,100}\bsequence\b",
         r"\bsequence\b[^.;:!?]{0,100}\b(?:detect|match|overlap)\w*\b",
-        r"\baccepted(?:\s+|-)bits?\s+sequence\b"),
+        r"\baccepted(?:\s+|-)bits?\s+sequence\b",
+        # Keep the action, serial input and target in one explicit relationship.
+        # Bare mentions of patterns (e.g. a transmitter payload) are insufficient.
+        r"\b(?:classify|match|detect)\s+(?:a\s+|the\s+)?"
+        r"serial\s+(?:bit\s+)?stream\s+(?:using|against|for)\s+"
+        r"(?:(?:a|the|two|multiple|target|bit)\s+){0,3}patterns?\b",
+        r"\b(?:accepted\s+(?:input\s+)?bits|serial\s+(?:bit\s+)?stream|"
+        r"accepted\s+input\s+history)\s+match(?:es)?\s+"
+        r"(?:(?:a|the|target|specified|bit)\s+){0,3}patterns?\b",
+        r"\b(?:detect|match)\s+(?:(?:a|the|target|specified|bit)\s+){0,3}"
+        r"patterns?\s+(?:in|within)\s+(?:a\s+|the\s+)?"
+        r"serial\s+(?:bit\s+)?stream\b"),
     "retry_controller": (r"\bretr(?:y|ies|ied|ying)\b", r"\bmax_retries\b"),
     "packed_bcd_increment": (
         r"\b(?:packed\s+)?bcd\s+increment(?:er)?\b",

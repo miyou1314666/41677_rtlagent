@@ -247,20 +247,28 @@ combinational capacity result and must never use `<=` or wait for a clock edge.
 ### sequence_detector
 
 For an enabled, overlapping detector whose pulse marks the accepting edge,
-use the following recipe. Preserve a different pulse/overlap contract when given.
-For a named fixed consecutive bit pattern longer than one bit, unless the problem
-requires an FSM, use a retained window of the last `L-1` accepted bits. In one
-clocked process on an enabled edge, set the public registered pulse from
-`{history, bit_in} == PATTERN`, then shift in `bit_in`. Do not add next-state logic,
-a full-match state, a pulse mirror, or a second pulse driver. This recognizes the
-final bit on its acceptance edge and preserves all overlaps. On a disabled edge
-hold history and clear the pulse; apply reset only as specified. If an FSM is explicitly
-required, every state is a proper matched prefix and every transition uses the
-longest suffix that is also a prefix.
-Compare the accepted history together with the current bit, not an entire
-pattern-sized history on the following edge. Adapt reset history, any required
-valid-length tracking, pulse timing and overlap policy to the task; reset padding
-must not count as accepted input. For an overlapping `1011` FSM, proper prefixes
+use an FSM or a history window. Preserve a different pulse/overlap contract when given.
+For a window implementation of a fixed consecutive bit pattern, retain the
+last `L-1` accepted bits. On an enabled edge, set the registered pulse from
+`{history, bit_in} == PATTERN`, then shift in `bit_in`. For an FSM, derive the
+accepting-edge pulse from the old prefix state and current accepted bit; do not
+wait in a full-match state for another edge to emit it. After a match, retain
+the longest suffix that is also a proper pattern prefix to preserve overlaps.
+On a disabled edge hold history and clear the pulse when enable pauses sampling
+and the pulse lasts one clock cycle. Apply reset only as specified.
+For the window recipe, declare exactly `logic [L-2:0] history` for L>1:
+`{history, bit_in}` has L bits, equal to PATTERN's width. Never concatenate an
+L-bit history with the current bit and compare that L+1-bit value to PATTERN.
+If one wider history is shared and new bits shift into bit zero, take only the
+low L-1 bits for each pattern.
+When reset padding must not match, let `accepted_count` be the number of bits
+accepted BEFORE this edge, saturating at the longest pattern length. On an
+enabled edge use `hit <= (accepted_count >= L-1) &&
+({history, bit_in} == PATTERN);`, then increment the count and shift history.
+The current bit supplies the Lth bit: testing old count >= L misses the first
+legal match. Reset/clear sets count to zero; disabled edges hold it. For L=1,
+compare the current accepted bit directly without history or a length delay.
+For an overlapping `1011` FSM, proper prefixes
 are empty, `1`, `10`, `101`: from `101`, zero returns to `10`, while one matches
 and retains prefix `1`. This example does not prescribe ports or a fixed module.
 
