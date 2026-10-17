@@ -147,7 +147,7 @@ def build_experiment_contract(tasks: list[Path], runner: Path, timeout: float,
                               strict: bool = False) -> dict:
     """Freeze all inputs that must be equal across a Skill A/B experiment."""
     required = (
-        "AGENT_SKILLS", "AGENT_SELFTEST", "AGENT_MAX_ROUNDS",
+        "AGENT_SKILLS", "AGENT_MAX_ROUNDS",
         "AGENT_DEADLINE_S", "AGENT_RESERVE_S", "AGENT_MAX_TOKENS",
         "AGENT_CONTEXT_CHARS", "AGENT_CONTEXT_TOKENS", "AGENT_GUIDANCE_CHARS",
         "FODEX_VIVADO_BACKEND", "FODEX_REQUIRED_VIVADO_VERSION",
@@ -242,7 +242,7 @@ def build_experiment_contract(tasks: list[Path], runner: Path, timeout: float,
             "repair_thinking_budget": limits.repair_thinking_budget,
             "timeout_per_task_s": timeout,
         },
-        "selftest": environment['AGENT_SELFTEST'],
+        "selftest": "removed",
         "vivado": {
             "backend": _configured(environment, "FODEX_VIVADO_BACKEND", "native"),
             "required_version": _configured(
@@ -1368,7 +1368,7 @@ def main(argv=None) -> int:
         "timeout_per_task_s": args.timeout_per_task,
         "model": os.environ.get("MODEL_NAME"),
         "llm_base_url": os.environ.get("LLM_BASE_URL"),
-        "selftest": os.environ.get("AGENT_SELFTEST"),
+        "selftest": "removed",
         "experience_review_root": (str(args.experience_review_root)
                                    if args.experience_review_root else None),
     }

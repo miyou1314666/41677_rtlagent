@@ -137,7 +137,7 @@ class RuntimeTests(unittest.TestCase):
         # of the deployment defaults tested in test_startup_config.
         limits = limits or Limits(deadline_s=360, max_tokens=8192)
         runtime = Runtime(model, verify, limits, allow_unverified=allow_unverified,
-                          skills_enabled=skills_enabled, selftest_mode="off",
+                          skills_enabled=skills_enabled,
                           source_checker=source_checker,
                           interface_diagnoser=diagnose if diagnostic_outcomes is not None else None)
         if through_entry:
@@ -1179,8 +1179,7 @@ class RuntimeTests(unittest.TestCase):
                                  if gate["name"] == "slang")
                 self.assertEqual(structure["evidence"]["source_sha256"], digest)
                 output.write("solution.v", "")
-                runtime = Runtime(SequenceModel([]), self.fail, Limits(), skills_enabled=enabled,
-                                  selftest_mode="off")
+                runtime = Runtime(SequenceModel([]), self.fail, Limits(), skills_enabled=enabled)
                 record = runtime.recover_publication(archive=archive, output=output)
                 self.assertEqual(output.read("solution.v"), good)
                 self.assertEqual(record["selected_candidate_hash"],
@@ -2047,7 +2046,7 @@ class RuntimeTests(unittest.TestCase):
                     return ToolResult("unavailable", "Policy propagation probe complete")
                 events = Events(root / "trace.jsonl")
                 try:
-                    Runtime(SequenceModel([source]), verify, Limits(), selftest_mode="off",
+                    Runtime(SequenceModel([source]), verify, Limits(),
                             skills_enabled=skills_enabled).solve(
                         prompt=prompt, interface=interface, output=Workspace(root), events=events,
                         archive=RunArtifacts(root / "runs", "policy", {"problem": prompt}))

@@ -32,14 +32,6 @@ from agent.solver.stages import (affected_requirement_ids, decompose_problem,
 from agent.verification.base import ToolResult
 from agent.verification.rtl import review_semantics, review_text
 from agent.verification.repair import DECLARATION_REPAIR_VERSION, repair_candidate_declarations
-from agent.verification.selftest import TestbenchError, generate_testbench
-
-
-# One configuration call may never outlive the work budget it borrows; the cap is local to the
-# config mode so the shared deadline, reserve and rounds stay untouched for every other mode.
-CONFIG_MODEL_TIMEOUT_CAP_S = 20.0
-CONFIG_MODEL_MAX_TOKENS = 1024
-CONFIG_VERIFICATION_RESERVE_S = 60.0
 
 # Runtime policy, separate from the pure source-repair tool.
 REPAIR_SMALL_SOURCE_BYTES = 8000
@@ -108,23 +100,17 @@ class Runtime:
     """Inject model/tool capabilities while the host enforces stage transitions."""
 
     def __init__(self, model: Model, verifier: Callable[..., ToolResult], limits: Limits,
-                 *, selftest_mode: str = "off", simulation_verifier=None,
-                 skills_enabled: bool = True,
+                 *, skills_enabled: bool = True,
                  availability=None, skill_catalog: RuntimeSkillCatalog | None = None,
                  knowledge_catalog: Path | tuple[Path, ...] = DEFAULT_CATALOGS,
                  allow_unverified: bool = True,
-                 verifier_identity: str = "injected-verifier", configuration_model: Model | None = None,
+                 verifier_identity: str = "injected-verifier",
                  interface_diagnoser: Callable[..., ToolResult] | None = None,
                  source_checker: Callable[..., ToolResult] | None = None):
         self.model, self.verifier, self.limits = model, verifier, limits
-        self.configuration_model = configuration_model if configuration_model is not None else model
         if not isinstance(skills_enabled, bool):
             raise ValueError("skills_enabled must be a boolean")
         self.skills_enabled = skills_enabled
-        if selftest_mode not in ("off", "auto", "generate", "config"):
-            raise ValueError("Self-test mode must be off, auto, generate, or config")
-        self.selftest_mode = selftest_mode
-        self.simulation_verifier = simulation_verifier
         self.availability = availability or (lambda: ToolResult("unavailable", "No verification backend configured"))
         self.skill_catalog = skill_catalog or RuntimeSkillCatalog()
         self.knowledge_catalog = (tuple(Path(path) for path in knowledge_catalog)
@@ -191,7 +177,7 @@ class Runtime:
                                   "verifier": {"identity": self.verifier_identity,
                                                "availability": "configured",
                                                "stages": ["preflight", "compile", "elaborate",
-                                                          "simulate", "synthesize"]}},
+                                                          "synthesize"]}},
                  "storage": {"run_root_ref": str(archive.path)}, "knowledge": snapshot,
                  "attempts": [], "observations": [], "retrieved_memory_ids": [],
                  "skills_enabled": self.skills_enabled,
@@ -219,29 +205,6 @@ class Runtime:
             stop = "deadline"
         return state, sources, stop
 
-    def _prepare_selftest(self, top: str, generate: Callable[[str], object],
-                          remaining: Callable[[], float], events: Events
-                          ) -> tuple[object | None, str, str | None]:
-        if not top or self.selftest_mode == "off":
-            return None, "disabled", None
-        if remaining() <= 0:
-            return None, "disabled", "deadline"
-        if self.selftest_mode == "generate":
-            try:
-                bench = generate(top)
-                if bench is None:
-                    return None, "budget_reserved", "verification_budget_reserved"
-                return bench, "frozen_unverified", None
-            except (TestbenchError, ModelError) as exc:
-                events.emit("selftest", "failed", reason=str(exc))
-                return None, "generation_failed", "selftest_generation_failed"
-        available = self.availability()
-        events.result("selftest_capability", available)
-        if remaining() <= 0:
-            return None, "disabled", "deadline"
-        if available.status == "passed" and self.simulation_verifier is not None:
-            return None, "not_run", None
-        return None, "tool_unavailable", None
 
     def _retained_selections(self, archive: RunArtifacts, *,
                               selected_number: int | None = None) -> tuple[dict, dict, dict]:
@@ -481,17 +444,14 @@ class Runtime:
         return guidance
 
     def _verification_plan(self, *, attempt_record: dict, digest: str, top: str,
-                           bench: object | None, allow_latches: bool,
+                           allow_latches: bool,
                            remaining_s: float, diagnostic_only: bool = False) -> dict:
         plan = {
             "schema_version": 1, "attempt_id": attempt_record["attempt_id"],
             "candidate_hash": "sha256:" + digest, "verifier": self.verifier_identity,
             "top": top,
-            "stages": (["preflight", "compile", "elaborate", "simulate", "synthesize"]
-                       if bench and self.simulation_verifier else
-                       ["preflight", "compile", "elaborate", "synthesize"]),
-            "testbench": ({"origin": bench.origin, "sha256": bench.sha256}
-                          if bench and self.simulation_verifier else None),
+            "stages": ["preflight", "compile", "elaborate", "synthesize"],
+            "testbench": None,
             "allow_latches": allow_latches,
             "total_timeout": max(remaining_s, 0),
         }
@@ -585,48 +545,6 @@ class Runtime:
         def model_budget():
             return remaining() - self.limits.verification_reserve_s
 
-        def generate_selftest(design_top):
-            timeout = model_budget()
-            if timeout <= 0:
-                events.emit("llm", "skipped", purpose="testbench",
-                            reason="verification_budget_reserved",
-                            remaining_s=remaining(),
-                            verification_reserve_s=self.limits.verification_reserve_s)
-                return None
-            return generate_testbench(
-                self.model, prompt=prompt, interface=interface,
-                design_top=design_top, archive=archive.path, events=events,
-                timeout=timeout, max_tokens=self.limits.max_tokens,
-                context_chars=self.limits.context_chars,
-                context_tokens=self.limits.context_tokens)
-
-        # Imported only for the config mode so that a missing third-party schema validator can
-        # never break off/auto/generate or the official baseline.
-        def configure_selftest(design_top):
-            from agent.verification.selftest_config import generate_configured_testbench
-            budget = remaining() - CONFIG_VERIFICATION_RESERVE_S
-            if budget <= 0:
-                raise TestbenchError("Configured self-test skipped: verification time reserve")
-            return generate_configured_testbench(
-                self.configuration_model, prompt=prompt, interface=interface,
-                design_top=design_top, archive=archive.path, events=events,
-                timeout=min(budget, CONFIG_MODEL_TIMEOUT_CAP_S),
-                max_tokens=min(self.limits.max_tokens, CONFIG_MODEL_MAX_TOKENS),
-                context_chars=self.limits.context_chars,
-                context_tokens=self.limits.context_tokens)
-
-        def write_configuration_identity(attempt_number):
-            from agent.verification.selftest_config import CONFIG_TOOL_VERSIONS
-            archive.write_record(
-                f"attempts/attempt_{attempt_number:03d}/selftest-config.json",
-                {"method": bench.method, "origin": bench.origin,
-                 "testbench_top": bench.top, "testbench_sha256": bench.sha256,
-                 "config_sha256": bench.config_sha256,
-                 "config_file_sha256": bench.config_file_sha256,
-                 "config_archive_ref": "selftest/config.json",
-                 "manifest_archive_ref": "selftest/manifest.json",
-                 "tool_versions": CONFIG_TOOL_VERSIONS,
-                 "requirement_groups": len(bench.requirements)})
 
         state = None
 
@@ -692,7 +610,6 @@ class Runtime:
         persist_state(state)
         events.emit("agent", "started", model=self.model.name,
                     limits=asdict(self.limits), skills_enabled=self.skills_enabled,
-                    selftest_mode=self.selftest_mode,
                     allow_unverified=self.allow_unverified,
                     verifier_identity=self.verifier_identity,
                     workflow_skill=coordinator.sha256 if coordinator else None)
@@ -730,13 +647,7 @@ class Runtime:
             stop = "initialization_routed_to_selection"
 
         top = problem["design_top"]["name"] if generation_next == "candidate_generation" else ""
-        bench, selftest_status, selftest_stop = self._prepare_selftest(
-            top, generate_selftest, remaining, events)
-        if selftest_stop is not None:
-            stop = selftest_stop
-
-        runnable = bool(top and state["status"] == "ready"
-                        and selftest_status not in ("generation_failed", "budget_reserved"))
+        runnable = bool(top and state["status"] == "ready")
         rounds = range(1, self.limits.rounds + 1) if runnable else ()
         for round_number in rounds:
             if remaining() <= 0:
@@ -1063,8 +974,7 @@ class Runtime:
                     "change_summary_truncated": len(source_diff) > 8000,
                 }
             attempt = archive.add_attempt(
-                rtl=[staging], testbench=[bench.path] if bench else [],
-                testbench_origin="model", parent_attempt=parent_attempt,
+                rtl=[staging], parent_attempt=parent_attempt,
                 origin="repair" if parent_attempt is not None else "initial_generation",
                 basis=basis,
                 repair=repair_record,
@@ -1075,10 +985,6 @@ class Runtime:
             attempt_record = archive.summary["attempts"][attempt - 1]
             if attempt_record["candidate_hash"] != digest:
                 raise ValueError("Archived candidate hash differs from generated RTL")
-            if bench is not None and bench.method == "configured":
-                # A repair attempt reuses the same frozen configuration, so it must carry the
-                # same identity record; only the first attempt freezes it.
-                write_configuration_identity(attempt)
             archived_source = archive.attempt_path(attempt)
             events.emit("archive", "result", round=round_number, attempt=attempt,
                         sha256=digest)
@@ -1182,36 +1088,6 @@ class Runtime:
                 stop = "deadline"
                 break
 
-            if (not diagnostic_only and self.selftest_mode in ("auto", "config") and bench is None
-                    and selftest_status == "not_run"):
-                try:
-                    bench = (configure_selftest(top) if self.selftest_mode == "config"
-                             else generate_selftest(top))
-                    if bench is None:
-                        selftest_status = "budget_reserved"
-                        stop = "verification_budget_reserved"
-                        break
-                    archive.add_testbench_inputs(
-                        attempt, [bench.path], testbench_origin=bench.origin)
-                    if bench.method == "configured":
-                        write_configuration_identity(attempt)
-                    selftest_status = "frozen_unverified"
-                except (TestbenchError, ModelError) as exc:
-                    if self.selftest_mode == "config":
-                        # A configuration defect stops the configuration only. It is recorded
-                        # once, never re-asked, never fed to the candidate repair path, and the
-                        # existing no-selftest DUT verification continues unchanged.
-                        selftest_status = "config_failed"
-                        events.emit("selftest", "failed", reason=str(exc), method="configured",
-                                    stage=getattr(exc, "stage", "model"),
-                                    findings_ref=getattr(exc, "evidence_ref", None),
-                                    findings=len(getattr(exc, "findings", ()) or ()))
-                    else:
-                        selftest_status = "generation_failed"
-                        stop = "selftest_generation_failed"
-                        events.emit("selftest", "failed", reason=str(exc))
-                        break
-
             use_stage(static_next)
             persist_state(state)
             allow_latches = "level_sensitive_storage" in problem["retrieval_features"]
@@ -1219,7 +1095,7 @@ class Runtime:
                                          time.monotonic() + self.limits.verification_timeout_s)
                                      if self.limits.verification_timeout_s else work_deadline)
             verification_plan = self._verification_plan(
-                attempt_record=attempt_record, digest=digest, top=top, bench=bench,
+                attempt_record=attempt_record, digest=digest, top=top,
                 allow_latches=allow_latches,
                 remaining_s=(min(REPAIR_COMPILE_TIMEOUT_CAP_S,
                                  max(remaining() - self.limits.repair_verification_reserve_s, 0))
@@ -1252,11 +1128,6 @@ class Runtime:
                     break
                 result = self.interface_diagnoser(
                     archived_source, top=top, timeout=diagnostic_timeout)
-            elif bench and self.simulation_verifier:
-                result = self.simulation_verifier(archived_source, testbench=bench,
-                                                  top=top, timeout=tool_timeout,
-                                                  allow_latches=allow_latches)
-                bench.check_integrity()
             else:
                 # The native and bridged DUT verifier share the full-flow policy.
                 # Preserve custom verifiers' default call shape for non-latch tasks.
@@ -1299,14 +1170,10 @@ class Runtime:
             if result.status == "passed":
                 selected_number = attempt
                 selected_verified = True
-                verification = ("model_selftest_passed_coverage_unreviewed"
-                                if bench and self.simulation_verifier
-                                else "dut_checks_passed_function_unverified")
+                verification = "dut_checks_passed_function_unverified"
             verification_next = advance("vivado_verification", vivado_observation, round_number)
             if verification_next == "candidate_selection":
                 if result.status == "passed":
-                    selftest_status = ("passed_coverage_unreviewed"
-                                       if bench and self.simulation_verifier else selftest_status)
                     stop = "checks_passed"
                 else:
                     stop = "verification_" + result.status
@@ -1368,7 +1235,7 @@ class Runtime:
         summary = {"schema_version": 2, "stop_reason": stop,
                    "skills_enabled": self.skills_enabled,
                    "selected_attempt": selected_number, "verification": verification,
-                   "official_level": None, "selftest": selftest_status,
+                   "official_level": None,
                    "unverified_publication": unverified_publication,
                    "solution_sha256": hashlib.sha256(selected.encode()).hexdigest(),
                    "elapsed_s": time.monotonic() - started, "archive": str(archive.path),

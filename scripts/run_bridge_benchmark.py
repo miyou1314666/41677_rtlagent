@@ -453,7 +453,6 @@ def main(argv=None) -> int:
     if os.environ.get("FODEX_VIVADO_BACKEND") != "windows":
         print("[bench] note: FODEX_VIVADO_BACKEND is not 'windows'; "
               "checks will run on the native backend", flush=True)
-    os.environ.setdefault("AGENT_SELFTEST", "off")
 
     problems = discover_problems(args.dataset_dir, args.filter, args.max_tasks)
     run_root = args.output_root / args.run_id
@@ -467,7 +466,7 @@ def main(argv=None) -> int:
         "llm_base_url": environment['LLM_BASE_URL'],
         "windows_vivado_root": os.environ.get("FODEX_WINDOWS_VIVADO_ROOT"),
         "part": args.part, "top": args.top, "tb_top": args.tb_top,
-        "selftest": os.environ.get("AGENT_SELFTEST"),
+        "selftest": "removed",
         "solve_timeout_s": args.solve_timeout, "stage_timeout_s": args.stage_timeout,
         "total_timeout_s": args.total_timeout,
     }, ensure_ascii=False, indent=2))

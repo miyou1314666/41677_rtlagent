@@ -136,7 +136,7 @@ class ServiceHTTPTests(unittest.TestCase):
 
         def run(**kwargs):
             limits = Limits(deadline_s=15)
-            runtime = Runtime(model, cancelled_tool, limits, selftest_mode="off",
+            runtime = Runtime(model, cancelled_tool, limits,
                               skills_enabled=False, allow_unverified=True)
             with patch("agent.main.bootstrap.build_runtime", return_value=runtime), \
                     patch("agent.main.config.limits_from_env", return_value=limits), \
@@ -678,26 +678,6 @@ class ManagedServiceEndToEndTests(unittest.TestCase):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
         model_requests = []
-        testbench = """`timescale 1ns/1ps
-module tb_fodex;
-  logic a;
-  wire y;
-  TopModule dut (.a(a), .y(y));
-  initial begin
-    a = 1'b0; #1;
-    if (y !== 1'b0) $fatal(1, "low mismatch");
-    a = 1'b1; #1;
-    if (y !== 1'b1) $fatal(1, "high mismatch");
-    $display("FODEX_TB_PASS");
-    $finish;
-  end
-  initial begin #100; $fatal(1, "watchdog"); end
-endmodule
-"""
-        testbench_payload = json.dumps({
-            "requirements": [{"id": "R1", "requirement": "y follows a", "checks": ["normal"]}],
-            "testbench": testbench,
-        })
         rtl = "module TopModule(input a, output y); assign y = a; endmodule\n"
 
         class ModelHandler(BaseHTTPRequestHandler):
@@ -722,11 +702,8 @@ endmodule
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", "0"))
                 payload = json.loads(self.rfile.read(length))
-                messages = payload["messages"]
-                is_testbench = "self-checking SystemVerilog testbench from the specification only" in \
-                    messages[0]["content"]
                 model_requests.append(("POST", self.path, self.headers.get("Authorization"), payload))
-                content = testbench_payload if is_testbench else rtl
+                content = rtl
                 self._respond(200, {"model": MODEL,
                                     "choices": [{"message": {"content": content},
                                                  "finish_reason": "stop"}],
@@ -752,7 +729,6 @@ endmodule
                 "PATH": str(empty_path) + os.pathsep + "/usr/bin:/bin",
                 "LLM_BASE_URL": base_url,
                 "MODEL_NAME": MODEL,
-                "AGENT_SELFTEST": "generate",
                 "AGENT_MAX_ROUNDS": "1",
                 "AGENT_DEADLINE_S": "30",
                 "AGENT_RESERVE_S": "1",
@@ -814,12 +790,12 @@ endmodule
             self.assertEqual(baseline_result["task_id"], "e2e-baseline")
 
             agent_events = [json.loads(line) for line in agent_result["trace"].splitlines() if line]
-            self.assertTrue(any(event.get("tool") == "selftest" and event.get("event") == "frozen"
-                                for event in agent_events))
+            self.assertFalse(any(event.get("tool", "").startswith("selftest")
+                                 for event in agent_events))
             agent_finish = next(event for event in reversed(agent_events)
                                 if event.get("tool") == "agent" and event.get("event") == "finished")
             self.assertEqual(agent_finish["verification"], "unavailable")
-            self.assertEqual(agent_finish["selftest"], "frozen_unverified")
+            self.assertNotIn("selftest", agent_finish)
             self.assertTrue(agent_finish["unverified_publication"])
             self.assertIsNone(agent_finish["official_level"])
 
@@ -840,23 +816,21 @@ endmodule
             solve_summary = json.loads((agent_workspace / "output/solve-result.json").read_text())
             archive_dirs = list((agent_workspace / "output/runs").iterdir())
             self.assertEqual(len(archive_dirs), 1)
-            manifest = json.loads((archive_dirs[0] / "selftest/manifest.json").read_text())
+            self.assertFalse((archive_dirs[0] / "selftest").exists())
             self.assertEqual(solve_summary["verification"], "unavailable")
-            self.assertEqual(solve_summary["selftest"], "frozen_unverified")
+            self.assertNotIn("selftest", solve_summary)
             self.assertEqual(
                 solve_summary["experience_candidate_collection"]["status"], "updated")
             review_catalog = json.loads(
                 (root / "experience-review/candidates.json").read_text())
             self.assertIsInstance(review_catalog["candidates"], list)
             self.assertTrue(list((root / "experience-review/collection-results").glob("*.json")))
-            self.assertEqual(manifest["functional_correctness"], "not_verified")
-            self.assertEqual(manifest["coverage"], "model_proposed_unreviewed")
 
             completion_requests = [request for request in model_requests if request[0] == "POST"]
-            self.assertEqual(len(completion_requests), 3)
+            self.assertEqual(len(completion_requests), 2)
             self.assertTrue(all(request[2] is None for request in completion_requests))
             self.assertEqual(sum(request[1] == "/v1/chat/completions"
-                                 for request in completion_requests), 3)
+                                 for request in completion_requests), 2)
             baseline_payload = completion_requests[-1][3]
             self.assertTrue(all(request[3]["chat_template_kwargs"]["enable_thinking"]
                                 for request in completion_requests))

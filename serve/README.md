@@ -63,7 +63,7 @@ export AGENT_TMP=/var/tmp EDA_TMP=/var/tmp/eda
 
 `start.sh` 不能修改调用它的终端环境。Agent 与 HTTP 服务的默认配置由启动层从
 manifest 读取，无需逐项导出；需要覆盖的环境变量在调用前显式导出。默认输出上限
-20480（按实际时间收缩）、默认时限 900 秒，自测台默认关闭。官方 baseline 仍固定 16384。
+20480（按实际时间收缩）、默认时限 900 秒，自测台功能已移除。官方 baseline 仍固定 16384。
 HTTP 服务额外支持 `FODEX_MAX_DEADLINE_S`
 和命令行 `--max-deadline-s` 设置接收上限，后者优先；显式请求时限不能超过上限。
 `run_baseline.sh` 与 `baseline.py` 必须保持官方原样，不能靠修改基线补启动逻辑。

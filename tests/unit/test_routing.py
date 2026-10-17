@@ -221,12 +221,10 @@ class RoutingTests(unittest.TestCase):
                         return value
 
                     with patch("agent.solver.routing.ROUTES", routes), \
-                            patch("agent.solver.runtime.static_observation", side_effect=observation), \
-                            patch("agent.solver.runtime.generate_testbench") as selftest:
+                            patch("agent.solver.runtime.static_observation", side_effect=observation):
                         with self.assertRaisesRegex(ValueError, "passed, eligible static observation"):
                             # No verification outcomes: an accidental tool call fails the test.
                             runner.run_solve([source], [], skills_enabled=skills_enabled)
-                    selftest.assert_not_called()
 
     def test_generation_and_repair_work_without_docs(self):
         root = Path(__file__).resolve().parents[2]

@@ -871,7 +871,6 @@ print(f"preflight passed for {len(list(task_root.iterdir()))} frozen tasks")
 
     . (Join-Path $PSScriptRoot 'configure_siliconflow_qwen3.ps1') -ForceKeyPrompt
 
-    $env:AGENT_SELFTEST = 'off'
     $env:AGENT_MAX_ROUNDS = [string]$MaxRounds
     $env:AGENT_DEADLINE_S = [string]$AgentDeadlineSeconds
     $env:AGENT_RESERVE_S = '10'

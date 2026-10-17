@@ -43,7 +43,7 @@ class StartupConfigurationTests(unittest.TestCase):
                           limits.verification_timeout_s), (540, 90, 90))
         self.assertEqual((limits.decode_tokens_per_s, limits.prefill_allowance_s,
                           limits.model_context_tokens), (28, 30, 32768))
-        self.assertEqual(runtime.selftest_mode, "off")
+        self.assertFalse(hasattr(runtime, "selftest_mode"))
         self.assertEqual(runtime.model.name, "Qwen3.8-27B-Q4_K_M")
         self.assertIs(runtime.model.enable_thinking, True)
         self.assertEqual(runtime.model.reasoning_effort, "medium")
@@ -52,7 +52,7 @@ class StartupConfigurationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             service = ServiceConfig(Path(folder), runtime.model.name, "test-token", {})
         self.assertEqual((service.max_deadline_s, service.default_deadline_s), (900, 900))
-        self.assertEqual(service.environment["AGENT_SELFTEST"], "off")
+        self.assertNotIn("AGENT_SELFTEST", service.environment)
         self.assertEqual(service.environment["AGENT_MAX_TOKENS"], "20480")
 
     def test_shorter_request_scales_manifest_phase_defaults_only(self):
@@ -74,7 +74,7 @@ class StartupConfigurationTests(unittest.TestCase):
         declared = deepcopy(self.manifest)
         declared["model"]["name"] = "fixture-model"
         declared["serving"]["port"] = 8123
-        declared["agent"].update(deadline_s=600, max_rounds=2, selftest="off")
+        declared["agent"].update(deadline_s=600, max_rounds=2)
         declared["context"]["max_output_tokens"] = 4096
         declared["generation"]["chat_template_kwargs"]["enable_thinking"] = False
         self.use_manifest(declared)
@@ -91,7 +91,7 @@ class StartupConfigurationTests(unittest.TestCase):
         with patch.dict(os.environ, {"LLM_MODEL": "development-model",
                                      "LLM_BASE_URL": "http://localhost:8124/v1",
                                      "AGENT_DEADLINE_S": "120", "AGENT_MAX_TOKENS": "2048",
-                                     "AGENT_MAX_ROUNDS": "2", "AGENT_SELFTEST": "generate",
+                                     "AGENT_MAX_ROUNDS": "2",
                                      "LLM_ENABLE_THINKING": "off"}):
             limits = config.limits_from_env()
             runtime = bootstrap.build_runtime(limits)
@@ -99,7 +99,6 @@ class StartupConfigurationTests(unittest.TestCase):
         self.assertEqual(runtime.model.name, "development-model")
         self.assertEqual(runtime.model.base_url, "http://localhost:8124/v1")
         self.assertIs(runtime.model.enable_thinking, False)
-        self.assertEqual(runtime.selftest_mode, "generate")
         self.assertEqual(config.load_manifest(), before)
         self.assertIs(runtime.model.enable_thinking, False)  # Startup snapshot survives env changes.
 
@@ -135,8 +134,8 @@ class StartupConfigurationTests(unittest.TestCase):
             capped = ServiceConfig(Path(folder), "fixture-model", "fixture-token", environment,
                                    max_deadline_s=300)
         self.assertEqual(capped.default_deadline_s, 300)
-        environment["AGENT_SELFTEST"] = "generate"
-        self.assertEqual(service.environment["AGENT_SELFTEST"], "off")
+        environment["AGENT_MAX_TOKENS"] = "1000"
+        self.assertEqual(service.environment["AGENT_MAX_TOKENS"], "20480")
 
     def test_missing_or_malformed_manifest_fails_before_startup(self):
         with patch.object(config, "MANIFEST_PATH", Path("/missing/fodex/manifest.json")):
@@ -146,10 +145,12 @@ class StartupConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "manifest must be an object"):
             config.resolve_environment()
 
-    def test_invalid_selftest_override_is_rejected(self):
-        with patch.dict(os.environ, {"AGENT_SELFTEST": "on"}):
-            with self.assertRaisesRegex(ValueError, "AGENT_SELFTEST"):
-                config.resolve_environment()
+    def test_removed_selftest_modes_are_rejected_and_legacy_off_is_discarded(self):
+        for mode in ("generate", "auto", "config", "on"):
+            with self.subTest(mode=mode), patch.dict(os.environ, {"AGENT_SELFTEST": mode}):
+                with self.assertRaisesRegex(ValueError, "AGENT_SELFTEST has been removed"):
+                    bootstrap.build_runtime(Limits())
+        self.assertNotIn("AGENT_SELFTEST", config.resolve_environment({"AGENT_SELFTEST": "off"}))
 
 
 if __name__ == "__main__":

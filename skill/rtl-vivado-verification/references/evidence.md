@@ -12,10 +12,9 @@ simulation evaluates the stimulus and expectations present in the frozen test.
 Synthesis maps synthesizable logic for the selected device and reports the
 resulting structure. These stages establish different facts.
 
-The configured plan chooses the stages and artifacts. A DUT-only plan has no
-behavioral testbench. A self-test plan elaborates the testbench top for simulation
-and synthesizes only the DUT. Keep source roles clear when interpreting an error
-in staged files such as `rtl_0.sv` and `tb_0.sv`.
+The current competition plan is DUT-only and has no behavioral testbench or
+simulation stage. Historical or explicit developer reports may contain simulation;
+keep their source roles and scope separate from the current competition workflow.
 
 ## Read the First Causal Diagnostic
 
@@ -57,8 +56,7 @@ not identify which state or transaction caused the stall.
 
 Keep the full waveforms as artifacts when produced. A waveform file proves that
 signals were recorded; pass/fail comes from the required checks and completion
-conditions. The model-origin self-test is useful local feedback, with its origin
-and unreviewed coverage retained through candidate selection.
+conditions. The current competition workflow does not produce model-origin self-tests.
 
 ## Synthesis, Storage and Constraints
 

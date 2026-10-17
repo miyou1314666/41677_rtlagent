@@ -40,7 +40,7 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertEqual(contract['budgets']['initial_timeout_s'], 540)
         self.assertEqual(contract['budgets']['max_output_tokens'], 20480)
         self.assertEqual(contract['budgets']['verification_timeout_s'], 90)
-        self.assertEqual(contract['selftest'], 'off')
+        self.assertEqual(contract['selftest'], 'removed')
 
     def test_sampling_and_phase_changes_are_frozen_for_comparison(self):
         task = self.root / 'task'

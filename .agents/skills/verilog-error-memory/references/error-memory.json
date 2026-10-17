@@ -2,6 +2,23 @@
   "schema_version": 1,
   "lessons": [
     {
+      "id": "fixture-verification-unavailable-versus-not-run",
+      "stage": "integration",
+      "keywords": [
+        "ManagedServiceEndToEndTests",
+        "unavailable",
+        "not_run"
+      ],
+      "cause": "The end-to-end fixture expected not_run even though the static gate accepted the legal DUT and the verifier was invoked. The missing Vivado backend is reported as unavailable; removing self-test generation does not remove DUT verification.",
+      "actions": [
+        "Preserve the concurrent expectation diff and the failing end-to-end evidence.",
+        "Trace static eligibility and the DUT verifier contract; use not_run only when verification was never invoked.",
+        "Keep an exact unavailable assertion for this no-Vivado fixture rather than accepting either state; rerun the end-to-end case and final software checks."
+      ],
+      "verification": "2026-10-17: the focused 371-test run failed only at unavailable != not_run after two concurrent expectation edits. Restoring the precise tool-unavailable contract passed the HTTP Agent/baseline end-to-end case. Evidence: /home/yl/fodex-foundation-validation/pr-publication/12-expectation-error.txt and 12-e2e-tests.txt.",
+      "limitations": "This fixture requires the declared source frontend and intentionally hides Vivado. Do not infer that all source-check or environment failures should be marked unavailable after a verifier call."
+    },
+    {
       "id": "staged-test-future-feature-import",
       "stage": "test_import",
       "keywords": [

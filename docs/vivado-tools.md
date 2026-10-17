@@ -43,7 +43,7 @@ RTL 和测试台分别传入，综合只读取 RTL。当前支持独立 `.v`/`.s
 失败结果的 `report.diagnostic` 是面向修复的结构化视图，不代替原始日志。它优先保留
 首个 `ERROR/FATAL`、错误码、错误附近行、源码文件与行号、expected/actual；warning
 只保留与失败信号或错误码相关的至多两条。DUT-only 检查从当前失败阶段提取，
-模型自测试同样不会把已通过阶段的 warning 混入摘要。需要复核或重新诊断时始终以
+DUT 候选验证不会把已通过阶段的 warning 混入摘要。需要复核或重新诊断时始终以
 各阶段 `*.console.log` 为准。
 
 Windows 下把 `EDA_TMP` 设为短英文路径，例如 `E:/Fodex-work/eda`。

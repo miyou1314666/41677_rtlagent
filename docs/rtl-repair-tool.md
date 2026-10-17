@@ -32,7 +32,7 @@ proposal = repair_declarations(source, diagnostic, top="TopModule")
    `repairs/NNN-declarations.json` 的父身份、依据、编辑与版本；子候选
    generation 记录 `method=declaration_tool`、`model_name=not-invoked`，
    阶段事件记录 `execution=host`，没有伪造模型调用文件或 token 用量。
-4. 子候选重新走静态检查和相同验证计划，复用同一冻结测试台。
+4. 子候选重新走静态检查和相同验证计划，不生成或运行自测台。
    验证失败继续既有修复流程；编译失败候选不因工具提出修改而获得发布资格。
 
 一般修复仍由 [Runtime](../agent/solver/runtime.py) 调用注入的模型。
@@ -55,6 +55,6 @@ python -B -m scripts.check_docs_links
 ```
 
 覆盖精确修改、接口不变、拒绝范围、证据身份、Skills 开关、无额外模型调用、
-失败不发布、原轮次限制、模型回退、完整源码策略、时间上限与冻结测试台复用。
+失败不发布、原轮次限制、模型回退、完整源码策略、时间上限及 DUT-only 验证。
 这些软件测试使用脚本模型与注入后端，不调用付费 API 或真实 Vivado。
 云上候选复放与真实编译日志保存在源码树外；不把局部复放计为完整评测收益。

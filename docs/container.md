@@ -78,9 +78,9 @@ Dockerfile 不再重复写模型名、推理端口、思考设置和 Agent 预�
 首轮 540 秒、验证预留/上限各 90 秒，实际输出按保守 28 tokens/s 分配；
 共用推理启动器设置思考预算 8196 tokens，完整参数见[生成预算](generation-budget.md)。
 模型上下文、并发槽和 MTP 也由
-manifest 声明，本地默认每槽 32768、单槽、MTP 关闭。Skill 默认开启，自测台默认关闭，
-后者由 manifest 的 `agent.selftest=off` 声明，需要改变时显式通过
-`docker run -e AGENT_SKILLS=... -e AGENT_SELFTEST=...` 配置。
+manifest 声明，本地默认每槽 32768、单槽、MTP 关闭。Skill 默认开启，
+可通过 `docker run -e AGENT_SKILLS=...` 覆盖。自测台功能已从当前版本移除，
+manifest 不再声明 `agent.selftest`，部署时不要配置旧的自测模式。
 
 临时工作写入 `/var/tmp`，解题输出写入挂载的 `/outputs`。容器内的经验候选审查区
 默认在 `/var/tmp/fodex/experience-review`，不修改打包源码；需要持久保存时可通过

@@ -20,8 +20,7 @@ Before decomposition, the host:
 1. validates `Limits` when the runtime is constructed: one to four total rounds,
    a positive bounded deadline, a smaller nonnegative publication reserve and
    bounded output/context budgets;
-2. validates the self-test mode and the Skill switch when the runtime is
-   constructed;
+2. validates the Skill switch when the runtime is constructed;
 3. checks at solve time that the problem is a nonempty string, the verifier
    identity is nonempty, the captured knowledge snapshot did not fail and the
    work deadline still has positive time;
@@ -29,7 +28,7 @@ Before decomposition, the host:
    empty snapshot when they are not.
 
 Tool availability is not probed here. It is established by the configured
-self-test or verification path later in the solve.
+DUT verification path later in the solve.
 
 ## Current SolveState
 
@@ -43,14 +42,14 @@ boundaries. Initialization records:
   `max_repair_attempts`, and `rounds` mapped to `max_total_candidates`;
 - guidance/context limits, `allow_unverified`, model identity/profile and the
   configured verifier identity;
-- the declared superset of verifier stages
-  `preflight/compile/elaborate/simulate/synthesize`;
+- the declared DUT verifier stages
+  `preflight/compile/elaborate/synthesize`;
 - archive root, knowledge snapshot, empty attempt/observation histories,
   invoked Skills, retrieval IDs and initialization failures.
 
 These fields describe current configuration and bookkeeping. They do not claim
 that every declared verifier stage will run. The attempt-specific verification
-plan chooses either the DUT-only path or the self-test path later.
+plan narrows the DUT-only stages for compile/elaborate diagnostic calls when needed.
 
 The current state does not archive separate behavioral-evidence attachments and
 does not record device, clock, XDC or language configuration in SolveState.

@@ -149,9 +149,7 @@ class RoutingTests(unittest.TestCase):
         from agent.solver.runtime import Limits
         with patch.dict(os.environ, {'FODEX_VIVADO_BACKEND': 'windows', 'LLM_BACKEND': 'mock'}), \
                 patch('adapter.windows.bridge.run_flow') as remote:
-            runtime = bootstrap.build_runtime(Limits())
-            assert runtime.simulation_verifier is not None
-            selected = runtime.simulation_verifier.keywords['run_design']
+            selected = bootstrap.verification_backend(freeze=True)[2]
             self.assertIs(selected.func, remote)
             self.assertFalse(selected.keywords['read_environment'])
 

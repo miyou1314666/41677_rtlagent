@@ -15,7 +15,7 @@ Qwen3.8-27B-Q4_K_M，启动配置见下文。
 | 时间与候选输出 | 总截止、验证预留、候选保留、选择和原子输出已实现；软件回归覆盖超时与取消 | 在 Linux 离线环境联合验收 |
 | 模型客户端 | 支持 OpenAI 兼容端点、流式/非流式、思考开关和可配置采样；已修正流式字节计量 | 评估长思考控制；调整未配置采样时的处理 |
 | 修复反馈 | 补充诊断保留各自位置，上限 2000 字符；上轮修改摘要优先保留当前报错附近的完整差异块，上限 1200 字符；历史修复请求重放通过 | 验证多轮修复的实际效果，补完 010/151 实测 |
-| Runtime Skill | 按阶段加载；生成/修复投影模型执行段，检索已晋升经验；开关与自测独立 | Agent 核心改进验证后再优化 Skill |
+| Runtime Skill | 按阶段加载；生成/修复投影模型执行段，检索已晋升经验；由 `AGENT_SKILLS` 控制 | Agent 核心改进验证后再优化 Skill |
 | 服务与部署 | HTTP 服务、任务隔离、原生工具后端和开发用 Windows 桥接已实现 | 本地模型、Linux 原生 Vivado、离线镜像与完整评测 |
 
 main整合后的UTF-8软件回归共1220项：1192项通过，27项按平台或外部依赖条件跳过，1项Windows超时清理测试遇到临时日志占用错误。该单项复跑通过，但进程清理警告仍待核对。诊断、Skill和状态型RTL专项测试132项通过。历史开发记录：已检查原三组 14B Agent 的 468 个运行记录，重放 100 份已归档修复请求、34 次格式恢复和 200 次上下文预算回退。014/155 两次真实修复均通过编译、展开和综合，独立功能判题均为 L1（0.2）；最新一轮约 254 秒完成并正常输出，功能仍未通过。010/151 的真实回复未完整接收。
@@ -55,7 +55,6 @@ python -m pip install -r requirements.txt
 | `FODEX_VIVADO_ROOT` | 本机 Vivado 安装目录 |
 | `FODEX_REQUIRED_VIVADO_VERSION`、`FODEX_TARGET_PART` | 工具版本与目标器件；当前使用 `2026.1`、`xczu3eg-sbva484-1-e` |
 | `AGENT_SKILLS` | `on` / `off`，默认 `on` |
-| `AGENT_SELFTEST` | 默认 `off`；显式选择 `generate` / `auto` / `config` 开启自测台 |
 | `AGENT_DEADLINE_S`、`AGENT_MAX_ROUNDS` | 覆盖 manifest 的整题预算与候选轮次，当前为 900 秒、3 轮 |
 | `AGENT_MAX_TOKENS` | 覆盖 manifest 的输出天花板，当前为 20480；实际请求按剩余时间缩小 |
 | `AGENT_INITIAL_TIMEOUT_S` | 首个候选阶段上限，当前为 540 秒，格式重试共用此额度 |
@@ -63,8 +62,9 @@ python -m pip install -r requirements.txt
 
 CLI、HTTP worker 和容器共用 `agent/config.py` 的启动解析：**显式环境变量优先，
 其余从 `manifest.json` 读取**。模型客户端只接收启动层传入的配置，不自行读仓库文件。
-自测台默认关闭，Skill 默认开启；两个开关独立。关闭自测不跳过 slang、接口检查或
-DUT 的 Vivado 编译、展开和综合检查。
+自测台生成与执行功能已移除，Skill 默认开启。Agent 执行 slang、接口检查和
+DUT 的 Vivado 编译、展开、综合，不额外生成测试台或调用模型填写自测配置。
+旧 `AGENT_SELFTEST=generate/auto/config` 配置会报错；旧值 `off` 仅作启动兼容并被丢弃。
 
 900 秒试验按无 MTP 实测速率保守取 28 tokens/s：开启思考、medium、共用服务端
 思考预算 8196 tokens、首轮最多 540 秒。完整首轮实际输出额度约 14280 tokens，
@@ -84,7 +84,7 @@ python -B -m agent.main --input /path/to/task --output /path/to/output --experie
 
 Linux 也可使用 `./run.sh <task_dir> <out_dir>`。模型调用、候选、逐轮检查和最终选择保存在运行输出中；结构见[运行产物](docs/运行产物结构.md)。
 
-当前测试台关闭，Agent 的 Vivado 检查包含编译、展开和综合；功能等级由解题结束后的独立判题器给出。
+当前 Agent 不含自测台，Agent 的 Vivado 检查包含编译、展开和综合；功能等级由解题结束后的独立判题器给出。
 
 ## 本地推理服务与官方基线
 

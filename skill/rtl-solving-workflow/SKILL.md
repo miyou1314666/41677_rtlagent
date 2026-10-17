@@ -38,7 +38,7 @@ across this workflow and the stage documents.
 | 2. Retrieve design experience | [`rtl-design-memory-retrieval`](../rtl-design-memory-retrieval/SKILL.md) | Ready `SolveState`, `ProblemDefinition`, immutable promoted-memory snapshot and retrieval limits | Bounded `DesignGuidance` with snapshot provenance, IDs, applicability, exclusions and limitations |
 | 3. Generate candidate | [`rtl-candidate-generation`](../rtl-candidate-generation/SKILL.md) | Ready `SolveState`, original inputs, compact `ProblemDefinition`/`DesignGuidance`, model configuration, prior hashes and generation budget | One complete, hashed and archived `CandidateAttempt`; failures create no attempt handoff and remain in calls/events plus stop reason |
 | 4. Run static gates | [`rtl-static-check`](../rtl-static-check/SKILL.md) | Archive-validated candidate, original problem/interface and required top | `StaticObservation` with source/interface gates plus applicable narrow arithmetic/counter anti-pattern gates, ownership and Vivado eligibility |
-| 5. Verify with Vivado | [`rtl-vivado-verification`](../rtl-vivado-verification/SKILL.md) | Statically eligible archived candidate, host-built attempt plan, frozen self-test if configured, isolated storage and remaining budget | Structured `VerificationObservation` with separate outcome/cause, retryability and actual reported scope |
+| 5. Verify with Vivado | [`rtl-vivado-verification`](../rtl-vivado-verification/SKILL.md) | Statically eligible archived candidate, host-built DUT-only attempt plan, isolated storage and remaining budget | Structured `VerificationObservation` with separate outcome/cause, retryability and actual reported scope |
 | 6. Retrieve error experience | [`rtl-error-memory-retrieval`](../rtl-error-memory-retrieval/SKILL.md) | Ready `SolveState`, current candidate-owned actionable observation, `ProblemDefinition`, immutable promoted-memory snapshot and retrieval limits | Bounded `ErrorGuidance` with diagnostic provenance, IDs, actions, applicability, counterindications and limitations |
 | 7. Repair candidate | [`rtl-candidate-repair`](../rtl-candidate-repair/SKILL.md) | Ready `SolveState`, original inputs, failed archived candidate, same-candidate actionable observation, compact problem/error guidance, prior hashes and repair budget | New complete `CandidateAttempt` with `status = repaired`; failures create no repaired-attempt handoff |
 | 8. Select and publish | [`rtl-candidate-selection`](../rtl-candidate-selection/SKILL.md) | Attempt inventory, same-candidate observations, archive integrity, stop reason and publication policy | First configured-plan pass, first policy-eligible static-pass fallback, or empty output; the archive export, external file and `SelectionRecord` are separate writes |
@@ -99,21 +99,17 @@ either mapping from source differences, and keep historical lesson IDs historica
 
 ## Verification Plan and Budgets
 
-The configured verification plan determines which checks are required. Self-test
-mode `generate` prepares the testbench before RTL generation; `auto` and `config`
-prepare it after the first static pass when tools are available. These modes
-derive it from the task and reuse the frozen bench across repairs. Mode `off`
-prepares no bench. This
-preparation belongs to the existing verification capability; verification records
-the bench's origin and coverage. Generation and repair produce DUT source.
+The configured DUT-only verification plan determines the required checks:
+preflight, compilation, elaboration and synthesis. The competition runtime does
+not generate a testbench, request a testbench configuration or run self-test simulation.
+Generation and repair produce DUT source.
 
-Keep the frozen testbench and its expectations fixed across a repair chain. The
-current attempt plan records stage names, top, testbench identity, latch policy
-and timeout, but not target, Vivado version, clocks or XDC. Those settings must
-be read from retained verifier evidence. A DUT-only compile/elaborate/synthesis
-run and a run with behavioral simulation report different scope even if both pass.
+The current attempt plan records stage names, DUT top, a null testbench field,
+latch policy and timeout, but not target, Vivado version, clocks or XDC. Those
+settings must be read from retained verifier evidence. DUT-only checks do not
+establish functional correctness.
 
-Charge work to the existing run budget: self-test generation, retrieval, model
+Charge work to the existing run budget: retrieval, model
 calls, tool execution and archive work all use elapsed time. Before starting a
 new call, cap its timeout by the work deadline. Preserve the publication reserve
 when a response is incomplete or a tool is unavailable. Retry decisions use

@@ -20,9 +20,9 @@ answers and do not replace model inference or independent verification.
 | Run-local lessons | [Experience extraction](rtl-experience-extraction/SKILL.md) |
 | Offline review | [Experience promotion](rtl-experience-promotion/SKILL.md) |
 
-Runtime skills default to enabled (`AGENT_SKILLS=on`). The testbench mode is an
-independent setting and defaults to disabled (`AGENT_SELFTEST=off`). Core source,
-interface and Vivado checks remain active with selftests disabled. The official
+Runtime skills default to enabled (`AGENT_SKILLS=on`). Selftest generation and
+execution have been removed. Core source, interface and DUT-only Vivado checks
+remain active. The official
 baseline bypasses the agent, its tools and every skill.
 
 Extracted lessons are untrusted candidates. Promotion occurs outside active

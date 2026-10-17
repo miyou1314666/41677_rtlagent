@@ -28,6 +28,10 @@ def resolve_environment(environment=None, *, manifest: dict | None = None) -> di
     """Explicit environment > checked-in manifest. Do not mutate either input."""
     declared = load_manifest() if manifest is None else manifest
     supplied = dict(os.environ if environment is None else environment)
+    # Accept a legacy off value from old launchers, but never silently run a
+    # different workflow when an old configuration requests the removed feature.
+    if supplied.pop("AGENT_SELFTEST", "off") != "off":
+        raise ValueError("AGENT_SELFTEST has been removed; remove the self-test setting")
     try:
         defaults = {
             "MODEL_NAME": declared["model"]["name"],
@@ -35,7 +39,6 @@ def resolve_environment(environment=None, *, manifest: dict | None = None) -> di
             "AGENT_MAX_TOKENS": str(declared["context"]["max_output_tokens"]),
             "AGENT_MAX_ROUNDS": str(declared["agent"]["max_rounds"]),
             "AGENT_DEADLINE_S": str(declared["agent"]["deadline_s"]),
-            "AGENT_SELFTEST": declared["agent"]["selftest"],
         }
     except (KeyError, TypeError) as exc:
         raise ValueError(f"Missing or invalid startup manifest field: {exc}") from exc
@@ -53,8 +56,6 @@ def resolve_environment(environment=None, *, manifest: dict | None = None) -> di
             raise ValueError("manifest enable_thinking must be a boolean")
         defaults["LLM_ENABLE_THINKING"] = "on" if enabled else "off"
     resolved = {**defaults, **supplied, "MODEL_NAME": name, "LLM_MODEL": name}
-    if resolved["AGENT_SELFTEST"] not in ("off", "auto", "generate", "config"):
-        raise ValueError("AGENT_SELFTEST must be off, auto, generate, or config")
     return resolved
 
 
@@ -146,7 +147,7 @@ def limits_from_env(environment=None, *, manifest=None) -> Limits:
 
 def skills_from_env() -> bool:
     """Resolve the runtime Skill mode once at startup."""
-    # 默认开启 Skill；消融测试显式设置 AGENT_SKILLS=off，与测试台开关独立。
+    # 默认开启 Skill；消融测试显式设置 AGENT_SKILLS=off。
     # 环境变量优先于下方默认值；调整后重新启动 Agent 生效。
     value = os.environ.get("AGENT_SKILLS", "on").strip().lower()
     if value not in ("off", "on"):

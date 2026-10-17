@@ -14,7 +14,6 @@ from agent.context.prompts import build_messages
 from agent.solver.runtime import Limits
 from agent.verification.base import ToolResult
 from tests.unit import test_runtime as fixture
-from tests.unit import test_selftest as selftest_fixture
 
 
 class GenerationBudgetTests(unittest.TestCase):
@@ -340,48 +339,6 @@ class GenerationBudgetTests(unittest.TestCase):
                         if row["tool"] == "llm_context" and row["event"] == "rejected")
         self.assertEqual(rejected.get("parent_attempt_id"), "attempt_001")
 
-    def test_selftest_and_rtl_share_the_reduced_model_budget(self):
-        for mode in ("generate", "auto"):
-            with self.subTest(mode=mode):
-                clock = [100.0]
-                budgets = []
-                complete = selftest_fixture.QueueModel.complete
-                def call(model, messages, **kwargs):
-                    budgets.append(kwargs["timeout"])
-                    clock[0] += 20
-                    return complete(model, messages, **kwargs)
-                runner = selftest_fixture.RuntimeSelftestTests()
-                self.addCleanup(runner.doCleanups)
-                replies = [selftest_fixture.response(), selftest_fixture.RTL_A]
-                if mode == "auto":
-                    replies.reverse()
-                with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \
-                        patch.object(selftest_fixture, "Limits", return_value=Limits(deadline_s=360, verification_reserve_s=100)), \
-                        patch.object(selftest_fixture.QueueModel, "complete", call):
-                    result, _, _, _, _, sim = runner.run_runtime(
-                        replies, mode=mode, simulation=[ToolResult("passed", "checked")])
-                self.assertEqual(budgets, [255, 235])
-                self.assertEqual(sim[0][1]["timeout"], 315)
-                self.assertEqual(result["stop_reason"], "checks_passed")
-
-    def test_auto_selftest_does_not_consume_reserved_time_after_late_rtl(self):
-        clock = [100.0]
-        complete = selftest_fixture.QueueModel.complete
-        def late(model, messages, **kwargs):
-            clock[0] += 260
-            return complete(model, messages, **kwargs)
-        runner = selftest_fixture.RuntimeSelftestTests()
-        self.addCleanup(runner.doCleanups)
-        with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \
-                patch.object(selftest_fixture, "Limits", return_value=Limits(deadline_s=360, verification_reserve_s=100)), \
-                patch.object(selftest_fixture.QueueModel, "complete", late):
-            result, _, model, _, calls, sim = runner.run_runtime(
-                [selftest_fixture.RTL_A], mode="auto", simulation=[])
-        self.assertEqual(len(model.calls), 1)
-        self.assertEqual(calls, [])
-        self.assertEqual(sim, [])
-        self.assertEqual(result["stop_reason"], "verification_budget_reserved")
-        self.assertEqual(result["selftest"], "budget_reserved")
 
     def test_reasoning_usage_survives_trace_and_call_archive(self):
         runner = fixture.RuntimeTests()

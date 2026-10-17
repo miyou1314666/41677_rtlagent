@@ -44,7 +44,6 @@
   "agent": {
     "max_rounds": 3,
     "deadline_s": 900,
-    "selftest": "off",
     "budget": {
       "initial_timeout_s": 540,
       "verification_reserve_s": 90,
@@ -55,7 +54,11 @@
       "decode_tokens_per_s": 28,
       "prefill_allowance_s": 30
     },
-    "tools": ["slang", "check_interface", "verify_candidate"],
+    "tools": [
+      "slang",
+      "check_interface",
+      "verify_candidate"
+    ],
     "skills": [
       "rtl-solving-workflow",
       "rtl-run-initialization",
