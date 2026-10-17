@@ -107,13 +107,29 @@ def _sized_literal_value(base: str, digits: str) -> int | None:
         return None
 
 
+def _simple_packed_declarations(clean: str):
+    """Yield literal-width bare declarations; unsupported forms stay unknown."""
+    for declaration in re.finditer(
+            r"\b(?:logic|wire|reg)\s+(?:(?P<sign>signed|unsigned)\s+)?"
+            r"\[\s*(?P<msb>\d+)\s*:\s*(?P<lsb>\d+)\s*\]\s*"
+            r"(?P<names>[^;]+);", clean):
+        try:
+            width = abs(int(declaration["msb"]) - int(declaration["lsb"])) + 1
+        except ValueError:
+            continue
+        names = [name.strip() for name in declaration["names"].split(",")]
+        if all(re.fullmatch(IDENT, name) for name in names):
+            for name in names:
+                yield name, width, declaration["sign"] == "signed"
+
+
 def check_saturating_add_width(code: str, top: str,
                                features=()) -> ToolResult | None:
     """Reject one proven carry-losing idiom in explicit unsigned saturation.
 
-    This deliberately recognizes only direct addition of two simple unsigned
-    top-level ports compared with an all-ones literal of that same width. More
-    complex expressions are left to elaboration/simulation rather than guessed.
+    Recognize direct same-width carry loss, or a sole widened sum compared with
+    its own maximum before truncation into a narrower clamped public result.
+    Other arithmetic/data-flow shapes remain for elaboration and simulation.
     """
     if "saturating_arithmetic" not in set(features or ()):
         return None
@@ -142,13 +158,89 @@ def check_saturating_add_width(code: str, top: str,
                 f"same-width expression `{expression}`; its carry can be discarded "
                 f"before the comparison. Zero-extend both {width}-bit operands, add "
                 f"them into an explicit {width + 1}-bit intermediate, compare that "
-                "full value with the widened maximum, then narrow only the selected result",
+                f"full value against {width + 1}'d{value}. The numeric saturation "
+                f"limit remains {value}, not {width + 1}'d{2 * value + 1}; widening "
+                "its representation must not raise the destination's limit. Then "
+                "narrow only the selected result",
                 True,
                 {"diagnostic_code": "FODEX-STATIC-ARITH-WIDTH-001",
                  "location": {"file": "candidate.sv", "line": line}})
+        declarations = {}
+        for name, declared_width, signed in _simple_packed_declarations(clean):
+            declarations.setdefault(name, []).append((declared_width, signed))
+        for position, condition, body, _, else_kind, else_block in _if_begin_branches(clean):
+            comparison = re.fullmatch(
+                r"\s*(?P<sum>" + IDENT + r")\s*>\s*(?P<bits>\d+)\s*'\s*"
+                r"(?P<base>[bBdDhHoO])\s*(?P<digits>[0-9a-fA-F_xXzZ?]+)\s*",
+                condition)
+            if comparison is None or else_kind != "begin":
+                continue
+            name = comparison["sum"]
+            declared = declarations.get(name, [])
+            if len(declared) != 1 or declared[0][1]:
+                continue
+            wide_width = declared[0][0]
+            bound = _sized_literal_value(comparison["base"], comparison["digits"])
+            try:
+                bound_width = int(comparison["bits"])
+            except ValueError:
+                continue
+            if (wide_width < 2 or bound is None or bound <= 0
+                    or bound_width != wide_width or bound.bit_length() != wide_width
+                    or bound & (bound + 1)):
+                continue
+            # Four uses only: declaration, unique extended add, comparison and
+            # low-bit result. Other carry/range checks can make this redundant
+            # branch harmless, so their additional uses leave it unclassified.
+            if len(re.findall(r"\b" + re.escape(name) + r"\b", clean)) != 4:
+                continue
+            writes = re.findall(r"\b" + re.escape(name) + r"\s*(?:<=|=(?!=))", clean)
+            addition = re.search(
+                r"\b" + re.escape(name) + r"\s*=(?!=)\s*\{\s*1'[bB]0\s*,\s*"
+                r"(?P<left>" + IDENT + r")\s*\}\s*\+\s*\{\s*1'[bB]0\s*,\s*"
+                r"(?P<right>" + IDENT + r")\s*\}\s*;", clean)
+            width = wide_width - 1
+            if len(writes) != 1 or addition is None or any(
+                    ports.get(addition[operand]) is None
+                    or ports[addition[operand]].signed
+                    or ports[addition[operand]].width != width
+                    for operand in ("left", "right")):
+                continue
+            otherwise = else_block[0]
+            if re.search(r"\b(?:if|case|for|while|function|task)\b", body + otherwise):
+                continue
+            narrowed = re.search(
+                r"\b(?P<target>" + IDENT + r")\s*=(?!=)\s*" + re.escape(name)
+                + r"\s*\[\s*" + str(width - 1) + r"\s*:\s*0\s*\]\s*;", otherwise)
+            if narrowed is None:
+                continue
+            target = narrowed["target"]
+            if not any(port.direction == "output" and not port.signed
+                       and port.width == width and _signal_drives_port(clean, target, output)
+                       for output, port in ports.items()):
+                continue
+            clamp = re.search(
+                r"\b" + re.escape(target) + r"\s*=(?!=)\s*(?P<bits>\d+)\s*'\s*"
+                r"(?P<base>[bBdDhHoO])\s*(?P<digits>[0-9a-fA-F_xXzZ?]+)\s*;", body)
+            if clamp is None or clamp["bits"] != str(width):
+                continue
+            limit = (1 << width) - 1
+            if _sized_literal_value(clamp["base"], clamp["digits"]) != limit:
+                continue
+            line = clean.count("\n", 0, position) + 1
+            return ToolResult(
+                "failed", f"Widened sum `{name}` near line {line} compares against "
+                f"{bound}, the {wide_width}-bit temporary maximum, before truncation "
+                f"into a {width}-bit result clamped at {limit}. That comparison "
+                "cannot detect destination overflow. Preserve the original numeric "
+                f"limit: compare against {wide_width}'d{limit}, not {wide_width}'d{bound}. "
+                "Widen the representation, not the saturation value; preserve all "
+                "specified modes, control priorities and exact-boundary behavior",
+                True, {"diagnostic_code": "FODEX-STATIC-ARITH-LIMIT-001",
+                       "location": {"file": "candidate.sv", "line": line}})
     return ToolResult(
         "passed",
-        "No proven same-width add-versus-maximum saturation comparison detected")
+        "No direct unsigned saturation width or limit contradiction was found")
 
 
 def _internal_aliases_port(signal: str, port: str) -> bool:
