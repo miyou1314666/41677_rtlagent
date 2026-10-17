@@ -1186,6 +1186,115 @@ def check_uncommitted_next_state(code: str, features=()) -> ToolResult | None:
          "location": {"file": "candidate.sv", "line": line}})
 
 
+def check_one_cycle_done_pulse_clear(code: str, prompt: str,
+                                     top: str) -> ToolResult | None:
+    """Reject two proven ways an explicitly one-cycle done pulse cannot behave."""
+    if not (re.search(
+            r"\bclear\s+done_pulse\s+on\s+(?:all|every)\s+other\s+"
+            r"(?:(?:non-reset|nonreset)\s+)?(?:edge|cycle)s?\b", prompt, re.I)
+            or re.search(r"\bclear\s+done_pulse\s+by\s+default\b", prompt, re.I)):
+        return None
+    ports = module_ports(code, top)
+    if ports is None or "done_pulse" not in ports:
+        return None
+    clean = code_tokens(code)
+    pulse = "done_pulse"
+    alias = re.search(
+        r"\bassign\s+done_pulse\s*=\s*(?P<alias>" + IDENT + r")\s*;", clean)
+    if alias is not None and alias["alias"] != pulse:
+        pulse = alias["alias"]
+    high = re.compile(
+        r"\b" + re.escape(pulse) + r"\s*<=\s*"
+        r"(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;")
+    low = re.compile(
+        r"\b" + re.escape(pulse) + r"\s*<=\s*"
+        r"(?:\d+\s*'\s*[bBdDhH]\s*)?0+\s*;")
+
+    def block_depth(text: str, position: int) -> int:
+        depth = 0
+        for token in re.finditer(r"\b(?:begin|end)\b", text[:position]):
+            depth += 1 if token[0] == "begin" else -1
+        return depth
+
+    def top_level_assignment(text: str, pattern: re.Pattern) -> bool:
+        return any(block_depth(text, match.start()) == 0
+                   for match in pattern.finditer(text))
+
+    branches = list(_if_begin_branches(clean))
+    for index, first in enumerate(branches):
+        if high.search(first[2]) is None:
+            continue
+        for later in branches[index + 1:]:
+            if (later[1].strip() == first[1].strip()
+                    and low.search(later[2]) is not None):
+                line = clean.count("\n", 0, later[0]) + 1
+                return ToolResult(
+                    "failed",
+                    f"The same condition `{first[1].strip()}` assigns `{pulse}` high "
+                    f"and then low again near line {line}; the later nonblocking "
+                    "assignment wins, so the required done pulse is never observed. "
+                    "Default the pulse low once at the top of the non-reset edge and "
+                    "override it high only in the completion branch",
+                    True,
+                    {"diagnostic_code": "FODEX-STATIC-DONE-PULSE-OVERWRITE-001",
+                     "location": {"file": "candidate.sv", "line": line}})
+
+    busy = "busy"
+    busy_alias = re.search(
+        r"\bassign\s+busy\s*=\s*(?P<alias>" + IDENT + r")\s*;", clean)
+    if busy_alias is not None and busy_alias["alias"] != busy:
+        busy = busy_alias["alias"]
+    for _, process_body, process_start, _ in _procedural_processes(clean):
+        if high.search(process_body) is None:
+            continue
+        reset_branch = next((branch for branch in _if_begin_branches(process_body)
+                             if re.search(r"\brst\w*\b", branch[1], re.I)
+                             and branch[4] == "begin"), None)
+        if reset_branch is None or reset_branch[5] is None:
+            continue
+        active_body, active_start, _ = reset_branch[5]
+        if top_level_assignment(active_body, low):
+            return ToolResult(
+                "passed", "The one-cycle done pulse has a non-reset default clear")
+        idle_body = None
+        idle_offset = 0
+        for branch in _if_begin_branches(active_body):
+            if block_depth(active_body, branch[0]) != 0:
+                continue
+            condition = branch[1]
+            if re.fullmatch(r"\s*!\s*" + re.escape(busy) + r"\s*", condition):
+                idle_body, idle_offset = branch[2], branch[3]
+                break
+            if (re.fullmatch(r"\s*" + re.escape(busy) + r"\s*", condition)
+                    and branch[4] == "begin" and branch[5] is not None):
+                idle_body, idle_offset, _ = branch[5]
+                break
+        if idle_body is None:
+            continue
+        start_branch = next((
+            branch for branch in _if_begin_branches(idle_body)
+            if block_depth(idle_body, branch[0]) == 0
+            and re.search(r"\bstart\b", branch[1], re.I)), None)
+        if start_branch is None or top_level_assignment(idle_body, low):
+            continue
+        else_clears = (start_branch[4] == "begin"
+                       and start_branch[5] is not None
+                       and top_level_assignment(start_branch[5][0], low))
+        if else_clears:
+            continue
+        line = clean.count("\n", 0, process_start + active_start + idle_offset) + 1
+        return ToolResult(
+            "failed",
+            f"`{pulse}` can retain its completed high value on an idle edge with "
+            f"start=0 near line {line}. Assign `{pulse} <= 1'b0` unconditionally "
+            "at the top of every non-reset clock edge, before busy/start branches, "
+            "and override it high only on completion",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-DONE-PULSE-CLEAR-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "No proven one-cycle done-pulse clear hazard was found")
+
+
 def check_source_delimiters(code: str) -> ToolResult | None:
     """Reject unmatched literal delimiters in simple, non-macro candidate source."""
     clean = code_tokens(code)

@@ -35,6 +35,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=()):
          rtl.check_transparent_latch_structure(code, prompt)),
         ("uncommitted_next_state",
          rtl.check_uncommitted_next_state(code, features)),
+        ("one_cycle_done_pulse_clear",
+         rtl.check_one_cycle_done_pulse_clear(code, prompt, top)),
         ("reset_event_control",
          rtl.check_reset_event_control(code, prompt, top, features)),
         ("cleared_output_values",

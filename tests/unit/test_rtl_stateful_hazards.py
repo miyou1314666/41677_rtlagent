@@ -13,6 +13,7 @@ from agent.tools.rtl import (
     check_invalid_procedural_syntax,
     check_memory_read_write_exclusion,
     check_mixed_output_drivers,
+    check_one_cycle_done_pulse_clear,
     check_priority_selection_encoding,
     check_retry_attempt_bound,
     check_retry_idle_scope,
@@ -277,6 +278,51 @@ endmodule
         self.assertEqual(check_uncommitted_next_state(
             good, ["sequential"]).status, "passed")
         self.assertIsNone(check_uncommitted_next_state(bad, []))
+
+
+    def test_one_cycle_done_pulse_requires_default_and_no_late_overwrite(self):
+        prompt = (
+            "Assert done_pulse for one cycle. Clear done_pulse on every other "
+            "non-reset edge.")
+        sticky = """module TopModule(input logic clk, rst, start,
+output logic busy, done_pulse);
+logic busy_reg, done_reg;
+always_ff @(posedge clk) begin
+  if (rst) begin busy_reg<=0; done_reg<=0; end
+  else begin
+    if (busy_reg) begin busy_reg<=0; done_reg<=1; end
+    else begin if (start) begin busy_reg<=1; done_reg<=0; end end
+  end
+end
+assign busy=busy_reg; assign done_pulse=done_reg;
+endmodule
+"""
+        result = check_one_cycle_done_pulse_clear(
+            sticky, prompt, "TopModule")
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-DONE-PULSE-CLEAR-001")
+        cleared = sticky.replace(
+            "else begin\n    if (busy_reg)",
+            "else begin\n    done_reg<=0;\n    if (busy_reg)")
+        self.assertEqual(check_one_cycle_done_pulse_clear(
+            cleared, prompt, "TopModule").status, "passed")
+        overwritten = """module TopModule(input logic clk, rst, finish,
+output logic done_pulse);
+always_ff @(posedge clk) begin
+ if(rst) done_pulse<=0; else begin
+  done_pulse<=0;
+  if(finish) begin done_pulse<=1; end
+  if(finish) begin done_pulse<=0; end
+ end
+end
+endmodule
+"""
+        overwritten_result = check_one_cycle_done_pulse_clear(
+            overwritten, prompt, "TopModule")
+        self.assertEqual(overwritten_result.status, "failed")
+        self.assertEqual(overwritten_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-DONE-PULSE-OVERWRITE-001")
 
 
     def test_bcd_binary_increment_and_invalid_carry_are_repairable(self):
