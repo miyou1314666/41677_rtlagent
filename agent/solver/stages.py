@@ -275,6 +275,10 @@ _FEATURE_PATTERNS = {
         r"\bsequence\b[^.;:!?]{0,100}\b(?:detect|match|overlap)\w*\b",
         r"\baccepted(?:\s+|-)bits?\s+sequence\b"),
     "retry_controller": (r"\bretr(?:y|ies|ied|ying)\b", r"\bmax_retries\b"),
+    'packed_bcd_increment': (
+        r"\b(?:packed\s+)?bcd\s+increment(?:er)?\b",
+        r"\bincrement(?:s|ed|ing)?\s+(?:the\s+)?(?:packed\s+)?bcd\b",
+        r"\bdecimal\s+00\s*(?:through|to|\.\.)\s*99\b"),
     "parameter_edge_cases": (r"\bparameters?\b", r"\bparameteri[sz](?:e|ed|ation)\b",
                              r"\bnon(?:\s+|-)power(?:\s+|-)of(?:\s+|-)two\b"),
 }
@@ -289,6 +293,12 @@ def decompose_problem(prompt: str, interface: str) -> dict:
     sequential = "sequential" in affirmed
     combinational = "combinational" in affirmed
     classification = "mixed" if sequential and combinational else "sequential" if sequential else "combinational" if combinational else "ambiguous"
+    # This recipe is for an explicitly combinational packed-decimal update,
+    # not a clocked BCD counter or a plain binary counter with decimal bounds.
+    if ("packed_bcd_increment" in affirmed
+            and (classification != "combinational"
+                 or not _has_affirmed_feature(lowered, r"\bbcd\b"))):
+        affirmed.remove("packed_bcd_increment")
     requirements = source_requirements(prompt)
     ambiguities = []
     status = "ready"

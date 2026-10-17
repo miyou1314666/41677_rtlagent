@@ -146,7 +146,37 @@ end
         self.assertEqual(checks["invalid_procedural_syntax"].status, "failed")
         self.assertEqual(checks["bcd_increment_encoding"].status, "failed")
 
+    def test_frozen_problem_selects_specialty_without_task_id(self):
+        problem = decompose_problem(PROMPT, INTERFACE)
+        self.assertEqual(problem["classification"], "combinational")
+        self.assertIn("packed_bcd_increment", problem["retrieval_features"])
+        catalog = RuntimeSkillCatalog()
+        generation = catalog.load("rtl-candidate-generation")
+        selected = select_conditional_rule_packs(
+            generation.conditional_rule_packs, problem["retrieval_features"])[1]
+        self.assertEqual([item[0] for item in selected],
+                         ["combinational", "packed_bcd_increment"])
+        # Both stages consume the one canonical generation-pack collection.
+        for stage in ("rtl-candidate-generation", "rtl-candidate-repair"):
+            with self.subTest(stage=stage):
+                bundle = build_messages(
+                    PROMPT, INTERFACE, "", "", 20_000,
+                    stage_instructions=catalog.load(stage).model_instructions,
+                    conditional_rule_packs=generation.conditional_rule_packs,
+                    stage_policy_complete=True, problem_definition=problem)
+                self.assertEqual(bundle.conditional_rule_pack_ids,
+                                 ("combinational", "packed_bcd_increment"))
+                self.assertIn("at least four bits", bundle.messages[0]["content"])
 
+    def test_unrelated_and_negated_problems_do_not_receive_bcd_recipe(self):
+        for prompt in ("Implement combinational binary increment logic.",
+                       "Implement combinational logic. No BCD increment is required.",
+                       "Implement combinational logic. BCD input is passed through.",
+                       "Implement a clocked BCD increment with reset.",
+                       "Implement combinational logic for decimal 00 through 99."):
+            with self.subTest(prompt=prompt):
+                problem = decompose_problem(prompt, INTERFACE)
+                self.assertNotIn("packed_bcd_increment", problem["retrieval_features"])
 
 
 if __name__ == "__main__":
