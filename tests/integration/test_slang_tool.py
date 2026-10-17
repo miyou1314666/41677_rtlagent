@@ -1,6 +1,8 @@
 """Real pyslang checks, enabled only by FODEX_TEST_STATIC_PYTHON."""
 
 import os
+import json
+import hashlib
 from functools import partial
 from pathlib import Path
 import tempfile
@@ -11,11 +13,184 @@ from agent.context.observation import compare_repair_progress, model_observation
 from agent.context.prompts import build_messages
 from agent.solver.stages import static_observation
 from agent.tools.types import ToolResult
+from agent.verification.rtl import review_semantics
 from tests.unit import test_runtime as runtime_fixtures
 
 
 @unittest.skipUnless(os.environ.get("FODEX_TEST_STATIC_PYTHON"), "Real pyslang not configured")
 class SlangToolTests(unittest.TestCase):
+    def test_semantic_guards_complete_existing_runtime_repair_chain(self):
+        bcd_header = 'module TopModule(input logic [7:0] bcd, output logic [7:0] result);'
+        shift_header = ('module TopModule(input logic [7:0] data, input logic [2:0] amount, '
+                        'output logic [7:0] result);')
+        gray_header = ('module TopModule(input logic clk, rst, '
+                       'output logic [3:0] binary, gray);')
+        gray_body = ('always_ff @(posedge clk) begin if(rst) begin binary<=0; gray<=0; end '
+                     'else begin binary<=binary+1; gray<=binary^(binary>>1); end end')
+        invalid_body = ("always_comb begin if(bcd[7:4]>9 || bcd[3:0]>9) begin "
+                        "result=0; carry=1; end else begin carry=(bcd==8'h99); "
+                        "result=bcd==8'h99 ? 8'h00 : bcd[3:0]==9 ? "
+                        "{bcd[7:4]+4'd1,4'h0} : bcd+8'd1; end end")
+        cases = (
+            (bcd_header.replace('result);', 'result, output logic carry);'),
+             invalid_body, invalid_body.replace('result=0; carry=1;', 'result=0; carry=0;'),
+             'Implement a combinational BCD incrementer. Treat bcd[7:4] and bcd[3:0] '
+             'as decimal tens and ones. 09 becomes 10. 99 becomes 00 with carry set. '
+             'If either digit is greater than 9, output 00 and clear carry.',
+             'bcd_increment_encoding'),
+            (bcd_header, 'assign result=bcd+1;',
+             "assign result=(bcd[7:4]>9 || bcd[3:0]>9 || bcd==8'h99) ? 8'h00 : "
+             "bcd[3:0]==9 ? {bcd[7:4]+4'd1,4'h0} : bcd+8'd1;",
+             'Implement a combinational BCD incrementer. Treat bcd[7:4] and bcd[3:0] '
+             'as decimal tens and ones. 09 becomes 10. 99 becomes 00. Invalid digits produce 00.',
+             'bcd_increment_encoding'),
+            (shift_header, 'assign result=data>>>amount;',
+             'assign result=$signed(data)>>>amount;',
+             'Implement a combinational signed arithmetic right shift of data by amount.',
+             'arithmetic_right_shift_signedness'),
+            (gray_header, gray_body,
+             'logic [3:0] next_binary; assign next_binary=binary+1; '
+             + gray_body.replace('gray<=binary^(binary>>1)',
+                                 'gray<=next_binary^(next_binary>>1)'),
+             'On each rising clock edge increment binary and update gray to the reflected '
+             'Gray encoding of the new binary value. Synchronous rst clears both outputs.',
+             'gray_uses_new_binary'),
+        )
+        self.assert_runtime_cases(cases)
+
+    def test_merged_stateful_guards_complete_runtime_repair_chain(self):
+        self.assert_runtime_cases((
+            ('module TopModule(input logic clk,d,output logic q);',
+             'logic state; always @(posedge clk) state<=d; always @* state=d; assign q=~state;',
+             'logic state; always @(posedge clk) state<=d; assign q=~state;',
+             'Register input d on each rising clock edge; output q is the inverse of the stored bit.',
+             'mixed_output_drivers'),
+            ('module TopModule(input logic clk,start, input logic [2:0] max_retries, '
+             'output logic [3:0] issued);',
+             'always_ff @(posedge clk) begin if(start) issued<=1; '
+             'else if(issued<=max_retries+1) issued<=issued+1; end',
+             'always_ff @(posedge clk) begin if(start) issued<=1; '
+             'else if(issued<=max_retries) issued<=issued+1; end',
+             'Implement a retry controller. Allow 1 + max_retries attempts. '
+             'issued counts all attempts including the initial attempt. '
+             'Start initializes issued to one; each following clock can issue one more '
+             'attempt until the allowance is exhausted.',
+             'retry_attempt_bound'),
+            ('module TopModule(input logic clk,rst,start,input logic [2:0] max_retries, '
+             'output logic [2:0] held_limit);',
+             'always_ff @(posedge clk) begin if(rst) held_limit<=0; '
+             'else if(start) held_limit<=0; end',
+             'always_ff @(posedge clk) begin if(rst) held_limit<=0; '
+             'else if(start) held_limit<=max_retries; end',
+             'Implement the limit register of a retry controller. Accepted start latches '
+             'max_retries into held_limit for the active transaction. Synchronous rst clears it.',
+             'retry_latched_limits'),
+        ))
+
+    def test_restored_teammate_checks_reach_existing_repair_chain(self):
+        fixtures = Path(__file__).resolve().parents[1] / 'fixtures/ablation_judge_vivado'
+        shift = (fixtures / 'dual_mode_shift_alias.sv').read_text(encoding='utf-8')
+        timeout = (fixtures / 'timeout_zero_elapsed_clear_mutant.sv').read_text(encoding='utf-8')
+        good_timeout = timeout.replace("success <= 1'b0;\n                    elapsed <= 8'b0;",
+                                       "success <= 1'b0;\n                    elapsed <= elapsed;")
+        accumulator = (fixtures / 'accumulator_widened_limit_mutant.sv').read_text(encoding='utf-8')
+        cases = []
+        for bad, good, prompt, gate in (
+            (shift.replace('$signed(signed_data) >>> amount', '$signed(signed_data) >> amount'),
+             shift, "Implement a purely combinational barrel shifter. Shift right logically with zero fill "
+             "in logical mode, or shift right arithmetically by treating data as signed two's complement "
+             "in arithmetic mode. When right is zero, shift left. Amount zero passes data unchanged.",
+             'arithmetic_right_shift_signedness'),
+            (timeout, good_timeout,
+             "Implement a synchronous handshake timeout. Without ack, timeout_limit zero completes on "
+             "the first busy edge. A nonzero next elapsed value is compared to timeout_limit. "
+             "Retain elapsed and success after completion until next start or reset.",
+             'handshake_timeout_progress'),
+            (accumulator, accumulator.replace("9'h1FF", "9'h0FF"),
+             "Implement an unsigned saturating accumulator with rising-edge updates. "
+             "Addition clamps at 255 and subtraction at zero. Synchronous reset clears the outputs.",
+             'saturating_add_width'),
+        ):
+            header, bad_body = bad.split(');', 1)
+            good_body = good.split(');', 1)[1]
+            cases.append((header + ');', bad_body.rsplit('endmodule', 1)[0],
+                          good_body.rsplit('endmodule', 1)[0], prompt, gate))
+        self.assert_runtime_cases(cases)
+
+    def test_teammate_undeclared_retry_state_is_a_native_compiler_error(self):
+        source = ('module TopModule(input logic clk, output logic busy); '
+                  'always_ff @(posedge clk) begin if(current_attempts_used==0) busy<=1; end endmodule')
+        result = self.check(source)
+        self.assertEqual(result.status, 'failed')
+        self.assertIn('current_attempts_used', str(result.evidence))
+        self.assertEqual(review_semantics(source, 'Implement a retry controller.', 'TopModule',
+                         features=['retry_controller'], source_result=result), (('slang', result),))
+
+    def assert_runtime_cases(self, cases):
+        for header, bad_body, good_body, prompt, gate in cases:
+            for skills_enabled in (False, True):
+                with self.subTest(gate=gate, skills_enabled=skills_enabled):
+                    harness = runtime_fixtures.RuntimeTests(methodName='runTest')
+                    self.addCleanup(harness.doCleanups)
+                    bad = header + '\n' + bad_body + '\nendmodule\n'
+                    good = header + '\n' + good_body + '\nendmodule\n'
+                    result, output, model, verified, _ = harness.run_solve(
+                        [bad, good], [ToolResult('passed', 'Injected verifier outcome')],
+                        prompt=prompt, interface=header, skills_enabled=skills_enabled,
+                        source_checker=partial(check_source,
+                                               python=os.environ['FODEX_TEST_STATIC_PYTHON']))
+                    self.assertEqual(result['selected_attempt'], 2)
+                    self.assertEqual(verified, [good])
+                    self.assertEqual(output.read('solution.v'), good)
+                    observations = []
+                    for index, source in ((1, bad), (2, good)):
+                        path = output.root / f'runs/test/attempts/attempt_{index:03d}/observations/static.json'
+                        observation = json.loads(path.read_text(encoding='utf-8'))
+                        observations.append(observation)
+                        self.assertIn(hashlib.sha256(source.encode()).hexdigest(),
+                                      json.dumps(observation))
+                    self.assertEqual(observations[0]['status'], 'failed')
+                    self.assertEqual(observations[1]['status'], 'passed')
+                    failed = next(item for item in observations[0]['gates'] if item['name'] == gate)
+                    self.assertEqual(failed['status'], 'failed')
+                    self.assertIn(failed['diagnostic_code'], model.contexts[1][-1]['content'])
+                    self.assertIn(bad.strip(), model.contexts[1][-1]['content'])
+                    self.assertIn(prompt, model.contexts[1][-1]['content'])
+
+    def test_requirement_checks_follow_successful_native_compilation(self):
+        cases = (
+            ('module TopModule(input logic [7:0] bcd, output logic [7:0] result); '
+             'assign result=bcd+1; endmodule',
+             'Treat bcd[7:4] and bcd[3:0] as decimal digits. 09 becomes 10.',
+             ['combinational'], 'bcd_increment_encoding'),
+            ('module TopModule(input logic clk, output logic [3:0] binary, gray); '
+             'always_ff @(posedge clk) begin binary<=binary+1; '
+             'gray<=binary^(binary>>1); end endmodule',
+             'Update gray to the reflected Gray encoding of the new binary value.',
+             ['sequential'], 'gray_uses_new_binary'),
+            ('module TopModule(input logic [7:0] data, input logic [2:0] amount, '
+             'output logic [7:0] result); assign result=data>>>amount; endmodule',
+             'Perform a signed arithmetic right shift.',
+             ['arithmetic_signedness'], 'arithmetic_right_shift_signedness'),
+        )
+        for source, prompt, features, gate in cases:
+            with self.subTest(gate=gate):
+                native = self.check(source)
+                self.assertEqual(native.status, 'passed', native.summary)
+                checks = dict(review_semantics(source, prompt, 'TopModule',
+                                             features=features, source_result=native))
+                self.assertEqual(checks[gate].status, 'failed')
+
+    def test_broken_source_does_not_receive_secondary_semantic_errors(self):
+        source = ('module TopModule(input logic [7:0] bcd, output logic [7:0] result); '
+                  'always_comb begin result=bcd+1; endmodule')
+        native = self.check(source)
+        self.assertEqual(native.status, 'failed')
+        self.assertEqual(review_semantics(source,
+                                         'Treat bcd[7:4] and bcd[3:0] as digits. 09 becomes 10.',
+                                         'TopModule', features=['combinational'],
+                                         source_result=native), (('slang', native),))
+
     def observation(self, source, result):
         return static_observation(
             "attempt_001", result.evidence["source_sha256"],
