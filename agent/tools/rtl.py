@@ -1613,6 +1613,82 @@ def check_handshake_timeout_busy_hold(code: str, prompt: str,
     return ToolResult("passed", "No unconditional waiting-state busy clear was found")
 
 
+def check_serial_transmitter_progress(code: str, prompt: str,
+                                      top: str) -> ToolResult | None:
+    """Reject old-payload launch and undriven bit selection in a bounded serial send."""
+    if not (re.search(r"\bLSB-first\b", prompt, re.I)
+            and re.search(r"\bimmediately\s+presents?\s+data\s*\[\s*0\s*\]",
+                          prompt, re.I)
+            and re.search(r"\bcaptur(?:e|es|ed|ing)\s+data\b", prompt, re.I)):
+        return None
+    ports = module_ports(code, top)
+    if ports is None or not {"start", "data", "tx", "busy"} <= set(ports):
+        return None
+    clean = code_tokens(code)
+    tx_state = "tx"
+    tx_alias = re.search(
+        r"\b(?:assign\s+)?tx\s*=\s*(?P<alias>" + IDENT + r")\s*;", clean)
+    if tx_alias is not None and tx_alias["alias"] != tx_state:
+        tx_state = tx_alias["alias"]
+
+    for _, process_body, process_start, _ in _procedural_processes(clean):
+        for branch in _if_begin_branches(process_body):
+            if re.search(r"\bstart\b", branch[1], re.I) is None:
+                continue
+            capture = re.search(
+                r"\b(?P<payload>" + IDENT + r")\s*<=\s*data\s*;",
+                branch[2])
+            if capture is None:
+                continue
+            old_launch = re.search(
+                r"\b" + re.escape(tx_state) + r"\s*<=\s*"
+                + re.escape(capture["payload"]) + r"\s*\[\s*(?P<index>[^\]]+)\s*\]",
+                branch[2])
+            if old_launch is None:
+                continue
+            line = clean.count(
+                "\n", 0, process_start + branch[3] + old_launch.start()) + 1
+            return ToolResult(
+                "failed",
+                f"The accepted-start branch near line {line} captures `data` into "
+                f"`{capture['payload']}` and drives `{tx_state}` from that register "
+                "on the same edge. The nonblocking read uses the previous payload, "
+                "so launch with `tx <= data[0]` directly. Set a representable next "
+                "bit index/count to one on start; on each busy edge below eight, "
+                "drive `tx <= captured_data[index]` and increment it; only after "
+                "bit 7 has occupied its full cycle return tx high, clear busy, and "
+                "pulse done. Remove any unused or undriven second bit index",
+                True,
+                {"diagnostic_code": "FODEX-STATIC-SERIAL-OLD-PAYLOAD-001",
+                 "location": {"file": "candidate.sv", "line": line}})
+
+    captures = {
+        match["payload"]
+        for match in re.finditer(
+            r"\b(?P<payload>" + IDENT + r")\s*<=\s*data\s*;", clean)
+    }
+    for payload in sorted(captures):
+        for selected in re.finditer(
+                r"\b" + re.escape(payload)
+                + r"\s*\[\s*(?P<index>" + IDENT + r")\s*\]", clean):
+            index = selected["index"]
+            if _assignment_pattern(index).search(clean) is not None:
+                continue
+            line = clean.count("\n", 0, selected.start()) + 1
+            return ToolResult(
+                "failed",
+                f"Serial payload `{payload}` is selected by `{index}` near line "
+                f"{line}, but `{index}` is never assigned. Use one initialized and "
+                "incremented bit index/count: set it to one when start launches "
+                "`data[0]`, use it to present captured bits 1 through 7, then "
+                "complete only after bit 7 has occupied a full cycle",
+                True,
+                {"diagnostic_code": "FODEX-STATIC-SERIAL-INDEX-UNDRIVEN-001",
+                 "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult(
+        "passed", "No old-payload launch or undriven serial bit index was found")
+
+
 def check_source_delimiters(code: str) -> ToolResult | None:
     """Reject unmatched literal delimiters in simple, non-macro candidate source."""
     clean = code_tokens(code)

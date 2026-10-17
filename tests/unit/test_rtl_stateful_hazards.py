@@ -27,6 +27,7 @@ from agent.tools.rtl import (
     check_retry_timeout_path,
     check_reset_event_control,
     check_same_edge_next_shadow,
+    check_serial_transmitter_progress,
     check_transparent_latch_structure,
     check_uncommitted_next_state,
     check_retry_undriven_state,
@@ -370,6 +371,49 @@ endmodule
         self.assertEqual(old_result.status, "failed")
         self.assertEqual(old_result.evidence["diagnostic_code"],
                          "FODEX-STATIC-TIMEOUT-OLD-ELAPSED-001")
+
+
+    def test_serial_transmitter_launches_current_data_and_drives_index(self):
+        prompt = (
+            "Accepting start captures data and immediately presents data[0]. "
+            "While busy, present one captured bit per cycle in LSB-first order.")
+        bad = """module TopModule(input logic clk, start, input logic [7:0] data,
+output logic tx, busy, done_pulse);
+logic [7:0] data_reg; logic [3:0] bit_index; logic tx_reg;
+always_ff @(posedge clk) begin
+ if(start) begin data_reg <= data; tx_reg <= data_reg[bit_index]; busy <= 1; end
+ else if(busy) tx_reg <= data_reg[bit_index];
+end
+assign tx=tx_reg;
+endmodule
+"""
+        old_payload = check_serial_transmitter_progress(
+            bad, prompt, "TopModule")
+        self.assertEqual(old_payload.status, "failed")
+        self.assertEqual(old_payload.evidence["diagnostic_code"],
+                         "FODEX-STATIC-SERIAL-OLD-PAYLOAD-001")
+        comb_alias = bad.replace("assign tx=tx_reg;", "always_comb tx=tx_reg;")
+        self.assertEqual(check_serial_transmitter_progress(
+            comb_alias, prompt, "TopModule").evidence["diagnostic_code"],
+            "FODEX-STATIC-SERIAL-OLD-PAYLOAD-001")
+        undriven = bad.replace(
+            "data_reg <= data; tx_reg <= data_reg[bit_index];",
+            "data_reg <= data; tx_reg <= data[0];")
+        undriven_result = check_serial_transmitter_progress(
+            undriven, prompt, "TopModule")
+        self.assertEqual(undriven_result.status, "failed")
+        self.assertEqual(undriven_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-SERIAL-INDEX-UNDRIVEN-001")
+        good = undriven.replace(
+            "data_reg <= data; tx_reg <= data[0];",
+            "data_reg <= data; tx_reg <= data[0]; bit_index <= 1;").replace(
+                "else if(busy) tx_reg <= data_reg[bit_index];",
+                "else if(busy) begin tx_reg <= data_reg[bit_index]; "
+                "bit_index <= bit_index + 1'b1; end")
+        self.assertEqual(check_serial_transmitter_progress(
+            good, prompt, "TopModule").status, "passed")
+        self.assertIsNone(check_serial_transmitter_progress(
+            bad, "Send bytes in parallel.", "TopModule"))
 
 
     def test_timeout_rejects_old_increment_shadow_and_premature_busy_clear(self):
