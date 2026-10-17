@@ -909,6 +909,72 @@ def check_priority_selection_encoding(code: str, prompt: str, top: str,
         "passed", "No reversed priority overwrite or round-robin encoding hazard was found")
 
 
+def check_invalid_procedural_syntax(code: str) -> ToolResult:
+    """Reject narrow compiler-invalid forms, without claiming to parse SV."""
+    clean = code_tokens(code)
+    event = re.search(r"\balways_(?P<kind>comb|latch)\s*@", clean)
+    if event is not None:
+        line = clean.count("\n", 0, event.start()) + 1
+        return ToolResult(
+            "failed",
+            f"`always_{event['kind']}` at line {line} cannot have an explicit "
+            "event control. Remove the `@(...)`; the specialized procedure "
+            "already defines its sensitivity semantics",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-ALWAYS-EVENT-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    negative = re.search(
+        r"\b(?P<width>\d+)\s*'\s*(?P<signed>[sS]?)"
+        r"(?P<base>[bBdDhHoO])\s*-\s*(?P<magnitude>\d+)", clean)
+    if negative is not None:
+        line = clean.count("\n", 0, negative.start()) + 1
+        width = int(negative["width"])
+        magnitude = int(negative["magnitude"])
+        replacement_width = (
+            width + 1 if magnitude >= (1 << max(0, width - 1)) else width)
+        replacement = (
+            f"-{replacement_width}'s{negative['base'].lower()}{magnitude}")
+        return ToolResult(
+            "failed",
+            f"Sized literal at line {line} puts the minus sign after the base "
+            "specifier, which is invalid SystemVerilog. Replace this exact token "
+            f"with `{replacement}`: the unary minus must precede the sized "
+            "signed literal. Do not retain any `<width>'sd-<magnitude>` spelling. "
+            "Widen first when the positive magnitude is not representable in the "
+            "original signed width; narrowing the final negative result may occur "
+            "only at its destination",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-NEGATIVE-LITERAL-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    for module in re.finditer(r"\bmodule\b.*?\bendmodule\b", clean, re.S):
+        body = module[0]
+        # Only inspect procedure-free, macro-free modules. Complex scopes and
+        # event/process parsing remain the compiler's responsibility.
+        if re.search(r"`|\b(?:always(?:_(?:ff|comb|latch))?|initial|final|"
+                     r"function|task|generate|endgenerate|clocking|property|"
+                     r"sequence|class)\b", body):
+            continue
+        assignment = re.search(
+            r";\s*(?P<target>" + IDENT + r")\s*(?:\[[^;\]]+\]\s*)?"
+            r"(?:<=|=(?!=))", body)
+        if assignment is None:
+            continue
+        line = clean.count("\n", 0, module.start()
+                           + assignment.start("target")) + 1
+        return ToolResult(
+            "failed",
+            f"Assignment to `{assignment['target']}` at line {line} is a bare "
+            "procedural assignment at module scope, with no always/initial "
+            "process. Put combinational assignments and if/else branches inside "
+            "one `always_comb begin ... end` with complete defaults, or use "
+            "legal continuous `assign` statements. Do not leave procedural "
+            "assignments or runtime conditionals directly in the module body",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-MODULE-PROCEDURAL-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "No directly proven invalid procedural syntax found")
+
+
 def check_source_delimiters(code: str) -> ToolResult | None:
     """Reject unmatched literal delimiters in simple, non-macro candidate source."""
     clean = code_tokens(code)

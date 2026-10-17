@@ -30,6 +30,7 @@ def review_semantics(code: str, prompt: str, top: str, *, features=()):
     """Run conservative requirement-triggered source hazards after interface review."""
     checks = (
         ("source_delimiters", rtl.check_source_delimiters(code)),
+        ("invalid_procedural_syntax", rtl.check_invalid_procedural_syntax(code)),
         ("reset_event_control",
          rtl.check_reset_event_control(code, prompt, top, features)),
         ("cleared_output_values",

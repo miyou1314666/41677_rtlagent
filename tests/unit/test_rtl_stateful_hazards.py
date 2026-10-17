@@ -8,6 +8,7 @@ from agent.tools.rtl import (
     check_arithmetic_right_shift_signedness,
     check_cleared_output_values,
     check_elastic_consume_first,
+    check_invalid_procedural_syntax,
     check_memory_read_write_exclusion,
     check_mixed_output_drivers,
     check_priority_selection_encoding,
@@ -189,6 +190,36 @@ endmodule
         self.assertEqual(check_same_edge_next_shadow(
             controller, controller_prompt, "TopModule", ["sequential"]).status,
             "failed")
+
+
+    def test_invalid_procedural_syntax_is_repairable_before_vivado(self):
+        bad_latch = (
+            "module TopModule(input logic rst_n, gate, d, output logic q);\n"
+            "always_latch @(rst_n or gate or d) begin "
+            "if (!rst_n) q <= 0; else if (gate) q <= d; end\nendmodule\n")
+        latch = check_invalid_procedural_syntax(bad_latch)
+        self.assertEqual(latch.status, "failed")
+        self.assertEqual(latch.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ALWAYS-EVENT-001")
+        good_latch = bad_latch.replace("always_latch @(rst_n or gate or d)",
+                                       "always_latch")
+        self.assertEqual(check_invalid_procedural_syntax(good_latch).status,
+                         "passed")
+
+        bad_literal = (
+            "module TopModule(input logic signed [7:0] a, "
+            "output logic signed [7:0] y);\n"
+            "always_comb if (a < 8'd-128) y = -8'sd128; else y = a;\nendmodule\n")
+        literal = check_invalid_procedural_syntax(bad_literal)
+        self.assertEqual(literal.status, "failed")
+        self.assertEqual(literal.evidence["diagnostic_code"],
+                         "FODEX-STATIC-NEGATIVE-LITERAL-001")
+        self.assertIn("`-9'sd128`", literal.summary)
+        self.assertEqual(check_invalid_procedural_syntax(
+            bad_literal.replace("8'd-128", "-9'sd128")).status, "passed")
+        wide_literal = check_invalid_procedural_syntax(
+            bad_literal.replace("8'd-128", "16'sd-128"))
+        self.assertIn("`-16'sd128`", wide_literal.summary)
 
 
     def test_priority_order_and_round_robin_encoding_are_repairable(self):
