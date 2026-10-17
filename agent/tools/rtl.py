@@ -753,6 +753,162 @@ def check_same_edge_next_shadow(code: str, prompt: str, top: str,
         "passed", "No same-process nonblocking next-shadow public update was found")
 
 
+def check_priority_selection_encoding(code: str, prompt: str, top: str,
+                                      features=()) -> ToolResult | None:
+    """Reject two narrow priority/round-robin encodings that reverse or misencode choice."""
+    if not ({"combinational", "mixed"} & set(features or ())):
+        return None
+    ports = module_ports(code, top)
+    if ports is None:
+        return None
+    clean = code_tokens(code)
+
+    if re.search(r"\bhighest\s+numbered\s+asserted\s+bit\b", prompt, re.I):
+        request = next((name for name, port in ports.items()
+                        if port.direction == "input" and port.width > 1
+                        and re.search(r"req|request", name, re.I)), None)
+        index = next((name for name, port in ports.items()
+                      if port.direction == "output"
+                      and re.search(r"index|idx", name, re.I)), None)
+        if request and index:
+            tests = []
+            pattern = re.compile(
+                r"\bif\s*\(\s*" + re.escape(request)
+                + r"\s*\[\s*(?P<bit>\d+)\s*\]\s*"
+                  r"(?:(?:==|===)\s*1\s*'\s*b\s*(?P<value>[01])\s*)?"
+                  r"\)\s*(?:begin\b\s*)?"
+                + re.escape(index) + r"\s*=\s*[^;]+;", re.I)
+            for match in pattern.finditer(clean):
+                prefix = clean[max(0, match.start() - 8):match.start()]
+                if re.search(r"\belse\s*$", prefix, re.I):
+                    continue
+                tests.append((int(match["bit"]), match.start(), match["value"]))
+            if (len(tests) >= 2
+                    and all(tests[i][0] > tests[i + 1][0]
+                            for i in range(len(tests) - 1))):
+                line = clean.count("\n", 0, tests[1][1]) + 1
+                zero_fallback = all(item[2] == "0" for item in tests)
+                return ToolResult(
+                    "failed",
+                    f"Independent priority tests ending near line {line} examine "
+                    f"`{request}` from high to low while repeatedly overwriting "
+                    f"`{index}`. "
+                    + ("Testing successive bits for zero does not encode the highest "
+                       "asserted bit. " if zero_fallback else
+                       "The last lower asserted bit wins. ")
+                    + "Use a high-to-low `if/else if` chain, or scan low-to-high "
+                      "so the required highest numbered match is the final assignment",
+                    True,
+                    {"diagnostic_code": "FODEX-STATIC-PRIORITY-ORDER-001",
+                     "location": {"file": "candidate.sv", "line": line}})
+
+    if (re.search(r"\bcyclic\s+order\s+starting\s+at\s+the\s+pointer\b",
+                  prompt, re.I)
+            and re.search(r"\bimmediately\s+after\s+the\s+granted\s+one\b",
+                          prompt, re.I)):
+        request = ports.get("request")
+        grant = ports.get("grant")
+        if (request is not None and grant is not None
+                and request.direction == "input" and grant.direction == "output"
+                and request.width == grant.width and grant.width > 1):
+            whole_index = re.search(
+                r"\bgrant\s*=\s*(?P<index>idx|index)\s*;", clean, re.I)
+            pointer_step = re.search(
+                r"\b(?P<pointer>" + IDENT + r")\s*<=\s*"
+                r"(?P=pointer)\s*\+\s*[^;]+;", clean)
+            if whole_index is not None or pointer_step is not None:
+                first = whole_index or pointer_step
+                assert first is not None
+                line = clean.count("\n", 0, first.start()) + 1
+                findings = []
+                if whole_index is not None:
+                    findings.append(
+                        "the one-hot `grant` vector receives a binary index instead "
+                        "of setting `grant[index]`")
+                if pointer_step is not None:
+                    findings.append(
+                        f"`{pointer_step['pointer']}` advances from its old start "
+                        "rather than from the selected requester")
+                return ToolResult(
+                    "failed",
+                    "Round-robin selection is misencoded: " + "; ".join(findings)
+                    + ". Keep the first cyclic match, drive exactly its one-hot bit, "
+                      "and retain that winning index in a combinational "
+                      "`selected_idx`. On accepted advance assign "
+                      "`pointer <= selected_idx + 1`, never `pointer <= pointer + 1`. "
+                      "Set `selected_idx = idx` in the same first-match branch "
+                      "that sets `grant[idx] = 1`",
+                    True,
+                    {"diagnostic_code": "FODEX-STATIC-ROUND-ROBIN-SELECT-001",
+                     "location": {"file": "candidate.sv", "line": line}})
+            pointer_declaration = re.search(
+                r"\b(?:logic|reg)\b[^;]*\b(?P<pointer>(?:"
+                r"[A-Za-z_][A-Za-z0-9_$]*(?:pointer|ptr)[A-Za-z0-9_$]*|"
+                r"pointer|ptr))\b[^;]*;", clean, re.I)
+            accesses = list(re.finditer(
+                r"\brequest\s*\[\s*(?P<index>[^\]]+)\]", clean, re.I))
+            if pointer_declaration is not None and accesses:
+                pointer = pointer_declaration["pointer"]
+                pointer_pattern = r"\b" + re.escape(pointer) + r"\b"
+                selected_advance = re.search(
+                    pointer_pattern + r"\s*<=\s*(?P<selected>" + IDENT
+                    + r")\s*\+\s*[^;]+;", clean)
+                old_pointer_wrap = re.search(
+                    r"\bif\s*\(\s*" + re.escape(pointer)
+                    + r"\s*(?:==|===)\s*[^)]+\)\s*begin\b[\s\S]*?\b"
+                    + re.escape(pointer) + r"\s*<=\s*"
+                    r"(?:\d+\s*'\s*[bBdDhH]\s*)?0+\s*;", clean)
+                if selected_advance is not None and old_pointer_wrap is not None:
+                    line = clean.count("\n", 0, old_pointer_wrap.start()) + 1
+                    return ToolResult(
+                        "failed",
+                        f"Round-robin pointer update near line {line} first advances "
+                        f"from `{selected_advance['selected']}` but then conditionally "
+                        f"overwrites it based on sampled-old `{pointer}`. Remove the "
+                        "old-pointer wrap branch; for four requesters the two-bit "
+                        "`selected_idx + 1` result wraps requester 3 to 0 naturally",
+                        True,
+                        {"diagnostic_code": "FODEX-STATIC-ROUND-ROBIN-WRAP-001",
+                         "location": {"file": "candidate.sv", "line": line}})
+                pointer_in_selection = False
+                for _, body, _, _ in _procedural_processes(clean):
+                    body_accesses = list(re.finditer(
+                        r"\brequest\s*\[\s*(?P<index>[^\]]+)\]", body, re.I))
+                    if not body_accesses:
+                        continue
+                    pointer_in_selection = any(
+                        re.search(pointer_pattern, access["index"])
+                        for access in body_accesses)
+                    for access in body_accesses:
+                        index = access["index"].strip()
+                        if pointer_in_selection or not re.fullmatch(IDENT, index):
+                            continue
+                        pointer_in_selection = bool(re.search(
+                            r"\b" + re.escape(index)
+                            + r"\s*=(?!=)[^;]*" + pointer_pattern, body))
+                    pointer_in_selection = pointer_in_selection or bool(re.search(
+                        r"\b(?:case\s*\(\s*" + re.escape(pointer)
+                        + r"\b|if\s*\([^)]*" + pointer_pattern + r")", body))
+                    if pointer_in_selection:
+                        break
+                if not pointer_in_selection:
+                    line = clean.count("\n", 0, accesses[0].start()) + 1
+                    return ToolResult(
+                        "failed",
+                        f"Round-robin request selection at line {line} never uses "
+                        f"the starting pointer `{pointer}`; scanning `request[idx]` "
+                        "from fixed index zero implements fixed priority. Derive a "
+                        "cyclic index such as `(pointer + offset) % requester_count`, "
+                        "test `request[cyclic_idx]`, retain only the first match, and "
+                        "save that same cyclic index as `selected_idx` for the "
+                        "accepted pointer update",
+                        True,
+                        {"diagnostic_code": "FODEX-STATIC-ROUND-ROBIN-POINTER-001",
+                         "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult(
+        "passed", "No reversed priority overwrite or round-robin encoding hazard was found")
+
+
 def check_source_delimiters(code: str) -> ToolResult | None:
     """Reject unmatched literal delimiters in simple, non-macro candidate source."""
     clean = code_tokens(code)

@@ -41,6 +41,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=()):
              code, prompt, top, features)),
         ("same_edge_next_shadow",
          rtl.check_same_edge_next_shadow(code, prompt, top, features)),
+        ("priority_selection_encoding",
+         rtl.check_priority_selection_encoding(code, prompt, top, features)),
         ("mixed_output_drivers", rtl.check_mixed_output_drivers(code, top)),
         ("memory_read_write_exclusion",
          rtl.check_memory_read_write_exclusion(code, prompt, features)),

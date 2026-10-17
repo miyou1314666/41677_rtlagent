@@ -10,6 +10,7 @@ from agent.tools.rtl import (
     check_elastic_consume_first,
     check_memory_read_write_exclusion,
     check_mixed_output_drivers,
+    check_priority_selection_encoding,
     check_retry_attempt_bound,
     check_retry_idle_scope,
     check_retry_latched_limits,
@@ -188,6 +189,82 @@ endmodule
         self.assertEqual(check_same_edge_next_shadow(
             controller, controller_prompt, "TopModule", ["sequential"]).status,
             "failed")
+
+
+    def test_priority_order_and_round_robin_encoding_are_repairable(self):
+        priority_prompt = (
+            "Implement a priority encoder. index is the highest numbered "
+            "asserted bit.")
+        priority_bad = (
+            "module TopModule(input logic [7:0] req, output logic [2:0] index);\n"
+            "always_comb begin index=7; if(req[6]) index=6; "
+            "if(req[5]) index=5; if(req[4]) index=4; end\nendmodule\n")
+        result = check_priority_selection_encoding(
+            priority_bad, priority_prompt, "TopModule", ["combinational"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-PRIORITY-ORDER-001")
+        priority_good = priority_bad.replace(
+            "if(req[5])", "else if(req[5])").replace(
+            "if(req[4])", "else if(req[4])")
+        self.assertEqual(check_priority_selection_encoding(
+            priority_good, priority_prompt, "TopModule", ["combinational"]).status,
+            "passed")
+        zero_fallback = (
+            "module TopModule(input logic [7:0] req, output logic [2:0] index);\n"
+            "always_comb begin index=7; if(req[7] == 1'b0) index=6; "
+            "if(req[6] == 1'b0) index=5; if(req[5] == 1'b0) index=4; end\n"
+            "endmodule\n")
+        zero_result = check_priority_selection_encoding(
+            zero_fallback, priority_prompt, "TopModule", ["combinational"])
+        self.assertEqual(zero_result.status, "failed")
+        self.assertIn("zero", zero_result.summary)
+
+        arbiter_prompt = (
+            "Search in cyclic order starting at the pointer. Move the pointer "
+            "to the requester immediately after the granted one.")
+        arbiter_bad = (
+            "module TopModule(input logic clk, input logic [3:0] request, "
+            "output logic [3:0] grant); logic [1:0] pointer; integer idx;\n"
+            "always_comb begin grant=0; idx=pointer; if(request[idx]) grant=idx; end\n"
+            "always_ff @(posedge clk) pointer <= pointer + 1'b1;\nendmodule\n")
+        arbiter = check_priority_selection_encoding(
+            arbiter_bad, arbiter_prompt, "TopModule", ["combinational"])
+        self.assertEqual(arbiter.status, "failed")
+        self.assertEqual(arbiter.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ROUND-ROBIN-SELECT-001")
+        self.assertIn("one-hot", arbiter.summary)
+        self.assertIn("selected requester", arbiter.summary)
+        self.assertIn("`pointer <= selected_idx + 1`", arbiter.summary)
+        fixed_priority = (
+            "module TopModule(input logic clk, input logic [3:0] request, "
+            "output logic [3:0] grant); logic [1:0] start_ptr, selected_idx; "
+            "integer idx;\n"
+            "always_comb begin grant=0; selected_idx=0; for(idx=0;idx<4;idx++) "
+            "if(request[idx]) begin grant[idx]=1; selected_idx=idx; break; end end\n"
+            "always_ff @(posedge clk) start_ptr <= selected_idx + 1'b1;\nendmodule\n")
+        fixed_result = check_priority_selection_encoding(
+            fixed_priority, arbiter_prompt, "TopModule", ["combinational"])
+        self.assertEqual(fixed_result.status, "failed")
+        self.assertEqual(fixed_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ROUND-ROBIN-POINTER-001")
+        self.assertIn("fixed priority", fixed_result.summary)
+        cyclic = fixed_priority.replace(
+            "request[idx]", "request[(start_ptr + idx) % 4]").replace(
+            "selected_idx=idx", "selected_idx=(start_ptr + idx) % 4")
+        self.assertEqual(check_priority_selection_encoding(
+            cyclic, arbiter_prompt, "TopModule", ["combinational"]).status,
+            "passed")
+        stale_wrap = cyclic.replace(
+            "start_ptr <= selected_idx + 1'b1;",
+            "begin start_ptr <= selected_idx + 1'b1; "
+            "if (start_ptr == 3) begin start_ptr <= 0; end end")
+        wrap_result = check_priority_selection_encoding(
+            stale_wrap, arbiter_prompt, "TopModule", ["combinational"])
+        self.assertEqual(wrap_result.status, "failed")
+        self.assertEqual(wrap_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ROUND-ROBIN-WRAP-001")
+        self.assertIn("sampled-old", wrap_result.summary)
 
 
     def test_public_output_cannot_mix_continuous_and_procedural_drivers(self):
