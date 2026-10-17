@@ -179,6 +179,20 @@ def _has_affirmed_feature(text: str, *patterns: str) -> bool:
     )
 
 
+_LATCH_INTENT = r"(?:implement|design|infer|require|use)\s+(?:(?:a|an)\s+)?"
+_LATCH_WIDTH = (r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|"
+                r"sixteen|thirty-two|sixty-four)[ -]bits?")
+_LATCH_MODIFIERS = r"(?:(?:active[- ](?:high|low)|" + _LATCH_WIDTH + r")\s+){0,2}"
+_LATCH_BODY = (r"(?:(?:transparent\s+)?(?:d|sr|jk|transparent|level[- ]sensitive)\s+"
+               r"(?:" + _LATCH_WIDTH + r"\s+)?latch(?:es)?|"
+               r"level[- ]sensitive\s+storage)")
+# Match the whole qualified request once, including its verb when present.
+# A second overlapping bare-latch match could otherwise escape "do not implement".
+_LATCH_REQUIREMENT = (r"\b(?:" + _LATCH_INTENT + _LATCH_MODIFIERS
+                      + r"(?:" + _LATCH_BODY + r"|latch(?:es)?)|"
+                      + _LATCH_MODIFIERS + _LATCH_BODY + r")\b")
+
+
 # 拆题和查经验使用同一套判断规则，例如都不能把“不要时钟”当成“需要时钟”。
 _FEATURE_PATTERNS = {
     "sequential": (r"\bposedge\b", r"\bnegedge\b", r"\bclock(?:s|ed|ing)?\b",
@@ -209,10 +223,7 @@ _FEATURE_PATTERNS = {
     "vector_packing": (r"\bconcatenat\w*\b", r"\bupper\s+half\b",
                        r"\blower\s+half\b", r"\bbit\s+packing\b",
                        r"\b(?:pack|unpack)(?:ed|ing|s)?\s+(?:bits?|fields?)\b"),
-    "level_sensitive_storage": (
-        r"\b(?:d|sr|jk|transparent|level[- ]sensitive)\s+latch(?:es)?\b",
-        r"\b(?:implement|design|infer|require|use)\s+(?:a\s+)?"
-        r"(?:transparent\s+)?latch(?:es)?\b"),
+    "level_sensitive_storage": (_LATCH_REQUIREMENT,),
     "arithmetic_signedness": (
         r"\bsigned\b", r"\bunsigned\b", r"\barithmetic\b",
         r"\b(?:sign|zero)(?:\s+|-)exten(?:d|ds|ded|sion)\b",

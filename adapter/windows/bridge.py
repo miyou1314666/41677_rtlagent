@@ -155,12 +155,12 @@ def invoke(mode, *, rtl=(), testbench=(), constraints=(), top='', tb_top='', par
 
 def verify_candidate(source, *, top, timeout, part='xczu3eg-sbva484-1-e',
                      required_version='2026.1', vivado_root=None,
-                     windows_python=None, read_environment=True):
+                     windows_python=None, read_environment=True, allow_latches=False):
     try:
         response = invoke('candidate', rtl=[source], top=top, timeout=timeout,
                           part=part, required_version=required_version,
                           vivado_root=vivado_root, windows_python=windows_python,
-                          read_environment=read_environment)
+                          read_environment=read_environment, allow_latches=allow_latches)
         observation = response['observation']
         report = response.get('report')
         evidence = {'report': report, 'result_file': report['result_file']} if report else {}

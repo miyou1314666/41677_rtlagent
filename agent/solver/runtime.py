@@ -1023,7 +1023,12 @@ class Runtime:
                                                   allow_latches=allow_latches)
                 bench.check_integrity()
             else:
-                result = self.verifier(archived_source, top=top, timeout=remaining())
+                # Existing custom verifiers keep their default call shape. The
+                # core DUT checker defaults to rejecting unintended latches;
+                # only an explicit public level-sensitive-storage requirement
+                # enables the same exception used by the full-flow verifier.
+                policy = {"allow_latches": True} if allow_latches else {}
+                result = self.verifier(archived_source, top=top, timeout=remaining(), **policy)
             result, report, verification_ref = self._retain_verification_result(
                 result, verification_plan=verification_plan, attempt=attempt,
                 attempt_record=attempt_record, archive=archive)

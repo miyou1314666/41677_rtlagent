@@ -12,7 +12,7 @@ import time
 from agent.tools.types import Status, ToolResult
 from agent.tools.rtl import code_tokens
 from agent.tools.execution import native
-from agent.tools.vivado.flow import ERROR_LINE, IDENTIFIER, tcl_quote, discover_tools
+from agent.tools.vivado.flow import ERROR_LINE, IDENTIFIER, tcl_quote, discover_tools, latch_guard
 
 
 PART = "xczu3eg-sbva484-1-e"
@@ -265,13 +265,15 @@ def summarize(log: str, limit: int = 2000, *, stage: str | None = None) -> str:
 # 调度 Vivado 对候选代码执行语法预检、xvlog 编译、xelab 分析与轻量综合
 def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART,
                      required_version: str = "2026.1", vivado_root=None,
-                     use_environment=True, search_path=None, scratch=None) -> ToolResult:
+                     use_environment=True, search_path=None, scratch=None,
+                     allow_latches: bool = False) -> ToolResult:
     """Use a shared deadline across preflight, compile, elaborate and synthesis."""
     if (not isinstance(top, str) or not IDENTIFIER.fullmatch(top) or timeout <= 0
             or not isinstance(required_version, str) or not isinstance(part, str)
             or not re.fullmatch(r"[A-Za-z0-9_.-]+", required_version)
             or not re.fullmatch(r"[A-Za-z0-9_-]+", part)):
         raise ValueError("Simple top/version/part identifiers and positive timeout required")
+    latch_gate = latch_guard(allow_latches)
     capability = availability(vivado_root=vivado_root, use_environment=use_environment,
                               search_path=search_path)
     if capability.status != "passed":
@@ -295,7 +297,8 @@ def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART
               "inputs": [{"role": "rtl", "path": str(source), "staged": "solution.sv",
                           "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}],
               "scope": "DUT-only compilation, elaboration and synthesis; functional correctness unverified",
-              "official_level": None, "simulation": "not_run"}
+              "official_level": None, "simulation": "not_run",
+              "policy": {"allow_latches": allow_latches}}
 
     def finish(status: Status, diagnostic: str, retryable: bool = False,
                details: dict | None = None):
@@ -323,6 +326,7 @@ exit 0
 set_param general.maxThreads 2
 read_verilog -sv solution.sv
 synth_design -top {tcl_quote(top)} -part {tcl_quote(part)} -mode out_of_context
+{latch_gate}
 set clocks [get_ports -quiet -filter {{DIRECTION == IN && (NAME == clk || NAME == clock)}}]
 foreach port $clocks {{create_clock -period 5.000 $port}}
 report_utilization -file utilization.rpt
