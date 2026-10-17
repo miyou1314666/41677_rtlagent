@@ -19,11 +19,11 @@ complete synthesizable RTL with no overlapping drivers.
 - Derive the event predicate from the specification, not stored history alone.
   Level acceptance permits `old=1,input=1`; rising-edge acceptance does not.
   Preserve sample enable; update history only on its stated edge.
-- Give each retry counter one meaning: for `R` retries after the initial attempt,
-  either start `used=0` and retry
-  while `used<R`, or start `remaining=R` and retry while `remaining>0`.
-  Update once on the consumption edge. Without success/cancel, allow exactly
-  `1+R` attempts, including `R=0`; count gaps from the stated boundary.
+- Give each retry counter one meaning. A public attempts-used count starts at one
+  on initial issue, never at `1+R`, and increments per retry.
+  A private retries-consumed count may start at zero and compare below latched R.
+  Update only at the stated boundary. Without success/cancel, allow exactly
+  `1+R` attempts, including `R=0`.
 - For a required consecutive-token sequence, map states to reachable accepted prefixes and
   preserve mismatch, overlap and post-match policy. No skipped token may cause
   success; check missing, reordered and repeated tokens, stalls, completion
@@ -277,25 +277,61 @@ prefix `1`.
 
 Use exactly one clocked process for controller state and every public registered
 output; do not add an output-maintenance process, continuous self-assignment or
-mirror counter. Let `attempts_used` be the used-attempt counter itself. On reset
-clear all outputs. Otherwise clear event pulses by default. In idle, an accepted
-start latches both `max_retries` and `timeout_limit`, sets busy, records one used
-attempt, assigns `success_out <= 0`, and pulses the initial attempt. While busy, use only those saved limits
-and apply cancel before completed success before completed failure; never compare
-the active transaction against live limit inputs. If a failed attempt has
-`attempts_used <= latched_max_retries`, increment
-once and pulse the next attempt; otherwise clear busy and pulse done. This permits
-exactly `1+R` attempts, including one for `R=0`. Retain only the state the
-problem explicitly says to retain: a requirement to retain `attempts_used` does
-not retain `wait_count`. On retry and every terminal branch, assign `wait_count`
-and result state exactly as specified; in particular, an explicit failed-bound
-reset to zero must not inherit the prior waiting value. Ignore start while busy
-and ignore cancel/completion while idle.
-Use the direct shape `always_ff @(posedge clk)` with synchronous reset, then default
-both pulses low and branch on `!busy`: accepted start; else `cancel`; else completed
-success; else completed failure. Assign the public registers directly in that one
-process. Do not use `always_comb`, `next_state`, continuous output aliases or
-self-assignments for this controller.
+mirror counter. Let a public `attempts_used` be the used-attempt counter itself.
+On reset clear every public output. At the top of every non-reset edge, before
+testing `busy`, `start` or any response, unconditionally clear every event pulse.
+
+When the interface uses the names below, implement these literal nonblocking
+updates in that same process; adapt only widths or names explicitly changed by
+the task:
+
+```systemverilog
+// retained flip-flop state; match the input width
+logic [1:0] max_retries_latched;
+
+// first statements inside the non-reset `else begin`
+attempt_pulse <= 1'b0;
+done_pulse    <= 1'b0;
+
+// accepted start
+max_retries_latched <= max_retries;
+attempts_used       <= 3'd1;
+
+// completed failure while busy
+if (attempts_used <= max_retries_latched) begin
+    attempts_used <= attempts_used + 3'd1;
+    attempt_pulse <= 1'b1;
+end else begin
+    busy       <= 1'b0;
+    done_pulse <= 1'b1;
+end
+```
+
+The start value is one because one attempt was issued; never assign the total
+allowance to `attempts_used`. Declare the matching-width retained register above:
+it is edge-triggered state, not a prohibited level-sensitive latch. While busy,
+never compare the live limit input. The only equivalent retry-available forms are
+`attempts_used <= max_retries_latched` and
+`attempts_used < (3'd1 + max_retries_latched)`; never use `<= 1+R`, which issues
+one extra attempt. Latch any other per-operation limit only when the task provides
+it. For `R=0`, initial failure terminates with used==1; for `R=1`, it issues one
+retry and changes used to two.
+
+In idle, an accepted start also sets busy, clears the result, and pulses the
+initial attempt. While busy, apply cancel before completed success before
+completed failure. Retain only state the problem explicitly says to retain: a
+requirement to retain `attempts_used` does not retain `wait_count`. On retry and
+every terminal branch, assign `wait_count` and result state exactly as specified;
+in particular, an explicit failed-bound reset to zero must not inherit the prior
+waiting value. Ignore start while busy and ignore cancel/completion while idle.
+Use the direct shape `always_ff @(posedge clk)` with synchronous reset. In its
+single non-reset arm, the first two nonblocking assignments default both pulses
+low; only after those statements branch on `!busy`: accepted start; else `cancel`;
+else completed success; else completed failure. Never put the only pulse clears
+inside the busy branch: after completion, the following idle no-start edge must
+lower `done_pulse`. Assign the public registers directly in that one process. Do
+not use `always_comb`, `next_state`, continuous output aliases or self-assignments
+for this controller.
 The outer non-reset branch must test `!busy` before cancel/response/timeout so idle
 ignores all three. Give timeout the same retry-versus-bound decision and state
 updates as a failed response; do not make every timeout immediately pulse done.
