@@ -335,11 +335,15 @@ class ConfiguredRuntimeTests(SelftestHarness, unittest.TestCase):
 
 
 class ModeCompatibilityTests(SelftestHarness, unittest.TestCase):
-    def test_default_mode_and_legacy_meanings_are_unchanged(self):
-        import inspect
+    def test_selftest_defaults_off_and_explicit_modes_remain_available(self):
+        import os
+        from unittest.mock import patch
         from agent import bootstrap
-        source = inspect.getsource(bootstrap.build_runtime)
-        self.assertIn('os.environ.get("AGENT_SELFTEST", "generate")', source)
+        with patch.dict(os.environ, {"LLM_BACKEND": "mock"}, clear=True):
+            self.assertEqual(bootstrap.build_runtime(Limits()).selftest_mode, "off")
+            for mode in ("generate", "auto", "config", "off"):
+                os.environ["AGENT_SELFTEST"] = mode
+                self.assertEqual(bootstrap.build_runtime(Limits()).selftest_mode, mode)
 
     def test_bootstrap_rejects_an_unknown_mode(self):
         for mode in ("configured", "on", ""):

@@ -175,7 +175,7 @@ class RepairRuntimeTests(unittest.TestCase):
             with self.subTest(stage=stage):
                 result, _, archive, model, calls, _ = self.solve(
                     [SOURCE, CORRECT], [(stage, SYNTAX), (None, 'checked')],
-                    limits=Limits(repair_compile_timeout_s=45, repair_other_timeout_s=90))
+                    limits=Limits(max_tokens=8192, repair_compile_timeout_s=45, repair_other_timeout_s=90))
                 self.assertEqual(result['selected_attempt'], 2)
                 self.assertIn('ONLY one complete verilog code fence', model.calls[1][0][0]['content'])
                 # Preparing/recording the call consumes its allowance too.
@@ -184,7 +184,10 @@ class RepairRuntimeTests(unittest.TestCase):
                 self.assertEqual(model.calls[1][1]['max_tokens'], 8192)
                 self.assertEqual(calls, [SOURCE, CORRECT])
                 record = json.loads((archive.path / 'calls/002.json').read_text())
-                self.assertEqual(record['timeout_s'], cap)
+                self.assertEqual(record['timeout_s'], model.calls[1][1]['timeout'])
+                generation = json.loads((archive.path /
+                    'attempts/attempt_002/generation.json').read_text())
+                self.assertEqual(generation['parameters']['timeout_s'], model.calls[1][1]['timeout'])
 
     def test_model_repair_reserves_time_and_does_not_start_when_it_cannot(self):
         result, output, _, model, _, trace = self.solve(

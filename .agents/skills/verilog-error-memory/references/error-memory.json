@@ -2,6 +2,22 @@
   "schema_version": 1,
   "lessons": [
     {
+      "id": "model-call-archive-actual-timeout",
+      "stage": "integration",
+      "keywords": [
+        "test_other_errors_use_complete_source_with_stage_specific_time_caps",
+        "timeout_s",
+        "actual timeout"
+      ],
+      "cause": "The call archive was corrected to record the actual timeout sent to the model after preparation and event-recording overhead, while the integration fixture still expected the nominal 45/90-second cap exactly.",
+      "actions": [
+        "Keep the positive timeout and upper-cap assertions on the model invocation.",
+        "Compare both call archive timeout_s and candidate generation parameters.timeout_s with the exact timeout captured by the recording model; do not restore the nominal cap or add an arbitrary floating-point tolerance."
+      ],
+      "verification": "2026-10-17: the joint regression retained nominal-versus-actual failures for both compile and synthesize repairs. After asserting exact agreement with the captured invocation, tests.integration.test_rtl_repair and tests.integration.test_model_deadline ran 25 tests successfully. Evidence: /tmp/fodex-pr-preparation/fixture-verification.txt.",
+      "limitations": "Software fixture and archive-contract verification only; does not establish real model latency, RTL correctness or target deployment."
+    },
+    {
       "id": "skill-validator-missing-pyyaml",
       "stage": "skill_validation",
       "keywords": [

@@ -108,13 +108,31 @@ def limits_from_env(environment=None, *, manifest=None) -> Limits:
     declared = load_manifest() if manifest is None else manifest
     supplied = dict(os.environ if environment is None else environment)
     resolved = resolve_environment(supplied, manifest=declared)
+    budget = declared['agent'].get('budget', {})
+    if not isinstance(budget, dict):
+        raise ValueError('manifest.agent.budget must be an object')
+    # Scale only manifest defaults for shorter requests. Do not freeze these
+    # defaults into the service environment before the request deadline is known.
+    scale = min(float(resolved['AGENT_DEADLINE_S']) / float(declared['agent']['deadline_s']), 1)
+
+    def setting(name, field, fallback, *, seconds=False):
+        default = budget.get(field, fallback)
+        if seconds and field in budget:
+            default = float(default) * scale
+        return float(supplied.get(name, default))
+
     return Limits(rounds=int(resolved["AGENT_MAX_ROUNDS"]),
                   deadline_s=float(resolved["AGENT_DEADLINE_S"]),
                   reserve_s=float(supplied.get("AGENT_RESERVE_S", "5")),
-                  verification_reserve_s=float(supplied.get("AGENT_VERIFICATION_RESERVE_S", "0")),
-                  repair_compile_timeout_s=float(supplied.get("AGENT_REPAIR_COMPILE_TIMEOUT_S", "0")),
-                  repair_other_timeout_s=float(supplied.get("AGENT_REPAIR_OTHER_TIMEOUT_S", "0")),
-                  repair_verification_reserve_s=float(supplied.get("AGENT_REPAIR_VERIFICATION_RESERVE_S", "30")),
+                  initial_timeout_s=setting('AGENT_INITIAL_TIMEOUT_S', 'initial_timeout_s', 0, seconds=True),
+                  verification_reserve_s=setting('AGENT_VERIFICATION_RESERVE_S', 'verification_reserve_s', 0, seconds=True),
+                  verification_timeout_s=setting('AGENT_VERIFICATION_TIMEOUT_S', 'verification_timeout_s', 0, seconds=True),
+                  repair_compile_timeout_s=setting('AGENT_REPAIR_COMPILE_TIMEOUT_S', 'repair_compile_timeout_s', 0, seconds=True),
+                  repair_other_timeout_s=setting('AGENT_REPAIR_OTHER_TIMEOUT_S', 'repair_other_timeout_s', 0, seconds=True),
+                  repair_verification_reserve_s=setting('AGENT_REPAIR_VERIFICATION_RESERVE_S', 'repair_verification_reserve_s', 30, seconds=True),
+                  decode_tokens_per_s=setting('AGENT_DECODE_TOKENS_PER_S', 'decode_tokens_per_s', 0),
+                  prefill_allowance_s=setting('AGENT_PREFILL_ALLOWANCE_S', 'prefill_allowance_s', 0, seconds=True),
+                  model_context_tokens=int(supplied.get('AGENT_MODEL_CONTEXT_TOKENS', declared['context']['max_model_len'])),
                   max_tokens=int(resolved["AGENT_MAX_TOKENS"]),
                   initial_thinking_budget=(int(supplied["AGENT_INITIAL_THINKING_BUDGET"])
                                            if "AGENT_INITIAL_THINKING_BUDGET" in supplied else None),

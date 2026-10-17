@@ -115,3 +115,6 @@ python -B -m agent.vivado_agent --candidate-only --rtl /path/to/solution.v --top
 CLI 与 HTTP 的默认模型、端点、思考设置和预算来自根目录 `manifest.json`，显式环境覆盖优先。
 当前整题默认 900 秒、输出上限 16384 tokens；自测默认 off，Skills 默认 on。
 官方 Agent 与基线使用同一 manifest 的思考设置。
+
+生成预算按无 MTP 实测保守取 28 tokens/s，首轮最多 540 秒，输出天花板 20480，实际调用受时间和上下文约束。
+验证预留和单次上限各 90 秒，参数及限制见 [生成预算](docs/generation-budget.md)。

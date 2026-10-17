@@ -16,7 +16,7 @@
   "auxiliary_models": [],
   "context": {
     "max_model_len": 32768,
-    "max_output_tokens": 16384,
+    "max_output_tokens": 20480,
     "rope_scaling": null
   },
   "generation": {
@@ -45,11 +45,17 @@
     "max_rounds": 3,
     "deadline_s": 900,
     "selftest": "off",
-    "tools": [
-      "slang",
-      "check_interface",
-      "verify_candidate"
-    ],
+    "budget": {
+      "initial_timeout_s": 540,
+      "verification_reserve_s": 90,
+      "verification_timeout_s": 90,
+      "repair_compile_timeout_s": 0,
+      "repair_other_timeout_s": 0,
+      "repair_verification_reserve_s": 90,
+      "decode_tokens_per_s": 28,
+      "prefill_allowance_s": 30
+    },
+    "tools": ["slang", "check_interface", "verify_candidate"],
     "skills": [
       "rtl-solving-workflow",
       "rtl-run-initialization",

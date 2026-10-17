@@ -51,11 +51,16 @@ class Limits:
     rounds: int = 3
     deadline_s: float = 900
     reserve_s: float = 5
-    max_tokens: int = 16384
+    max_tokens: int = 20480
     context_chars: int = 60_000
     context_tokens: int = 60_000
     guidance_chars: int = DEFAULT_GUIDANCE_CONTEXT_CHARS
+    initial_timeout_s: float = 0
     verification_reserve_s: float = 0
+    verification_timeout_s: float = 0
+    decode_tokens_per_s: float = 0
+    prefill_allowance_s: float = 0
+    model_context_tokens: int = 0
     repair_compile_timeout_s: float = 0
     repair_other_timeout_s: float = 0
     repair_verification_reserve_s: float = 30
@@ -67,9 +72,14 @@ class Limits:
             if budget is not None and (type(budget) is not int or budget <= 0):
                 raise ValueError("Thinking budget requires a positive integer")
         for value in (self.repair_compile_timeout_s, self.repair_other_timeout_s,
-                      self.repair_verification_reserve_s):
+                      self.repair_verification_reserve_s, self.initial_timeout_s,
+                      self.verification_timeout_s, self.prefill_allowance_s):
             if not math.isfinite(value) or not 0 <= value <= 3600:
-                raise ValueError("Repair budgets must be finite and between 0 and 3600 seconds")
+                raise ValueError("Phase budgets must be finite and between 0 and 3600 seconds")
+        if not math.isfinite(self.decode_tokens_per_s) or not 0 <= self.decode_tokens_per_s <= 10000:
+            raise ValueError('Decode rate must be finite and between 0 and 10000 tokens/s')
+        if type(self.model_context_tokens) is not int or not 0 <= self.model_context_tokens <= 1000000:
+            raise ValueError('Model context must be a nonnegative integer token count')
         if not 1 <= self.rounds <= 4:
             raise ValueError("Use one generation plus at most three repair attempts")
         if not 0 <= self.reserve_s < self.deadline_s <= 3600:
@@ -82,6 +92,16 @@ class Limits:
                 or not 1000 <= self.context_tokens <= 1_000_000
                 or not 1 <= self.guidance_chars <= self.context_chars):
             raise ValueError("Invalid model output or context budget")
+
+    def output_tokens_for(self, timeout_s: float, estimated_input_tokens: int) -> int:
+        """A conservative request allowance, never a prediction of correctness."""
+        tokens = self.max_tokens
+        if self.decode_tokens_per_s:
+            tokens = min(tokens, math.floor(max(timeout_s - self.prefill_allowance_s, 0)
+                                            * self.decode_tokens_per_s))
+        if self.model_context_tokens:
+            tokens = min(tokens, self.model_context_tokens - estimated_input_tokens)
+        return max(tokens, 0)
 
 
 class Runtime:
@@ -153,7 +173,18 @@ class Runtime:
                             "max_repair_attempts": self.limits.rounds - 1,
                             "max_total_candidates": self.limits.rounds,
                             "max_guidance_context_chars": self.limits.guidance_chars,
-                            "max_estimated_context_tokens": self.limits.context_tokens},
+                            "max_estimated_context_tokens": self.limits.context_tokens,
+                            "generation_budget": {
+                                "initial_timeout_s": self.limits.initial_timeout_s,
+                                "verification_reserve_s": self.limits.verification_reserve_s,
+                                "verification_timeout_s": self.limits.verification_timeout_s,
+                                "repair_compile_timeout_s": self.limits.repair_compile_timeout_s,
+                                "repair_other_timeout_s": self.limits.repair_other_timeout_s,
+                                "repair_verification_reserve_s": self.limits.repair_verification_reserve_s,
+                                "max_output_tokens": self.limits.max_tokens,
+                                "decode_tokens_per_s": self.limits.decode_tokens_per_s,
+                                "prefill_allowance_s": self.limits.prefill_allowance_s,
+                                "model_context_tokens": self.limits.model_context_tokens}},
                  "publication_policy": {"allow_unverified": self.allow_unverified},
                  "capabilities": {"model": {"identity": self.model.name,
                                              "profile": "temperature-0"},
@@ -524,6 +555,8 @@ class Runtime:
         hard_deadline = (started + self.limits.deadline_s if hard_deadline is None
                          else min(hard_deadline, started + self.limits.deadline_s))
         work_deadline = hard_deadline - self.limits.reserve_s
+        initial_deadline = (min(work_deadline, started + self.limits.initial_timeout_s)
+                            if self.limits.initial_timeout_s else work_deadline)
         self._validate_routes()
         candidate = ""
         feedback = ""
@@ -840,6 +873,10 @@ class Runtime:
                     break
                 call_timeout = model_budget()
                 verification_reserve = self.limits.verification_reserve_s
+                if parent_attempt is None:
+                    # Invalid-format retries share the original first-candidate
+                    # deadline; a retry cannot buy another full initial phase.
+                    call_timeout = min(call_timeout, initial_deadline - time.monotonic())
                 if call_timeout <= 0:
                     stop = "verification_budget_reserved"
                     events.emit("llm", "skipped", round=round_number, stage=stage_name,
@@ -879,6 +916,15 @@ class Runtime:
                 if actual_timeout <= 0:
                     stop = "deadline"
                     break
+                call_max_tokens = self.limits.output_tokens_for(
+                    actual_timeout, prompt_manifest['estimated_input_tokens'])
+                if call_max_tokens <= 0:
+                    stop = 'generation_budget_exhausted'
+                    events.emit('llm', 'skipped', round=round_number, stage=stage_name,
+                                reason=stop, timeout_s=actual_timeout,
+                                prefill_allowance_s=self.limits.prefill_allowance_s,
+                                model_context_tokens=self.limits.model_context_tokens)
+                    break
                 try:
                     generation_options = {}
                     thinking_budget = (self.limits.initial_thinking_budget if parent_attempt is None
@@ -886,14 +932,14 @@ class Runtime:
                     if thinking_budget is not None:
                         generation_options["thinking_budget"] = thinking_budget
                     reply = self.model.complete(context, timeout=actual_timeout,
-                                                max_tokens=self.limits.max_tokens,
+                                                max_tokens=call_max_tokens,
                                                 **generation_options)
                 except ModelError as exc:
                     events.emit("llm", "result", round=round_number, rc=1,
                                 excerpt=str(exc), stage=stage_name,
                                 exception_type=type(exc).__name__,
                                 elapsed_s=time.monotonic() - call_started,
-                                timeout_s=call_timeout,
+                                timeout_s=actual_timeout, max_tokens=call_max_tokens,
                                 context_manifest=prompt_manifest)
                     stop = "model_error"
                     break
@@ -907,12 +953,14 @@ class Runtime:
                             cache_write_tokens_in=reply.cache_write_tokens_in,
                             finish_reason=reply.finish_reason,
                             reasoning_tokens=reply.reasoning_tokens,
+                            max_tokens=call_max_tokens, timeout_s=actual_timeout,
                             elapsed_s=time.monotonic() - call_started, stage=stage_name,
                             context_manifest=measured_context)
                 archive.write_record(f"calls/{round_number:03d}.json",
                                      {"messages": context, "response": asdict(reply),
                                       "context_manifest": measured_context,
-                                      "stage": code_stage, "timeout_s": call_timeout,
+                                      "stage": code_stage, "timeout_s": actual_timeout,
+                                      "max_tokens": call_max_tokens,
                                       "skills_enabled": self.skills_enabled,
                                       "stage_skill": stage_skill.identity() if stage_skill else None,
                                       "skill_projection": skill_projection})
@@ -942,8 +990,8 @@ class Runtime:
                 generation_record = {"model_name": reply.model,
                                      "model_version": "provider-unspecified",
                                      "parameters": {"temperature": 0.0,
-                                                    "max_tokens": self.limits.max_tokens,
-                                                    "timeout_s": call_timeout},
+                                                    "max_tokens": call_max_tokens,
+                                                    "timeout_s": actual_timeout},
                                      "response_chars": len(reply.content),
                                      "context_manifest": measured_context,
                                      "prompt": json.dumps(context, ensure_ascii=False),
@@ -1167,12 +1215,15 @@ class Runtime:
             use_stage(static_next)
             persist_state(state)
             allow_latches = "level_sensitive_storage" in problem["retrieval_features"]
+            verification_deadline = (min(work_deadline,
+                                         time.monotonic() + self.limits.verification_timeout_s)
+                                     if self.limits.verification_timeout_s else work_deadline)
             verification_plan = self._verification_plan(
                 attempt_record=attempt_record, digest=digest, top=top, bench=bench,
                 allow_latches=allow_latches,
                 remaining_s=(min(REPAIR_COMPILE_TIMEOUT_CAP_S,
                                  max(remaining() - self.limits.repair_verification_reserve_s, 0))
-                             if diagnostic_only else remaining()),
+                             if diagnostic_only else verification_deadline - time.monotonic()),
                 diagnostic_only=diagnostic_only)
             archive.write_record(
                 f"attempts/attempt_{attempt:03d}/verification-plan.json", verification_plan)
@@ -1188,13 +1239,14 @@ class Runtime:
                     break
             events.emit("verify_candidate", "started", round=round_number)
             verification_started = time.monotonic()
-            tool_timeout = remaining()
+            tool_timeout = min(remaining(), verification_deadline - time.monotonic())
             if tool_timeout <= 0:
                 stop = "deadline"
                 break
             if diagnostic_only:
                 diagnostic_timeout = min(diagnostic_timeout,
-                                         tool_timeout - self.limits.repair_verification_reserve_s)
+                                         tool_timeout,
+                                         remaining() - self.limits.repair_verification_reserve_s)
                 if diagnostic_timeout <= 0:
                     stop = "static_unknown"
                     break
