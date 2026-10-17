@@ -280,7 +280,7 @@ AGENT_SELFTEST=config ./run.sh <input_dir> <output_dir>
 ```
 
 `requirements.txt` 固定 jsonschema 4.26.0 及其依赖；只有 `config` 分支按需导入它。
-默认 `generate` 和现有 `off/auto` 模式保持兼容。配置客户端使用同一端点、模型与鉴权，
+自测默认 `off`；显式 `generate/auto/config` 保持各自原有语义。配置客户端使用同一端点、模型与鉴权，
 请求关闭思考；配置调用最多 20 秒、1024 输出 token，并为后续验证保留 60 秒。
 供应方是否执行关闭思考参数必须实测，不能由宿主参数推断。
 

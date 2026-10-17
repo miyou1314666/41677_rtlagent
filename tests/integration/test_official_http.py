@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 
 from agent import bootstrap, config
 from agent.models.chat import ChatClient
+from serve.health import Readiness, measure_vram_gb
 from serve.job import JobResult, JobRunner
 from serve.service import SolveRequest
 from tests.integration import test_service as fixture
@@ -118,7 +119,30 @@ class OfficialStartupTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "thinking budget"):
             config.validate_official_environment(environment)
 
+    def test_live_sysfs_sample_supplies_health_without_monitor_file(self):
+        client = ChatClient("http://127.0.0.1:8000/v1", MODEL)
+        from tests.integration.test_service import FakeOpener
+        with patch("serve.health.urllib.request.build_opener", return_value=FakeOpener({"data": [{"id": MODEL}]})), \
+                patch("serve.health.measure_vram_gb", return_value=22.5) as sample:
+            self.assertTrue(Readiness(client)()["ready"])
+            self.assertEqual(Readiness(client)()["vram_gb"], 22.5)
+        self.assertEqual(sample.call_count, 2)
+        with patch("serve.health.Path.glob", return_value=[Path('/dev/dri/renderD128')]), \
+                patch("serve.health.Path.read_text", return_value="22500000000\n"):
+            self.assertEqual(measure_vram_gb(), 22.5)
 
+    def test_health_fails_closed_on_missing_tools_invalid_or_over_budget_gpu(self):
+        from tests.integration.test_service import FakeOpener
+        client = ChatClient("http://127.0.0.1:8000/v1", MODEL)
+        with patch("serve.health.urllib.request.build_opener") as opener:
+            result = Readiness(client, availability=lambda: Mock(status="unavailable"))()
+            self.assertFalse(result["ready"])
+            opener.assert_not_called()
+        for value in (0, -1, 32.01, float('nan'), float('inf')):
+            with self.subTest(vram=value), \
+                    patch("serve.health.urllib.request.build_opener", return_value=FakeOpener({"data": [{"id": MODEL}]})), \
+                    patch("serve.health.measure_vram_gb", return_value=value):
+                self.assertFalse(Readiness(client)()["ready"])
 
     def test_cli_cleans_private_eda_directory_after_startup_failure(self):
         from agent.main import main

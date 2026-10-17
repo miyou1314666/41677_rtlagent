@@ -167,7 +167,9 @@ def main(argv=None):
         config = ServiceConfig(args.work_root, client.name, os.environ.get("FPGACHINA_TOKEN", ""),
                                environment, max_deadline_s=args.max_deadline_s,
                                response_reserve_s=args.response_reserve_s)
-        service = SolveService(config, health_provider=Readiness(client, args.telemetry_file))
+        availability, _, _ = verification_backend(freeze=True)
+        service = SolveService(config, health_provider=Readiness(
+            client, args.telemetry_file, availability=availability))
         server = create_server(config, service, port=args.port)
     except ValueError as exc:
         parser.error(str(exc))
