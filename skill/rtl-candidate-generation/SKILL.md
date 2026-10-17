@@ -454,7 +454,7 @@ using this branch structure; do not leave later assignments that override it.
 The loader hashes this complete UTF-8 Skill file for runtime identity and archives
 that full-file hash. The body of `Model Instructions` is the `core` pack projected
 into every generation call. `Conditional Model Instructions` is the canonical
-shared source for twelve specialist packs. The host ranks positive
+shared source for fifteen specialist packs. The host ranks positive
 ProblemDefinition feature matches and injects at most two packs into generation
 and later repair calls in the same candidate chain; it never expands them into
 another full Skill. A one-entry ready/valid contract selects the generic

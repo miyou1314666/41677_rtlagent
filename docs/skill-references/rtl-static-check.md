@@ -55,6 +55,14 @@ counter_transition_pulse 只在原题明确规定命名脉冲“仅在 1 到 0�
 条件生成规则和后续行为验证负责，不把特定序列答案硬编码进静态检查。所有命中继续
 沿已有静态失败修复路线，没有新增模型调用入口；pass 只表示精确反模式未出现。
 
+2026-10-13 的新 t10 Skill-on 候选收到序列专项包后仍生成字面状态机：复位态只能写入
+`4'b1000` 等状态，而唯一拉高 `match_pulse` 的 `4'b1001` 从未被写入，冻结 Icarus oracle
+在 T10.5 报漏检。新增 `sequence_match_reachability` 会拒绝两类精确反模式：历史/前缀寄存器
+已经等于完整字面模式后才拉高脉冲（漏掉当前接受位，晚一拍），以及 case 选择器为简单标识符、
+所有状态赋值都是已知字面量时“匹配 case 标签不在任何 RHS 中”的可证明不可达分支。窗口实现
+和独立 golden 通过，计算/enum/next-state 编码保持 deferred。它不证明一般前缀、失配或重叠
+语义，完整功能仍由独立行为 oracle 判定。
+
 同日后续双入口 FIFO/超时重试题回放显示：FIFO 的多过程输出 owner 已由既有门禁命中，
 但缺少结构规则导致修复重复；重试候选则在 failed-bound 分支保留了旧 `wait_count`，仍被
 静态判 passed。当前新增 `retry_terminal_wait_clear`，只在题面明确写出上限清零时检查
@@ -99,6 +107,27 @@ clears ...”及“Clear ... on new start”。适用条件现覆盖这三种等
 timeout 还总是完成失败而不走剩余重试。`retry_undriven_state` 现同时识别使用但未声明的
 `current_/latched_/saved_` 语义 shadow；新增 `retry_idle_scope` 与 `retry_timeout_path` 分别覆盖
 明确的 idle-ignore 和 timeout-retry 合同。三个门禁在失败候选上同时命中，golden 均通过。
+
+2026-10-13 的 t11 修复复测生成了功能正确的
+`attempts_used < (3'd1 + max_retries_latched)`。旧门禁只识别 limit 在加号左侧的写法，未绑定该
+等价比较，随后又因 `attempt_pulse` 名含 attempt 而把脉冲误作 used counter，错误报告
+`FODEX-STATIC-RETRY-PATH-MISSING-001`。当前门禁同时识别 `limit + 1` 与 `1 + limit`，且后备计数
+搜索排除 pulse 名；新增回归覆盖交换律正控与 pulse-only 非计数控制。原 Skill-on 候选在修复后
+通过全部适用静态门，并通过冻结 Icarus t11 oracle；该文本门禁通过本身仍不证明一般功能。
+
+同日从零复测又暴露了相邻但独立的脉冲缺口：Skill-on 候选把两条默认清零都放在 busy arm，
+事务完成后的下一拍已进入 idle 且 `start=0`，`done_pulse` 因无赋值继续保持为一。新增
+`retry_event_pulse_defaults` 仅在题面明确要求两个具名脉冲每个非复位边沿默认清零时运行；
+对平衡的同步复位 idle/start 结构，它只拒绝可证明的 no-start 保持路径，并接受非复位祖先
+默认、idle arm 默认或显式 no-start 清零。失败候选回放必须命中，补上祖先默认的正控必须
+通过；一般状态机和无法识别的控制流仍交给行为验证。
+
+紧接着的冻结重跑暴露了边界运算符组合缺口：候选用
+`attempts_used <= (max_retries + 1)`，在 R=0 时多发一次；旧门禁一见 `+1` 就判安全，没有区分
+严格 `< 1+R` 与非严格 `<= 1+R`。同一候选还绕过了题面明确的单一 `max_retries` 锁存，因为
+旧 `retry_latched_limits` 只接受“both limits”触发短语。当前门禁把 `used <= R`、`used < R+1`
+和 `used < 1+R` 作为三种合法窄形状，拒绝 `used <= 1+R`；limit 门按题面实际点名的一项或
+两项运行。新增负控复现多一次和实时输入，既有合法三式保持正控。
 
 详细规则：[checks.md](../../skill/rtl-static-check/references/checks.md)、[handoff.md](../../skill/rtl-static-check/references/handoff.md)。
 

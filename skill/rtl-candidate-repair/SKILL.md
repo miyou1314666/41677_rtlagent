@@ -1,6 +1,6 @@
 ---
 name: rtl-candidate-repair
-description: Produce one corrected RTL candidate from the original task, previous source, compact candidate-owned observation and optional ErrorGuidance. Follow the host's complete-source or strict-patch output policy, preserve the interface and required behavior, and return a reconstructable source for fresh checks.
+description: Produce one corrected RTL candidate from the original task, optional previous source, compact candidate-owned observation and optional ErrorGuidance. Follow the host's complete-source or strict-patch output policy, preserve the interface and required behavior, and return a reconstructable source for fresh checks.
 ---
 
 # RTL Candidate Repair
@@ -45,6 +45,14 @@ complete source instead. Return no prose or both forms.
 
 ## Maintainer Reference
 
+After a model repair repeats an archived failed source, the host may use its
+existing single bounded response retry to request reconstruction from the
+unchanged specification instead of projecting the failed implementation again.
+The original parent, hash, observation and repair lineage remain archived. This
+retry requires complete source and still uses the same static/Vivado gates,
+round limit, deadline and verification reserve in both Skill modes; it neither
+resamples indefinitely nor substitutes hidden judge input.
+
 The loader hashes this complete UTF-8 Skill file for runtime identity and archives
 that full-file hash. Only the body of `Model Instructions` is the repair Skill's
 constant projection. Feature-matched RTL domain rules are reused from candidate
@@ -71,7 +79,10 @@ retain strict-patch preference. Both representations remain accepted with the
 same strict reconstruction checks. Model repair time is capped at 45 seconds for
 static/compile errors and 90 seconds for other stages, while retaining 30 seconds
 of the remaining work budget for checks. Initial generation keeps its existing
-budget. The host rejects invalid, incomplete or repeated output. Only a complete
+budget. The host rejects invalid, incomplete or repeated output. One repeated
+model repair can receive rejection feedback and one more call within the existing
+round limit; another repeat stops. No repeated source is re-archived or reverified.
+Only a complete
 child crosses into the archive and tools; the method, response format, edit
 evidence and bounded source diff are recorded. The child always returns to static
 checking and the configured Vivado plan; parent evidence is never reused as proof

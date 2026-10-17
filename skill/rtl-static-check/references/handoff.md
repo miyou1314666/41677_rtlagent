@@ -27,7 +27,7 @@ hashes, tool outcomes or artifact references.
   },
   "gates": [
     {
-      "name": "source_support | interface | saturating_add_width | counter_transition_pulse | source_delimiters | reset_event_control | mixed_output_drivers | memory_read_write_exclusion | elastic_consume_first | two_entry_fifo_structure | retry_undriven_state | retry_public_state_ownership | retry_attempt_bound | retry_latched_limits | retry_idle_scope | retry_timeout_path | retry_terminal_wait_clear | retry_start_clears_result",
+      "name": "source_support",
       "status": "passed | failed | unavailable | unknown",
       "diagnostic_code": "stable_code_or_null",
       "summary": "bounded factual observation",

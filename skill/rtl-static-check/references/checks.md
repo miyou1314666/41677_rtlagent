@@ -6,10 +6,22 @@ result records that scope; a richer checklist does not add a parser to the host.
 The current runtime has the `source_support`, `interface`, and conditional narrow
 source-hazard gates described in the parent `SKILL.md`. These include the existing
 `saturating_add_width` and `counter_transition_pulse` checks plus the literal
-delimiter, reset-event, output-driver, memory, elastic-buffer and retry-controller
-checks, including exact two-entry FIFO structure, retry public-state mirrors and
-latched limits, busy-only event scope, retry-path presence, and the explicit terminal wait-count clear. Hierarchy, parameters
-and general lint below remain review guidance for a
+delimiter, reset-event, explicit cleared-output-value, direct unsigned
+arithmetic-right-shift and dual-mode logical-only shift, invalid specialized
+event/negative-literal syntax,
+output-driver, same-edge nonblocking next-shadow (including one-level public
+aliases), packed-BCD increment, new-binary Gray encoding, memory, elastic-buffer
+and retry-controller checks, plus narrow asserted/zero-fallback priority-order and round-robin
+grant/pointer encodings,
+including a literal sequence match-state reachability proof, exact
+two-entry FIFO structure, retry public-state mirrors and
+latched limits, busy-only event scope, retry-path presence, commuted plus-one retry
+bounds with strict/non-strict operator pairing, explicit terminal wait-count
+clear, and a proven idle no-start event-pulse
+retention path when the prompt requires non-reset defaults. The pulse check accepts
+a dominating non-reset zero default, an idle-arm zero default, or an explicit
+no-start zero arm; a clear that exists only while busy does not cover the next idle
+edge. Hierarchy, parameters and general lint below remain review guidance for a
 future or separately configured checker.
 
 ## Source and Module Checks
@@ -21,9 +33,12 @@ Preserve the original line mapping when preprocessing is used.
 Identify the design top from `ProblemDefinition`, then resolve its hierarchy.
 Helper modules in the same source are normal for this project. Count definitions
 with a syntax-aware checker when available. The current literal-delimiter precheck
-can reject an unmatched parenthesis, bracket or brace in a simple non-macro source;
-its pass cannot establish compilability, reachability or complete hierarchy
-resolution.
+can reject an unmatched parenthesis, bracket or brace in a simple non-macro source.
+A separate sequence-only gate rejects a pulse guarded by a history/prefix register
+already equaling the full literal pattern, which is one accepted edge late. It can
+also prove one match-state case item unreachable when every assignment to the
+simple selector is a known literal and none writes that label. Passes do not
+establish general compilability, FSM reachability or complete hierarchy resolution.
 
 Classify a missing dependency by what is actually missing:
 
