@@ -29,7 +29,13 @@ complete synthesizable RTL with no overlapping drivers.
   success; check missing, reordered and repeated tokens, stalls, completion
   reset/abort and required effects of the final token.
 
-Use nonblocking assignments for state. Reset timing is
+Use one clocked owner per state/output. Nonblocking right-hand sides see the
+pre-edge value: never do `next_x <= expression; x <= next_x` on one edge; it adds
+a cycle and may expose an uninitialized value. Assign the result directly, or
+compute next state with blocking assignments in a combinational process. Never
+clock a `next_state` register. Default pulses low before branches. Reuse one
+next count for its register and boundary comparison.
+Reset timing is
 behavior: test a synchronous reset inside clock-only event control and never
 add a reset edge; for an asynchronous reset add only the specified assertion
 edge and polarity. Never infer asynchronous reset from a name or template or

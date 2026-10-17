@@ -123,7 +123,8 @@ class SkillSelectionTests(unittest.TestCase):
                          ["event_qualification", "retry_accounting", "sequence_prefix"])
         self.assertLess(len(selected), len(skill.model_instructions))
         for text in ("Preserve every required behavior", "Check formula operators",
-                     "Return only one complete", "Declare signals", "Use nonblocking"):
+                     "Return only one complete", "Declare signals",
+                     "Nonblocking right-hand sides see the"):
             self.assertIn(text, selected)
         self.assertIn("Give each retry counter", skill.model_instructions)
         self.assertEqual(record["selected_sha256"], hashlib.sha256(selected.encode()).hexdigest())

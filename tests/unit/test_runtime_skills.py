@@ -77,6 +77,8 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 "highest authority",
                 "Implement every specified mode",
                 "overlapping drivers",
+                "Nonblocking right-hand sides see the\npre-edge value",
+                "Never\nclock a `next_state` register",
                 "old=1,input=1",
                 "exactly\n  `1+R` attempts",
                 "missing, reordered and repeated tokens",
@@ -87,7 +89,7 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 "smallest change that removes the cause",
                 "Environment, license\nand board-configuration failures",
                 "changing a\n  temporary does not recompute",
-                "exactly `1+R` attempts",
+                "the `1+R` total allowance",
                 "missing, reordered and repeated tokens",
                 "Never alter constraints",
                 "one `diff` fence with exact headers",
@@ -106,7 +108,7 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 self.assertLess(len(skill.model_instructions), len(full_bytes.decode("utf-8")))
                 if name == "rtl-candidate-generation":
                     self.assertGreaterEqual(len(skill.model_instructions), 800)
-                    self.assertLessEqual(len(skill.model_instructions), 1800)
+                    self.assertLessEqual(len(skill.model_instructions), 2200)
                     self.assertEqual(
                         [pack_id for pack_id, _ in skill.conditional_rule_packs],
                         list(CONDITIONAL_RULE_PACK_IDS),
