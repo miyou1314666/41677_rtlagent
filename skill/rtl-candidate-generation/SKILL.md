@@ -304,6 +304,37 @@ endmodule
 
 ### retry_controller
 
+First distinguish a busy/completed-response controller from a protocol with
+separate waiting and retry-gap phases. A `busy` bit cannot distinguish two
+phases that both require busy high. Use the specified phases with distinct,
+representable encodings; do not collapse a retry gap into idle or clear the
+transaction's retry accounting by taking the idle-start path.
+
+For an explicit WAIT/GAP protocol, apply these rules only as specified:
+- On entering a phase with zero elapsed edges, count its subsequent edges;
+  do not also count the entry edge. For a positive limit N and zero initial
+  elapsed count, the Nth counted edge has old elapsed N-1. Handle zero limits
+  separately according to the task; do not invent their meaning.
+- If success requires K consecutive acknowledged WAIT samples, require ack on
+  the current sample as well as the completing streak count. A low ack clears
+  the streak and cannot succeed even when K=1. Do not count ack on start or
+  GAP-to-WAIT when those edges are explicitly excluded. Apply the stated
+  success/expiration/cancel priority.
+- For IDLE/WAIT/GAP with req=(phase==WAIT), busy=(phase!=IDLE), either decode
+  the registered phase continuously or update registered outputs on the same
+  edge as the phase. With registered outputs, assign them in the SAME branch
+  as the destination phase: IDLE-to-WAIT and
+  GAP-to-WAIT set `req <= 1; busy <= 1;`; WAIT-to-GAP sets
+  `req <= 0; busy <= 1;`; any transition to IDLE sets both zero. This includes
+  reset, cancel, success and exhausted retries. Hold the phase's values on
+  non-transition edges. Do not set outputs only at the top of each old-state
+  case arm: `IDLE: if (start) state <= WAIT;` alone leaves outputs in IDLE.
+  Clocking a decode of the old phase into an output register adds one cycle
+  and violates this mapping. Use one driver per output. These assignments
+  apply to this phase-output mapping, not separately specified request pulses.
+
+The following single-busy branch recipe and code fragments apply only when no
+separate WAIT/GAP phase is required. They do not replace the phase rules above.
 Use exactly one clocked process for controller state and every public registered
 output; do not add an output-maintenance process, continuous self-assignment or
 mirror counter. The following branch recipe applies to captured transaction
