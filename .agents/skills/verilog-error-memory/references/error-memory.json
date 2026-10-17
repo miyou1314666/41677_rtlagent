@@ -2,6 +2,22 @@
   "schema_version": 1,
   "lessons": [
     {
+      "id": "http-shell-entry-fixture-coreutils-path",
+      "stage": "integration",
+      "keywords": [
+        "run.sh",
+        "mkdir: command not found"
+      ],
+      "cause": "An HTTP end-to-end fixture hid Vivado by replacing PATH with an empty directory. After workers were correctly routed through the shell entry point, that fixture also hid mkdir and dirname, so the entry failed before invoking the model.",
+      "actions": [
+        "Preserve the shell entry point; do not bypass it to make the test pass.",
+        "Give the fixture coreutils and the selected Python interpreter without adding Vivado installation directories.",
+        "Rerun HTTP submission, authenticated polling, agent and unchanged baseline requests against the loopback fake model; retain output, trace and configuration assertions."
+      ],
+      "verification": "2026-10-17: restricted-PATH reproduction reported mkdir: command not found. tests.integration.test_service.ManagedServiceEndToEndTests and tests.integration.test_official_http then passed all 8 tests, including three fake-model completions, unchanged baseline isolation, concurrent nonce deduplication, queued expiration, 210 sequential requests and grandchild reaping.",
+      "limitations": "Developer HTTP fixture configuration only; this does not prove real GPU, Vivado, Docker or public-tunnel deployment."
+    },
+    {
       "id": "model-call-archive-actual-timeout",
       "stage": "integration",
       "keywords": [

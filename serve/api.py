@@ -13,6 +13,7 @@ import time
 from agent.models.chat import ChatClient
 import agent.config as runtime_config
 from serve.health import Readiness
+from serve.processes import enable_subreaper
 from serve.service import ServiceConfig, ServiceError, SolveRequest, SolveService
 
 
@@ -155,6 +156,7 @@ def main(argv=None):
     try:
         runtime_config.validate_official_environment(environment, manifest=manifest)
         environment["FODEX_OFFICIAL_RUN"] = "1"
+        enable_subreaper()
         client = ChatClient.from_env(environment=environment, generation=manifest.get("generation"))
         config = ServiceConfig(args.work_root, client.name, os.environ.get("FPGACHINA_TOKEN", ""),
                                environment, max_deadline_s=args.max_deadline_s,

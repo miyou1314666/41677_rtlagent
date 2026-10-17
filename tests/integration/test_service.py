@@ -445,10 +445,9 @@ class JobTests(unittest.TestCase):
                 runner(mode="agent", out_dir=agent_out, **common)
                 runner(mode="baseline", out_dir=baseline_out, **common)
             calls = [item.args[0] for item in run.call_args_list]
-            self.assertIn("-m", calls[0])
-            self.assertIn("agent.main", calls[0])
-            self.assertEqual(Path(calls[1][2]).name, "baseline.py")
-            self.assertEqual(calls[1][-1], "rtl")
+            self.assertEqual(Path(calls[0][1]).name, "run.sh")
+            self.assertEqual(Path(calls[1][1]).name, "run_baseline.sh")
+            self.assertEqual(calls[0][0], "/bin/bash")
             environments = [item.kwargs["environment"] for item in run.call_args_list]
             self.assertEqual(environments[0]["MODEL_NAME"], environments[1]["MODEL_NAME"])
             self.assertEqual(environments[0]["LLM_API_KEY"], environments[1]["LLM_API_KEY"])
@@ -462,7 +461,7 @@ class JobTests(unittest.TestCase):
             self.assertNotIn("hard_timeout", baseline_call.kwargs)
             self.assertIn("EDA_TMP", environments[0])
             self.assertNotIn("EDA_TMP", environments[1])
-            self.assertEqual(len(list(root.glob("eda-*"))), 1)
+            self.assertEqual(len(list(root.glob("eda-*"))), 0)
             self.assertEqual(json.loads((root / "job-result.json").read_text()), {
                 "returncode": 0, "timed_out": False, "elapsed_s": 0.01,
                 "cleanup_error": None,
@@ -519,10 +518,11 @@ class JobTests(unittest.TestCase):
             process.wait.side_effect = wait
             with patch("serve.job.time.monotonic", side_effect=lambda: clock["now"]), \
                     patch("serve.job.subprocess.Popen", side_effect=start), \
-                    patch("serve.job._kill_group", side_effect=cleanup):
+                    patch("serve.job._kill_group", side_effect=cleanup), \
+                    patch("serve.job.os.killpg") as terminate:
                 result = run_job(["worker"], cwd=root, log=root / "worker.log", environment={},
                                  timeout=2, grace_s=6, hard_timeout=8)
-            process.terminate.assert_called_once()
+            terminate.assert_called_once_with(process.pid, signal.SIGTERM)
             process.wait.assert_called_once_with(timeout=5.0)
             self.assertTrue(result.timed_out)
             self.assertEqual(result.elapsed_s, 8.0)
@@ -574,7 +574,8 @@ class JobTests(unittest.TestCase):
             process.wait.side_effect = wait
             with patch("serve.job.time.monotonic", side_effect=lambda: clock["now"]), \
                     patch("serve.job.subprocess.Popen", return_value=process), \
-                    patch("serve.job._kill_group", side_effect=cleanup):
+                    patch("serve.job._kill_group", side_effect=cleanup), \
+                    patch("serve.job.os.killpg"):
                 result = run_job(["worker"], cwd=root, log=root / "worker.log", environment={},
                                  timeout=15, grace_s=5, hard_timeout=20, cancelled=cancelled)
             process.wait.assert_called_once_with(timeout=4.0)
@@ -587,6 +588,7 @@ class JobTests(unittest.TestCase):
         canonical = data.replace(b"\r\n", b"\n")
         self.assertNotIn(b"\r", canonical)
         digest = hashlib.sha256(canonical).hexdigest()
+        # Official rtlagent2026 f7a8bd4, example/baseline.py (2026-10-17).
         self.assertEqual(digest, "17aaa609d4dbd36a94d1390e39f769394448f8588f3ccdd2bd37db9e34ed05e2")
 
     def test_run_job_returns_normally_and_preserves_nonzero_exit(self):
@@ -732,7 +734,8 @@ endmodule
             self.addCleanup(stop_model_server)
             base_url = f"http://127.0.0.1:{model_server.server_port}/v1"
             environment = {
-                "PATH": str(empty_path),
+                # Shell entry points require coreutils; no Vivado directories are exposed.
+                "PATH": str(empty_path) + os.pathsep + "/usr/bin:/bin",
                 "LLM_BASE_URL": base_url,
                 "MODEL_NAME": MODEL,
                 "AGENT_SELFTEST": "generate",
@@ -769,7 +772,9 @@ endmodule
                                        headers={"Authorization": "Bearer " + token,
                                                 "Content-Type": "application/json"})
                     response = connection.getresponse()
-                    return response.status, json.loads(response.read())
+                    admitted = json.loads(response.read())
+                    self.assertEqual(response.status, 200)
+                    return response.status, admitted
                 finally:
                     connection.close()
 
@@ -798,7 +803,8 @@ endmodule
             self.assertFalse(any(event.get("tool") in {"selftest", "verify_candidate", "check_interface"}
                                  for event in baseline_events))
 
-            workspaces = sorted(path for path in (root / "work").iterdir() if path.is_dir())
+            workspaces = sorted(path for path in (root / "work").iterdir()
+                                if path.is_dir() and (path / "request.json").is_file())
             self.assertEqual(len(workspaces), 2)
             self.assertNotEqual(workspaces[0], workspaces[1])
             records = [json.loads((path / "request.json").read_text()) for path in workspaces]
@@ -826,6 +832,10 @@ endmodule
             self.assertEqual(sum(request[1] == "/v1/chat/completions"
                                  for request in completion_requests), 3)
             baseline_payload = completion_requests[-1][3]
+            self.assertTrue(all(request[3]["chat_template_kwargs"]["enable_thinking"]
+                                for request in completion_requests))
+            self.assertTrue(all(request[3]["reasoning_effort"] == "medium"
+                                for request in completion_requests))
             self.assertEqual(len(baseline_payload["messages"]), 2)
             self.assertIn("Implement TopModule", baseline_payload["messages"][1]["content"])
 

@@ -281,6 +281,8 @@ class TraceSafetyTests(unittest.TestCase):
 class DeadlineConfigurationTests(unittest.TestCase):
     def test_environment_and_cli_limits_reach_request_validation(self):
         for extra, environment, expected in [
+                ([], {}, 900),
+                ([], {"AGENT_DEADLINE_S": "600"}, 600),
                 ([], {"FODEX_MAX_DEADLINE_S": "600"}, 600),
                 (["--max-deadline-s", "900"], {"FODEX_MAX_DEADLINE_S": "600"}, 900),
                 (["--max-deadline-s", "3600"], {}, 3600)]:

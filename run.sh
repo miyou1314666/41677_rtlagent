@@ -16,7 +16,9 @@ output_dir="$(cd "$2" && pwd)"
 # 官方平台未预设授权变量；调用者显式配置的值优先。
 export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-2100@vivado-lic.fpgachina.svc.cluster.local}"
 export FLEXLM_TIMEOUT="${FLEXLM_TIMEOUT:-300000000}"
-
+export EDA_TMP="${EDA_TMP:-/var/tmp/eda}"
+# Keep per-task tool processes in this task's group for external timeout cleanup.
+export FODEX_MANAGED_PROCESS_GROUP=1
 export FODEX_OFFICIAL_RUN=1
 
 # 定位并切到项目根目录
