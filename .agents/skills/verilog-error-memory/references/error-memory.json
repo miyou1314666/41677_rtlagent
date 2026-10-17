@@ -225,16 +225,18 @@
         "WinError 2",
         "SIGKILL",
         "baseline_script_hash_matches_official_contract",
-        "Shell/process-group execution is a POSIX contract"
+        "Shell/process-group execution is a POSIX contract",
+        "Vivado result inputs do not match the archived candidate"
       ],
       "cause": "POSIX shell and process-group tests were run as native Windows processes; Windows checkout also converted the unchanged official baseline to CRLF. Fake worker text files used platform newline translation, violating byte-preservation assertions.",
       "actions": [
         "Identify explicit OS contracts and skip only the unsupported POSIX operations on Windows; execute those assertions on Linux/WSL.",
         "Use sys.executable for platform-independent process exit fixtures and explicit LF for fake worker output.",
-        "Enforce baseline.py and shell-script LF in .gitattributes; retain the original exact SHA-256 assertion and verify the Git blob has the same digest."
+        "Enforce baseline.py and shell-script LF in .gitattributes; retain the original exact SHA-256 assertion and verify the Git blob has the same digest.",
+        "When replaying an immutable Runtime candidate through a real verifier in a test, pass its actual Path rather than rewriting its text into another file. Windows newline translation changes raw input identity; preserve the exact candidate/report hash checks."
       ],
-      "verification": "Verified on 2026-10-05: python -B -m scripts.closeout run completed all 368 software tests on Windows (346 passed, 22 skipped) and Linux/WSL (359 passed, 9 skipped). Real Vivado/bridge tests were not configured; WSL also skipped optional Matplotlib. The final escaped-secret test passed separately on WSL after its fixture was updated.",
-      "limitations": "Platform skips are not Windows implementations of POSIX contracts; no real model or EDA validation was performed."
+      "verification": "Verified on 2026-10-05: python -B -m scripts.closeout run completed all 368 software tests on Windows (346 passed, 22 skipped) and Linux/WSL (359 passed, 9 skipped). Real Vivado/bridge tests were not configured; WSL also skipped optional Matplotlib. The final escaped-secret test passed separately on WSL after its fixture was updated. On 2026-10-16, a new public-latch Runtime test initially failed in both Skill modes because its helper rewrote LF candidates to CRLF. Passing the immutable Path directly preserves report binding and both native Vivado2026.1 synthesis/publish checks pass (one test with two subcases,95.926s). Retained log: C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/main-public-latch-intent-real-controls-r2.log",
+      "limitations": "Platform skips are not Windows implementations of POSIX contracts. The2026-10-05 check had no live model or EDA scope; the2026-10-16 replay verifies real DUT-only synthesis and exact report identity, not functional simulation, model quality or official grades."
     },
     {
       "id": "http-early-rejection-unread-body-reset",
@@ -846,6 +848,262 @@
       ],
       "verification": "2026-10-12: comparison-8 current_attempts_used now reports FODEX-STATIC-RETRY-UNDECLARED-001 before tool invocation; the same candidate also exposes its idle-scope and timeout-path hazards. The frozen n09 golden passes all three gates, and the affected broad suite ran 204 tests successfully with 3 configured skips.",
       "limitations": "Recognizes only bounded retry-state naming conventions in simple source. It is not a SystemVerilog symbol table or replacement for elaboration."
+    },
+    {
+      "id": "rtl-static-commuted-retry-bound",
+      "stage": "regression_testing",
+      "keywords": [
+        "FODEX-STATIC-RETRY-PATH-MISSING-001",
+        "attempts_used < (3'd1 + max_retries_latched)",
+        "attempt_pulse is initialized to one"
+      ],
+      "cause": "The narrow retry-bound matcher recognized only a limit-plus-one expression. For the algebraically equivalent one-plus-limit form it found no comparison, then the fallback treated an attempt pulse as used-attempt state because both names contain attempt.",
+      "actions": [
+        "Recognize both simple limit + 1 and 1 + limit forms while retaining the same semantic count and limit-name restrictions.",
+        "Exclude pulse-like identifiers from the fallback used-attempt state search instead of relabeling an event output as a counter.",
+        "Keep commuted-bound and pulse-only controls, replay the archived candidate, and require the independent retry oracle before accepting the correction."
+      ],
+      "verification": "2026-10-13: the focused retry source-hazard suite passed 14 tests. Direct replay changed the archived Skill-on candidate's retry_attempt_bound result from the false failure to passed, all other applicable gates remained passed, and the unchanged Icarus 11.0 t11 oracle emitted FODEX_RETRY_CONTROLLER_PASS.",
+      "limitations": "Recognizes only simple identifiers and decimal-sized one in a bounded lexical comparison. It is not an algebra system or proof of arbitrary retry behavior."
+    },
+    {
+      "id": "rtl-static-retry-pulse-default-path",
+      "stage": "simulate",
+      "keywords": [
+        "done_pulse remained high on idle no-start edge",
+        "FODEX-STATIC-RETRY-PULSE-CLEAR-001",
+        "retry_event_pulse_defaults"
+      ],
+      "cause": "A retry controller cleared attempt_pulse and done_pulse only inside its busy arm. A terminal edge asserted done_pulse and cleared busy, so the following idle edge with start low executed no pulse assignment and retained the previous high value.",
+      "actions": [
+        "Place both event-pulse zero defaults unconditionally at the top of the non-reset clocked arm before the idle/busy branch, then override them only in event branches.",
+        "For a prompt that explicitly requires per-edge defaults, reject a balanced idle/start path when an event pulse has no dominating non-reset default, idle default, or explicit no-start clear.",
+        "Keep the archived retention failure, branch-specific and ancestor-default positive controls, and rerun the full frozen retry oracle."
+      ],
+      "verification": "2026-10-13: the archived failing candidate reports FODEX-STATIC-RETRY-PULSE-CLEAR-001 while the prior oracle-pass control remains passed. The affected regression ran 179 tests successfully with 3 configured skips. In the fresh broad-12 ablation, the Skill-on t11 candidate passed all applicable static gates and the unchanged Icarus 11.0 retry oracle, earning 100/100 local Rubric points.",
+      "limitations": "The text gate applies only to an explicit two-pulse non-reset-default contract and a balanced synchronous-reset idle/start shape. Other encodings require behavioral verification."
+    },
+    {
+      "id": "rtl-static-retry-bound-operator-pairing",
+      "stage": "simulate",
+      "keywords": [
+        "attempts_used <= max_retries + 1",
+        "second attempt when max_retries is zero",
+        "FODEX-STATIC-RETRY-BOUND-001",
+        "FODEX-STATIC-RETRY-LIMIT-LATCH-001"
+      ],
+      "cause": "The retry-bound checker treated every plus-one comparison as safe without pairing the adjustment with the operator. For a used-attempt count initialized to one, used <= 1+R permits one extra attempt; the same candidate also escaped limit retention because the latch gate activated only for wording that named both limits.",
+      "actions": [
+        "Accept used <= retained_R or the equivalent strict used < retained_R+1 / used < 1+retained_R, and reject the non-strict used <= 1+R form.",
+        "Activate limit-retention checking for each explicitly named max_retries or timeout_limit latch requirement, not only the phrase both limits.",
+        "Show the matching-width retained register in the shared retry generation/repair pack and forbid comparing the live limit while busy.",
+        "Replay the archived overrun candidate, retain all legal-form positive controls, and rerun the full frozen retry oracle."
+      ],
+      "verification": "2026-10-13: direct replay of the archived overrun candidate now fails both FODEX-STATIC-RETRY-BOUND-001 and FODEX-STATIC-RETRY-LIMIT-LATCH-001; the prior Icarus-pass control passes both gates. The affected regression ran 179 tests successfully with 3 configured skips. A fresh broad-12 Skill-on t11 candidate passed the static gates and the unchanged Icarus 11.0 retry oracle for 100/100 local Rubric points.",
+      "limitations": "Recognizes bounded simple-identifier comparisons and explicit latch phrases. It does not normalize arbitrary arithmetic or prove a general controller."
+    },
+    {
+      "id": "powershell-error-rendering-wraps-stable-diagnostic",
+      "stage": "regression_testing",
+      "keywords": [
+        "legacy local-rubric packs are not supported",
+        "PowerShell native error rendering",
+        "assertIn"
+      ],
+      "cause": "Windows PowerShell rendered a long thrown message through its native error record and inserted a line break inside the stable diagnostic phrase. The command rejected the invalid input correctly, but a subprocess assertion could not find the intended contiguous phrase in stderr.",
+      "actions": [
+        "Put the short stable diagnostic on its own first line and place variable paths or remediation details on later lines.",
+        "Keep the rejection behavior and assertion exact; do not normalize away arbitrary whitespace in the test when the CLI promises a stable diagnostic.",
+        "Rerun the same subprocess integration test with a long temporary path, then run the maintained closeout suite."
+      ],
+      "verification": "2026-10-15 on Windows PowerShell: tests.integration.test_skill_ablation_script.SkillAblationScriptTests.test_legacy_local_rubric_input_is_rejected failed before the message split and passed after it (1 test, 0 failures).",
+      "limitations": "This addresses host-inserted formatting of PowerShell error records. It does not change validation semantics or guarantee byte-identical diagnostics across PowerShell editions."
+    },
+    {
+      "id": "rtl-static-sequence-unreachable-or-delayed-match",
+      "stage": "simulate",
+      "keywords": [
+        "FODEX-STATIC-SEQUENCE-UNREACHABLE-MATCH-001",
+        "FODEX-STATIC-SEQUENCE-MATCH-OMITS-CURRENT-001",
+        "T10.5 expected=1 actual=0",
+        "4'b1001 match state unreachable"
+      ],
+      "cause": "A generated sequence detector either asserted its pulse only in a literal case state that no assignment could reach, or waited until a history/prefix register already equaled the full pattern. The first form makes the match branch dead; the second omits the current accepted bit and raises the pulse one accepted edge late.",
+      "actions": [
+        "For a fixed L-bit sequence without an explicit FSM requirement, retain exactly the previous L-1 accepted bits, compare {history, current_bit} with the pattern on the same accepted edge, then shift the current bit.",
+        "When a simple case selector has only known-literal assignments, reject a pulse-producing literal label that is absent from every selector assignment.",
+        "Reject a match branch guarded by a history/prefix identifier already equaling the complete literal pattern; route both findings through the existing static repair loop.",
+        "Replay each archived failure, preserve accepted-history and reachable-prefix positive controls, and require the frozen behavioral oracle for reset, enable, false-positive and overlap coverage."
+      ],
+      "verification": "2026-10-13: the affected focused regression ran 180 tests successfully with 3 configured skips, and the repository closeout regression ran 1034 tests successfully with 27 configured skips. Direct archived replay rejects the unreachable 4'b1001 match state; the first optimized Skill-on attempt reports FODEX-STATIC-SEQUENCE-MATCH-OMITS-CURRENT-001. Its repaired three-bit accepted-history candidate passes all static gates and the unchanged Icarus 11.0 t10 oracle with FODEX_T10_PASS, earning 100/100 local Rubric points.",
+      "limitations": "The lexical gate recognizes only a simple full-pattern history comparison or a literal case selector whose assignments are all known literals. It deliberately defers computed, enum, symbolic and next-state encodings and does not prove general sequence, mismatch or overlap behavior."
+    },
+    {
+      "id": "local-judge-random-reseeded-inputs",
+      "stage": "simulation_fixture_generation",
+      "keywords": ["$urandom(seed)", "repeated random input vectors", "incorrect BCD candidate reported L3"],
+      "cause": "The local differential judge passed the same seed to every input assignment. Actual Vivado 2026.1 waveforms showed that the 2048-loop BCD stimulus visited only 00, FF and DB, so required decimal rollover and disabled-invalid cases were absent. Validating a reference against itself did not expose this coverage defect.",
+      "actions": [
+        "Initialize the simulator RNG once and advance it with unseeded calls for subsequent port assignments; verify independent-port stimulus with a fault control that identical inputs would hide.",
+        "For supported non-clocked interfaces totaling at most 12 fixed input bits, enumerate every input vector in addition to the retained edge and varied transition/random checks. Retain a machine-visible check count.",
+        "Require both positive full-flow and negative simulation-rejection controls: correct XOR must reach synthesis; constant XOR and binary packed-BCD increment must be rejected by the unchanged expected behavior.",
+        "Preserve and explicitly invalidate affected reports. Generate and validate fresh testbench hashes before new controlled arms; never reuse the obsolete fixture validation as proof or change official coefficients to compensate."
+      ],
+      "verification": "2026-10-15, main worktree, Windows Vivado 2026.1, xczu3eg-sbva484-1-e: python -B -m unittest tests.integration.test_ablation_judge_vivado -v ran 3 real-tool tests successfully in 90.009 seconds. Binary BCD was rejected at simulation after 546 checks, constant XOR after 34 checks, and correct XOR passed preflight, compile, elaborate, simulate and synthesize. Main offline regression also ran 894 unit tests successfully with 7 configured skips.",
+      "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/judge-stimulus-v2-koih03qk/eda/fodex-vivado-n3chcexj/result.json",
+      "limitations": "These controls verify the specific stimulus defect and supported exhaustive bound, not complete coverage of every sequential specification or formal competition performance. Synthesized results retain board DRC findings and do not prove timing closure or hardware readiness."
+    },
+    {
+      "id": "prepared-pack-diagnostic-grading-manifest",
+      "stage": "diagnostic_judging",
+      "keywords": ["FileNotFoundError", "grading-manifest.json", "manifest-overlay", "prepared experiment"],
+      "cause": "A PrepareOnly input pack freezes all task identities but contains no completed arm manifest. The independent judge unconditionally opened that absent manifest before applying an existing filtered diagnostic batch overlay, aborting grading and the secure operator session after generation had succeeded.",
+      "actions": [
+        "Reuse the maintained filtered judge and the already archived candidate manifest instead of resampling the model or fabricating an all-task arm.",
+        "When a complete arm is absent, require both task-filter and manifest-overlay. Bind identities and order to the exact frozen-inputs prompt hashes; require complete explicit candidate records for every selected task and reject missing hashes, source files and uncovered tasks.",
+        "Leave unselected identities ungraded. Always label filtered output partial/diagnostic and retain the full exact-30 arm requirement for comparison totals. Preserve the existing complete-arm overlay path."
+      ],
+      "verification": "2026-10-16: 16 focused local-judge tests pass, including prepared-pack coverage/missing-evidence rejection and unchanged unfiltered complete-arm behavior. The original three archived competition candidates then graded successfully through real Vivado 2026.1 without any new model calls: t09, t15 and t30 final candidates each reach L3. The output remains partial with exactly three task records, not a comparison total.",
+      "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-SkillOn-Blocked-Repair-20261015-v2-r1/independent-judge-diagnostic/skill-on-judge-results.json",
+      "limitations": "Developer evaluation I/O only. Does not alter runtime solving, frozen fixtures, official coefficients or baseline gain. A complete 30-fixture L3 gate and actual candidate hashes remain required."
+    },
+    {
+      "id": "bcd-invalid-input-vs-computed-overflow",
+      "stage": "static_check",
+      "keywords": ["FODEX-STATIC-BCD-INVALID-CARRY-001", "computed decimal digit", "unreachable overflow branch"],
+      "cause": "A lexical BCD gate treated every greater-than-nine condition as original invalid input. A computed next digit may instead represent decimal rollover, or an unreachable redundant overflow branch after original digits were already validated; its carry assertion does not prove the claimed invalid-input defect.",
+      "actions": [
+        "Recognize the invalid-input predicate only for raw input nibbles, or single-assignment continuous aliases directly bound to those nibbles, compared with nine in a simple positive OR guard.",
+        "Defer computed, negated, reassigned-alias and other unsupported predicates to behavioral verification. Keep the actual invalid-input carry, binary-byte increment and digit-width fault controls.",
+        "Replay the exact archived false-positive candidate and retain the independent exhaustive-input simulation and synthesis evidence. Do not revise expected behavior to accommodate a candidate."
+      ],
+      "verification": "2026-10-16: the new positive unit control fails before the gate repair and passes afterwards; 58 focused BCD, stateful-hazard and judge tests pass with the original genuine-invalid-carry rejection intact. All 30 frozen reference designs pass the static checks. The exact previously rejected candidate passes the repaired gate and independently reached L3 on Vivado 2026.1 after 2562 checks with zero mismatches and successful synthesis.",
+      "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-SkillOn-Blocked-Repair-20261015-v2-r1/independent-judge-diagnostic/skill-on/t15_comb_bcd_increment/initial/fodex-vivado-dcy1cja7/result.json",
+      "limitations": "Conservative lexical scope, not a general alias, reachability or functional proof. Unknown expressions still need simulation; this lesson does not promote a candidate score without hash-bound independent evidence."
+    },
+  {
+      "id": "dual-mode-shift-copy-alias-signedness",
+      "stage": "static_check",
+      "keywords": [
+          "FODEX-STATIC-ARSHIFT-SIGNEDNESS-001",
+          "unsigned triple shift",
+          "same-width direct-copy alias",
+          "parenthesized signed cast"
+      ],
+      "cause": "The dual-mode right-shift gate allowed a logical unsigned >>> only when it found a direct $signed(input) >>> elsewhere. A valid arithmetic branch instead used a uniquely assigned same-width copy and $signed(alias) >>>, or grouped a correct cast as ($signed(input)) >>>. The recognizer missed these equivalent forms, rejected the correct candidates and publication remained empty.",
+      "actions": [
+          "Share signed-form recognition between the logical >> and unsigned >>> checks. Recognize a unique, same-width direct input copy cast with $signed at use, or declared signed, alongside the existing direct cast.",
+          "Unwrap only balanced grouping around the recognized signed atom using the shared delimiter helper. Function calls, unsigned recasts, concatenations, modified expressions and logical/reduction operators must not supply signed-form evidence.",
+          "Do not accept a different input, changed value, truncated/extended alias, multiple assignments or a logical >> as evidence of sign extension. Keep genuine unsigned arithmetic-shift rejection and independent behavioral judging.",
+          "Replay the exact archived unpublished source as a separately labeled hash-bound diagnostic. Preserve its original empty published submission and original L0; require fresh model output for a new comparison."
+      ],
+      "verification": "2026-10-16, Windows Vivado 2026.1, xczu3eg-sbva484-1-e: all 7 real judge controls passed in 202.764 seconds, including alias-shift L3 and logical-operator mutant L1. The exact archived d102cbe592ce3542a845279405816630501939bfdaf1f5634733b4dd57d708d8 candidate independently reached L3 against the unchanged frozen t27 oracle. Follow-up: the exact 918ed64f3d01e596fdcaac779cedf1fbba77e921018f8da9e2ef7e668a9c8250 parenthesized-cast candidate also independently reached L3; two additional real controls passed in 64.937s (grouped signed cast L3, unsigned recast L1). Main focused regression now passes 59 tests and all 30 frozen references pass static replay. Grouped exact-source evidence: C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/t27-parenthesized-source-counterproof/skill-on/t27_comb_barrel_shifter/initial/fodex-vivado-6p3n9mqv/result.json.",
+      "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/t27-exact-last-source-counterproof/skill-on/t27_comb_barrel_shifter/initial/fodex-vivado-t7s2wreh/result.json",
+      "limitations": "Conservative literal-width and single-copy recognition only; does not prove branch selection, general aliases or full function. The unpublished diagnostic does not change historical scores. Simulation/synthesis do not prove board readiness."
+  },
+  {
+      "id": "unsigned-saturation-widen-representation-not-limit",
+      "stage": "static_check",
+      "keywords": [
+          "FODEX-STATIC-ARITH-WIDTH-001",
+          "FODEX-STATIC-ARITH-LIMIT-001",
+          "widened sum compared with temporary maximum"
+      ],
+      "cause": "Width-repair feedback said widened maximum without preserving its numeric value. A generated 8-bit saturating accumulator correctly widened the sum to 9 bits but raised the saturation threshold from 255 to 511. Two unsigned 8-bit inputs cannot exceed 510, so the clamp never fired and low-bit truncation wrapped instead.",
+      "actions": [
+          "Distinguish representation width from the destination limit. For an unsigned 8-bit saturated result, compare the widened sum with 9'd255, not 9'd511, preserving exact equality, subtract, enable and reset behavior.",
+          "Detect only the narrow explicit contradiction: unique W+1-bit zero-extended addition of equal-width unsigned ports, sole maximum comparison and low-bit use, with an explicit W-bit all-ones clamp reaching the public result.",
+          "Leave signed/unknown declarations, complex arithmetic and additional carry or range guards for behavioral verification. Retain both the wrong-511 negative and corrected-255 positive controls and frozen reference behavior."
+      ],
+      "verification": "2026-10-16, Windows Vivado 2026.1, xczu3eg-sbva484-1-e: all 7 real judge controls passed in 202.764 seconds. Correcting only 9'h1FF to 9'h0FF in the full-mode accumulator produced L3; the unchanged wrong-limit mutant was rejected by ARITH-LIMIT-001 and independently at simulation (L1, 34 checks). The exact original failing candidate is now statically rejected. Main focused regression passed 57 tests; all 30 frozen references remain accepted.",
+      "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/shift-acc-real-controls/judge-stimulus-v2-bj5wry8y/eda/fodex-vivado-k3zp2vj5/result.json",
+      "limitations": "Not a general saturation proof. Extra uses or unproven data-flow stay unknown and need independent tests. No task-specific reference data is provided to the competition agent."
+  },
+    {
+      "id": "first-sample-nba-shadow-publication",
+      "stage": "simulate",
+      "keywords": [
+        "FODEX-STATIC-NBA-NEXT-SHADOW-001",
+        "first valid sample initializes",
+        "public output copies old internal state"
+      ],
+      "cause": "A mixed-driver repair removed continuous extrema aliases but retained their internal registers and added minimum <= current_min / maximum <= current_max in the same clocked process. Those copies see pre-edge values, add a cycle of latency, and restore uninitialized/stale internal state after reset/clear because only public registers were cleared.",
+      "actions": [
+        "Preserve the public first-sample and invalid-edge-hold requirements. Either update the public registers as the sole state owners, or reset/update internal state and publish one continuous alias; never add a second nonblocking register copy as a replacement for a continuous connection.",
+        "Extend the existing same-edge shadow check from name-derived next_* variables to an explicit first-valid/accepted-sample initialization contract. Limit detection to the top clocked process, equal known widths, direct sampled-input NBA producers and public writes consisting only of copied state or zero reset/clear values.",
+        "Defer blocking computations, direct public initialization, other widths/data-flow and explicit pipeline latency to behavioral verification. Keep requirements, reference RTL and frozen testbench unchanged."
+      ],
+      "verification": "2026-10-16: 926 isolated unit tests pass with 7 configured skips (43.960s); 138 focused unit/transport contracts pass with 3 skips; all30 frozen references pass static replay. Six new real Vivado2026.1 controls pass in264.929s, including this old-state-copy mutant rejected at simulation after34checks and a correct first-sample design reaching L3. The exact archived 1039ea21979d4665996d811ac936834455ae24ff7722ff164c08e16a861317e9 candidate is now statically rejected, while the independent-oracle-pass Skill-off source remains accepted. Current roundR3 t24L1 is preserved; new model verification follows separately. Follow-up: on the same frozen oracle, the fresh R5 Qwen/Qwen3-14B Skill-on t24 solve reaches L3 after three candidates once reset/clear-only conflicts receive the exact retain-alias repair plan. Prior R4 empty L0 is preserved. Evidence: C:/Users/16692/AppData/Local/Temp/Fodex-SkillOn-Blocked-Repair-20261016-v2-r5-t24/independent-judge-diagnostic/skill-on/t24_sync_minmax_tracker/final/fodex-vivado-i2aj18ew/result.json.",
+      "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/sampled-latch-real-controls/judge-stimulus-v2-dnmzqpc4/eda/fodex-vivado-li02_wlx/result.json",
+      "limitations": "A bounded same-process publication pattern, not general register/data-flow or latency analysis. Static acceptance does not prove function; scores require independent hash-bound evidence."
+    },
+    {
+      "id": "dut-only-synthesis-latch-policy",
+      "stage": "synthesize",
+      "keywords": [
+        "Latches require explicit design review",
+        "allow_latches",
+        "DUT-only synthesis"
+      ],
+      "cause": "The DUT-only path synthesized a saturating counter but omitted the full-flow latch acceptance gate. A missing next_count assignment in the saturated branch inferred8latches while simulation happened to pass. The verification plan already recorded a latch policy, but the DUT path neither enforced default deny nor forwarded intentional-latch exceptions.",
+      "actions": [
+        "Reuse one core latch_guard in native DUT-only and full-flow synthesis. Reject inferred LD* cells by default, with actionable guidance to give every combinational next-state path a value; do not add a second lexical assignment/latch detector or relax the independent judge.",
+        "Only an affirmed public level-sensitive-storage requirement enables allow_latches. Forward that existing boolean through Runtime and the existing Windows bridge/worker field; adapters carry the value and do not decide solving policy.",
+        "Record the actual policy in the DUT report and return synthesis rejection through the existing candidate-repair route. Verify corrected counter acceptance, missing-hold rejection, intentional latch acceptance and default-denied latch rejection; retain simulation/no-official-level scope."
+      ],
+      "verification": "2026-10-16, native Windows Vivado2026.1,xczu3eg-sbva484-1-e: all6 new real controls pass264.929s. Four DUT policy controls pass: adding next_count=count removes unintended storage; the missing-hold counter is rejected; an explicit latch is accepted only with allow_latches=true and rejected by default. Runtime and bridge/worker propagation tests pass in the138-test focused set (3 configured skips). All926 isolated unit tests pass (7 skips), all30 frozen references remain accepted, and the original independent t29L2 record is preserved.",
+      "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/sampled-latch-real-controls/candidate-latch-policy-mc72vs39/eda/fodex-candidate-mt672i7r/result.json",
+      "limitations": "DUT-only checks still do not run a functional testbench or assign an official RTL level. Intentional latches require an explicit public contract; simulation success does not override physical latch policy."
+    },
+    {
+      "id": "public-latch-requirement-qualified-intent",
+      "stage": "synthesize",
+      "keywords": ["level_sensitive_storage", "transparent eight-bit latch", "Latches require explicit design review"],
+      "cause": "Public feature recognition only matched adjacent transparent/latch tokens and missed both a width-qualified transparent latch and an explicit implement level-sensitive storage directive. Runtime therefore sent default allow_latches=false for a required latch in both Skill modes; the shared native latch guard correctly applied the wrong upstream policy.",
+      "actions": [
+        "Extend the existing decompose_problem feature pattern with bounded polarity/width modifiers and explicit level-sensitive storage wording. Keep policy derived from the public requirement in both Skill modes; never infer permission from the candidate or task ID.",
+        "Match the complete qualified directive once, retaining the verb under the existing negation-scope check. Do not add an overlapping bare-keyword match that reaffirms do not implement. Test positive qualified requirements, equivalent numeric widths, negated variants, non-storage signal names and later affirmative clauses.",
+        "Retain Runtime allow_latches forwarding and the shared default-deny native/full-flow guard unchanged. Replay a real transparent asynchronous-reset latch through Runtime and Vivado in both modes, preserving immutable candidate/report input-byte identity; keep accidental-latch rejection controls."
+      ],
+      "verification": "2026-10-16: new unit controls first reproduce four missing-feature failures and two Runtime propagation failures. After repair, all199 focused tests pass (3 configured skips), all932 unit tests pass (7 skips), and all30 frozen reference sources remain accepted. Both real native Vivado2026.1 Runtime subcases for the qualified public latch pass with allow_latches=true, complete preflight/compile/elaborate/synthesize evidence, unchanged hash checks and nonempty publication (95.926s).",
+      "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/public-latch-intent-real-controls-r2/candidate-latch-policy-qn_nps58/eda/fodex-candidate-os7b20fe/result.json",
+      "limitations": "The public matcher is bounded natural-language recognition, not a general specification parser. This evidence proves policy routing and real DUT synthesis, not independent functional correctness, official L3 or a full30 ablation score. No runtime Skill knowledge or frozen oracle was changed."
+    },
+    {
+      "id": "live-zero-timeout-retains-progress",
+      "stage": "simulate",
+      "keywords": [
+        "FODEX-STATIC-TIMEOUT-ZERO-ELAPSED-HOLD-001",
+        "zero-limit completion clears elapsed",
+        "live timeout_limit"
+      ],
+      "cause": "A live timeout limit can change to zero after elapsed has advanced. Clearing elapsed on the zero-limit terminal edge violates an explicit post-completion retention requirement. Older repair guidance also said to increment on every non-ack busy edge without separating the zero-limit terminal exception.",
+      "actions": [
+        "Preserve reset/start clearing, ack priority and idle retention. With a live zero limit, complete failure while holding elapsed; with a nonzero limit, publish elapsed+1 even on the matching terminal edge. Do not capture a limit unless the public specification requires it.",
+        "Use the existing timeout progress check, restricted to an explicit public next-elapsed/retention contract and directly provable top clocked busy/zero branches. Account for direct aliases; defer nested conditional writes, later overrides and unknown dataflow rather than assuming a functional proof.",
+        "Retain the wrong-clear negative and correct-hold positive real Vivado controls. Keep current independent rejection of a later overriding elapsed self-assignment; an invalid positive fixture is not justification to weaken the old progress gate. Do not expose reference data or developer incident instructions to the competition model."
+      ],
+      "verification": "2026-10-16, native Windows Vivado2026.1, xczu3eg-sbva484-1-e: both focused controls pass in64.964s. The unchanged published wrong-clear RTL compiles/elaborates but is rejected by static ZERO-ELAPSED-HOLD-001 and independently by simulation (34checks,8mismatches beginning cycle24); correct hold RTL passes34checks with0mismatches and synthesis (local L3). All30 frozen public references remain statically accepted. 78 focused unit tests pass after reconstruction-policy hardening; full regression and fresh competition-agent scores are separate, still pending.",
+      "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/zero-timeout-r7-focused/judge-stimulus-v2-wowd2a7d/eda/fodex-vivado-_lt1bzbz/result.json",
+      "limitations": "A bounded source contradiction check, not general path or timeout correctness proof. The first fresh r7 t30 diagnostic published empty L0 after repeated shadow state and a new asynchronous-reset violation; that failure is preserved and does not become L3 based on these developer controls. No judge, oracle, scoring or runtime knowledge catalog was modified."
+    },
+    {
+      "id": "windows-vivado-process-exception-same-input-replay",
+      "stage": "synthesize",
+      "keywords": [
+        "0xC0000005",
+        "3221225477",
+        "Vivado synthesis process exit without causal RTL diagnostic"
+      ],
+      "cause": "An independent Vivado2026.1 synthesis process exited3221225477 shortly after sourcing its Tcl, with no causal RTL diagnostic, even though identical source bytes had already passed native DUT synthesis. The intrinsic crash trigger is unknown. One later full-flow replay of the same frozen candidate and testbench passed; the verified resolution is operational recovery, not a claimed repair of Vivado.",
+      "actions": [
+        "Preserve the original return code, complete logs, input hashes, failed result and first-pass score reports. A process exception without causal RTL diagnostics does not justify an RTL rewrite; do not infer a Unicode-path trigger when all retained paths are ASCII.",
+        "For an isolated tool-process failure, use the maintained judge's bounded --retry-non-l3 capability on the same frozen candidates, fixtures, part and version. Reuse only hash-matched L3 evidence from this same run, retain every fresh report and apply the same tools-only protocol to both arms; do not resample models or copy successful answers from another run.",
+        "Require a fresh complete preflight/compile/elaborate/simulate/synthesize result, identical RTL and testbench hashes, zero mismatches, and actual nonempty synthesis artifacts before updating aggregate reports through CollectOnly. If the crash reproduces, keep it unresolved and investigate the tool/environment; never manually promote a score or weaken assertions."
+      ],
+      "verification": "2026-10-16, native Windows Vivado2026.1,xczu3eg-sbva484-1-e: r7 t14 candidate d4da2dcd95ebe36300c66d0df070e91e32b073a0c76596c026ee727de3a8721f and frozen TB3d2426b4b8931746454b65d0872189ab417c741bc6728cf6c80800d808d80739 passed all five real stages after one symmetric tools-only replay. Simulation performed2050checks with0mismatches; actual synthesized netlist/checkpoint and all seven artifacts were retained and hashed. Original crash evidence and first-pass reports are byte-identical archived copies; model calls remained Off53/On43 and published answer hashes did not change. This does not establish an underlying OS/compiler root cause.",
+      "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-Fullscore-Comparison-20261016-v2-r7/independent-judge/skill-on/t14_comb_masked_merge_popcount/initial/fodex-vivado-x2bior_d/result.json",
+      "limitations": "Operational recovery of one retained process exception, not proof that a reproducible synthesis crash is benign or that all nonzero tool returns are environment failures. Do not exclude or promote official scores by assumption. No runtime knowledge, source, frozen oracle, scoring coefficient or model budget was changed."
     }
   ]
 }
