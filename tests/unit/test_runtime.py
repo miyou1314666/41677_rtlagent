@@ -789,12 +789,75 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "verification_failed")
 
     def test_repeated_bad_candidate_stops(self):
-        result, output, model, calls, _ = self.run_solve([BAD, BAD], [])
+        result, output, model, calls, _ = self.run_solve(
+            [BAD, BAD], [], limits=Limits(rounds=2))
         self.assertEqual(result["stop_reason"], "repeated_candidate")
         self.assertEqual(output.read("solution.v"), "")
         self.assertFalse(calls)
         archive_result = json.loads((output.root / "runs/test/result.json").read_text())
         self.assertEqual(len(archive_result["attempts"]), 1)
+
+    def test_repeated_repair_gets_one_feedback_retry_within_existing_budget(self):
+        for enabled in (False, True):
+            with self.subTest(skills_enabled=enabled):
+                result, output, model, calls, trace = self.run_solve(
+                    [BAD, BAD, GOOD], [ToolResult("passed", "checked")],
+                    limits=Limits(rounds=3), skills_enabled=enabled)
+                self.assertEqual(result["stop_reason"], "checks_passed")
+                self.assertEqual(output.read("solution.v"), GOOD)
+                self.assertEqual(calls, [GOOD])
+                self.assertEqual(len(model.contexts), 3)
+                self.assertIn("already rejected candidate",
+                              model.contexts[2][-1]["content"])
+                self.assertIn(BAD.strip(), model.contexts[1][-1]["content"])
+                self.assertNotIn(BAD.strip(), model.contexts[2][-1]["content"])
+                self.assertIn("Archived failed parent", model.contexts[2][-1]["content"])
+                self.assertIn(hashlib.sha256(BAD.encode()).hexdigest(),
+                              model.contexts[2][-1]["content"])
+                original_view = re.sub(r"(?m)^\[R\d+\] ", "",
+                                       model.contexts[2][-1]["content"])
+                self.assertIn(PROMPT, original_view)
+                self.assertIn(INTERFACE, model.contexts[2][-1]["content"])
+                self.assertIn("Reconstruct the complete DUT", model.contexts[2][0]["content"])
+                archive_result = json.loads(
+                    (output.root / "runs/test/result.json").read_text())
+                self.assertEqual(len(archive_result["attempts"]), 2)
+                self.assertTrue(any(row.get("reason") == "repeated_candidate"
+                                    and row.get("retry_within_budget") for row in trace))
+
+
+    def test_reconstruction_does_not_accept_a_patch_against_unprojected_parent(self):
+        result, output, model, calls, _ = self.run_solve(
+            [BAD, BAD, PATCH_BAD_TO_GOOD], [], limits=Limits(rounds=3))
+        self.assertEqual(result["stop_reason"], "round_limit")
+        self.assertEqual(len(model.contexts), 3)
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertFalse(calls)
+        records = json.loads((output.root / "runs/test/result.json").read_text())
+        self.assertEqual(len(records["attempts"]), 1)
+
+
+    def test_reconstruction_policy_resets_after_a_fresh_candidate(self):
+        final = GOOD.replace("y = a", "y = (a)")
+        result, _, model, calls, _ = self.run_solve(
+            [BAD, BAD, GOOD, final],
+            [ToolResult("failed", "candidate syntax error", True),
+             ToolResult("passed", "checked")], limits=Limits(rounds=4))
+        self.assertEqual(result["stop_reason"], "checks_passed")
+        self.assertEqual(calls, [GOOD, final])
+        self.assertIn("Reconstruct the complete DUT", model.contexts[2][0]["content"])
+        self.assertNotIn("Reconstruct the complete DUT", model.contexts[3][0]["content"])
+        self.assertIn(GOOD.strip(), model.contexts[3][-1]["content"])
+
+
+    def test_second_repeated_repair_stops_without_unbounded_resampling(self):
+        result, output, model, calls, _ = self.run_solve(
+            [BAD, BAD, BAD], [], limits=Limits(rounds=4))
+        self.assertEqual(result["stop_reason"], "repeated_candidate")
+        self.assertEqual(len(model.contexts), 3)
+        self.assertEqual(output.read("solution.v"), "")
+        self.assertFalse(calls)
+
 
     def test_known_failed_rtl_not_published(self):
         result, output, _, _, _ = self.run_solve(

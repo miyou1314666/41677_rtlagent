@@ -1,6 +1,7 @@
 """Compact, reproducible prompts with structured stage guidance."""
 
 from dataclasses import dataclass
+import hashlib
 import json
 import re
 
@@ -52,6 +53,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                    stage_policy_complete: bool = False,
                    repair_response: bool = False,
                    repair_full_source: bool = False,
+                   repair_reconstruct: bool = False,
                    response_feedback: str = "",
                    max_context_tokens: int | None = None,
                    problem_definition: dict | None = None,
@@ -65,6 +67,9 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         raise ValueError("repair_response must be a boolean")
     if not isinstance(repair_full_source, bool) or (repair_full_source and not repair_response):
         raise ValueError("complete repair output requires a repair call")
+    if (not isinstance(repair_reconstruct, bool)
+            or (repair_reconstruct and not (repair_response and repair_full_source))):
+        raise ValueError("repair reconstruction requires a complete-source repair call")
     if not isinstance(response_feedback, str):
         raise ValueError("response_feedback must be a string")
     if repair_response and not candidate:
@@ -118,6 +123,22 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 "\nFor this repair return ONLY one complete verilog code fence containing "
                 "the revised DUT and all helpers. Do not return a diff or prose. "
                 "Preserve every required behavior and the exact public interface.\n"))
+        if repair_reconstruct:
+            sections.append((
+                "system", "repair_reconstruction_policy",
+                "\nThe prior repair repeated a rejected implementation. Reconstruct "
+                "the complete DUT from the unchanged original specification, interface "
+                "and current failure observations. The failed parent source is "
+                "intentionally not projected; its identity remains below and in the "
+                "archive. Do not reproduce its implementation or patch its line numbers. "
+                "Resolve every diagnosed cause and preserve all required behavior. "
+                "Before writing the replacement, bind each original timing requirement "
+                "to the event control and branch that implements it. A synchronous "
+                "reset must remain inside the specified clock-only process; add a "
+                "reset assertion edge only when the specification explicitly requires "
+                "an asynchronous reset. Keep its polarity and reset values. Recheck "
+                "priority, accepted-start clearing, terminal updates, idle holds and "
+                "pulse defaults so fixing one cause does not introduce a new failure.\n"))
         if repair_response and response_feedback and not repair_full_source:
             sections.append((
                 "system", "repair_format_recovery",
@@ -150,7 +171,12 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             sections.append(("user", "explicit_interface",
                              "\nExplicit interface:\n" + interface))
         reusable_prefix_sections = len(sections)
-        if candidate:
+        if candidate and repair_reconstruct:
+            sections.append((
+                "user", "archived_parent_identity",
+                "\nArchived failed parent (source omitted for reconstruction): sha256:"
+                + hashlib.sha256(candidate.encode("utf-8")).hexdigest() + "\n"))
+        elif candidate:
             sections.append(("user", "previous_candidate",
                              "\nPrevious complete candidate:\n```verilog\n"
                              + candidate + "```\n"))

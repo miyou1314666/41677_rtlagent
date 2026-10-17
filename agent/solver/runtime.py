@@ -425,6 +425,8 @@ class Runtime:
         static_observations: dict[int, dict] = {}
         unverified_candidates: list[int] = []
         observed: set[str] = set()
+        repeated_response_retried = False
+        repair_reconstruct = False
         parent_attempt = None
         current_guidance: dict = {}
         repair_observation = None
@@ -693,6 +695,7 @@ class Runtime:
                         repair_response=parent_attempt is not None,
                         repair_full_source=(parent_attempt is not None and (
                             len(candidate.encode()) <= REPAIR_SMALL_SOURCE_BYTES or bool(response_feedback))),
+                        repair_reconstruct=repair_reconstruct,
                         response_feedback=response_feedback,
                         max_context_tokens=self.limits.context_tokens,
                         problem_definition=problem if self.skills_enabled else None,
@@ -791,8 +794,9 @@ class Runtime:
                 parent_source = candidate if repair_call else None
                 try:
                     extracted = extract_candidate(
-                        reply.content, parent_source=parent_source,
-                        allow_patch=repair_call)
+                        reply.content,
+                        parent_source=None if repair_reconstruct else parent_source,
+                        allow_patch=repair_call and not repair_reconstruct)
                 except CandidateResponseError as exc:
                     response_feedback = str(exc)
                     events.emit(
@@ -818,6 +822,7 @@ class Runtime:
                 guidance_ids = list(prompt_bundle.guidance_ids)
             candidate = extracted.source
             response_feedback = ""
+            repair_reconstruct = False
             events.emit(
                 "extract_rtl", "result", round=round_number, rc=0,
                 stage=stage_name, repair=repair_call,
@@ -826,6 +831,24 @@ class Runtime:
                 patch_hunks=extracted.patch_hunks)
             digest = hashlib.sha256(candidate.encode()).hexdigest()
             if digest in observed:
+                if (repair_call and not tool_used and not repeated_response_retried
+                        and round_number < self.limits.rounds):
+                    repeated_response_retried = True
+                    repair_reconstruct = True
+                    response_feedback = (
+                        "The response reproduced an already rejected candidate. "
+                        "Its unresolved diagnostics still apply. Change the actual "
+                        "RTL behavior for every current failure, not comments or "
+                        "formatting. Derive the affected process again from the "
+                        "original timing requirements; preserve the interface and "
+                        "all other required behavior. Return complete corrected RTL.")
+                    events.emit(
+                        "repair_response", "rejected", round=round_number,
+                        reason="repeated_candidate", retry_within_budget=True,
+                        next_strategy="reconstruct_from_spec",
+                        candidate_hash="sha256:" + digest,
+                        parent_attempt_id=f"attempt_{parent_attempt:03d}")
+                    continue
                 stop = "repeated_candidate"
                 break
             observed.add(digest)

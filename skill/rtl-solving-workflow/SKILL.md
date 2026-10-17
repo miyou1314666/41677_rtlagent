@@ -66,8 +66,10 @@ across this workflow and the stage documents.
    and invoke bounded repair. Every new candidate returns to static gates before
    any dependent verification stage.
 7. Stop new attempts when checks pass, the deadline reserve is reached, the
-   attempt budget is exhausted, a candidate repeats, or the failure is unknown,
-   non-retryable or not candidate-owned.
+   attempt budget is exhausted, or the failure is unknown, non-retryable or not
+   candidate-owned. A repeated model repair is rejected before archival and gets
+   at most one feedback retry within that same call/round budget; a second repeat
+   or an exhausted budget stops the solve. Tool repeats stop immediately.
 8. Publish the first verification-plan pass. If none passed and policy permits,
    use the first creation-order static pass with no failed verification verdict.
    Otherwise publish the empty result. Retain failed candidates in history.
@@ -134,6 +136,8 @@ failure ownership, actionable evidence and remaining allowances together.
 | Design retrieval does not return `matched`, `empty` or declared `skipped` | Routing fallback to selection/publication; catalog load failures normally block during initialization |
 | Initial-generation response has invalid extractable formatting | Consume the round and make another initial-generation call while rounds and time remain |
 | Generation returns a non-`stop` finish reason, model error, repeated source or exhausted time | Stop generation and proceed to selection/publication under the configured policy |
+| First repeated model repair with an available round | Reject without a new attempt or tool call, retain the bound parent/observation, and retry once with rejection feedback |
+| A repeated repair after that recovery or without an available round | Selection/publication with `repeated_candidate` |
 | Static observation passes | Vivado verification |
 | Static observation fails with candidate ownership, actionable evidence and retryable=true | Error-memory retrieval, then repair |
 | Verification passes | Selection/publication |

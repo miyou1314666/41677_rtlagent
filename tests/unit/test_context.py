@@ -1,6 +1,7 @@
 """Prompt assembly uses only the structured promoted-guidance path."""
 
 import json
+import hashlib
 from pathlib import Path
 import unittest
 
@@ -199,6 +200,65 @@ class PromptContextTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "parent candidate"):
             build_messages(PROMPT, "", "", "", 20_000, repair_response=True)
+
+    def test_reconstruction_omits_failed_source_not_requirements_or_evidence(self):
+        parent = "module Demo(input a, output y); wire failed_shadow; endmodule\n"
+        interface = "module Demo(input logic a, output logic y);"
+        bundle = build_messages(
+            PROMPT, interface, parent, "syntax error", 20_000,
+            repair_response=True, repair_full_source=True, repair_reconstruct=True,
+            problem_definition=PROBLEM,
+            observation={"attempt_id": "attempt_001",
+                         "cause": {"owner": "candidate"},
+                         "diagnostic": {"summary": "Missing output assignment"}},
+        )
+        system, user = [item["content"] for item in bundle.messages]
+        self.assertIn("Reconstruct the complete DUT", system)
+        self.assertIn("ONLY one complete verilog code fence", system)
+        self.assertIn(PROMPT, user)
+        self.assertIn(interface, user)
+        self.assertIn("Missing output assignment", user)
+        self.assertIn(hashlib.sha256(parent.encode()).hexdigest(), user)
+        self.assertNotIn("failed_shadow", user)
+        names = [item["name"] for item in bundle.manifest["sections"]]
+        self.assertIn("archived_parent_identity", names)
+        self.assertNotIn("previous_candidate", names)
+        self.assertFalse(bundle.manifest["over_budget"])
+
+    def test_reconstruction_requires_an_existing_complete_source_repair(self):
+        parent = "module Demo; endmodule"
+        for options in ({"repair_reconstruct": True},
+                        {"repair_response": True, "repair_reconstruct": True},
+                        {"repair_reconstruct": "true"}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                build_messages(PROMPT, "", parent, "failure", 20_000, **options)
+        with self.assertRaisesRegex(ValueError, "parent candidate"):
+            build_messages(PROMPT, "", "", "failure", 20_000,
+                           repair_response=True, repair_full_source=True,
+                           repair_reconstruct=True)
+
+    def test_reconstruction_rechecks_timing_without_imposing_a_reset_mode(self):
+        parent = "module Demo; endmodule\n"
+        for timing in ("Synchronous active-high reset.", "Asynchronous active-low reset."):
+            with self.subTest(timing=timing):
+                bundle = build_messages(
+                    timing, "module Demo;", parent, "rejected shadow", 20_000,
+                    repair_response=True, repair_full_source=True, repair_reconstruct=True)
+                system, user = [item["content"] for item in bundle.messages]
+                self.assertIn(timing, user)
+                self.assertIn("specified clock-only process", system)
+                self.assertIn("explicitly requires an asynchronous reset", system)
+                self.assertIn("priority, accepted-start clearing, terminal updates", system)
+                self.assertIn("idle holds and pulse defaults", system)
+                self.assertNotIn(parent, user)
+
+    def test_reconstruction_timing_check_is_not_added_to_ordinary_calls(self):
+        for repair in (False, True):
+            with self.subTest(repair=repair):
+                bundle = build_messages(
+                    PROMPT, "", "module Demo; endmodule" if repair else "", "", 20_000,
+                    repair_response=repair, repair_full_source=repair)
+                self.assertNotIn("Before writing the replacement", bundle.messages[0]["content"])
 
     def test_problem_view_keeps_only_unrecoverable_call_specific_fields(self):
         fallback_view = model_problem_view(PROBLEM)
