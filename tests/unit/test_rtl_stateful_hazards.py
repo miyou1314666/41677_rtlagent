@@ -5,6 +5,7 @@ import unittest
 from agent.solver.routing import next_stage
 from agent.solver.stages import static_observation
 from agent.tools.rtl import (
+    check_arithmetic_right_shift_signedness,
     check_cleared_output_values,
     check_elastic_consume_first,
     check_memory_read_write_exclusion,
@@ -61,6 +62,56 @@ class StatefulHazardTests(unittest.TestCase):
             "input logic clk, input logic rst_n, input logic reset,")
         self.assertIsNone(check_reset_event_control(
             ambiguous, subjectless_prompt, "TopModule", ["sequential"]))
+
+    def test_unsigned_operand_requires_cast_for_arithmetic_right_shift(self):
+        prompt = (
+            "When right is one, shift right arithmetically by treating data "
+            "as signed two's complement.")
+        bad = (
+            "module TopModule(input logic [15:0] data, input logic [3:0] amount, "
+            "output logic [15:0] y);\n"
+            "always_comb y = data >>> amount;\nendmodule\n")
+        result = check_arithmetic_right_shift_signedness(
+            bad, prompt, "TopModule", ["arithmetic_signedness"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ARSHIFT-SIGNEDNESS-001")
+        good = bad.replace("data >>> amount", "$signed(data) >>> amount")
+        self.assertEqual(check_arithmetic_right_shift_signedness(
+            good, prompt, "TopModule", ["arithmetic_signedness"]).status,
+            "passed")
+        dual_mode_prompt = (
+            "When arithmetic_mode is zero, shift right logically with zero fill. "
+            "When it is one, shift right arithmetically by treating data as "
+            "signed two's complement.")
+        dual_mode = (
+            "module TopModule(input logic [15:0] data, input logic [3:0] amount, "
+            "input logic arithmetic_mode, output logic [15:0] y);\n"
+            "always_comb begin if (arithmetic_mode) "
+            "y = $signed(data) >>> amount; else y = data >>> amount; end\n"
+            "endmodule\n")
+        self.assertEqual(check_arithmetic_right_shift_signedness(
+            dual_mode, dual_mode_prompt, "TopModule",
+            ["arithmetic_signedness"]).status, "passed")
+        logical_only = (
+            "module TopModule(input logic [15:0] data, input logic [3:0] amount, "
+            "input logic arithmetic_mode, output logic [15:0] y);\n"
+            "always_comb begin if (!arithmetic_mode) y = data >> amount; "
+            "else y = (data >> amount) & 16'hffff; end\nendmodule\n")
+        missing_signed = check_arithmetic_right_shift_signedness(
+            logical_only, dual_mode_prompt, "TopModule",
+            ["arithmetic_signedness"])
+        self.assertEqual(missing_signed.status, "failed")
+        self.assertIn("no signed arithmetic shift", missing_signed.summary)
+        explicit_fill = logical_only.replace(
+            "(data >> amount) & 16'hffff",
+            "(data >> amount) | ({16{data[15]}} << (16-amount))")
+        self.assertEqual(check_arithmetic_right_shift_signedness(
+            explicit_fill, dual_mode_prompt, "TopModule",
+            ["arithmetic_signedness"]).status, "passed")
+        self.assertIsNone(check_arithmetic_right_shift_signedness(
+            bad, prompt, "TopModule", []))
+
 
     def test_explicit_clear_contract_rejects_nonzero_aliased_output_state(self):
         prompt = (

@@ -527,6 +527,117 @@ def check_unreferenced_cleared_outputs(code: str, prompt: str, top: str,
          "location": {"file": "candidate.sv", "line": line}})
 
 
+def check_arithmetic_right_shift_signedness(code: str, prompt: str, top: str,
+                                            features=()) -> ToolResult | None:
+    """Reject direct arithmetic shifts of an unsigned port in a signed-shift task."""
+    if ("arithmetic_signedness" not in set(features or ())
+            or not re.search(
+                r"\b(?:arithmetic(?:ally)?\s+(?:right\s+)?shift|"
+                r"shift\s+right\s+arithmetically)\b", prompt, re.I)
+            or not re.search(r"\b(?:signed|two['’]?s\s+complement)\b", prompt, re.I)):
+        return None
+    ports = module_ports(code, top)
+    if ports is None:
+        return None
+    clean = code_tokens(code)
+    dual_mode = bool(re.search(
+        r"\b(?:logical(?:ly)?\s+(?:right\s+)?shift|"
+        r"shift\s+right\s+logically|zero\s+fill)\b", prompt, re.I))
+
+    def shifted_atom(pattern: str) -> bool:
+        for expression in re.finditer(pattern, clean):
+            start, end = expression.span()
+            # Only balanced grouping preserves the atom's signed type. A
+            # function/type cast such as $unsigned($signed(data)) does not.
+            while True:
+                before = clean[:start].rstrip()
+                after = end
+                while after < len(clean) and clean[after].isspace():
+                    after += 1
+                if not before.endswith("(") or clean[after:after + 1] != ")":
+                    break
+                opening = len(before) - 1
+                if (re.search(r"[\w$)\]']\s*$", clean[:opening])
+                        or _balanced_delimiter_end(clean, opening, "(", ")") != after + 1):
+                    break
+                start, end = opening, after + 1
+            if (not re.search(r"[!&|^~]\s*$", clean[:start])
+                    and re.match(r"\s*>>>", clean[end:])):
+                return True
+        return False
+
+    def has_signed_form(operand: str, width: int) -> bool:
+        if shifted_atom(r"\$signed\s*\(\s*" + re.escape(operand) + r"\s*\)"):
+            return True
+        for alias, alias_width, is_signed in _simple_packed_declarations(clean):
+            if alias_width != width:
+                continue
+            if alias in ports:
+                continue
+            # A cast of a unique same-width copy has the same sign bit as
+            # casting the port. Other shapes do not establish equivalence.
+            writes = re.findall(r"\b" + re.escape(alias) + r"\s*(?:<=|=(?!=))", clean)
+            if len(writes) != 1 or not re.search(
+                    r"\b" + re.escape(alias) + r"\s*=(?!=)\s*"
+                    + re.escape(operand) + r"\s*;", clean):
+                continue
+            if shifted_atom(r"\$signed\s*\(\s*" + re.escape(alias) + r"\s*\)"):
+                return True
+            if is_signed and shifted_atom(r"\b" + re.escape(alias) + r"\b"):
+                return True
+        return False
+
+    for shift in re.finditer(
+            r"\b(?P<operand>" + IDENT + r")\s*>>>", clean):
+        operand = shift["operand"]
+        port = ports.get(operand)
+        if port is None or port.direction != "input" or port.signed:
+            continue
+        # An unsigned left operand intentionally gives zero fill. In a task that
+        # explicitly has both logical- and arithmetic-right modes, a separate
+        # signed form proves that the author distinguished those modes. Do not
+        # reject the unsigned expression merely because it also uses `>>>`.
+        if dual_mode and has_signed_form(operand, port.width):
+            continue
+        line = clean.count("\n", 0, shift.start()) + 1
+        return ToolResult(
+            "failed",
+            f"Arithmetic right shift at line {line} uses unsigned input "
+            f"`{operand}` directly. In SystemVerilog, `>>>` takes its sign-fill "
+            "behavior from the left operand, so this expression zero-fills. "
+            f"Cast the shifted operand itself, for example `$signed({operand}) >>> "
+            "amount`, while preserving the public port declaration",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-ARSHIFT-SIGNEDNESS-001",
+             "location": {"file": "candidate.sv", "line": line}})
+
+    if dual_mode:
+        for shift in re.finditer(
+                r"\b(?P<operand>" + IDENT + r")\s*>>(?!>)", clean):
+            operand = shift["operand"]
+            port = ports.get(operand)
+            if port is None or port.direction != "input" or port.signed:
+                continue
+            sign_bit_fill = re.search(
+                r"\b" + re.escape(operand) + r"\s*\[\s*"
+                + str(port.width - 1) + r"\s*\]", clean)
+            if has_signed_form(operand, port.width) or sign_bit_fill is not None:
+                continue
+            line = clean.count("\n", 0, shift.start()) + 1
+            return ToolResult(
+                "failed",
+                f"Dual-mode right shifter uses logical `>>` on unsigned input "
+                f"`{operand}` at line {line}, but no signed arithmetic shift or "
+                "explicit sign-bit fill was found. Keep `>>` for the logical "
+                f"mode and use `$signed({operand}) >>> amount` (or an equivalent "
+                "explicit sign fill) for the arithmetic mode",
+                True,
+                {"diagnostic_code": "FODEX-STATIC-ARSHIFT-SIGNEDNESS-001",
+                 "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult(
+        "passed", "No direct arithmetic shift of an unsigned input port was found")
+
+
 def check_source_delimiters(code: str) -> ToolResult | None:
     """Reject unmatched literal delimiters in simple, non-macro candidate source."""
     clean = code_tokens(code)

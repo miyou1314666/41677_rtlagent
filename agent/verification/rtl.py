@@ -36,6 +36,9 @@ def review_semantics(code: str, prompt: str, top: str, *, features=()):
          rtl.check_cleared_output_values(code, prompt, top, features)),
         ("unreferenced_cleared_outputs",
          rtl.check_unreferenced_cleared_outputs(code, prompt, top, features)),
+        ("arithmetic_right_shift_signedness",
+         rtl.check_arithmetic_right_shift_signedness(
+             code, prompt, top, features)),
         ("mixed_output_drivers", rtl.check_mixed_output_drivers(code, top)),
         ("memory_read_write_exclusion",
          rtl.check_memory_read_write_exclusion(code, prompt, features)),
