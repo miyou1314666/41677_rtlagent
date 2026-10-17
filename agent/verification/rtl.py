@@ -82,6 +82,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=()):
          rtl.check_retry_latched_limits(code, prompt, features)),
         ("retry_idle_scope",
          rtl.check_retry_idle_scope(code, prompt, features)),
+        ("retry_event_pulse_defaults",
+         rtl.check_retry_event_pulse_defaults(code, prompt, top, features)),
         ("retry_timeout_path",
          rtl.check_retry_timeout_path(code, prompt, features)),
         ("retry_terminal_wait_clear",

@@ -2841,6 +2841,101 @@ def check_retry_idle_scope(code: str, prompt: str,
     return ToolResult("passed", "No proven busy-only event escapes the busy arm")
 
 
+def check_retry_event_pulse_defaults(code: str, prompt: str, top: str,
+                                     features=()) -> ToolResult | None:
+    """Reject retry event pulses that can retain high on an idle no-start edge."""
+    if ("retry_controller" not in set(features or ())
+            or not re.search(
+                r"attempt_pulse\s+and\s+done_pulse\s+default\s+to\s+"
+                r"(?:1\s*'\s*[bB]\s*)?0\s+on\s+each\s+non-reset\s+edge",
+                prompt, re.I)):
+        return None
+    ports = module_ports(code, top)
+    if ports is None:
+        return None
+    pulses = tuple(name for name in ("attempt_pulse", "done_pulse")
+                   if name in ports and ports[name].direction == "output")
+    if not pulses:
+        return None
+    clean = code_tokens(code)
+
+    def block_depth(text: str, position: int) -> int:
+        depth = 0
+        for token in re.finditer(r"\b(?:begin|end)\b", text[:position]):
+            depth += 1 if token[0] == "begin" else -1
+        return depth
+
+    def assigned_at_top(text: str, name: str, value: int) -> bool:
+        assignments = re.finditer(
+            r"\b" + re.escape(name) + r"\s*<=\s*"
+            r"(?:\d+\s*'\s*[bBdDhH]\s*)?0*" + str(value) + r"\s*;",
+            text)
+        return any(block_depth(text, item.start()) == 0 for item in assignments)
+
+    idle_condition = re.compile(
+        r"\s*(?:!\s*busy|busy\s*(?:==|===)\s*"
+        r"(?:1\s*'\s*[bB]\s*)?0)\s*", re.I)
+    findings = []
+    for _, process_body, process_body_start, _ in _procedural_processes(clean):
+        reset_branch = next((
+            branch for branch in _if_begin_branches(process_body)
+            if re.search(r"\brst\w*\b", branch[1], re.I)
+            and branch[4] == "begin"), None)
+        if reset_branch is None:
+            continue
+        active_body, active_start, _ = reset_branch[5]
+        active_high = {
+            pulse for pulse in pulses
+            if re.search(
+                r"\b" + re.escape(pulse) + r"\s*<=\s*"
+                r"(?:\d+\s*'\s*[bB]\s*)?1\s*;", active_body)
+        }
+        if not active_high:
+            continue
+        global_defaults = {
+            pulse for pulse in active_high
+            if assigned_at_top(active_body, pulse, 0)
+        }
+        idle_branch = next((
+            branch for branch in _if_begin_branches(active_body)
+            if block_depth(active_body, branch[0]) == 0
+            and idle_condition.fullmatch(branch[1])), None)
+        if idle_branch is None:
+            continue
+        idle_body = idle_branch[2]
+        start_branch = next((
+            branch for branch in _if_begin_branches(idle_body)
+            if block_depth(idle_body, branch[0]) == 0
+            and re.search(r"\bstart\b", branch[1], re.I)), None)
+        if start_branch is None:
+            continue
+        for pulse in sorted(active_high - global_defaults):
+            if assigned_at_top(idle_body, pulse, 0):
+                continue
+            no_start_clears = (start_branch[4] == "begin"
+                               and start_branch[5] is not None
+                               and assigned_at_top(start_branch[5][0], pulse, 0))
+            if no_start_clears:
+                continue
+            findings.append(pulse)
+        if findings:
+            line = clean.count(
+                "\n", 0, process_body_start + active_start + idle_branch[0]) + 1
+            return ToolResult(
+                "failed",
+                "Retry event pulse can retain its previous high value on an idle "
+                f"edge with start=0 at line {line}: "
+                + ", ".join(f"`{name}`" for name in findings)
+                + ". Assign both event pulses low unconditionally at the top of "
+                  "every non-reset edge, before branching on busy/start, then "
+                  "override them only in the specified event branches",
+                True,
+                {"diagnostic_code": "FODEX-STATIC-RETRY-PULSE-CLEAR-001",
+                 "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult(
+        "passed", "No proven idle no-start retry-pulse retention hazard detected")
+
+
 def check_retry_timeout_path(code: str, prompt: str,
                              features=()) -> ToolResult | None:
     """Reject a timeout branch that always terminates despite allowed retries."""

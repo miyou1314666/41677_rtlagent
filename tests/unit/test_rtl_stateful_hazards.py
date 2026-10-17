@@ -20,6 +20,7 @@ from agent.tools.rtl import (
     check_priority_selection_encoding,
     check_sequence_match_state_reachability,
     check_retry_attempt_bound,
+    check_retry_event_pulse_defaults,
     check_retry_idle_scope,
     check_retry_latched_limits,
     check_retry_public_state_ownership,
@@ -1258,6 +1259,49 @@ endmodule
             "attempt_pulse <= 1; end else begin busy <= 0; done_pulse <= 1; end")
         self.assertEqual(check_retry_timeout_path(
             good_timeout, timeout_prompt, ["retry_controller"]).status, "passed")
+
+    def test_retry_event_pulses_clear_on_idle_no_start_edge(self):
+        prompt = (
+            "attempt_pulse and done_pulse default to 0 on each non-reset edge "
+            "and are asserted only for single-cycle events.")
+        bad = (
+            "module TopModule(input logic clk, rst_n, start, cancel, "
+            "output logic busy, attempt_pulse, done_pulse);\n"
+            "always_ff @(posedge clk) begin\n"
+            "  if (!rst_n) begin busy <= 0; attempt_pulse <= 0; done_pulse <= 0; end\n"
+            "  else begin\n"
+            "    if (!busy) begin\n"
+            "      if (start) begin busy <= 1; attempt_pulse <= 1; done_pulse <= 0; end\n"
+            "    end else begin\n"
+            "      attempt_pulse <= 0; done_pulse <= 0;\n"
+            "      if (cancel) begin busy <= 0; done_pulse <= 1; end\n"
+            "    end\n"
+            "  end\n"
+            "end\nendmodule\n")
+        result = check_retry_event_pulse_defaults(
+            bad, prompt, "TopModule", ["retry_controller"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-PULSE-CLEAR-001")
+        self.assertIn("`attempt_pulse`", result.summary)
+        self.assertIn("`done_pulse`", result.summary)
+
+        good = bad.replace(
+            "  else begin\n    if (!busy)",
+            "  else begin\n    attempt_pulse <= 0; done_pulse <= 0;\n    if (!busy)")
+        self.assertEqual(check_retry_event_pulse_defaults(
+            good, prompt, "TopModule", ["retry_controller"]).status, "passed")
+
+        branch_clear = bad.replace(
+            "end\n    end else begin",
+            "end else begin attempt_pulse <= 0; done_pulse <= 0; end\n"
+            "    end else begin", 1)
+        self.assertEqual(check_retry_event_pulse_defaults(
+            branch_clear, prompt, "TopModule", ["retry_controller"]).status,
+            "passed")
+        self.assertIsNone(check_retry_event_pulse_defaults(
+            bad, prompt, "TopModule", []))
+
 
     def test_retry_accepted_start_must_clear_previous_success(self):
         prompt = "Clear success_out on every accepted start and on failed completion."
