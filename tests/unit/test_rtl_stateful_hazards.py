@@ -23,6 +23,7 @@ from agent.tools.rtl import (
     check_retry_timeout_path,
     check_reset_event_control,
     check_same_edge_next_shadow,
+    check_transparent_latch_structure,
     check_retry_undriven_state,
     check_source_delimiters,
     check_two_entry_fifo_structure,
@@ -222,6 +223,34 @@ endmodule
         wide_literal = check_invalid_procedural_syntax(
             bad_literal.replace("8'd-128", "16'sd-128"))
         self.assertIn("`-16'sd128`", wide_literal.summary)
+
+
+    def test_transparent_latch_rejects_edge_triggered_gate_substitution(self):
+        prompt = (
+            "Implement an active-high transparent eight-bit latch with an "
+            "active-low asynchronous reset. Use level-sensitive storage, not an "
+            "edge-triggered flip-flop.")
+        bad = (
+            "module TopModule(input logic rst_n, gate, input logic [7:0] d, "
+            "output logic [7:0] q);\n"
+            "always @(posedge gate or negedge rst_n) begin "
+            "if (!rst_n) q <= '0; else q <= d; end\nendmodule\n")
+        result = check_transparent_latch_structure(bad, prompt)
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-LATCH-EDGE-001")
+        self.assertIn("`always_latch` without an event control", result.summary)
+        good = bad.replace(
+            "always @(posedge gate or negedge rst_n) begin if (!rst_n) q <= '0; else q <= d;",
+            "always_latch begin if (!rst_n) q <= '0; else if (gate) q <= d;")
+        self.assertEqual(
+            check_transparent_latch_structure(good, prompt).status, "passed")
+        generic = good.replace(
+            "always_latch", "always @(rst_n or gate or d)")
+        self.assertEqual(
+            check_transparent_latch_structure(generic, prompt).status, "passed")
+        self.assertIsNone(check_transparent_latch_structure(
+            bad, "Implement an edge-triggered register."))
 
 
     def test_bcd_binary_increment_and_invalid_carry_are_repairable(self):

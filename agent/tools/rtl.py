@@ -1129,6 +1129,34 @@ def check_invalid_procedural_syntax(code: str) -> ToolResult:
     return ToolResult("passed", "No directly proven invalid procedural syntax found")
 
 
+def check_transparent_latch_structure(code: str, prompt: str) -> ToolResult | None:
+    """Reject a proven edge-triggered substitute for a required transparent latch."""
+    if not re.search(
+            r"\b(?:transparent\s+(?:[A-Za-z0-9_-]+\s+){0,3}latch|"
+            r"level-sensitive\s+(?:storage|latch))\b", prompt, re.I):
+        return None
+    clean = code_tokens(code)
+    edge_process = re.search(
+        r"\b(?P<kind>always_ff|always)\b\s*@\s*\([^)]*"
+        r"\b(?P<edge>posedge|negedge)\b[^)]*\)", clean, re.S)
+    if edge_process is not None:
+        line = clean.count("\n", 0, edge_process.start()) + 1
+        return ToolResult(
+            "failed",
+            f"A required transparent latch is implemented by an edge-triggered "
+            f"`{edge_process['kind']}` process at line {line}. Replace the whole "
+            "storage process with level-sensitive logic: use `always_latch` without "
+            "an event control (or an equivalent complete level-sensitive event list), "
+            "handle asynchronous reset first, assign the data while the gate is "
+            "asserted, and omit the final else so the value is held. Never use "
+            "`posedge` or `negedge` of the gate as a transparency condition",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-LATCH-EDGE-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult(
+        "passed", "No edge-triggered substitute for the required transparent latch was found")
+
+
 def check_source_delimiters(code: str) -> ToolResult | None:
     """Reject unmatched literal delimiters in simple, non-macro candidate source."""
     clean = code_tokens(code)

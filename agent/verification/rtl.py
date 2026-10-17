@@ -31,6 +31,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=()):
     checks = (
         ("source_delimiters", rtl.check_source_delimiters(code)),
         ("invalid_procedural_syntax", rtl.check_invalid_procedural_syntax(code)),
+        ("transparent_latch_structure",
+         rtl.check_transparent_latch_structure(code, prompt)),
         ("reset_event_control",
          rtl.check_reset_event_control(code, prompt, top, features)),
         ("cleared_output_values",
