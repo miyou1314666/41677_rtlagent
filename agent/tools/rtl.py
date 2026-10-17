@@ -476,6 +476,57 @@ def check_cleared_output_values(code: str, prompt: str, top: str,
         "passed", "No explicit cleared output was proven to receive a nonzero value")
 
 
+def check_unreferenced_cleared_outputs(code: str, prompt: str, top: str,
+                                      features=()) -> ToolResult | None:
+    """Reject an explicitly reset-cleared output never used beyond its header.
+
+    This is deliberately not general driver analysis: any body reference leaves
+    the signal for compilation/simulation. Implicit connections, preprocessing,
+    escaped names and multiple modules are outside this narrow proof.
+    """
+    if "sequential" not in set(features or ()):
+        return None
+    contract = re.search(
+        r"\breset(?:\s+assertion)?\s+(?:immediately\s+)?clears?\s+"
+        r"(?P<targets>[A-Za-z_$][A-Za-z0-9_$,\s]+)\.", prompt, re.I)
+    ports = module_ports(code, top)
+    if contract is None or ports is None:
+        return None
+    clean = code_tokens(code)
+    if (re.search(r"`|\.\s*\*", clean)
+            or re.search(r"\\[^\s]+", strip_comments(code))
+            or len(re.findall(r"\bmodule\b", clean)) != 1):
+        return None
+    module = re.search(
+        r"\bmodule\s+" + re.escape(top)
+        + r"\s*\((?P<header>.*?)\)\s*;(?P<body>.*?)\bendmodule\b",
+        clean, re.S)
+    if module is None:
+        return None
+    output_names = {name for name, port in ports.items() if port.direction == "output"}
+    targets = (output_names if re.fullmatch(r"(?:every|all)\s+outputs?",
+                                          contract["targets"].strip(), re.I)
+               else output_names & set(re.findall(IDENT, contract["targets"])))
+    missing = sorted(name for name in targets
+                     if not re.search(r"\b" + re.escape(name) + r"\b", module["body"]))
+    if not missing:
+        return ToolResult("passed", "No explicitly cleared output is absent from the module body")
+    first = re.search(r"\b" + re.escape(missing[0]) + r"\b", module["header"])
+    line = clean.count("\n", 0, module.start("header") + first.start()) + 1
+    return ToolResult(
+        "failed",
+        "The task explicitly requires reset to clear "
+        + ", ".join(f"`{name}`" for name in missing)
+        + ", but these public outputs are never referenced after the ANSI header "
+        "and have no RTL driver. Updating a similarly named internal register "
+        "does not drive the public port. Write each public output in its single "
+        "clocked owner, or connect it exactly once to the correctly reset internal "
+        "state with a continuous assignment; preserve the specified edge and latency",
+        True,
+        {"diagnostic_code": "FODEX-STATIC-UNDRIVEN-CLEARED-OUTPUT-001",
+         "location": {"file": "candidate.sv", "line": line}})
+
+
 def check_source_delimiters(code: str) -> ToolResult | None:
     """Reject unmatched literal delimiters in simple, non-macro candidate source."""
     clean = code_tokens(code)
