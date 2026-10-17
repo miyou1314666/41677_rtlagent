@@ -260,9 +260,15 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
         self.assertNotIn("buffer_valid", packs["fsm_handshake"])
         for required in (
                 "last `L-1` accepted bits",
-                "`{history, bit_in} == PATTERN`",
+                "{history, bit_in} == PATTERN",
                 "use an FSM or a history window",
                 "old prefix state and current accepted bit",
+                "CW = (M < 2) ? 1 : $clog2(M+1)",
+                "otherwise hold M",
+                "Discard after ANY hit",
+                "clear history AND count",
+                "Preserve all simultaneous hit",
+                "previous\n  edge's result",
                 "hold history and clear the pulse"):
             self.assertIn(required, packs["sequence_detector"])
         for required in (

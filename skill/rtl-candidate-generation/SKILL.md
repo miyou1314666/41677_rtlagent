@@ -246,28 +246,40 @@ combinational capacity result and must never use `<=` or wait for a clock edge.
 
 ### sequence_detector
 
-For an enabled, overlapping detector whose pulse marks the accepting edge,
-use an FSM or a history window. Preserve a different pulse/overlap contract when given.
-For a window implementation of a fixed consecutive bit pattern, retain the
-last `L-1` accepted bits. On an enabled edge, set the registered pulse from
-`{history, bit_in} == PATTERN`, then shift in `bit_in`. For an FSM, derive the
-accepting-edge pulse from the old prefix state and current accepted bit; do not
-wait in a full-match state for another edge to emit it. After a match, retain
-the longest suffix that is also a proper pattern prefix to preserve overlaps.
-On a disabled edge hold history and clear the pulse when enable pauses sampling
-and the pulse lasts one clock cycle. Apply reset only as specified.
-For the window recipe, declare exactly `logic [L-2:0] history` for L>1:
-`{history, bit_in}` has L bits, equal to PATTERN's width. Never concatenate an
-L-bit history with the current bit and compare that L+1-bit value to PATTERN.
-If one wider history is shared and new bits shift into bit zero, take only the
-low L-1 bits for each pattern.
-When reset padding must not match, let `accepted_count` be the number of bits
-accepted BEFORE this edge, saturating at the longest pattern length. On an
-enabled edge use `hit <= (accepted_count >= L-1) &&
-({history, bit_in} == PATTERN);`, then increment the count and shift history.
-The current bit supplies the Lth bit: testing old count >= L misses the first
-legal match. Reset/clear sets count to zero; disabled edges hold it. For L=1,
-compare the current accepted bit directly without history or a length delay.
+For a fixed-pattern detector whose pulse marks the accepting edge,
+use an FSM or a history window. Determine whether a hit preserves overlap or
+discards history before implementing the state update.
+
+For a window, retain the last `L-1` accepted bits for each length-L pattern.
+For L>1, `logic [L-2:0] history` makes `{history, bit_in}` exactly L bits.
+With a shared wider history shifting new bits into bit zero, use only its low
+L-1 bits. For L=1, compare bit_in directly; do not declare a negative-width slice.
+When unavailable earlier bits cannot match, count accepted bits BEFORE this edge.
+For longest pattern length M, use an unsigned count of width
+`CW = (M < 2) ? 1 : $clog2(M+1)` and range 0..M. On acceptance increment only
+while count < M; otherwise hold M. A one-bit flag cannot count to M>1.
+
+Compute combinational `match_now` from current input and old history/count:
+`match_now = valid && (count >= L-1) && ({history, bit_in} == PATTERN)`.
+The current bit supplies the Lth bit; old count >= L delays the first legal hit.
+Compute all patterns' matches before changing any shared history. Under the
+specified reset/clear priority, register each output from its own match_now.
+On an accepted edge, choose the history/count update from the task's policy:
+- Overlap allowed: shift in the bit and saturate the count, including on hits.
+- Discard after ANY hit: if any match_now is true, clear history AND count on
+  this same edge; otherwise shift and increment. Preserve all simultaneous hit
+  outputs even though history is cleared. Do not branch on `hit` after
+  `hit <= match_now`: nonblocking assignment leaves hit holding the previous
+  edge's result during this process.
+When valid pauses sampling and pulses last one clock cycle, a disabled edge must
+hold history and clear the pulse; hold the count too. Reset/clear starts a new
+stream only when specified; it takes priority over accepting a bit.
+
+For an FSM, derive match_now from the old prefix state and current accepted bit.
+For overlap, retain the longest suffix that is a proper pattern prefix; for
+discard-on-hit, return to the empty prefix on the matching edge. Do not wait
+another edge in a full-match state to emit an accepting-edge pulse. If progress
+is an output, compute the required prefix length even when using a window.
 For an overlapping `1011` FSM, proper prefixes
 are empty, `1`, `10`, `101`: from `101`, zero returns to `10`, while one matches
 and retains prefix `1`. This example does not prescribe ports or a fixed module.
