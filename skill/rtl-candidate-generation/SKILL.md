@@ -154,6 +154,10 @@ and allowed non-power-of-two values.
 
 Infer level-sensitive storage only when required; implement the exact enable,
 transparency and hold behavior without substituting an edge-triggered register.
+For a transparent latch, use `always_latch` without an event control (or an
+equivalent complete level-sensitive event list), put asynchronous reset first,
+assign data only while the gate is asserted, and omit the final `else` to hold.
+Never use `posedge` or `negedge` of the gate as the transparency condition.
 
 ### fsm_handshake
 
