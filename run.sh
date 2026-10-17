@@ -13,6 +13,10 @@ input_dir="$(cd "$1" && pwd)"
 mkdir -p "$2"
 output_dir="$(cd "$2" && pwd)"
 
+# 官方平台未预设授权变量；调用者显式配置的值优先。
+export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-2100@vivado-lic.fpgachina.svc.cluster.local}"
+export FLEXLM_TIMEOUT="${FLEXLM_TIMEOUT:-300000000}"
+
 # 定位并切到项目根目录
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$repo_dir"

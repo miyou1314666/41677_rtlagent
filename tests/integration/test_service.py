@@ -587,7 +587,7 @@ class JobTests(unittest.TestCase):
         canonical = data.replace(b"\r\n", b"\n")
         self.assertNotIn(b"\r", canonical)
         digest = hashlib.sha256(canonical).hexdigest()
-        self.assertEqual(digest, "537783e39db22079c33c19af475dbdb760a29ff1656a48c481d434131f84fb51")
+        self.assertEqual(digest, "17aaa609d4dbd36a94d1390e39f769394448f8588f3ccdd2bd37db9e34ed05e2")
 
     def test_run_job_returns_normally_and_preserves_nonzero_exit(self):
         with tempfile.TemporaryDirectory() as folder:
