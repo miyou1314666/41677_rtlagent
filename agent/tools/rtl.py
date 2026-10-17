@@ -2646,21 +2646,27 @@ def check_retry_attempt_bound(code: str, prompt: str,
                              prompt, re.I)):
         return None
     clean = code_tokens(code)
+    one = r"(?:\d+\s*'\s*[dD]\s*)?1"
     comparisons = tuple(re.finditer(
-        r"\b(?P<count>" + IDENT + r")\s*<(?!=)\s*\(?\s*(?P<limit>"
-        + IDENT + r")\b(?P<plus_one>\s*\+\s*(?:\d+\s*'\s*[dD]\s*)?1)?\s*\)?",
+        r"\b(?P<count>" + IDENT + r")\s*(?P<operator><=?)\s*\(?\s*(?:"
+        r"(?P<limit>" + IDENT + r")\b(?P<plus_one>\s*\+\s*" + one + r")?"
+        r"|(?P<leading_one>" + one + r")\s*\+\s*"
+        r"(?P<commuted_limit>" + IDENT + r")\b)\s*\)?",
         clean, re.I))
+    def semantic_count(name: str) -> bool:
+        lowered = name.lower()
+        return ("pulse" not in lowered
+                and any(term in lowered for term in ("attempt", "retry", "used")))
+
     comparison = next((item for item in comparisons
-                       if any(term in item["count"].lower()
-                              for term in ("attempt", "retry", "used"))
-                       and any(term in item["limit"].lower()
+                       if semantic_count(item["count"])
+                       and any(term in (item["limit"] or item["commuted_limit"]).lower()
                                for term in ("retry", "retries", "limit"))), None)
     if comparison is None:
         initialized = next((match for match in re.finditer(
             r"\b(?P<count>" + IDENT + r")\s*<=\s*"
             r"(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", clean)
-            if any(term in match["count"].lower()
-                   for term in ("attempt", "retry", "used"))), None)
+            if semantic_count(match["count"])), None)
         if (initialized is not None
                 and re.search(
                     r"\b" + re.escape(initialized["count"])
@@ -2711,15 +2717,31 @@ def check_retry_attempt_bound(code: str, prompt: str,
                 True,
                 {"diagnostic_code": "FODEX-STATIC-RETRY-COUNT-MIRROR-001",
                  "location": {"file": "candidate.sv", "line": line}})
-    if comparison["plus_one"]:
+    comparison_limit = comparison["limit"] or comparison["commuted_limit"]
+    if "max_retries" not in comparison_limit.lower():
         return ToolResult("passed", "No proven one-short retry comparison detected")
-    if "max_retries" not in comparison["limit"].lower():
-        return ToolResult("passed", "No proven one-short retry comparison detected")
+    adjusted_limit = bool(comparison["plus_one"] or comparison["leading_one"])
+    operator = comparison["operator"]
+    if ((operator == "<" and adjusted_limit)
+            or (operator == "<=" and not adjusted_limit)):
+        return ToolResult("passed", "No proven off-by-one retry comparison detected")
     line = clean.count("\n", 0, comparison.start()) + 1
+    if operator == "<=" and adjusted_limit:
+        return ToolResult(
+            "failed",
+            f"Retry count `{comparison['count']}` starts at one, but line {line} "
+            f"permits another attempt while it is less than or equal to the "
+            f"already adjusted `1 + {comparison_limit}` bound. This allows one "
+            "extra retry, including a second attempt when max_retries is zero. "
+            "Use either `used <= latched_max_retries` or the equivalent "
+            "`used < 1 + latched_max_retries`, not `<= 1 + limit`",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-RETRY-BOUND-001",
+             "location": {"file": "candidate.sv", "line": line}})
     return ToolResult(
         "failed",
         f"Retry count `{comparison['count']}` starts at one, but line {line} issues a "
-        f"retry only while it is strictly less than `{comparison['limit']}`. This permits "
+        f"retry only while it is strictly less than `{comparison_limit}`. This permits "
         "too few attempts (including no retry when max_retries is one). Compare used "
         "attempts with the latched retry limit using the stated 1+R boundary",
         True,

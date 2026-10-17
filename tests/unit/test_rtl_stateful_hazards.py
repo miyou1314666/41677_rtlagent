@@ -1121,6 +1121,25 @@ endmodule
                            "retry_count <= max_retries_latched")
         self.assertEqual(check_retry_attempt_bound(
             good, prompt, ["retry_controller"]).status, "passed")
+        commuted = bad.replace(
+            "retry_count < max_retries_latched",
+            "retry_count < (3'd1 + max_retries_latched)")
+        self.assertEqual(check_retry_attempt_bound(
+            commuted, prompt, ["retry_controller"]).status, "passed")
+        extra_retry = commuted.replace(
+            "retry_count < (3'd1 + max_retries_latched)",
+            "retry_count <= (3'd1 + max_retries_latched)")
+        extra_result = check_retry_attempt_bound(
+            extra_retry, prompt, ["retry_controller"])
+        self.assertEqual(extra_result.status, "failed")
+        self.assertEqual(extra_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-BOUND-001")
+        self.assertIn("one extra retry", extra_result.summary)
+        pulse_only = (
+            "module TopModule(input logic clk, output logic attempt_pulse);\n"
+            "always_ff @(posedge clk) attempt_pulse <= 1'b1;\nendmodule\n")
+        self.assertEqual(check_retry_attempt_bound(
+            pulse_only, prompt, ["retry_controller"]).status, "passed")
         shadow = bad.replace(
             "retry_count <= 3'b001;",
             "logic_placeholder <= 3'b001;").replace(
