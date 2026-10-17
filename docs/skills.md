@@ -51,7 +51,7 @@
 
 | 编码 Skill | 用途 |
 | --- | --- |
-| [competition-agent-ablation](../.agents/skills/competition-agent-ablation/SKILL.md) | 本地比赛智能体 Skill off/on 消融与本地 Rubric 评分 |
+| [competition-agent-ablation](../.agents/skills/competition-agent-ablation/SKILL.md) | 固定 30 题的本地比赛智能体 Skill off/on 消融、官方 L0-L3 公式折算及逐题/总分报告 |
 | [git-commit-conventions](../.agents/skills/git-commit-conventions/SKILL.md) | 分支与提交流程 |
 | [git-review-merge-reminders](../.agents/skills/git-review-merge-reminders/SKILL.md) | PR 与合并交接 |
 | [report-materials-capture](../.agents/skills/report-materials-capture/SKILL.md) | Git 任务中全仓扫描参赛智能体内容并补齐个人报告素材 |

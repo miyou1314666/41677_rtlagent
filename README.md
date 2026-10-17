@@ -256,7 +256,8 @@ Coding agent 先按 [技能归属](docs/skills.md) 读完团队开发技能；�
 [Vivado 原生电路图 Skill](.agents/skills/vivado-schematic-export/SKILL.md) 指导。
 调用本地比赛智能体测试且未指定单臂或其他协议时，按
 [比赛智能体消融 Skill](.agents/skills/competition-agent-ablation/SKILL.md) 冻结相同条件，
-依次执行 Skill off/on，并以本地 Rubric 分作为主要对比结果。
+依次执行 Skill off/on，并以哈希绑定判题结果按官方 L0-L3 系数折算后的题集得分和
+能力分作为主要对比结果。
 `agent.vivado_agent` 保留确定性 CLI 兼容入口；开发时用
 `scripts.vivado_verify` 记录失败现场。原有九个 SKILL.md 已迁入 `.agents/skills/`，
 新增的报告素材捕获与比赛智能体消融流程同样归属该目录；这十一项 coding-agent Skill
@@ -369,6 +370,7 @@ export AGENT_SELFTEST='off'
 export AGENT_MAX_ROUNDS='3'
 export AGENT_DEADLINE_S='360'
 export AGENT_RESERVE_S='5'
+export AGENT_VERIFICATION_RESERVE_S='0'
 export AGENT_MAX_TOKENS='8192'
 export AGENT_CONTEXT_CHARS='60000'
 export AGENT_CONTEXT_TOKENS='60000'
@@ -392,9 +394,105 @@ AGENT_SKILLS=on python3 -B -m scripts.batch_eval \
   --output-dir /tmp/fodex-skill-on
 ```
 
+Windows 上的重复消融优先复用 `scripts/run_qwen3_skill_ablation.ps1`，不要为单题、
+题目子集、模型预算或判题结果导入复制临时脚本。正式 Skill off/on 比较固定使用 30 道题；
+默认 `official-30` 已提供 `t01` 至 `t30`，也可以通过 `-InputRoot` 提供另一套恰好 30 题的
+冻结题包。内置题可用 `-ListTasks` 查看；`-TaskId` 和旧的小题集只用于准备、审阅和诊断，
+少于 30 题的正式执行会在模型调用前被拒绝。模型、端点、服务版本、thinking、自测、上下文、
+token/时间预算及 Vivado 配置都有命令行参数。默认仍是硅基流动
+`Qwen/Qwen3-14B`、非思考模式；已有 `SILICONFLOW_API_KEY` 会直接复用，只有缺失时
+才安全提示，明确需要轮换凭据时使用 `-ForceKeyPrompt`。测试其他已配置的兼容端点时，
+用 `-UseCurrentModelEnvironment`，严格合同仍会拒绝缺失或漂移的配置。
+
+```powershell
+# 查看并运行默认 30 题，不修改脚本
+./scripts/run_qwen3_skill_ablation.ps1 -ListTasks
+./scripts/run_qwen3_skill_ablation.ps1 `
+  -MaxOutputTokens 4096 -MaxRounds 2 `
+  -VivadoRoot D:/AMD/Vivado/2026.1 `
+  -OutputRoot C:/temp/fodex-ablation-run
+
+# 先冻结/审阅输入，再把该目录作为只读输入复制到一个新的实验根
+./scripts/run_qwen3_skill_ablation.ps1 -PrepareOnly `
+  -OutputRoot C:/temp/fodex-ablation-inputs
+./scripts/run_qwen3_skill_ablation.ps1 `
+  -InputRoot C:/temp/fodex-ablation-inputs `
+  -OutputRoot C:/temp/fodex-ablation-run
+```
+
+`-InputRoot` 也接受相同布局的外部题包：根目录包含 `tasks/<task_id>/prompt.txt`、
+可选 `interface.txt`/独立 oracle 文件，以及 `frozen-scoring.json`。该文件只定义官方
+L0/L1/L2/L3 系数、能力权重、环境排除项和题目清单，不再包含本地 Rubric。脚本会把选中输入复制
+到新的源码树外证据目录，并用 `frozen-inputs.json` 散列评分合同、题面、接口和辅助
+oracle；两组运行前后都会复核。已有两组判题结果可用同一入口重新汇总，无需另写导入脚本：
+
+```powershell
+./scripts/run_qwen3_skill_ablation.ps1 -CollectOnly `
+  -OutputRoot C:/temp/fodex-ablation-run `
+  -SkillOffJudgeResults C:/temp/skill-off-judge.json `
+  -SkillOnJudgeResults C:/temp/skill-on-judge.json
+```
+
+外部题包可以包含任意数量用于 `-PrepareOnly` 审阅，但进入正式两臂执行时必须恰好为 30 题。
+两臂生成和真实 Vivado 执行结束后，`completion.json` 先标为 `judging_pending`；只有
+`-CollectOnly` 导入两臂完整、哈希匹配的首版/最终判题结果后才标为 `complete`。
+这样“调用了工具链”和“已经得到官方公式分数”不会被混成同一个完成状态。
+
+如果旧运行或中断运行仅有少数题缺少 Vivado 证据，不需要重跑模型或重新生成 30 题。
+同一入口会扫描两臂，只补验缺失题，并保留候选失败作为可评分的真实工具证据：
+
+```powershell
+./scripts/run_qwen3_skill_ablation.ps1 -RecoverVivadoOnly `
+  -OutputRoot C:/temp/fodex-ablation-run `
+  -VivadoRoot D:/AMD/Vivado/2026.1
+```
+
+内置 30 题可以使用维护的本地等价判题器生成哈希绑定结果。先生成固定参考包并让全部
+fixture 独立达到 L3，再评分两臂；评分阶段可按 arm 并行，且不会再次调用比赛模型：
+
+```powershell
+python -B -m scripts.official30_reference_pack `
+  --output-root C:/temp/fodex-ablation-run/independent-judge/reference-pack
+python -B -m scripts.ablation_judge `
+  --experiment-root C:/temp/fodex-ablation-run `
+  --fixtures-root C:/temp/fodex-ablation-run/independent-judge/reference-pack `
+  --vivado-root D:/AMD/Vivado/2026.1 --validate-fixtures-only
+python -B -m scripts.ablation_judge `
+  --experiment-root C:/temp/fodex-ablation-run `
+  --fixtures-root C:/temp/fodex-ablation-run/independent-judge/reference-pack `
+  --vivado-root D:/AMD/Vivado/2026.1
+```
+
+循环修复时无需复制或改写判题脚本。`--task-filter` 只复核匹配题号并把结果明确标为
+`diagnostic_subset`，不计算题集总分；`--manifest-overlay skill-on=<path>` 可用新一轮的
+部分 `grading-manifest.json` 按题号覆盖原清单，同时保留原 30 题顺序和题面哈希校验；
+`--validated-fixtures-root` 复用已经完整通过的 30 题 fixture 门禁。可重复给出 overlay，
+最后一次覆盖同一题。最终报告仍必须去掉子集过滤并完整评分两臂 30 题。
+
+该判题结果使用官方 L0-L3 公式，但仍应标注为“本地等价判题”，不能表述为赛事官方成绩。
+
+实验目录仍不可覆盖；要重复采样或改变任一控制，使用新的 `-OutputRoot`。脚本退出时会
+恢复它修改前的进程环境，不会清除调用者原有凭据或把凭据写入产物。
+
+除 `-ListTasks` 和 `-PrepareOnly` 外，消融脚本要求真实 Vivado 安装：通过
+`-VivadoRoot` 传入，或预先设置与 `-VivadoBackend` 对应的
+`FODEX_VIVADO_ROOT`/`FODEX_WINDOWS_VIVADO_ROOT`。模型调用前，脚本会使用生产候选验证
+接口运行一次版本、器件、编译、展开和综合探针；两臂完成后还会逐题检查归档中是否包含
+真实的 Vivado 版本、`xvlog` 命令、返回码及哈希绑定日志，并分别写出
+`skill-off/vivado-toolchain-evidence.json` 与
+`skill-on/vivado-toolchain-evidence.json`。任一任务只生成了 RTL、只进入验证路由、使用了
+不可用工具目录，或仅在事后由独立判题器验证，都会使正式比较失败而不是标记为完成。
+
 报告分别统计首版编译、修复触发/成功、无效候选格式、重复候选、空输出、输入 token、
-模型耗时，以及 API、候选、工具、环境、license、取消和内部失败归属。首版与最终 L3
-只能来自官方或等价判题器，不能用本地编译、自测或综合代替。
+模型耗时，以及 API、候选、工具、环境、license、取消和内部失败归属。评分统一采用官方
+分级折算：L0=0、L1=0.2、L2=0.7、L3=1.0，题集得分为已计分题目的系数平均值，能力分为
+`30 × 题集得分`。计分采用 pass@1；pass@5 只作稳定性诊断。`LICENSE_ERROR`、
+`PART_NOT_LICENSED` 与 `FIXTURE_ERROR` 排除出分母；缺失或哈希不匹配的判题保持 `null`。
+`skill-on/skill-comparison.md` 在开头展示 Skill off/on 的 30 分制总得分及差值，随后固定
+逐题展示全部 30 题的两臂首版/最终等级和单题系数分；`summary.json` 中同时保存每题
+`initial_official_score` 与 `final_official_score`，便于机器处理。
+首版与最终等级只能来自官方或等价的冻结参考判题器，不能用候选存在、本地源码审查、
+编译或综合单独代替。
 这里的首版编译率来自归档 Vivado `compile` 阶段；修复成功表示首版未通过而后续修复
 候选通过本次冻结验证计划，两者都不是官方功能等级。每组运行会生成
 `grading-manifest.json`，其中绑定题面、首版候选和最终输出哈希；判题器或人工导入程序
@@ -407,10 +505,15 @@ python3 -B -m scripts.batch_eval --collect-only \
   --judge-results /path/to/skill-off-judge-results.json
 ```
 
-只有所有题目的哈希匹配时，`initial_l3` 与 `final_l3` 才会成为完整统计；缺失判题或
-哈希不匹配时保持 `null`。首版 L3用于评估生成 Skill，最终 L3用于评估生成与修复的
-组合效果。两组都导入判题结果后，再对开启组执行一次 `--collect-only` 并带上
-`--compare-summary`，可刷新 `skill-comparison.json` 的成对差值。
+判题副本为每个阶段填写 `initial_level`/`final_level`（L0-L3），或在官方环境故障时填写
+`initial_exclusion`/`final_exclusion`。只有每题都有哈希匹配的等级或允许的排除原因时，
+题集得分与能力分才会产生；缺失判题或哈希不匹配时保持 `null`。首版分级用于评估生成
+Skill，最终分级用于评估生成与修复的组合效果。两组都导入判题结果后，再对开启组执行
+一次 `--collect-only` 并带上 `--compare-summary`，可刷新 `skill-comparison.json` 的成对差值。
+
+Skill-off 只是消融对照，不是官方基线。官方增益必须使用赛事方未经改动的
+`baseline.py`、相同模型/服务/配置和同一次运行；消融报告没有这组证据时将增益标为不可用，
+不会用 Skill-on/Skill-off 比值冒充官方增益。
 
 `tests/fixtures/context_prompt_baseline.json` 冻结一组固定输入的当前基础策略和分段
 字符数、字节数及哈希，供单元回归检测提示词合同变化；历史数值保留在带日期的报告中。
@@ -425,8 +528,8 @@ ProblemDefinition 到精简模型视图的净字符节省，真实压缩结论�
 减少 566 字符（8.4%）。进一步把问题视图改成按调用差量后，当前夹具的生成上下文为
 4086 字符，比 4816 再减少 730（15.2%）；含结构化 observation 的修复上下文为 5411
 字符，比 6155 再减少 744（12.1%）。后续阶段 Skill 去重与条件注入显著缩短了常驻段；
-统一基础 system policy 并启用最多两个专项包后，同步/异步复位及事件、重试与序列语义补强后的
-当前固定夹具为生成 4308 字符、修复 5312 字符，其中两种
+统一基础 system policy 并启用最多两个专项包后，后续状态型专项与同拍更新规则补强后的
+当前固定夹具为生成 6503 字符、修复 7554 字符，其中两种
 阶段和 Skill 开/关共用 689 字符的同一基础策略。不同历史夹具不能直接互比；这些结果
 只证明结构投影和对照边界生效，不代表真实题集 token 或正确率。
 

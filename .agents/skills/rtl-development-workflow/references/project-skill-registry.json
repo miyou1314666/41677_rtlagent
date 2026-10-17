@@ -4,8 +4,8 @@
     {
       "name": "competition-agent-ablation",
       "path": "competition-agent-ablation/SKILL.md",
-      "sha256": "ae946bd30f8aa995bd2ea25284405631c1dbb74ff577aa6f6ed9b39dfa617b85",
-      "routing_review": "Developer-only evaluation workflow for locally invoked competition-agent tests. It defaults unspecified tests to a frozen AGENT_SKILLS off/on comparison, makes non-official local Rubric points the primary report, keeps official evidence distinct, stores generated evaluation data outside source directories, and never enters runtime model guidance. It is independent of the developer RTL workflow.",
+      "sha256": "d2523c0084bd916949f527e79059bd3f6e71678689c1cde0084a83f0241431b8",
+      "routing_review": "Developer-only evaluation workflow for locally invoked competition-agent tests. It defaults unspecified tests to a frozen 30-task AGENT_SKILLS off/on comparison, uses only hash-bound official L0-L3 coefficient scoring, reports the total and all 30 per-task scores, excludes only official environment/fixture failures, and never substitutes Skill-off for the unchanged competition baseline. Frozen input reuse, controls, real-Vivado preflight, targeted no-resampling recovery, fixture L3 validation, local equivalent judging, hash-preserving non-L3 Vivado retries, hash-checked diagnostic subset overlays, per-task tool-stage evidence gates, and result collection stay in maintained reusable scripts rather than new solving entries. Generated evaluation data and reference answers stay outside source directories and never enter runtime model guidance. It is independent of the developer RTL workflow.",
       "route": "independent"
     },
     {
