@@ -5,6 +5,7 @@ import unittest
 from agent.solver.routing import next_stage
 from agent.solver.stages import static_observation
 from agent.tools.rtl import (
+    check_cleared_output_values,
     check_elastic_consume_first,
     check_memory_read_write_exclusion,
     check_mixed_output_drivers,
@@ -60,6 +61,36 @@ class StatefulHazardTests(unittest.TestCase):
             "input logic clk, input logic rst_n, input logic reset,")
         self.assertIsNone(check_reset_event_control(
             ambiguous, subjectless_prompt, "TopModule", ["sequential"]))
+
+    def test_explicit_clear_contract_rejects_nonzero_aliased_output_state(self):
+        prompt = (
+            "Active-high synchronous reset has highest priority, followed by "
+            "clear; either clears have_value, minimum, and maximum.")
+        bad = """module TopModule(
+input logic clk, rst, clear,
+output logic have_value, output logic [7:0] minimum, maximum);
+logic [7:0] current_min, current_max;
+always_ff @(posedge clk) begin
+  if (rst) begin have_value <= 0; current_min <= 8'hff; current_max <= 0; end
+  else if (clear) begin have_value <= 0; current_min <= 8'hff; current_max <= 0; end
+end
+assign minimum = current_min;
+assign maximum = current_max;
+endmodule
+"""
+        result = check_cleared_output_values(
+            bad, prompt, "TopModule", ["sequential"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-CLEAR-VALUE-001")
+        self.assertIn("`current_min <= '0`", result.summary)
+        self.assertIn("all reset and clear branches", result.summary)
+        good = bad.replace("current_min <= 8'hff", "current_min <= 8'h00")
+        self.assertEqual(check_cleared_output_values(
+            good, prompt, "TopModule", ["sequential"]).status, "passed")
+        self.assertIsNone(check_cleared_output_values(
+            bad, prompt, "TopModule", []))
+
 
     def test_public_output_cannot_mix_continuous_and_procedural_drivers(self):
         bad = ("module TopModule(input logic clk, input logic d, output logic q);\n"

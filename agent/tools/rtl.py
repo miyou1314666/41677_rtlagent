@@ -390,6 +390,92 @@ def check_reset_event_control(code: str, prompt: str, top: str,
     return ToolResult("passed", "No reset event-control contradiction was proven")
 
 
+def check_cleared_output_values(code: str, prompt: str, top: str,
+                                features=()) -> ToolResult | None:
+    """Reject a proven nonzero reset/clear value for outputs explicitly cleared."""
+    if "sequential" not in set(features or ()):
+        return None
+    contract = re.search(
+        r"\beither\s+clears\s+(?P<targets>[A-Za-z0-9_$,\s]+)\.",
+        prompt, re.I)
+    ports = module_ports(code, top)
+    if contract is None or ports is None:
+        return None
+    targets = {
+        name for name in re.findall(IDENT, contract["targets"])
+        if name.lower() != "and" and name in ports
+        and ports[name].direction == "output"
+    }
+    controls = {
+        name for name, port in ports.items()
+        if port.direction == "input"
+        and re.fullmatch(r"(?:rst|reset)(?:_n)?|clear", name, re.I)
+    }
+    if not targets or not controls:
+        return None
+
+    clean = code_tokens(code)
+    aliases = {name: name for name in targets}
+    for output in targets:
+        alias = re.search(
+            r"\bassign\s+" + re.escape(output) + r"\s*=\s*(?P<alias>"
+            + IDENT + r")\s*;", clean)
+        if alias is not None:
+            aliases[output] = alias["alias"]
+
+    literal_pattern = (
+        r"(?P<value>(?:\d+\s*)?'\s*[bBdDhHoO]\s*[0-9a-fA-F_xXzZ?]+|"
+        r"'\s*[01]|\d+)"
+    )
+
+    def literal_value(text: str) -> int | None:
+        value = re.sub(r"\s+", "", text)
+        if re.fullmatch(r"'[01]", value):
+            return int(value[-1])
+        if value.isdigit():
+            return int(value)
+        sized = re.fullmatch(
+            r"(?P<size>\d+)'(?P<base>[bBdDhHoO])(?P<digits>[0-9a-fA-F_xXzZ?]+)",
+            value)
+        if sized is None:
+            return None
+        return _sized_literal_value(sized["base"], sized["digits"])
+
+    for _, process_body, process_start, _ in _procedural_processes(clean):
+        for _, condition, branch_body, branch_start, _, _ in _if_begin_branches(
+                process_body):
+            if not any(re.search(r"\b" + re.escape(control) + r"\b", condition)
+                       for control in controls):
+                continue
+            for output in sorted(targets):
+                storage = aliases[output]
+                assignment = re.search(
+                    r"\b" + re.escape(storage) + r"\s*(?:<=|=(?!=))\s*"
+                    + literal_pattern + r"\s*;", branch_body)
+                if assignment is None:
+                    continue
+                value = literal_value(assignment["value"])
+                if value in (None, 0):
+                    continue
+                line = clean.count(
+                    "\n", 0, process_start + branch_start + assignment.start()) + 1
+                return ToolResult(
+                    "failed",
+                    f"The task explicitly clears output `{output}`, but its direct "
+                    f"state `{storage}` receives nonzero `{assignment['value']}` in "
+                    f"the reset/clear branch at line {line}. Replace every "
+                    f"`{storage} <= {assignment['value']}` (or blocking equivalent) "
+                    f"in all reset and clear branches with `{storage} <= '0`. Do "
+                    "not retain an all-ones sentinel: the first valid sample "
+                    "already initializes the tracked state. Apply the same exact "
+                    "zero assignment to every listed cleared output/state",
+                    True,
+                    {"diagnostic_code": "FODEX-STATIC-CLEAR-VALUE-001",
+                     "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult(
+        "passed", "No explicit cleared output was proven to receive a nonzero value")
+
+
 def check_source_delimiters(code: str) -> ToolResult | None:
     """Reject unmatched literal delimiters in simple, non-macro candidate source."""
     clean = code_tokens(code)

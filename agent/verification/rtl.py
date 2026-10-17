@@ -32,6 +32,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=()):
         ("source_delimiters", rtl.check_source_delimiters(code)),
         ("reset_event_control",
          rtl.check_reset_event_control(code, prompt, top, features)),
+        ("cleared_output_values",
+         rtl.check_cleared_output_values(code, prompt, top, features)),
         ("mixed_output_drivers", rtl.check_mixed_output_drivers(code, top)),
         ("memory_read_write_exclusion",
          rtl.check_memory_read_write_exclusion(code, prompt, features)),
