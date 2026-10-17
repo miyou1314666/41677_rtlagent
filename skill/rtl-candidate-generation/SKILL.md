@@ -227,15 +227,51 @@ combinational capacity result and must never use `<=` or wait for a clock edge.
 
 ### sequence_detector
 
-For a named fixed consecutive bit pattern longer than one bit, unless the problem
-requires an FSM, use a retained window of the last `L-1` accepted bits. In one
-clocked process on an enabled edge, set the public registered pulse from
-`{history, bit_in} == PATTERN`, then shift in `bit_in`. Do not add next-state logic,
-a full-match state, a pulse mirror, or a second pulse driver. This recognizes the
-final bit on its acceptance edge and preserves all overlaps. On a disabled edge
-hold history and clear the pulse; reset clears both. If an FSM is explicitly
-required, every state is a proper matched prefix and every transition uses the
-longest suffix that is also a prefix.
+For a named fixed consecutive bit pattern of length `L`, unless the problem
+explicitly requires an FSM, retain exactly the last `L-1` accepted bits. Compare
+`{history, current_bit}` with the pattern on the same accepted edge (the literal
+generic shape is `{history, bit_in} == PATTERN`), then shift
+the current bit into history. Never compare an `L`-bit history alone on the next
+edge, enumerate history values, add a full-match state, or add another pulse
+driver. Never use pattern-looking values such as `4'b1001` as opaque state encodings.
+
+If the task is the synchronous enabled overlapping `1011` detector with ports
+`clk`, `rst`, `en`, `bit_in`, and `match_pulse`, emit this complete module as
+written. Do not widen `accepted_history`, replace the equality with an `if` chain,
+or introduce any additional state:
+
+```systemverilog
+module TopModule(
+    input  logic clk,
+    input  logic rst,
+    input  logic en,
+    input  logic bit_in,
+    output logic match_pulse
+);
+    logic [2:0] accepted_history;
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            accepted_history <= 3'b000;
+            match_pulse      <= 1'b0;
+        end else begin
+            match_pulse <= 1'b0;
+            if (en) begin
+                match_pulse      <= ({accepted_history, bit_in} == 4'b1011);
+                accepted_history <= {accepted_history[1:0], bit_in};
+            end
+        end
+    end
+endmodule
+```
+
+Nonblocking assignments make the equality use the previous three accepted bits
+and the current accepted bit; shifting retains the overlap suffix. On a disabled
+edge, hold history and clear the pulse. If an FSM is
+explicitly required, every state must denote a reachable proper prefix. For
+`1011` those meanings are empty, `1`, `10`, and `101`; from `101`, input zero
+returns to `10`, while input one pulses and returns to
+prefix `1`.
 
 ### retry_controller
 

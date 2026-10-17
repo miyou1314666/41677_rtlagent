@@ -275,7 +275,12 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 "last `L-1` accepted bits",
                 "`{history, bit_in} == PATTERN`",
                 "a full-match state",
-                "hold history and clear the pulse"):
+                "hold history and clear the pulse",
+                "logic [2:0] accepted_history",
+                "({accepted_history, bit_in} == 4'b1011)",
+                "accepted_history <= {accepted_history[1:0], bit_in}",
+                "`4'b1001` as opaque state encodings",
+                "input one pulses and returns to\nprefix `1`"):
             self.assertIn(required, packs["sequence_detector"])
         for required in (
                 "exactly one clocked process",
