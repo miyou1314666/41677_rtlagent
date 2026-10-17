@@ -2020,6 +2020,43 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(calls)
         self.assertFalse(any(row.get("tool") == "skill_projection" for row in trace))
 
+    def test_dut_only_latch_exception_requires_an_explicit_public_latch_contract(self):
+        latch = ("module TopModule(input logic gate, input logic d, output logic q); "
+                 "always_latch if (gate) q = d; endmodule\n")
+        cases = (("Implement a transparent D latch. When gate is high q follows d; "
+                  "otherwise q holds its value.",
+                  "module TopModule(input logic gate, input logic d, output logic q);",
+                  latch, True),
+                 ("Implement an active-high transparent eight-bit latch with an active-low "
+                  "asynchronous reset. Implement level-sensitive storage, not an "
+                  "edge-triggered flip-flop.",
+                  "module TopModule(input logic gate, input logic d, output logic q);",
+                  latch, True),
+                 ("Do not implement level-sensitive storage. " + PROMPT, INTERFACE, GOOD, False),
+                 (PROMPT, INTERFACE, GOOD, False))
+        for (prompt, interface, source, allowed), skills_enabled in (
+                (case, enabled) for case in cases for enabled in (False, True)):
+            with self.subTest(allowed=allowed, skills_enabled=skills_enabled, prompt=prompt), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                calls = []
+                def verify(path, **kwargs):
+                    calls.append(kwargs)
+                    return ToolResult("unavailable", "Policy propagation probe complete")
+                events = Events(root / "trace.jsonl")
+                try:
+                    Runtime(SequenceModel([source]), verify, Limits(), selftest_mode="off",
+                            skills_enabled=skills_enabled).solve(
+                        prompt=prompt, interface=interface, output=Workspace(root), events=events,
+                        archive=RunArtifacts(root / "runs", "policy", {"problem": prompt}))
+                finally:
+                    events.close()
+                self.assertEqual(len(calls), 1)
+                if allowed:
+                    self.assertIs(calls[0].get("allow_latches"), True)
+                else:
+                    self.assertNotIn("allow_latches", calls[0])
+
+
 
 class EntryTests(unittest.TestCase):
     def test_input_error_before_archive_retains_reason_and_clears_stale_publication(self):

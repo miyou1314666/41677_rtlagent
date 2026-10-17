@@ -232,7 +232,7 @@ class CandidateFlowTests(unittest.TestCase):
     def run_flow(self, *, bad_stage=None, diagnostic="", bad_returncode=0, missing_artifact=False,
                  code="module TopModule(input a, output y); assign y=a; endmodule",
                  verification_scope=None, timed_out=False, cleanup_error=None,
-                 timing_report=False, omit_artifact=None):
+                 timing_report=False, omit_artifact=None, allow_latches=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -268,7 +268,7 @@ class CandidateFlowTests(unittest.TestCase):
             options = ({"verification_scope": verification_scope}
                        if verification_scope is not None else {})
             result = verify_candidate(source, top="TopModule", timeout=10,
-                                      timing_report=timing_report, **options)
+                                      timing_report=timing_report, allow_latches=allow_latches, **options)
         return result, calls
 
     def test_default_keeps_synthesis_evidence_without_timing_analysis(self):
@@ -820,6 +820,30 @@ class CandidateFlowTests(unittest.TestCase):
         result, calls = self.run_flow(bad_stage="preflight", diagnostic="ERROR: Required Vivado version is 2026.1")
         self.assertEqual(result.status, "unavailable")
         self.assertEqual(len(calls), 1)
+
+    def test_dut_synthesis_reuses_the_full_flow_latch_policy(self):
+        result, _ = self.run_flow()
+        script = (Path(result.evidence["report"]["workdir"]) / "synthesize.tcl").read_text()
+        self.assertIn("Latches require explicit design review", script)
+        self.assertIn("REF_NAME =~ LD*", script)
+        self.assertEqual(result.evidence["report"]["policy"], {"allow_latches": False})
+
+
+    def test_explicit_latch_requirement_removes_only_the_latch_rejection(self):
+        result, calls = self.run_flow(allow_latches=True)
+        script = (Path(result.evidence["report"]["workdir"]) / "synthesize.tcl").read_text()
+        self.assertNotIn("Latches require explicit design review", script)
+        self.assertIn("synth_design", script)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(result.evidence["report"]["policy"], {"allow_latches": True})
+
+
+    def test_latch_policy_rejects_non_boolean_before_tools(self):
+        for invalid in ("false", 0, None):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                verify_candidate(Path("not-read.sv"), top="TopModule", timeout=1,
+                                 allow_latches=invalid)
+
 
 
 class SelftestDiagnosticTests(unittest.TestCase):

@@ -14,7 +14,8 @@ from agent.tools.rtl import code_tokens
 from agent.tools.rtl_structure import assignment_scope_feedback
 from agent.tools.execution import native
 from agent.tools.vivado.flow import (ERROR_LINE, IDENTIFIER, tcl_quote, discover_tools,
-                                     filesystem_error, tcl_error_handler, tcl_resource_error)
+                                     filesystem_error, tcl_error_handler, tcl_resource_error,
+                                     latch_guard)
 
 
 PART = "xczu3eg-sbva484-1-e"
@@ -392,7 +393,8 @@ def _rtl_failure_evidence(log: str, stage: str, staged_source: Path,
 def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART,
                      required_version: str = "2026.1", vivado_root=None,
                      use_environment=True, search_path=None, scratch=None,
-                     verification_scope: str = "full", timing_report: bool = False) -> ToolResult:
+                     verification_scope: str = "full", timing_report: bool = False,
+                     allow_latches: bool = False) -> ToolResult:
     """Run a shared-deadline plan; partial compilation never confirms an interface."""
     if verification_scope not in ("full", "compile_elaborate"):
         raise ValueError("verification_scope must be full or compile_elaborate")
@@ -403,6 +405,7 @@ def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART
             or not re.fullmatch(r"[A-Za-z0-9_.-]+", required_version)
             or not re.fullmatch(r"[A-Za-z0-9_-]+", part)):
         raise ValueError("Simple top/version/part identifiers and positive timeout required")
+    latch_gate = latch_guard(allow_latches)
     capability = availability(vivado_root=vivado_root, use_environment=use_environment,
                               search_path=search_path)
     if capability.status != "passed":
@@ -427,6 +430,7 @@ def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART
                           "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}],
               "scope": "DUT-only compilation, elaboration and synthesis; functional correctness unverified",
               "official_level": None, "simulation": "not_run",
+              "policy": {"allow_latches": allow_latches},
               "timing_report_requested": timing_report, "timing_closure": "not_verified"}
     if verification_scope == "compile_elaborate":
         report.update(
@@ -467,6 +471,7 @@ report_timing_summary -file timing_summary.rpt
 set_param general.maxThreads 2
 read_verilog -sv solution.sv
 synth_design -top {tcl_quote(top)} -part {tcl_quote(part)} -mode out_of_context
+{latch_gate}
 report_utilization -file utilization.rpt
 {timing_commands}write_checkpoint -force synthesized.dcp
 puts "FODEX_SYNTH_PASS"

@@ -1206,7 +1206,10 @@ class Runtime:
                                                   allow_latches=allow_latches)
                 bench.check_integrity()
             else:
-                result = self.verifier(archived_source, top=top, timeout=tool_timeout)
+                # The native and bridged DUT verifier share the full-flow policy.
+                # Preserve custom verifiers' default call shape for non-latch tasks.
+                policy = {"allow_latches": True} if allow_latches else {}
+                result = self.verifier(archived_source, top=top, timeout=tool_timeout, **policy)
             result, report, verification_ref = self._retain_verification_result(
                 result, verification_plan=verification_plan, attempt=attempt,
                 attempt_record=attempt_record, archive=archive)
