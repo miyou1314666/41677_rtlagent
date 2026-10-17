@@ -36,9 +36,9 @@ import sys
 import time
 from pathlib import Path
 
-from agent import bootstrap
+from agent import bootstrap, config as runtime_config
 from scripts.artifact_io import atomic_write_text
-from scripts.batch_eval import parse_trace
+from scripts.batch_eval import default_runner_timeout, parse_trace
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -441,7 +441,7 @@ def main(argv=None) -> int:
     parser.add_argument("--top", default="TopModule")
     parser.add_argument("--tb-top", default="tb")
     parser.add_argument("--part", default=os.environ.get("FODEX_BENCH_PART", DEFAULT_PART))
-    parser.add_argument("--solve-timeout", type=float, default=480.0,
+    parser.add_argument("--solve-timeout", type=float, default=default_runner_timeout(),
                         help="outer guard for one ./run.sh solve (kernel budget is inside)")
     parser.add_argument("--stage-timeout", type=float, default=300.0)
     parser.add_argument("--total-timeout", type=float, default=1200.0)
@@ -454,17 +454,17 @@ def main(argv=None) -> int:
         print("[bench] note: FODEX_VIVADO_BACKEND is not 'windows'; "
               "checks will run on the native backend", flush=True)
     os.environ.setdefault("AGENT_SELFTEST", "off")
-    os.environ.setdefault("AGENT_MAX_ROUNDS", "3")
 
     problems = discover_problems(args.dataset_dir, args.filter, args.max_tasks)
     run_root = args.output_root / args.run_id
     if run_root.exists():
         raise SystemExit(f"run id already exists (append-only evidence): {run_root}")
     run_root.mkdir(parents=True)
+    environment = runtime_config.resolve_environment()
     atomic_write_text(run_root / "environment.json", json.dumps({
         "backend": os.environ.get("FODEX_VIVADO_BACKEND"),
-        "model": os.environ.get("MODEL_NAME"),
-        "llm_base_url": os.environ.get("LLM_BASE_URL"),
+        "model": environment['MODEL_NAME'],
+        "llm_base_url": environment['LLM_BASE_URL'],
         "windows_vivado_root": os.environ.get("FODEX_WINDOWS_VIVADO_ROOT"),
         "part": args.part, "top": args.top, "tb_top": args.tb_top,
         "selftest": os.environ.get("AGENT_SELFTEST"),
