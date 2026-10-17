@@ -50,6 +50,17 @@ class StatefulHazardTests(unittest.TestCase):
         self.assertIsNone(check_reset_event_control(
             bad, prompt, "TopModule", []))
 
+        subjectless_prompt = (
+            "Use rising-edge updates and active-low synchronous reset.")
+        self.assertEqual(check_reset_event_control(
+            bad, subjectless_prompt, "TopModule", ["sequential"]).status,
+            "failed")
+        ambiguous = bad.replace(
+            "input logic clk, input logic rst_n,",
+            "input logic clk, input logic rst_n, input logic reset,")
+        self.assertIsNone(check_reset_event_control(
+            ambiguous, subjectless_prompt, "TopModule", ["sequential"]))
+
     def test_public_output_cannot_mix_continuous_and_procedural_drivers(self):
         bad = ("module TopModule(input logic clk, input logic d, output logic q);\n"
                "logic q_reg;\nalways_ff @(posedge clk) q <= d;\n"

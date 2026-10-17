@@ -355,10 +355,22 @@ def check_reset_event_control(code: str, prompt: str, top: str,
     contract = re.search(
         r"\b(?P<signal>" + IDENT + r")\s+is\s+an?\s+active-(?:low|high)\s+"
         r"(?P<timing>synchronous|asynchronous)\s+reset\b", prompt, re.I)
-    if contract is None:
-        return None
-    reset = contract["signal"]
-    timing = contract["timing"].lower()
+    if contract is not None:
+        reset = contract["signal"]
+        timing = contract["timing"].lower()
+    else:
+        timing_only = re.search(
+            r"\bactive-(?:low|high)\s+"
+            r"(?P<timing>synchronous|asynchronous)\s+reset\b", prompt, re.I)
+        ports = module_ports(code, top)
+        reset_ports = tuple(
+            name for name, port in (ports or {}).items()
+            if (port.direction == "input"
+                and re.fullmatch(r"(?:rst|reset)(?:_n)?", name, re.I)))
+        if timing_only is None or len(reset_ports) != 1:
+            return None
+        reset = reset_ports[0]
+        timing = timing_only["timing"].lower()
     clean = code_tokens(code)
     if timing == "synchronous":
         for event in re.finditer(r"\balways(?:_ff)?\s*@\s*\((?P<body>[^)]*)\)", clean):
