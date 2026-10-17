@@ -101,6 +101,12 @@ class ModelDeadlineTests(unittest.TestCase):
         first.close.assert_called_once()
 
     def setUp(self):
+        # Keep local deadline assertions independent of ambient proxy routing.
+        # A wildcard no_proxy such as 127.* is not a urllib loopback bypass.
+        proxy_environment = patch.dict('os.environ', {
+            'no_proxy': '127.0.0.1,localhost', 'NO_PROXY': '127.0.0.1,localhost'})
+        proxy_environment.start()
+        self.addCleanup(proxy_environment.stop)
         self.mode = "complete"
         self.disconnected = threading.Event()
         self.requests = []
