@@ -1199,6 +1199,29 @@ endmodule
             good, prompt, ["retry_controller"]).status, "passed")
         self.assertIsNone(check_retry_latched_limits(bad, prompt, []))
 
+        single_prompt = "If start is 1, latch max_retries for this operation."
+        single_bad = (
+            "module TopModule(input logic clk, input logic [1:0] max_retries, "
+            "output logic [2:0] attempts_used);\n"
+            "always_ff @(posedge clk) begin "
+            "if (attempts_used <= max_retries) attempts_used <= attempts_used + 1; "
+            "end\nendmodule\n")
+        single_result = check_retry_latched_limits(
+            single_bad, single_prompt, ["retry_controller"])
+        self.assertEqual(single_result.status, "failed")
+        self.assertEqual(single_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-LIMIT-LATCH-001")
+        self.assertIn("`max_retries` is never latched", single_result.summary)
+        single_good = single_bad.replace(
+            "output logic [2:0] attempts_used);",
+            "output logic [2:0] attempts_used); logic [1:0] max_retries_latched;").replace(
+            "always_ff @(posedge clk) begin ",
+            "always_ff @(posedge clk) begin max_retries_latched <= max_retries; ").replace(
+            "attempts_used <= max_retries)",
+            "attempts_used <= max_retries_latched)")
+        self.assertEqual(check_retry_latched_limits(
+            single_good, single_prompt, ["retry_controller"]).status, "passed")
+
     def test_retry_busy_events_stay_scoped_and_timeout_can_retry(self):
         idle_prompt = "Idle ignores response and cancel. Busy handles timeout."
         bad_scope = (

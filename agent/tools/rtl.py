@@ -2752,12 +2752,22 @@ def check_retry_attempt_bound(code: str, prompt: str,
 def check_retry_latched_limits(code: str, prompt: str,
                                features=()) -> ToolResult | None:
     """Reject absent or bypassed latches for explicitly sampled retry limits."""
-    if ("retry_controller" not in set(features or ())
-            or not re.search(r"\blatches?\s+both\s+limits\b", prompt, re.I)):
+    if "retry_controller" not in set(features or ()):
+        return None
+    required_sources = []
+    if re.search(r"\blatches?\s+both\s+limits\b", prompt, re.I):
+        required_sources.extend(("max_retries", "timeout_limit"))
+    for source in ("max_retries", "timeout_limit"):
+        if (source not in required_sources
+                and re.search(
+                    r"\blatch(?:es|ed|ing)?\s+(?:the\s+)?`?"
+                    + re.escape(source) + r"`?\b", prompt, re.I)):
+            required_sources.append(source)
+    if not required_sources:
         return None
     clean = code_tokens(code)
     findings = []
-    for source in ("max_retries", "timeout_limit"):
+    for source in required_sources:
         latches = [match for match in re.finditer(
             r"\b(?P<target>" + IDENT + r")\s*<=\s*"
             + re.escape(source) + r"\s*;", clean)
@@ -2780,14 +2790,14 @@ def check_retry_latched_limits(code: str, prompt: str,
     if findings:
         return ToolResult(
             "failed",
-            "Retry limits are not held for the active transaction: "
+            "Explicit retry limits are not held for the active transaction: "
             + "; ".join(detail for _, detail in findings)
-            + ". Latch both inputs on accepted start and use only those retained "
-              "values until completion",
+            + ". Latch each required input on accepted start and use only its retained "
+              "value until completion",
             True,
             {"diagnostic_code": "FODEX-STATIC-RETRY-LIMIT-LATCH-001",
              "location": {"file": "candidate.sv", "line": findings[0][0]}})
-    return ToolResult("passed", "Both explicit retry limits are latched and used")
+    return ToolResult("passed", "Every explicit retry limit is latched and used")
 
 
 def check_retry_idle_scope(code: str, prompt: str,
