@@ -1014,6 +1014,55 @@ def check_bcd_increment_encoding(code: str, prompt: str, top: str,
     return ToolResult("passed", "No direct packed-BCD increment contradiction was found")
 
 
+def check_gray_uses_new_binary(code: str, prompt: str, top: str,
+                               features=()) -> ToolResult | None:
+    """Reject a registered Gray output derived from the pre-edge binary value."""
+    if ("sequential" not in set(features or ())
+            or not re.search(r"\breflected\s+Gray\s+encoding\b", prompt, re.I)
+            or not re.search(r"\bnew\s+binary\s+value\b", prompt, re.I)):
+        return None
+    ports = module_ports(code, top)
+    if (ports is None or "binary" not in ports or "gray" not in ports
+            or ports["binary"].direction != "output"
+            or ports["gray"].direction != "output"):
+        return None
+    clean = code_tokens(code)
+    for _, body, body_start, _ in _procedural_processes(clean):
+        branch_bodies = [(body, 0)] + [
+            (branch, branch_start)
+            for _, _, branch, branch_start, _, _ in _if_begin_branches(body)
+        ]
+        for branch, branch_start in branch_bodies:
+            binary_update = re.search(
+                r"\bbinary\s*<=\s*(?P<next>[^;]+);", branch)
+            gray_update = re.search(r"\bgray\s*<=\s*(?P<value>[^;]+);", branch)
+            if binary_update is None or gray_update is None:
+                continue
+            next_value = binary_update["next"].strip()
+            if re.fullmatch(
+                    r"\s*(?:'0|\d+(?:\s*'\s*[bBdDhH]\s*0+)?)\s*",
+                    next_value):
+                continue
+            if not re.search(r"\bbinary\b", gray_update["value"]):
+                continue
+            if (re.fullmatch(IDENT, next_value)
+                    and re.search(r"\b" + re.escape(next_value) + r"\b",
+                                  gray_update["value"])):
+                continue
+            line = clean.count(
+                "\n", 0, body_start + branch_start + gray_update.start()) + 1
+            return ToolResult(
+                "failed",
+                f"Registered `gray` at line {line} is derived from sampled-old "
+                "`binary` while `binary` is updated on the same edge. Compute one "
+                "new-binary expression and assign both `binary` and "
+                "`gray = new_binary ^ (new_binary >> 1)` from that expression",
+                True,
+                {"diagnostic_code": "FODEX-STATIC-GRAY-OLD-BINARY-001",
+                 "location": {"file": "candidate.sv", "line": line}})
+    return ToolResult("passed", "No sampled-old binary Gray update was found")
+
+
 def check_invalid_procedural_syntax(code: str) -> ToolResult:
     """Reject narrow compiler-invalid forms, without claiming to parse SV."""
     clean = code_tokens(code)

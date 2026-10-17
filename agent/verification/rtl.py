@@ -46,6 +46,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=()):
          rtl.check_priority_selection_encoding(code, prompt, top, features)),
         ("bcd_increment_encoding",
          rtl.check_bcd_increment_encoding(code, prompt, top, features)),
+        ("gray_uses_new_binary",
+         rtl.check_gray_uses_new_binary(code, prompt, top, features)),
         ("mixed_output_drivers", rtl.check_mixed_output_drivers(code, top)),
         ("memory_read_write_exclusion",
          rtl.check_memory_read_write_exclusion(code, prompt, features)),

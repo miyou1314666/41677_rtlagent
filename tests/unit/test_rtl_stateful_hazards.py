@@ -9,6 +9,7 @@ from agent.tools.rtl import (
     check_bcd_increment_encoding,
     check_cleared_output_values,
     check_elastic_consume_first,
+    check_gray_uses_new_binary,
     check_invalid_procedural_syntax,
     check_memory_read_write_exclusion,
     check_mixed_output_drivers,
@@ -265,6 +266,33 @@ endmodule
         self.assertEqual(check_bcd_increment_encoding(
             good, prompt, "TopModule", ["combinational"]).status, "passed")
         self.assertIsNone(check_bcd_increment_encoding(
+            bad, prompt, "TopModule", []))
+
+
+    def test_gray_must_use_same_edge_new_binary_value(self):
+        prompt = (
+            "Increment binary and update gray to the reflected Gray encoding "
+            "of the new binary value.")
+        bad = """module TopModule(input logic clk, en,
+output logic [3:0] binary, gray);
+logic [3:0] next_binary;
+always_ff @(posedge clk) begin if (en) begin
+  next_binary = binary + 1; binary <= next_binary;
+  gray <= binary ^ (binary >> 1);
+end end
+endmodule
+"""
+        result = check_gray_uses_new_binary(
+            bad, prompt, "TopModule", ["sequential"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-GRAY-OLD-BINARY-001")
+        good = bad.replace(
+            "gray <= binary ^ (binary >> 1)",
+            "gray <= next_binary ^ (next_binary >> 1)")
+        self.assertEqual(check_gray_uses_new_binary(
+            good, prompt, "TopModule", ["sequential"]).status, "passed")
+        self.assertIsNone(check_gray_uses_new_binary(
             bad, prompt, "TopModule", []))
 
 
