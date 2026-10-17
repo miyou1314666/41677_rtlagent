@@ -638,6 +638,121 @@ def check_arithmetic_right_shift_signedness(code: str, prompt: str, top: str,
         "passed", "No direct arithmetic shift of an unsigned input port was found")
 
 
+def check_same_edge_next_shadow(code: str, prompt: str, top: str,
+                                features=()) -> ToolResult | None:
+    """Reject a narrow same-process NBA next-shadow that delays its public output."""
+    if ("sequential" not in set(features or ())
+            or re.search(r"\b(?:pipeline|pipelined|latency|previous\s+cycle|"
+                         r"one[- ]cycle\s+delay)\b", prompt, re.I)
+            or re.search(r"\bprevious\s+(?:accepted\s+)?sample\b", prompt, re.I)):
+        return None
+    ports = module_ports(code, top)
+    if ports is None:
+        return None
+    first_sample = re.search(
+        r"\bfirst\s+(?:valid|accepted)\s+sample\b[^.\n]{0,160}?"
+        r"\binitiali[sz]es?\b(?P<targets>[^.\n]+)", prompt, re.I)
+    sampled_outputs = {
+        name for name, port in ports.items()
+        if (first_sample is not None and port.direction == "output"
+            and re.search(r"\b" + re.escape(name) + r"\b", first_sample["targets"]))}
+    if not sampled_outputs and not re.search(
+            r"\b(?:on\s+(?:each|a|the)\b.{0,40}\bedge|"
+            r"all\s+state\s+changes\s+occur\s+on\b|"
+            r"all\s+updates\s+(?:occur|are)\s+on\s+(?:the\s+)?"
+            r"(?:rising|falling)\b)", prompt, re.I | re.S):
+        return None
+    clean = code_tokens(code)
+    top_module = re.search(r"\bmodule\s+" + re.escape(top)
+                           + r"\b.*?\bendmodule\b", clean, re.S)
+    declarations = {}
+    if top_module is not None and not re.search(r"`|\b(?:function|task)\b", top_module[0]):
+        for name, width, _ in _simple_packed_declarations(top_module[0]):
+            declarations.setdefault(name, []).append(width)
+    state_outputs = {
+        name: name for name, port in ports.items() if port.direction == "output"
+    }
+    for output in tuple(state_outputs.values()):
+        alias = re.search(
+            r"\bassign\s+" + re.escape(output) + r"\s*=\s*(?P<alias>"
+            + IDENT + r")\s*;", clean)
+        if alias is not None:
+            state_outputs[alias["alias"]] = output
+    findings = []
+    for process_start, body, body_start, _ in _procedural_processes(clean):
+        assigned_next = {
+            match["shadow"]
+            for match in re.finditer(
+                r"\b(?P<shadow>(?:next_" + IDENT + r"|" + IDENT
+                + r"_next))\s*<=\s*[^;]+;", body)
+        }
+        sampled_pairs = set()
+        if (sampled_outputs and top_module is not None
+                and top_module.start() <= process_start < top_module.end()
+                and re.search(r"\b(?:pos|neg)edge\b", clean[process_start:body_start])):
+            for consumer in re.finditer(
+                    r"\b(?P<state>" + IDENT + r")\s*<=\s*(?P<shadow>" + IDENT + r")\s*;",
+                    body):
+                state, shadow = consumer["state"], consumer["shadow"]
+                if (state not in sampled_outputs or shadow in ports
+                        or declarations.get(shadow) != [ports[state].width]):
+                    continue
+                # Recognize only same-process NBA copies of a sampled input.
+                # Blocking updates, alternative direct initializers and other
+                # data-flow shapes remain unknown, not a general latency proof.
+                if re.search(r"\b" + re.escape(shadow) + r"\s*=(?!=)", body):
+                    continue
+                producers = re.findall(r"\b" + re.escape(shadow)
+                                       + r"\s*<=\s*(" + IDENT + r")\s*;", body)
+                if not any(name in ports and ports[name].direction == "input"
+                           and ports[name].width == ports[state].width for name in producers):
+                    continue
+                writes = re.findall(r"\b" + re.escape(state) + r"\s*<=\s*([^;]+);", body)
+                if any(value.strip() != shadow and not re.fullmatch(
+                        r"\s*(?:0|'0|\d+\s*'\s*[bBdDhHoO]\s*0+)\s*", value)
+                       for value in writes):
+                    continue
+                sampled_pairs.add((state, shadow))
+        assigned_next.update(shadow for _, shadow in sampled_pairs)
+        for shadow in sorted(assigned_next):
+            consumers = re.finditer(
+                r"\b(?P<state>" + IDENT + r")\s*<=\s*"
+                + re.escape(shadow) + r"\s*;", body)
+            for consumer in consumers:
+                state = consumer["state"]
+                output = state_outputs.get(state)
+                if output is None:
+                    continue
+                expected_shadows = {
+                    f"next_{state}", f"{state}_next",
+                    f"next_{output}", f"{output}_next",
+                }
+                if shadow not in expected_shadows and (state, shadow) not in sampled_pairs:
+                    continue
+                line = clean.count("\n", 0, body_start + consumer.start()) + 1
+                findings.append((output, state, shadow, line))
+    if findings:
+        details = "; ".join(
+            (f"`{output} <= {shadow}` at line {line}" if output == state else
+             f"`{output}` state `{state} <= {shadow}` at line {line}")
+            for output, state, shadow, line in findings)
+        return ToolResult(
+            "failed",
+            "Same-edge nonblocking next-state shadow delays a required public "
+            f"update: {details}. Every nonblocking right-hand side sees the "
+            "pre-edge value, so compute next state with blocking assignments in "
+            "a combinational process or assign each public register directly in "
+            "its single clocked owner. Alternatively, retain one internal state owner "
+            "and publish a continuous alias, not another nonblocking register copy. "
+            "Reset/clear the retained owner and preserve the first-sample update, "
+            "control priorities and invalid-edge holds",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-NBA-NEXT-SHADOW-001",
+             "location": {"file": "candidate.sv", "line": findings[0][3]}})
+    return ToolResult(
+        "passed", "No same-process nonblocking next-shadow public update was found")
+
+
 def check_source_delimiters(code: str) -> ToolResult | None:
     """Reject unmatched literal delimiters in simple, non-macro candidate source."""
     clean = code_tokens(code)

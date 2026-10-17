@@ -18,6 +18,7 @@ from agent.tools.rtl import (
     check_retry_terminal_wait_clear,
     check_retry_timeout_path,
     check_reset_event_control,
+    check_same_edge_next_shadow,
     check_retry_undriven_state,
     check_source_delimiters,
     check_two_entry_fifo_structure,
@@ -141,6 +142,52 @@ endmodule
             good, prompt, "TopModule", ["sequential"]).status, "passed")
         self.assertIsNone(check_cleared_output_values(
             bad, prompt, "TopModule", []))
+
+
+    def test_same_edge_nonblocking_next_shadow_is_repairable(self):
+        prompt = (
+            "On each enabled rising edge, increment count and update the output "
+            "to the new value.")
+        bad = (
+            "module TopModule(input logic clk, input logic en, "
+            "output logic [7:0] count);\n"
+            "logic [7:0] count_next;\n"
+            "always_ff @(posedge clk) begin if (en) begin "
+            "count_next <= count + 1'b1; count <= count_next; end end\n"
+            "endmodule\n")
+        result = check_same_edge_next_shadow(
+            bad, prompt, "TopModule", ["sequential"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-NBA-NEXT-SHADOW-001")
+        good = bad.replace(
+            "count_next <= count + 1'b1; count <= count_next;",
+            "count <= count + 1'b1;")
+        self.assertEqual(check_same_edge_next_shadow(
+            good, prompt, "TopModule", ["sequential"]).status, "passed")
+        pipeline_prompt = prompt + " The required pipeline latency is one cycle."
+        self.assertIsNone(check_same_edge_next_shadow(
+            bad, pipeline_prompt, "TopModule", ["sequential"]))
+
+        aliased = (
+            "module TopModule(input logic clk, input logic en, output logic q);\n"
+            "logic current_q, next_q; assign q = current_q;\n"
+            "always_ff @(posedge clk) begin if (en) begin "
+            "next_q <= ~current_q; current_q <= next_q; end end\n"
+            "endmodule\n")
+        alias_result = check_same_edge_next_shadow(
+            aliased, prompt, "TopModule", ["sequential"])
+        self.assertEqual(alias_result.status, "failed")
+        self.assertIn("state `current_q <= next_q`", alias_result.summary)
+        controller_prompt = (
+            "All updates are on rising clk with active-high synchronous reset.")
+        controller = (
+            "module TopModule(input logic clk, output logic [3:0] state);\n"
+            "logic [3:0] next_state;\nalways_ff @(posedge clk) begin "
+            "next_state <= 4'b0010; state <= next_state; end\nendmodule\n")
+        self.assertEqual(check_same_edge_next_shadow(
+            controller, controller_prompt, "TopModule", ["sequential"]).status,
+            "failed")
 
 
     def test_public_output_cannot_mix_continuous_and_procedural_drivers(self):
