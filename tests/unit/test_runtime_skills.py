@@ -233,6 +233,7 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
     def test_stateful_specialist_packs_contain_structural_recipes(self):
         packs = dict(RuntimeSkillCatalog().load(
             "rtl-candidate-generation").conditional_rule_packs)
+
         for required in (
                 "never put the whole read under the\nwrite branch's `else`",
                 "waddr == raddr) ? wdata : mem[raddr]",
@@ -960,7 +961,6 @@ class StructuredStageTests(unittest.TestCase):
                     "module TopModule(input logic gate, input logic d, output logic q);")
                 self.assertIn("level_sensitive_storage", problem["retrieval_features"])
 
-
     def test_negated_qualified_latch_requirements_do_not_allow_storage(self):
         statements = (
             "Do not implement an active-high transparent eight-bit latch.",
@@ -978,7 +978,6 @@ class StructuredStageTests(unittest.TestCase):
                 problem = decompose_problem(statement,
                     "module TopModule(input logic gate, input logic d, output logic q);")
                 self.assertNotIn("level_sensitive_storage", problem["retrieval_features"])
-
 
     def test_negated_timing_reset_and_latch_terms_do_not_create_features(self):
         problem = decompose_problem(

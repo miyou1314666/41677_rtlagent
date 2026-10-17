@@ -126,7 +126,6 @@ class StatefulHazardTests(unittest.TestCase):
         self.assertIsNone(check_arithmetic_right_shift_signedness(
             bad, prompt, "TopModule", []))
 
-
     def test_explicit_clear_contract_rejects_nonzero_aliased_output_state(self):
         prompt = (
             "Active-high synchronous reset has highest priority, followed by "
@@ -155,7 +154,6 @@ endmodule
             good, prompt, "TopModule", ["sequential"]).status, "passed")
         self.assertIsNone(check_cleared_output_values(
             bad, prompt, "TopModule", []))
-
 
     def test_same_edge_nonblocking_next_shadow_is_repairable(self):
         prompt = (
@@ -202,7 +200,6 @@ endmodule
             controller, controller_prompt, "TopModule", ["sequential"]).status,
             "failed")
 
-
     def test_invalid_procedural_syntax_is_repairable_before_vivado(self):
         bad_latch = (
             "module TopModule(input logic rst_n, gate, d, output logic q);\n"
@@ -232,7 +229,6 @@ endmodule
             bad_literal.replace("8'd-128", "16'sd-128"))
         self.assertIn("`-16'sd128`", wide_literal.summary)
 
-
     def test_transparent_latch_rejects_edge_triggered_gate_substitution(self):
         prompt = (
             "Implement an active-high transparent eight-bit latch with an "
@@ -260,7 +256,6 @@ endmodule
         self.assertIsNone(check_transparent_latch_structure(
             bad, "Implement an edge-triggered register."))
 
-
     def test_fsm_next_state_must_be_committed(self):
         bad = """module TopModule(input logic clk, start, output logic busy);
 typedef enum logic {IDLE, ACTIVE} state_t;
@@ -284,7 +279,6 @@ endmodule
         self.assertEqual(check_uncommitted_next_state(
             good, ["sequential"]).status, "passed")
         self.assertIsNone(check_uncommitted_next_state(bad, []))
-
 
     def test_one_cycle_done_pulse_requires_default_and_no_late_overwrite(self):
         prompt = (
@@ -330,7 +324,6 @@ endmodule
         self.assertEqual(overwritten_result.evidence["diagnostic_code"],
                          "FODEX-STATIC-DONE-PULSE-OVERWRITE-001")
 
-
     def test_timeout_uses_same_next_elapsed_value_for_output_and_decision(self):
         prompt = (
             "Without ack, when the next elapsed value would equal timeout_limit, "
@@ -374,7 +367,6 @@ endmodule
         self.assertEqual(old_result.evidence["diagnostic_code"],
                          "FODEX-STATIC-TIMEOUT-OLD-ELAPSED-001")
 
-
     def test_serial_transmitter_launches_current_data_and_drives_index(self):
         prompt = (
             "Accepting start captures data and immediately presents data[0]. "
@@ -416,7 +408,6 @@ endmodule
             good, prompt, "TopModule").status, "passed")
         self.assertIsNone(check_serial_transmitter_progress(
             bad, "Send bytes in parallel.", "TopModule"))
-
 
     def test_timeout_rejects_old_increment_shadow_and_premature_busy_clear(self):
         prompt = (
@@ -467,7 +458,6 @@ endmodule
         self.assertEqual(check_handshake_timeout_busy_hold(
             explicit_keep, prompt, "TopModule").status, "passed")
 
-
     def test_timeout_zero_based_counter_mirror_is_old_in_either_source_order(self):
         prompt = "Complete when the next elapsed value would equal timeout_limit."
         source = """module TopModule(input logic clk, start, busy,
@@ -489,7 +479,6 @@ endmodule
         ahead = source.replace("elapsed_reg <= 0", "elapsed_reg <= 1")
         self.assertEqual(check_handshake_timeout_progress(
             ahead, prompt, "TopModule").status, "passed")
-
 
     def test_timeout_limit_only_zero_tests_cannot_implement_nonzero_deadlines(self):
         prompt = "Complete when the next elapsed value would equal timeout_limit."
@@ -514,7 +503,6 @@ endmodule
                                   + ") begin done_pulse<=1; end")
             self.assertEqual(check_handshake_timeout_limit_use(
                 good, prompt, "TopModule").status, "passed")
-
 
     def test_bcd_binary_increment_and_invalid_carry_are_repairable(self):
         prompt = (
@@ -560,7 +548,6 @@ endmodule
         self.assertIsNone(check_bcd_increment_encoding(
             bad, prompt, "TopModule", []))
 
-
     def test_gray_must_use_same_edge_new_binary_value(self):
         prompt = (
             "Increment binary and update gray to the reflected Gray encoding "
@@ -586,7 +573,6 @@ endmodule
             good, prompt, "TopModule", ["sequential"]).status, "passed")
         self.assertIsNone(check_gray_uses_new_binary(
             bad, prompt, "TopModule", []))
-
 
     def test_priority_order_and_round_robin_encoding_are_repairable(self):
         priority_prompt = (
@@ -662,7 +648,6 @@ endmodule
         self.assertEqual(wrap_result.evidence["diagnostic_code"],
                          "FODEX-STATIC-ROUND-ROBIN-WRAP-001")
         self.assertIn("sampled-old", wrap_result.summary)
-
 
     def test_public_output_cannot_mix_continuous_and_procedural_drivers(self):
         bad = ("module TopModule(input logic clk, input logic d, output logic q);\n"
@@ -799,7 +784,6 @@ endmodule
             delayed_result.evidence["diagnostic_code"],
             "FODEX-STATIC-SEQUENCE-MATCH-OMITS-CURRENT-001")
         self.assertIn("later accepted edge", delayed_result.summary)
-
 
     def test_write_branch_cannot_suppress_independent_memory_read(self):
         prompt = ("Implement a synchronous read memory. If a legal read and write target "
@@ -1301,7 +1285,6 @@ endmodule
             "passed")
         self.assertIsNone(check_retry_event_pulse_defaults(
             bad, prompt, "TopModule", []))
-
 
     def test_retry_accepted_start_must_clear_previous_success(self):
         prompt = "Clear success_out on every accepted start and on failed completion."

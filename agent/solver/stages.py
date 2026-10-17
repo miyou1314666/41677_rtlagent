@@ -275,14 +275,14 @@ _FEATURE_PATTERNS = {
         r"\bsequence\b[^.;:!?]{0,100}\b(?:detect|match|overlap)\w*\b",
         r"\baccepted(?:\s+|-)bits?\s+sequence\b"),
     "retry_controller": (r"\bretr(?:y|ies|ied|ying)\b", r"\bmax_retries\b"),
-    'packed_bcd_increment': (
+    "packed_bcd_increment": (
         r"\b(?:packed\s+)?bcd\s+increment(?:er)?\b",
         r"\bincrement(?:s|ed|ing)?\s+(?:the\s+)?(?:packed\s+)?bcd\b",
         r"\bdecimal\s+00\s*(?:through|to|\.\.)\s*99\b"),
-    'serial_transmitter': (
+    "serial_transmitter": (
         r"\bserial\s+transmitter\b",
         r"\bpresent\s+one\s+captured\s+bit\s+per\s+cycle\s+in\s+lsb-first\s+order\b"),
-    'handshake_timeout': (
+    "handshake_timeout": (
         r"\bnext\s+elapsed\s+value\b[^.;!?]{0,100}\btimeout_limit\b",),
     "parameter_edge_cases": (r"\bparameters?\b", r"\bparameteri[sz](?:e|ed|ation)\b",
                              r"\bnon(?:\s+|-)power(?:\s+|-)of(?:\s+|-)two\b"),

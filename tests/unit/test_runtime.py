@@ -84,7 +84,6 @@ class RuntimeTests(unittest.TestCase):
                 else:
                     self.assertNotIn("allow_latches", calls[0])
 
-
     def run_solve(self, replies, outcomes, *, limits=None, allow_unverified=False,
                   hard_deadline=None, through_entry=False, skills_enabled=True,
                   prompt=PROMPT, interface=INTERFACE):
@@ -862,7 +861,6 @@ class RuntimeTests(unittest.TestCase):
                 self.assertTrue(any(row.get("reason") == "repeated_candidate"
                                     and row.get("retry_within_budget") for row in trace))
 
-
     def test_reconstruction_does_not_accept_a_patch_against_unprojected_parent(self):
         result, output, model, calls, _ = self.run_solve(
             [BAD, BAD, PATCH_BAD_TO_GOOD], [], limits=Limits(rounds=3))
@@ -872,7 +870,6 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(calls)
         records = json.loads((output.root / "runs/test/result.json").read_text())
         self.assertEqual(len(records["attempts"]), 1)
-
 
     def test_reconstruction_policy_resets_after_a_fresh_candidate(self):
         final = GOOD.replace("y = a", "y = (a)")
@@ -886,7 +883,6 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn("Reconstruct the complete DUT", model.contexts[3][0]["content"])
         self.assertIn(GOOD.strip(), model.contexts[3][-1]["content"])
 
-
     def test_second_repeated_repair_stops_without_unbounded_resampling(self):
         result, output, model, calls, _ = self.run_solve(
             [BAD, BAD, BAD], [], limits=Limits(rounds=4))
@@ -894,7 +890,6 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(model.contexts), 3)
         self.assertEqual(output.read("solution.v"), "")
         self.assertFalse(calls)
-
 
     def test_known_failed_rtl_not_published(self):
         result, output, _, _, _ = self.run_solve(
