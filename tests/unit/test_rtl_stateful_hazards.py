@@ -10,6 +10,7 @@ from agent.tools.rtl import (
     check_cleared_output_values,
     check_elastic_consume_first,
     check_gray_uses_new_binary,
+    check_handshake_timeout_progress,
     check_invalid_procedural_syntax,
     check_memory_read_write_exclusion,
     check_mixed_output_drivers,
@@ -323,6 +324,73 @@ endmodule
         self.assertEqual(overwritten_result.status, "failed")
         self.assertEqual(overwritten_result.evidence["diagnostic_code"],
                          "FODEX-STATIC-DONE-PULSE-OVERWRITE-001")
+
+
+    def test_timeout_uses_same_next_elapsed_value_for_output_and_decision(self):
+        prompt = (
+            "Without ack, when the next elapsed value would equal timeout_limit, "
+            "complete on that edge and update elapsed.")
+        bad = """module TopModule(input logic clk, input logic [7:0] timeout_limit,
+output logic [7:0] elapsed);
+logic [7:0] elapsed_reg, timeout_counter;
+always_ff @(posedge clk) begin
+ if(timeout_counter == timeout_limit) elapsed_reg <= elapsed_reg;
+ else begin timeout_counter <= timeout_counter + 1; elapsed_reg <= timeout_counter; end
+end
+assign elapsed=elapsed_reg;
+endmodule
+"""
+        result = check_handshake_timeout_progress(
+            bad, prompt, "TopModule")
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-NEXT-ELAPSED-001")
+        self.assertIn("elapsed_reg + 1'b1", result.summary)
+        good = bad.replace(
+            "timeout_counter <= timeout_counter + 1; elapsed_reg <= timeout_counter;",
+            "elapsed_reg <= elapsed_reg + 1'b1;")
+        self.assertEqual(check_handshake_timeout_progress(
+            good, prompt, "TopModule").status, "passed")
+        held = bad.replace(
+            "timeout_counter <= timeout_counter + 1; elapsed_reg <= timeout_counter;",
+            "timeout_counter <= timeout_counter - 1; elapsed_reg <= elapsed_reg;")
+        held_result = check_handshake_timeout_progress(
+            held, prompt, "TopModule")
+        self.assertEqual(held_result.status, "failed")
+        self.assertEqual(held_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-ELAPSED-HOLD-001")
+        old_elapsed = bad.replace(
+            "timeout_counter <= timeout_counter + 1; elapsed_reg <= timeout_counter;",
+            "elapsed_reg <= elapsed_reg + 1'b1;").replace(
+                "timeout_counter == timeout_limit", "elapsed_reg == timeout_limit")
+        old_result = check_handshake_timeout_progress(
+            old_elapsed, prompt, "TopModule")
+        self.assertEqual(old_result.status, "failed")
+        self.assertEqual(old_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-OLD-ELAPSED-001")
+
+
+    def test_timeout_zero_based_counter_mirror_is_old_in_either_source_order(self):
+        prompt = "Complete when the next elapsed value would equal timeout_limit."
+        source = """module TopModule(input logic clk, start, busy,
+input logic [7:0] timeout_limit, output logic [7:0] elapsed);
+logic [7:0] elapsed_reg;
+always_ff @(posedge clk) begin
+ elapsed <= elapsed_reg;
+ if(start) begin elapsed_reg <= 0; end
+ else if(busy) begin elapsed_reg <= elapsed_reg + 1; end
+end
+endmodule
+"""
+        result = check_handshake_timeout_progress(source, prompt, "TopModule")
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-NEXT-ELAPSED-001")
+        # A lookahead counter starts at one, not zero: this narrow rule does not
+        # reject that potentially equivalent encoding without behavioral proof.
+        ahead = source.replace("elapsed_reg <= 0", "elapsed_reg <= 1")
+        self.assertEqual(check_handshake_timeout_progress(
+            ahead, prompt, "TopModule").status, "passed")
 
 
     def test_bcd_binary_increment_and_invalid_carry_are_repairable(self):

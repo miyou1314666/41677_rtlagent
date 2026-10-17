@@ -1295,6 +1295,210 @@ def check_one_cycle_done_pulse_clear(code: str, prompt: str,
     return ToolResult("passed", "No proven one-cycle done-pulse clear hazard was found")
 
 
+def _zero_timeout_elapsed_clear(clean: str, prompt: str, top: str,
+                                elapsed_state: str) -> ToolResult | None:
+    """Prove a terminal zero-limit clear in a bounded, last busy-arm chain."""
+    if not re.search(r"\b(?:retain|hold)\s+elapsed\b[^.;\n]{0,100}"
+                     r"\bafter\s+completion\b", prompt, re.I):
+        return None
+    if re.search(r"\b(?:zero[- ]limit|timeout_limit\s+zero)\b[^.;\n]{0,100}"
+                 r"\b(?:clear|reset|zero)\b[^.;\n]{0,30}\belapsed\b", prompt, re.I):
+        return None
+    module = re.search(r"\bmodule\s+" + re.escape(top) + r"\b.*?\bendmodule\b", clean, re.S)
+    if module is None or re.search(r"`|\b(?:function|task)\b", module[0]):
+        return None
+    busy = "busy"
+    alias = re.search(r"\bassign\s+busy\s*=\s*(" + IDENT + r")\s*;", module[0])
+    if alias:
+        busy = alias[1]
+    zero = r"(?:'0|0|\d+\s*'\s*[bBdDhHoO]\s*0[0_]*)"
+    zero_condition = re.compile(r"(?:timeout_limit\s*===?\s*" + zero
+                                + r"|" + zero + r"\s*===?\s*timeout_limit)\Z")
+    write = re.compile(r"\b" + re.escape(elapsed_state) + r"\s*<=\s*([^;]+);")
+    for process_start, process, process_body_start, _ in _procedural_processes(clean):
+        if not module.start() <= process_start < module.end():
+            continue
+        if re.search(r"\bposedge\s+clk\b", clean[process_start:process_body_start]) is None:
+            continue
+        for _, condition, body, body_start, else_kind, else_block in _if_begin_branches(process):
+            predicate = re.sub(r"\s+", "", condition).strip("()")
+            if predicate == busy:
+                busy_body, busy_start = body, body_start
+            elif predicate == "!" + busy and else_kind == "begin":
+                busy_body, busy_start, _ = else_block
+            else:
+                continue
+            # A later process write could override this branch; leave it unknown.
+            if write.search(process[busy_start + len(busy_body):]):
+                continue
+            for _, test, branch, branch_start, next_kind, next_block in _if_begin_branches(busy_body):
+                if zero_condition.fullmatch(test.strip().strip("()")) is None:
+                    continue
+                if next_kind != "begin" or write.search(busy_body[next_block[2]:]):
+                    continue
+                if re.search(r"\b(?:if|case|for|while)\b", branch):
+                    continue
+                assignments = list(write.finditer(branch))
+                if len(assignments) != 1 or re.fullmatch(zero, assignments[0][1].strip()) is None:
+                    continue
+                if re.search(r"\b" + re.escape(busy) + r"\s*<=\s*" + zero + r"\s*;", branch) is None:
+                    continue
+                line = clean.count("\n", 0, process_body_start + busy_start
+                                   + branch_start + assignments[0].start()) + 1
+                return ToolResult(
+                    "failed",
+                    f"Zero-limit completion clears `{elapsed_state}` near line {line}, "
+                    "but accumulated elapsed must be retained until reset or a new start. "
+                    "The live timeout_limit can become zero after progress. Remove the "
+                    f"zero-limit `{elapsed_state} <= 0` write and hold current elapsed "
+                    "(omit that assignment or self-assign). Ack also holds elapsed. "
+                    "Nonzero busy/completion edges must still publish elapsed + 1; "
+                    "clear elapsed only on reset or accepted start",
+                    True, {"diagnostic_code": "FODEX-STATIC-TIMEOUT-ZERO-ELAPSED-HOLD-001",
+                           "location": {"file": "candidate.sv", "line": line}})
+    return None
+
+
+def check_handshake_timeout_progress(code: str, prompt: str,
+                                     top: str) -> ToolResult | None:
+    """Reject a sampled-old shadow counter for an explicit next-elapsed timeout."""
+    if not (re.search(r"\bnext\s+elapsed\s+value\b", prompt, re.I)
+            and re.search(r"\btimeout_limit\b", prompt)
+            and re.search(r"\belapsed\b", prompt)):
+        return None
+    ports = module_ports(code, top)
+    if ports is None or not {"timeout_limit", "elapsed"} <= set(ports):
+        return None
+    clean = code_tokens(code)
+    elapsed_state = "elapsed"
+    alias = re.search(
+        r"\bassign\s+elapsed\s*=\s*(?P<alias>" + IDENT + r")\s*;", clean)
+    if alias is not None and alias["alias"] != elapsed_state:
+        elapsed_state = alias["alias"]
+    zero_clear = _zero_timeout_elapsed_clear(clean, prompt, top, elapsed_state)
+    if zero_clear is not None:
+        return zero_clear
+    elapsed_updates = [
+        match["value"].strip()
+        for match in re.finditer(
+            r"\b" + re.escape(elapsed_state)
+            + r"\s*<=\s*(?P<value>[^;]+);", clean)
+    ]
+    nonprogress = re.compile(
+        r"(?:" + re.escape(elapsed_state) + r"|'0|"
+        r"\d+\s*'\s*[bBdDhHoO]\s*0+|0)\Z")
+    if elapsed_updates and all(nonprogress.fullmatch(value)
+                               for value in elapsed_updates):
+        first = re.search(r"\b" + re.escape(elapsed_state) + r"\s*<=", clean)
+        line = clean.count("\n", 0, first.start()) + 1 if first else 1
+        return ToolResult(
+            "failed",
+            f"`{elapsed_state}` is only cleared or held, so it never increments on "
+            f"a busy edge as required (first assignment near line {line}). Compute "
+            "a widened `next_elapsed = elapsed + 1`, assign the output state from "
+            "that value on every non-ack, nonzero-limit busy edge, and compare the same next value "
+            "to `timeout_limit`. On ack or zero-limit completion, retain elapsed; "
+            "clear it only on reset or accepted start",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-TIMEOUT-ELAPSED-HOLD-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    # A counter initialized to zero on start cannot supply next elapsed by an
+    # old-value copy on the first busy edge, regardless of textual write order.
+    for _, body, body_start, _ in _procedural_processes(clean):
+        for copied in re.finditer(
+                r"\b" + re.escape(elapsed_state)
+                + r"\s*<=\s*(?P<count>" + IDENT + r")\s*;", body):
+            counter = copied["count"]
+            if counter == elapsed_state:
+                continue
+            increments = re.search(
+                r"\b" + re.escape(counter) + r"\s*<=\s*"
+                + re.escape(counter) + r"\s*\+\s*"
+                r"(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;", body)
+            if increments is None:
+                continue
+            starts_at_zero = any(
+                re.search(r"\bstart\b", branch[1]) is not None
+                and re.search(r"\b" + re.escape(counter) + r"\s*<=\s*"
+                              r"(?:\d+\s*'\s*[bBdDhH]\s*)?0+\s*;",
+                              branch[2]) is not None
+                for branch in _if_begin_branches(body))
+            if not starts_at_zero:
+                continue
+            line = clean.count("\n", 0, body_start + copied.start()) + 1
+            return ToolResult(
+                "failed",
+                f"`{elapsed_state} <= {counter}` near line {line} copies sampled-old "
+                "shadow state. The shadow starts at zero and increments on a busy "
+                "edge, so elapsed still shows zero on that first edge instead of "
+                "one. Delete the shadow register and its assignments. Clear the "
+                "public elapsed on accepted start; in each non-ack, nonzero-limit "
+                f"busy branch assign `{elapsed_state} <= {elapsed_state} + 1'b1` "
+                f"and complete failure when `{elapsed_state} + 1'b1 == "
+                "timeout_limit`. That nonzero-limit completion branch is required. "
+                "On ack or zero-limit completion, retain elapsed; clear it only on "
+                "reset or accepted start",
+                True,
+                {"diagnostic_code": "FODEX-STATIC-TIMEOUT-NEXT-ELAPSED-001",
+                 "location": {"file": "candidate.sv", "line": line}})
+    shadow = re.search(
+        r"\b(?P<count>" + IDENT + r")\s*<=\s*"
+        + re.escape(elapsed_state) + r"\s*\+\s*"
+        r"(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;[\s\S]{0,600}?\b"
+        + re.escape(elapsed_state) + r"\s*<=\s*(?P=count)\s*;", clean)
+    if shadow is None:
+        shadow = re.search(
+        r"\b(?P<count>" + IDENT + r")\s*<=\s*(?P=count)\s*\+\s*"
+        r"(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*;[\s\S]{0,400}?\b"
+        + re.escape(elapsed_state) + r"\s*<=\s*(?P=count)\s*;", clean)
+    if shadow is None:
+        old_elapsed_comparison = re.search(
+            r"\b" + re.escape(elapsed_state)
+            + r"\s*(?:==|===)\s*timeout_limit\b", clean)
+        elapsed_increment = re.search(
+            r"\b" + re.escape(elapsed_state) + r"\s*<=\s*"
+            + re.escape(elapsed_state) + r"\s*\+", clean)
+        if old_elapsed_comparison is None or elapsed_increment is None:
+            return ToolResult(
+                "passed", "No sampled-old timeout progress comparison was found")
+        line = clean.count("\n", 0, old_elapsed_comparison.start()) + 1
+        return ToolResult(
+            "failed",
+            f"Timeout decision near line {line} compares sampled-old "
+            f"`{elapsed_state}` with `timeout_limit` before incrementing it. "
+            "Use this exact priority inside the busy branch: `if (ack)` complete "
+            "success; `else if (timeout_limit == 0)` complete failure; otherwise "
+            f"assign `{elapsed_state} <= {elapsed_state} + 1'b1` and complete "
+            f"failure on the same edge when `{elapsed_state} + 1'b1 == "
+            "timeout_limit`. On ack or zero-limit completion, retain elapsed; "
+            "clear it only on reset or accepted start. Do not add or compare a shadow timeout counter",
+            True,
+            {"diagnostic_code": "FODEX-STATIC-TIMEOUT-OLD-ELAPSED-001",
+             "location": {"file": "candidate.sv", "line": line}})
+    comparison = re.search(
+        r"\b" + re.escape(shadow["count"])
+        + r"\s*(?:\+\s*(?:\d+\s*'\s*[bBdDhH]\s*)?0*1\s*)?"
+          r"(?:==|===)\s*timeout_limit\b", clean)
+    if comparison is None:
+        return ToolResult(
+            "passed", "No sampled-old timeout shadow counter was found")
+    line = clean.count("\n", 0, shadow.start()) + 1
+    return ToolResult(
+        "failed",
+        f"Timeout progress at line {line} writes `{shadow['count']}` nonblocking "
+        f"but then assigns `{elapsed_state}` from its sampled-old value and uses "
+        "that old shadow in the limit decision. Delete the shadow counter. Use this exact priority "
+        "inside the busy branch: `if (ack)` complete success; `else if "
+        "(timeout_limit == 0)` complete failure; otherwise assign "
+        f"`{elapsed_state} <= {elapsed_state} + 1'b1` and complete failure on "
+        f"the same edge when `{elapsed_state} + 1'b1 == timeout_limit`. Do not "
+        "compare the sampled-old elapsed value by itself. On ack or zero-limit "
+        "completion, retain elapsed; clear it only on reset or accepted start",
+        True,
+        {"diagnostic_code": "FODEX-STATIC-TIMEOUT-NEXT-ELAPSED-001",
+         "location": {"file": "candidate.sv", "line": line}})
+
+
 def check_source_delimiters(code: str) -> ToolResult | None:
     """Reject unmatched literal delimiters in simple, non-macro candidate source."""
     clean = code_tokens(code)
