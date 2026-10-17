@@ -11,6 +11,7 @@ import socket
 import time
 
 from agent.models.chat import ChatClient
+from agent.bootstrap import verification_backend
 import agent.config as runtime_config
 from serve.health import Readiness
 from serve.processes import enable_subreaper
@@ -91,10 +92,15 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
         def do_GET(self):
             if not self.authenticated():
                 return
-            if self.path != "/v1/health":
+            if self.path == "/v1/health":
+                self.reply(200, service.health())
+            elif self.path.startswith("/v1/jobs/"):
+                try:
+                    self.reply(200, service.get_job(self.path[len("/v1/jobs/"):]))
+                except ServiceError as exc:
+                    self.reply(exc.status, {"error": exc.code})
+            else:
                 self.reply(404, {"error": "not_found"})
-                return
-            self.reply(200, service.health())
 
         def do_POST(self):
             if not self.authenticated():
@@ -120,8 +126,7 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
                 self.body_consumed = True
                 request = SolveRequest.parse(json.loads(raw), max_deadline_s=config.max_deadline_s,
                                              default_deadline_s=config.default_deadline_s)
-                self.response_deadline = self.request_started + request.deadline_s
-                response = service.solve(request, started_at=self.request_started)
+                response = service.submit(request, started_at=self.request_started)
             except ServiceError as exc:
                 self.reply(exc.status, {"error": exc.code})
             except (ValueError, UnicodeError, TimeoutError):
@@ -129,7 +134,7 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
             except Exception:
                 self.reply(500, {"error": "internal_error"})
             else:
-                self.reply(200, response)
+                self.reply(202, response)
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = False
@@ -141,7 +146,8 @@ def main(argv=None):
     environment = runtime_config.resolve_environment(manifest=manifest)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=7860)
-    parser.add_argument("--work-root", type=Path, default=Path("/tmp/fodex-service"))
+    parser.add_argument("--work-root", type=Path,
+                        default=Path(os.environ.get("AGENT_TMP", "/var/tmp/fodex")) / "service")
     parser.add_argument("--telemetry-file", type=Path)
     parser.add_argument("--response-reserve-s", type=float,
                         default=os.environ.get("FODEX_RESPONSE_RESERVE_S", "1"),

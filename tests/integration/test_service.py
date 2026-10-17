@@ -66,6 +66,7 @@ class SolveRequestTests(unittest.TestCase):
         request = SolveRequest.parse({"task_id": "t", "nonce": "n", "prompt": "p"})
         self.assertEqual((request.task_id, request.nonce, request.mode), ("t", "n", "agent"))
         self.assertEqual((request.interface, request.deadline_s), ("", 900.0))
+        self.assertEqual(SolveRequest.parse(request_body(deadline_s=900)).deadline_s, 900)
 
     def test_rejects_invalid_mode_deadline_and_required_text(self):
         invalid = [
@@ -217,7 +218,8 @@ class ServiceHTTPTests(unittest.TestCase):
 
     def http(self, method, path, *, payload=None, token: str | None = TOKEN,
              content_type: str | None = "application/json",
-             raw=None, headers=None):
+             raw=None, headers=None, wait=True):
+        """Optionally follow the official 202 response through authenticated GET polling."""
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
         self.addCleanup(connection.close)
         body = raw if raw is not None else (json.dumps(payload).encode() if payload is not None else None)
@@ -230,6 +232,15 @@ class ServiceHTTPTests(unittest.TestCase):
         response = connection.getresponse()
         content = response.read()
         decoded = json.loads(content)
+        if response.status == 202 and wait:
+            until = time.monotonic() + 10
+            while time.monotonic() < until:
+                status, result = self.http("GET", "/v1/jobs/" + decoded["job_id"], token=token)
+                self.assertEqual(status, 200)
+                if result["status"] == "done":
+                    return status, result
+                time.sleep(0.01)
+            self.fail("Job did not become done")
         return response.status, decoded
 
     def test_health_requires_auth_and_reports_rtl_model_and_measured_vram(self):
@@ -310,11 +321,12 @@ class ServiceHTTPTests(unittest.TestCase):
         self.assertEqual(json.loads(result["trace"])["nested"]["siliconflow"], "[redacted]")
         self.assertEqual(json.loads(result["trace"])["nested"]["legacy"], "[redacted]")
 
-    def test_each_request_has_separate_workspace_and_reused_nonce_is_rejected(self):
+    def test_each_request_has_separate_workspace_and_reused_nonce_returns_same_job(self):
         first_status, first = self.http("POST", "/v1/solve", payload=request_body(nonce="unique"))
         second_status, second = self.http("POST", "/v1/solve",
                                           payload=request_body(task_id="task-2", nonce="unique"))
-        self.assertEqual((first_status, second_status), (200, 409))
+        self.assertEqual((first_status, second_status), (200, 200))
+        self.assertEqual(first, second)
         self.assertEqual(first["solution"], SOLUTION)
         self.assertEqual(len(self.calls), 1)
         first_root = self.calls[0]["task_dir"].parent
@@ -328,7 +340,7 @@ class ServiceHTTPTests(unittest.TestCase):
         self.assertNotEqual(first_root, second_root)
         self.assertEqual(third["solution"], SOLUTION)
 
-    def test_service_busy_returns_503_and_only_one_request_enters_runner(self):
+    def test_service_queues_next_job_and_only_one_request_enters_runner(self):
         started, release = threading.Event(), threading.Event()
 
         def blocking_runner(**kwargs):
@@ -348,9 +360,10 @@ class ServiceHTTPTests(unittest.TestCase):
         thread.start()
         try:
             self.assertTrue(started.wait(3))
-            busy_status, busy_body = self.http("POST", "/v1/solve", payload=request_body(nonce="busy-2"))
-            self.assertEqual(busy_status, 503)
-            self.assertEqual(busy_body["error"], "service_busy")
+            busy_status, busy_body = self.http("POST", "/v1/solve",
+                                             payload=request_body(nonce="busy-2"), wait=False)
+            self.assertEqual(busy_status, 202)
+            self.assertEqual(busy_body["status"], "queued")
         finally:
             release.set()
         thread.join(timeout=5)
@@ -392,7 +405,8 @@ class ReadinessTests(unittest.TestCase):
         client = ChatClient("http://127.0.0.1:8000/v1", MODEL)
         opener = FakeOpener({"data": [{"id": MODEL}]})
         with patch("serve.health.urllib.request.build_opener", return_value=opener):
-            missing = Readiness(client, None)()
+            with patch("serve.health.measure_vram_gb", side_effect=ValueError("no assigned GPU")):
+                missing = Readiness(client, None)()
             self.assertFalse(missing["ready"])
             self.assertIsNone(missing["vram_gb"])
             self.assertEqual(opener.requests[0][0].full_url, "http://127.0.0.1:8000/v1/models")
@@ -773,8 +787,20 @@ endmodule
                                                 "Content-Type": "application/json"})
                     response = connection.getresponse()
                     admitted = json.loads(response.read())
-                    self.assertEqual(response.status, 200)
-                    return response.status, admitted
+                    self.assertEqual(response.status, 202)
+                    until = time.monotonic() + 40
+                    while time.monotonic() < until:
+                        connection.close()
+                        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                        connection.request("GET", "/v1/jobs/" + admitted["job_id"],
+                                           headers={"Authorization": "Bearer " + token})
+                        response = connection.getresponse()
+                        result = json.loads(response.read())
+                        self.assertEqual(response.status, 200)
+                        if result["status"] == "done":
+                            return response.status, result
+                        time.sleep(0.01)
+                    self.fail("Job did not finish")
                 finally:
                     connection.close()
 
