@@ -1499,6 +1499,61 @@ def check_handshake_timeout_progress(code: str, prompt: str,
          "location": {"file": "candidate.sv", "line": line}})
 
 
+def check_handshake_timeout_limit_use(code: str, prompt: str,
+                                      top: str) -> ToolResult | None:
+    """Prove one missing nonzero timeout path when the limit is only tested for zero."""
+    if re.search(r"\bnext\s+elapsed\s+value\b", prompt, re.I) is None:
+        return None
+    ports = module_ports(code, top)
+    if ports is None or not {"timeout_limit", "elapsed"} <= set(ports):
+        return None
+    clean = code_tokens(code)
+    if "`" in clean:
+        return None
+    body_start = clean.find(");")
+    if body_start < 0:
+        return None
+    body = clean[body_start + 2:]
+    aliases = {"timeout_limit"}
+    copies = re.compile(r"\b(?:assign\s+)?(?P<target>" + IDENT
+                        + r")\s*(?:<=|=(?!=))\s*(?P<source>" + IDENT + r")\s*;")
+    for _ in range(32):
+        expanded = aliases | {match["target"] for match in copies.finditer(body)
+                              if match["source"] in aliases}
+        if expanded == aliases:
+            break
+        aliases = expanded
+    else:
+        return None
+    # Remove only uninitialized simple declarations, transparent copies and
+    # comparisons to zero. Any other expression using a limit alias defers the
+    # encoding to behavioral verification rather than guessing its meaning.
+    remaining = re.sub(
+        r"\b(?:logic|wire|reg)\s+(?:signed\s+)?(?:\[[\d\s:]+\]\s*)?"
+        + IDENT + r"(?:\s*,\s*" + IDENT + r")*\s*;", "", body)
+    remaining = copies.sub(
+        lambda match: "" if match["source"] in aliases else match[0], remaining)
+    zero = r"(?:\d+\s*'\s*[bBdDhH]\s*)?0+\b"
+    for alias in sorted(aliases, key=len, reverse=True):
+        name = r"\b" + re.escape(alias) + r"\b"
+        remaining = re.sub(name + r"\s*(?:===?|!==?)\s*" + zero,
+                           "", remaining)
+        remaining = re.sub(zero + r"\s*(?:===?|!==?)\s*" + name,
+                           "", remaining)
+    if any(re.search(r"\b" + re.escape(name) + r"\b", remaining)
+           for name in aliases):
+        return ToolResult("passed", "Nonzero-limit dataflow remains for behavioral verification")
+    return ToolResult(
+        "failed",
+        "The timeout limit and its simple aliases are used only in zero tests "
+        "or copies. Limits one and two therefore cannot produce their required "
+        "different completion edges. Add the nonzero busy-edge path: update "
+        "elapsed to elapsed + 1 and complete failure on that same edge when "
+        "elapsed + 1 == timeout_limit, after ack priority and the zero-limit case",
+        True,
+        {"diagnostic_code": "FODEX-STATIC-TIMEOUT-NONZERO-PATH-001"})
+
+
 def check_handshake_timeout_busy_hold(code: str, prompt: str,
                                       top: str) -> ToolResult | None:
     """Reject an unconditional non-reset busy clear with no busy-arm reassertion."""

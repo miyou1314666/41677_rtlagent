@@ -12,6 +12,7 @@ from agent.tools.rtl import (
     check_gray_uses_new_binary,
     check_handshake_timeout_progress,
     check_handshake_timeout_busy_hold,
+    check_handshake_timeout_limit_use,
     check_invalid_procedural_syntax,
     check_memory_read_write_exclusion,
     check_mixed_output_drivers,
@@ -442,6 +443,31 @@ endmodule
         ahead = source.replace("elapsed_reg <= 0", "elapsed_reg <= 1")
         self.assertEqual(check_handshake_timeout_progress(
             ahead, prompt, "TopModule").status, "passed")
+
+
+    def test_timeout_limit_only_zero_tests_cannot_implement_nonzero_deadlines(self):
+        prompt = "Complete when the next elapsed value would equal timeout_limit."
+        source = """module TopModule(input logic clk, input logic [7:0] timeout_limit,
+output logic [7:0] elapsed, output logic done_pulse);
+logic [7:0] limit_copy, limit_alias;
+assign limit_alias=limit_copy;
+always_ff @(posedge clk) begin
+ limit_copy<=timeout_limit;
+ if(limit_alias==8'd0) begin done_pulse<=1; end
+ else begin elapsed<=elapsed+1'b1; end
+end
+endmodule
+"""
+        missing = check_handshake_timeout_limit_use(source, prompt, "TopModule")
+        self.assertEqual(missing.status, "failed")
+        self.assertEqual(missing.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-NONZERO-PATH-001")
+        for decision in ("elapsed+1'b1==limit_alias", "elapsed<timeout_limit"):
+            good = source.replace("elapsed<=elapsed+1'b1;",
+                                  "elapsed<=elapsed+1'b1; if(" + decision
+                                  + ") begin done_pulse<=1; end")
+            self.assertEqual(check_handshake_timeout_limit_use(
+                good, prompt, "TopModule").status, "passed")
 
 
     def test_bcd_binary_increment_and_invalid_carry_are_repairable(self):
