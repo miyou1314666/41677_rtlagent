@@ -75,10 +75,25 @@ inside; assertion or deassertion between clock edges must not update state. For
 an asynchronous reset, include the specified clock edge plus only the reset
 assertion edge: `negedge` for active-low or `posedge` for active-high, then handle
 reset first. Do not use both reset edges, infer timing or polarity from a name,
-or change synchronous reset to asynchronous for convenience. Assign every
-resettable state and output its specified reset value, preserve the stated
+or change synchronous reset to asynchronous for convenience. Keep one clocked
+owner for related state and registered outputs. A nonblocking temporary written
+and consumed on the same edge still supplies its old value; assign the public
+register directly or use a genuinely combinational next-state calculation.
+Assign every resettable state and output its exact specified reset value; never
+substitute a conventional all-ones/all-zeros sentinel. Preserve the stated
 reset/load/enable priority, and retain sampled-old-state semantics, stage boundaries, throughput,
 pulse clearing and cycle latency.
+When a valid flag marks whether an accumulator has data, the first valid sample
+must initialize every tracked value directly; do not rely on reset-time extrema
+as a substitute for that first-sample branch.
+Capture any accepted payload and update its phase, data outputs and busy flag in
+one clocked owner. A one-cycle event pulse must be cleared by default on every
+other non-reset edge. When specified, ignore completion inputs while idle and
+ignore a new start while busy. Trace the accepting edge, every full-cycle payload
+phase and the completion edge so old state cannot delay the first item or pulse.
+When two registered outputs must agree after the same edge, derive both from one
+shared new-value expression, not the sampled-old primary. Never retain a captured
+transaction payload only through incomplete `always_comb` assignment.
 
 ### arithmetic_signedness
 

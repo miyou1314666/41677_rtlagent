@@ -223,7 +223,11 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 "`negedge` for active-low",
                 "`posedge` for active-high",
                 "Do not use both reset edges",
-                "preserve the stated\nreset/load/enable priority"):
+                "one clocked\nowner for related state",
+                "nonblocking temporary written\nand consumed on the same edge",
+                "exact specified reset value",
+                "first valid sample",
+                "Preserve the stated\nreset/load/enable priority"):
             self.assertIn(required, sequential)
 
     def test_stateful_specialist_packs_contain_structural_recipes(self):
