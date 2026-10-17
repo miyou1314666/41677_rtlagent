@@ -201,7 +201,14 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
     task = ""
     interface_failure = False
     if not candidate:
-        task = "- Implement the RTL described in Original specification.\n"
+        task = (
+            "- Implement the RTL described in Original specification.\n"
+            "- For an ANSI output assigned in a procedural block, declare it once in the port list "
+            "as output reg (or output logic in SystemVerilog); do not redeclare it in the module body. "
+            "Preserve port names, directions, widths and signedness. If the required interface fixes "
+            "the output as a net or fixes the header verbatim, use a distinct internal variable "
+            "and a continuous assignment to that output.\n"
+        )
     elif actionable_failure and observation is not None and observation_view is not None:
         failed_gate = next((gate for gate in observation.get("gates", [])
                             if isinstance(gate, dict) and gate.get("status") == "failed"), {})
