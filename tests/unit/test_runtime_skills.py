@@ -229,7 +229,6 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
     def test_stateful_specialist_packs_contain_structural_recipes(self):
         packs = dict(RuntimeSkillCatalog().load(
             "rtl-candidate-generation").conditional_rule_packs)
-
         for required in (
                 "never put the whole read under the\nwrite branch's `else`",
                 "waddr == raddr) ? wdata : mem[raddr]",
@@ -258,6 +257,12 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 "never create a\nreset-only writer"):
             self.assertIn(required, packs["two_entry_fifo"])
         self.assertNotIn("buffer_valid", packs["fsm_handshake"])
+        for required in (
+                "ordered `if/else if` chain",
+                "lower-priority tests unable to overwrite",
+                "one-hot vector",
+                "selected requester"):
+            self.assertIn(required, packs["combinational"])
         for required in (
                 "last `L-1` accepted bits",
                 "`{history, bit_in} == PATTERN`",

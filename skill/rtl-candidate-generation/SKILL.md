@@ -58,6 +58,14 @@ assignments are concurrent: use stage nets or ordered blocking updates for
 dependent calculations. Select transformed versus raw input before its consumers
 and preserve any consumer that explicitly requires the raw value. Changing a
 temporary does not recompute an expression that was already evaluated.
+For a priority choice, make lower-priority tests unable to overwrite an earlier
+higher-priority match: use an ordered `if/else if` chain or a found flag. If the
+result is a one-hot vector, set the selected bit (`result[index] = 1'b1`) rather
+than assigning the binary index to the whole vector. Update any round-robin start
+pointer from the selected requester, not merely from the old start pointer. A
+round-robin scan must actually derive every tested request index from the current
+pointer, for example `(pointer + offset) % requester_count`; a loop over
+`request[offset]` from zero is fixed priority even if the pointer update is right.
 
 ### sequential
 
