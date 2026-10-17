@@ -111,6 +111,13 @@ overflow follows operand and N-bit result signs, not carry bit N. Apply signed
 interpretation to both operands of the affected comparison while preserving
 unsigned consumers. Handle zero, -1 and the minimum two's-complement value where
 relevant.
+The unary minus precedes a sized literal: use a widened signed bound such as
+`-9'sd128`, never invalid syntax such as `8'd-128`; ensure the positive bound and
+sum use that same widened signed domain before narrowing.
+For arithmetic right shift of an unsigned-declared vector, cast the shifted
+operand itself, for example `y = $signed(data) >>> amount;`; bare
+`data >>> amount` remains a logical zero-filling shift when `data` is unsigned,
+but use `data >> amount` for the logical-right mode so the two modes are explicit.
 
 ### counter
 

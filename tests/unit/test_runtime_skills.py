@@ -268,6 +268,10 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 "selected requester"):
             self.assertIn(required, packs["combinational"])
         for required in (
+                "`y = $signed(data) >>> amount;`",
+                "bare\n`data >>> amount`"):
+            self.assertIn(required, packs["arithmetic_signedness"])
+        for required in (
                 "last `L-1` accepted bits",
                 "`{history, bit_in} == PATTERN`",
                 "a full-match state",
