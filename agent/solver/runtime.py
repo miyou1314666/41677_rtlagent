@@ -724,6 +724,36 @@ class Runtime:
                     stage_skill, problem, prompt=prompt, interface=interface,
                     observation=repair_observation)
                     if stage_skill is not None else ("", None))
+                call_timeout = model_budget()
+                verification_reserve = self.limits.verification_reserve_s
+                if parent_attempt is None:
+                    # Invalid-format retries share the original first-candidate
+                    # deadline; a retry cannot buy another full initial phase.
+                    call_timeout = min(call_timeout, initial_deadline - time.monotonic())
+                if call_timeout <= 0:
+                    stop = "verification_budget_reserved"
+                    events.emit("llm", "skipped", round=round_number, stage=stage_name,
+                                reason=stop, remaining_s=remaining(),
+                                verification_reserve_s=self.limits.verification_reserve_s)
+                    break
+                if parent_attempt is not None:
+                    verification_reserve = max(
+                        self.limits.verification_reserve_s,
+                        self.limits.repair_verification_reserve_s,
+                        last_verification_elapsed)
+                    call_budget = remaining() - verification_reserve
+                    if call_budget <= 0:
+                        stop = "repair_budget_exhausted"
+                        break
+                    failed_stage = next((stage.get("name") for stage in
+                                         repair_observation.get("stages", [])
+                                         if stage.get("outcome") == "failed"),
+                                        "static" if "gates" in repair_observation else "unknown")
+                    cap = (self.limits.repair_compile_timeout_s
+                           if failed_stage in ("compile", "static")
+                           else self.limits.repair_other_timeout_s)
+                    call_timeout = min(call_budget, cap) if cap else call_budget
+                planned_call_deadline = time.monotonic() + call_timeout
                 try:
                     previous_repair = None
                     if repair_call and parent_record.get("parent_attempt_id"):
@@ -751,6 +781,8 @@ class Runtime:
                         rejected_response=rejected_response,
                         duplicate_feedback=duplicate_feedback,
                         max_context_tokens=self.limits.context_tokens,
+                        model_context_tokens=self.limits.model_context_tokens,
+                        reserved_output_tokens=self.limits.output_tokens_for(call_timeout, 0),
                         problem_definition=problem if self.skills_enabled else None,
                         guidance=active_guidance if self.skills_enabled else None,
                         observation=repair_observation,
@@ -782,40 +814,11 @@ class Runtime:
                 if remaining() <= 0:
                     stop = "deadline"
                     break
-                call_timeout = model_budget()
-                verification_reserve = self.limits.verification_reserve_s
-                if parent_attempt is None:
-                    # Invalid-format retries share the original first-candidate
-                    # deadline; a retry cannot buy another full initial phase.
-                    call_timeout = min(call_timeout, initial_deadline - time.monotonic())
-                if call_timeout <= 0:
-                    stop = "verification_budget_reserved"
-                    events.emit("llm", "skipped", round=round_number, stage=stage_name,
-                                reason=stop, remaining_s=remaining(),
-                                verification_reserve_s=self.limits.verification_reserve_s)
-                    break
-                if parent_attempt is not None:
-                    verification_reserve = max(
-                        self.limits.verification_reserve_s,
-                        self.limits.repair_verification_reserve_s,
-                        last_verification_elapsed)
-                    call_budget = remaining() - verification_reserve
-                    if call_budget <= 0:
-                        stop = "repair_budget_exhausted"
-                        break
-                    failed_stage = next((stage.get("name") for stage in
-                                         repair_observation.get("stages", [])
-                                         if stage.get("outcome") == "failed"),
-                                        "static" if "gates" in repair_observation else "unknown")
-                    cap = (self.limits.repair_compile_timeout_s
-                           if failed_stage in ("compile", "static")
-                           else self.limits.repair_other_timeout_s)
-                    call_timeout = min(call_budget, cap) if cap else call_budget
                 if skill_projection is not None:
                     events.emit("skill_projection", "selected", round=round_number,
                                 stage=code_stage, **skill_projection)
                 call_deadline = min(work_deadline - verification_reserve,
-                                    time.monotonic() + call_timeout)
+                                    planned_call_deadline)
                 events.emit("llm", "started", round=round_number, stage=stage_name,
                             timeout_s=call_timeout,
                             verification_reserve_s=verification_reserve,

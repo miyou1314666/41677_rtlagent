@@ -48,3 +48,75 @@ class FeedbackPackingTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.assertEqual(slang_feedback_groups([self.error(), self.error(**changes)]), [[0], [1]])
 
+    def test_large_repair_keeps_all_diagnostics_source_and_positive_output(self):
+        source = ("module TopModule(input a, output y);\nwire q;\nalways @* begin\n"
+                  + "\n".join(f"q = a; // assignment {i}" for i in range(111))
+                  + "\nend\nassign y=q;\nendmodule\n")
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        errors = [self.error(source_sha256=digest, source_spans=[], excerpts=[], offset=i)
+                  for i in range(111)]
+        tool = ToolResult("failed", "111 compiler errors", True, {
+            "diagnostic_code": "FODEX-STATIC-SLANG-001", "source_sha256": digest,
+            "repair_errors": errors})
+        observation = static_observation("attempt_001", digest,
+            ToolResult("passed", "supported"), None, semantic_results=[("slang", tool)], source=source)
+        bundle = build_messages("Required behavior", "", source, "", 60000,
+            repair_response=True, observation=observation, model_context_tokens=32768,
+            reserved_output_tokens=20480, max_context_tokens=60000)
+        content = "\n".join(m["content"] for m in bundle.messages)
+        self.assertIn(source, content)
+        self.assertIn("Required behavior", content)
+        self.assertEqual(bundle.manifest["packing"]["slang_errors_included"], 111)
+        self.assertEqual(bundle.manifest["packing"]["slang_groups_included"], 1)
+        self.assertLessEqual(bundle.manifest["estimated_input_tokens"] +
+                             bundle.manifest["reserved_output_tokens"], 32768)
+        self.assertGreater(Limits(model_context_tokens=32768).output_tokens_for(
+            600, bundle.manifest["estimated_input_tokens"]), 0)
+
+    def test_output_reserve_yields_to_complete_mandatory_input(self):
+        prompt = "Required behavior. " * 900
+        bundle = build_messages(prompt, "", "", "", 60000,
+                                model_context_tokens=32768, reserved_output_tokens=20480)
+        self.assertIn(prompt, bundle.messages[-1]["content"])
+        reserve = bundle.manifest["reserved_output_tokens"]
+        self.assertGreater(reserve, 0)
+        self.assertLess(reserve, 20480)
+        self.assertLessEqual(bundle.manifest["estimated_input_tokens"] + reserve, 32768)
+
+    def test_overflowing_unknown_diagnostics_leave_output_and_explicit_inventory(self):
+        source = "module TopModule; endmodule"
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        errors = [self.error(code="FutureDiagnostic", source_sha256=digest,
+                  source_spans=[], excerpts=[],
+                  compiler_diagnostic=f"error: problem {i}\n" + "x" * 400 + "\nnote: related object")
+                  for i in range(100)]
+        tool = ToolResult("failed", "compiler errors", True, {
+            "diagnostic_code": "FODEX-STATIC-SLANG-001", "source_sha256": digest,
+            "repair_errors": errors})
+        observation = static_observation("attempt_001", digest,
+            ToolResult("passed", "supported"), None, semantic_results=[("slang", tool)], source=source)
+        bundle = build_messages("task", "", source, "", 60000, repair_response=True,
+            observation=observation, model_context_tokens=32768, reserved_output_tokens=20480)
+        packing = bundle.manifest["packing"]
+        content = bundle.messages[-1]["content"]
+        self.assertGreater(packing["slang_errors_included"], 0)
+        self.assertGreater(packing["slang_errors_omitted"], 0)
+        self.assertEqual(packing["slang_errors_included"] + packing["slang_errors_omitted"], 100)
+        self.assertEqual(content.count("note: related object"), packing["slang_errors_included"])
+        self.assertIn("Omitted diagnostic counts", content)
+        self.assertEqual(bundle.manifest["reserved_output_tokens"], 20480)
+        self.assertEqual(len(errors), 100)
+
+    def test_mandatory_overflow_is_context_failure_not_truncation(self):
+        with self.assertRaises(ContextBudgetExceeded) as raised:
+            build_messages("x" * 32768, "", "", "", 60000,
+                           model_context_tokens=32768, reserved_output_tokens=20480)
+        self.assertTrue(raised.exception.manifest["over_token_budget"])
+        self.assertEqual(raised.exception.manifest["model_context_tokens"], 32768)
+
+    def test_mandatory_stage_instructions_are_not_silently_discarded(self):
+        # Conditional packs have their own selection tests; arbitrary stage
+        # instructions are mandatory and must never be silently discarded.
+        with self.assertRaises(ContextBudgetExceeded):
+            build_messages("task", "", "", "", 60000, stage_instructions="s" * 32768,
+                           model_context_tokens=32768, reserved_output_tokens=20480)

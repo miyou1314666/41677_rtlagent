@@ -116,12 +116,17 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                    rejected_response: str = "",
                    duplicate_feedback: dict[str, str] | None = None,
                    max_context_tokens: int | None = None,
+                   model_context_tokens: int = 0,
+                   reserved_output_tokens: int = 0,
                    problem_definition: dict[str, Any] | None = None,
                    guidance: dict[str, Any] | None = None,
                    observation: dict[str, Any] | None = None,
                    previous_repair: dict[str, Any] | None = None) -> PromptBundle:
     if not isinstance(stage_policy_complete, bool):
         raise ValueError("stage_policy_complete must be a boolean")
+    if any(type(value) is not int or value < 0
+           for value in (model_context_tokens, reserved_output_tokens)):
+        raise ValueError("Model context and output reserve must be nonnegative integers")
     if stage_policy_complete and not stage_instructions.strip():
         raise ValueError("complete stage policy requires nonempty stage instructions")
     if not isinstance(repair_response, bool):
@@ -521,6 +526,34 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                                        slang_group_members=[[i + 1 for i in group] for group in slang_groups])
         return sections, manifest
 
+    if model_context_tokens:
+        # Reserve output against the minimal complete current evidence, rather
+        # than blindly reserving the maximum and rejecting a repairable source.
+        # All diagnostic groups remain in this measurement; only optional
+        # history, guidance, duplicate snippets and conditional packs are absent.
+        saved = (include_rejected_response, include_previous_repair,
+                 include_source_excerpt, included_diagnostics, selected_conditional)
+        include_rejected_response = include_previous_repair = include_source_excerpt = False
+        included_diagnostics, selected_conditional = 0, ()
+        _, essential = render([])
+        if essential["estimated_input_tokens"] >= model_context_tokens and included_slang_groups > 1:
+            # If the complete inventory itself overflows, reserve against one
+            # atomic diagnostic plus the explicit omission inventory. Otherwise
+            # dropping groups only until input fits could leave one output token.
+            saved_groups = included_slang_groups
+            included_slang_groups = 1
+            _, essential = render([])
+            included_slang_groups = saved_groups
+        (include_rejected_response, include_previous_repair,
+         include_source_excerpt, included_diagnostics, selected_conditional) = saved
+        output_reserve = min(max(reserved_output_tokens, 1),
+                             max(model_context_tokens - essential["estimated_input_tokens"], 1))
+        max_context_tokens = min(max_context_tokens or model_context_tokens,
+                                 model_context_tokens - output_reserve)
+        if max_context_tokens < 1:
+            essential.update(over_budget=True, over_token_budget=True)
+            enforce_context_budget(essential, "No model context remains for mandatory input")
+
     included = len(model_guidance)
     while True:
         sections, manifest = render(model_guidance[:included])
@@ -553,6 +586,9 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             included_slang_groups -= 1
             continue
         break
+    if model_context_tokens:
+        manifest["model_context_tokens"] = model_context_tokens
+        manifest["reserved_output_tokens"] = output_reserve
     enforce_context_budget(
         manifest,
         "Context budget exceeded after optional guidance was removed; "
