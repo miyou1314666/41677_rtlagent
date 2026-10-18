@@ -250,6 +250,21 @@ For a fixed-pattern detector whose pulse marks the accepting edge,
 use an FSM or a history window. Determine whether a hit preserves overlap or
 discards history before implementing the state update.
 
+The input unit may be a bit or a W-bit symbol. First map each pattern's
+chronological symbols to its specified output bit; do not infer output order
+from pattern names or concatenation order. Preserve every symbol value and its
+position. With newest symbols at the low end, the oldest symbol in a compared
+window occupies the high end. Check this ordering against the original pattern,
+including repeated symbols, before emitting the comparisons.
+
+For W-bit symbols, retain `W*(L-1)` history bits for a length-L pattern and
+compare the last L-1 whole symbols concatenated with the current W-bit symbol.
+Count accepted symbols, not individual bits. For L=1 compare the current symbol
+directly. For multiple lengths, select each pattern's own suffix width and
+history-valid threshold. The bit-specific formulas below apply only to W=1;
+use the symbol widths above otherwise. No example overrides task-specific
+acceptance, reset, clear, overlap, pulse or output-bit requirements.
+
 For a window, retain the last `L-1` accepted bits for each length-L pattern.
 For L>1, `logic [L-2:0] history` makes `{history, bit_in}` exactly L bits.
 With a shared wider history shifting new bits into bit zero, use only its low
