@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import signal
+import tempfile
 import time
 import traceback
 import uuid
@@ -140,6 +141,8 @@ def main(argv=None):
     alarm_armed = False
     archive = None
     runtime = None
+    scratch = None
+    previous_eda = os.environ.get("EDA_TMP")
     try:
         # 读取环境变量预算限制并注册高精度硬超时闹钟
         limits = config.limits_from_env()
@@ -168,6 +171,10 @@ def main(argv=None):
         if not prompt.strip():
             raise ValueError("prompt.txt is empty")
         events.emit("read_task", "result", rc=0)
+        if previous_eda:
+            Path(previous_eda).mkdir(parents=True, exist_ok=True)
+        scratch = tempfile.TemporaryDirectory(prefix="fodex-task-", dir=previous_eda)
+        os.environ["EDA_TMP"] = scratch.name
         runtime = bootstrap.build_runtime(limits)
 
         # 构建运行归档并启动核心求解引擎
@@ -237,6 +244,14 @@ def main(argv=None):
             signal.signal(number, handler)
         _record_candidate_collection(output, archive, review_root)
         events.close()
+        if scratch is not None:
+            try:
+                scratch.cleanup()
+            finally:
+                if previous_eda is None:
+                    os.environ.pop("EDA_TMP", None)
+                else:
+                    os.environ["EDA_TMP"] = previous_eda
     return 0
 
 

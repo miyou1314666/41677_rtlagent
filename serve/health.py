@@ -10,15 +10,36 @@ import urllib.parse
 from agent.models.chat import ChatClient, NoRedirect
 
 
-class Readiness:
-    """Telemetry is supplied by the deployment monitor, never inferred from config."""
+def measure_vram_gb() -> float:
+    """Read fresh total assigned-card VRAM from the same sysfs source as the guard."""
+    devices = list(Path("/dev/dri").glob("renderD*"))
+    if len(devices) != 1:
+        raise ValueError("Expected exactly one assigned GPU render device")
+    used = int((Path("/sys/class/drm") / devices[0].name / "device" /
+                "mem_info_vram_used").read_text().strip())
+    if used <= 0:
+        raise ValueError("No measured GPU memory use")
+    return used / 1_000_000_000
 
-    def __init__(self, client: ChatClient, telemetry_file: Path | None):
+
+class Readiness:
+    """Sample assigned-card sysfs directly, or use an explicit external monitor file."""
+
+    def __init__(self, client: ChatClient, telemetry_file: Path | None = None, *, availability=None):
         self.client, self.telemetry_file = client, telemetry_file
+        self.availability = availability
 
     def __call__(self) -> dict:
         result = {"ready": False, "track": "rtl", "model": self.client.name,
                   "vram_gb": None, "reason": "model_unavailable"}
+        if self.availability is not None:
+            try:
+                if self.availability().status != "passed":
+                    result["reason"] = "agent_tools_unavailable"
+                    return result
+            except Exception:
+                result["reason"] = "agent_tools_unavailable"
+                return result
         if (urllib.parse.urlsplit(self.client.base_url).hostname not in ("127.0.0.1", "localhost", "::1")
                 or self.client.api_key):
             result["reason"] = "local_unauthenticated_model_required_for_official_baseline"
@@ -40,12 +61,14 @@ class Readiness:
                 close()
             return result
         result["reason"] = "fresh_gpu_measurement_required"
-        if self.telemetry_file is None:
-            return result
         try:
-            with self.telemetry_file.open("rb") as stream:
-                raw = stream.read(4097)
-            sample = json.loads(raw) if len(raw) <= 4096 else {}
+            if self.telemetry_file is None:
+                sample = {"vram_gb": measure_vram_gb(), "ts": time.time(),
+                          "model": self.client.name}
+            else:
+                with self.telemetry_file.open("rb") as stream:
+                    raw = stream.read(4097)
+                sample = json.loads(raw) if len(raw) <= 4096 else {}
             measured, stamp = sample["vram_gb"], sample["ts"]
             if (type(measured) not in (int, float) or type(stamp) not in (int, float)
                     or not math.isfinite(measured) or not math.isfinite(stamp)

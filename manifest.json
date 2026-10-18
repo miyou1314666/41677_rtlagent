@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "track": "rtl",
+  "model": {
+    "name": "Qwen3.8-27B-Q4_K_M",
+    "source": "https://modelscope.cn/models/bartowski/Qwen3.8-27B-GGUF",
+    "revision": "7120fc91645ec34a0a308f43bf270f78774545e0",
+    "quantization": "GGUF Q4_K_M",
+    "measured_vram_gb": 22.479245312,
+    "local_path": "/workspace/models/qwen3.8-27b-q4_k_m/Qwen3.8-27B-Q4_K_M.gguf",
+    "size_bytes": 17442399968,
+    "sha256": "880a52af8317974f7b4b064a6bc29ff49e188b91aa218e08eea3078b6b1cc673",
+    "finetuned": false,
+    "finetune_weights_url": null
+  },
+  "auxiliary_models": [],
+  "context": {
+    "max_model_len": 32768,
+    "max_output_tokens": 20480,
+    "rope_scaling": null
+  },
+  "generation": {
+    "chat_template_kwargs": {
+      "enable_thinking": true
+    },
+    "reasoning_effort": "medium"
+  },
+  "serving": {
+    "backend": "llama.cpp ROCm",
+    "version": "0.4.0-dev f114f91",
+    "start_command": "./serve/llamacpp.sh",
+    "port": 8000,
+    "llama_cpp": {
+      "parallel": 1,
+      "mtp_draft": 0,
+      "reasoning_budget_tokens": 8196
+    }
+  },
+  "endpoints": {
+    "solve": "./run.sh",
+    "baseline": "./run_baseline.sh",
+    "http_port": 7860
+  },
+  "agent": {
+    "max_rounds": 3,
+    "deadline_s": 900,
+    "budget": {
+      "initial_timeout_s": 540,
+      "verification_reserve_s": 90,
+      "verification_timeout_s": 90,
+      "repair_compile_timeout_s": 0,
+      "repair_other_timeout_s": 0,
+      "repair_verification_reserve_s": 90,
+      "decode_tokens_per_s": 28,
+      "prefill_allowance_s": 30
+    },
+    "tools": [
+      "slang",
+      "check_interface",
+      "verify_candidate"
+    ],
+    "skills": [
+      "rtl-solving-workflow",
+      "rtl-run-initialization",
+      "rtl-problem-decomposition",
+      "rtl-design-memory-retrieval",
+      "rtl-candidate-generation",
+      "rtl-static-check",
+      "rtl-vivado-verification",
+      "rtl-error-memory-retrieval",
+      "rtl-candidate-repair",
+      "rtl-candidate-selection",
+      "rtl-experience-extraction"
+    ]
+  }
+}

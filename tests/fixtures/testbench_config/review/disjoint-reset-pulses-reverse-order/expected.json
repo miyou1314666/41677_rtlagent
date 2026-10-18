@@ -1,8 +1,0 @@
-{
-  "basis": "R-VAL-STIM-RESET-PULSE-OVERLAP 判的是区间 [at_cycle, at_cycle+cycles-1] 是否重叠，与声明顺序无关：11..13 与 3..5 不相交 ⇒ 必须通过。",
-  "defect": "V10",
-  "findings": [],
-  "reason": "R-VAL-STIM-RESET-PULSE-OVERLAP forbids intersecting intervals; these do not intersect",
-  "rule_ids": [],
-  "status": "passed"
-}

@@ -11,6 +11,7 @@ from types import MappingProxyType
 import uuid
 
 from serve.job import JobRunner
+import agent.config as runtime_config
 from agent.run.workspace import Workspace
 from agent.run.publication import published_selection
 
@@ -31,10 +32,16 @@ class SolveRequest:
     deadline_s: float
 
     @classmethod
-    def parse(cls, value: object, *, max_deadline_s: float = 360):
+    def parse(cls, value: object, *, max_deadline_s: float | None = None,
+              default_deadline_s: float | None = None):
         if not isinstance(value, dict):
             raise ServiceError(400, "invalid_request")
-        defaults = {"mode": "agent", "interface": "", "deadline_s": 360}
+        if max_deadline_s is None:
+            max_deadline_s = runtime_config.http_max_deadline_s()
+        if default_deadline_s is None:
+            default_deadline_s = runtime_config.default_deadline_s()
+        defaults = {"mode": "agent", "interface": "",
+                    "deadline_s": min(default_deadline_s, max_deadline_s)}
         data = {**defaults, **value}
         for name, limit in (("task_id", 256), ("nonce", 512), ("prompt", 100_000), ("interface", 10_000)):
             text = data.get(name)
@@ -61,20 +68,29 @@ class ServiceConfig:
     model: str
     token: str = field(repr=False)
     environment: dict[str, str] = field(repr=False)
-    max_deadline_s: float = 360
+    max_deadline_s: float | None = None
     max_body_bytes: int = 262_144
     response_reserve_s: float = 1.0
+    default_deadline_s: float | None = None
 
     def __post_init__(self):
         if (not isinstance(self.token, str) or not self.token
                 or not isinstance(self.model, str) or not self.model.strip()):
             raise ValueError("A service token and model name are required")
-        if not 2 <= self.max_deadline_s <= 3600 or not 1024 <= self.max_body_bytes <= 1_048_576:
+        env = runtime_config.resolve_environment(self.environment)
+        maximum = (runtime_config.http_max_deadline_s(env)
+                   if self.max_deadline_s is None else self.max_deadline_s)
+        default = (runtime_config.default_deadline_s(env)
+                   if self.default_deadline_s is None else self.default_deadline_s)
+        if (not math.isfinite(maximum) or not 2 <= maximum <= 3600
+                or not math.isfinite(default) or not 2 <= default <= 3600
+                or not 1024 <= self.max_body_bytes <= 1_048_576):
             raise ValueError("Invalid service limits")
+        object.__setattr__(self, "max_deadline_s", maximum)
+        object.__setattr__(self, "default_deadline_s", min(default, maximum))
         if not math.isfinite(self.response_reserve_s) or self.response_reserve_s < 0:
             raise ValueError("Invalid response reserve")
         # One startup snapshot for both modes; caller changes cannot alter an active service.
-        env = dict(self.environment)
         if not all(isinstance(key, str) and isinstance(value, str) for key, value in env.items()):
             raise ValueError("Worker environment keys and values must be strings")
         env.pop("FPGACHINA_TOKEN", None)
@@ -90,9 +106,91 @@ class SolveService:
         self.health_provider = health_provider
         self._slot = threading.Lock()
         self._closing = threading.Event()
-        self._nonces = set()
-        self._nonce_order = deque()
+        self._condition = threading.Condition()
+        self._jobs = {}
+        self._by_nonce = {}
+        self._pending = deque()
+        self._worker = None
         config.work_root.mkdir(parents=True, exist_ok=True)
+
+    def submit(self, request: SolveRequest, *, started_at: float | None = None) -> dict:
+        """Admit once per nonce; the single worker owns all solving and deadlines."""
+        with self._condition:
+            if request.nonce in self._by_nonce:
+                return self._public_job(self._jobs[self._by_nonce[request.nonce]])
+            if self._closing.is_set():
+                raise ServiceError(503, "service_stopping")
+            job_id = uuid.uuid4().hex
+            record = {"job_id": job_id, "task_id": request.task_id, "status": "queued",
+                      "started": time.monotonic() if started_at is None else started_at,
+                      "deadline_s": request.deadline_s}
+            self._jobs[job_id] = record
+            self._by_nonce[request.nonce] = job_id
+            self._pending.append((job_id, request))
+            # Take the queued response before the worker can change its state.
+            response = self._public_job(record)
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._work, name="rtl-solve", daemon=True)
+                self._worker.start()
+            self._condition.notify()
+            return response
+
+    def _empty_result(self, record):
+        return {"task_id": record["task_id"], "solution": "", "trace": "",
+                "elapsed_s": round(max(time.monotonic() - record["started"], 0), 3)}
+
+    def _finish_job(self, record, result):
+        # Keep bounded response data on local disk, rather than all traces in RAM.
+        try:
+            Workspace(self.config.work_root).write(
+                f"results/{record['job_id']}.json", json.dumps(result, ensure_ascii=False))
+        except (OSError, ValueError):
+            # Disk failure must not strand a task in running or silently accept more work.
+            record["fallback"] = self._empty_result(record)
+            self._closing.set()
+        record["status"] = "done"
+
+    def _public_job(self, record):
+        public = {key: record[key] for key in ("job_id", "task_id", "status")}
+        if record["status"] == "done":
+            result = record.get("fallback")
+            if result is None:
+                result = json.loads(Workspace(self.config.work_root).read(
+                    f"results/{record['job_id']}.json", limit=16_000_000))
+            public.update(result)
+        return public
+
+    def get_job(self, job_id: str) -> dict:
+        with self._condition:
+            if job_id not in self._jobs:
+                raise ServiceError(404, "job_not_found")
+            record = self._jobs[job_id]
+            if (record["status"] == "queued"
+                    and time.monotonic() >= record["started"] + record["deadline_s"]):
+                self._finish_job(record, self._empty_result(record))
+            return self._public_job(record)
+
+    def _work(self):
+        while True:
+            with self._condition:
+                self._condition.wait_for(lambda: self._pending or self._closing.is_set())
+                if not self._pending:
+                    return
+                job_id, request = self._pending.popleft()
+                record = self._jobs[job_id]
+                if record["status"] == "done":
+                    continue
+                if (self._closing.is_set()
+                        or time.monotonic() >= record["started"] + request.deadline_s):
+                    self._finish_job(record, self._empty_result(record))
+                    continue
+                record["status"] = "running"
+            try:
+                result = self.solve(request, started_at=record["started"])
+            except Exception:
+                result = self._empty_result(record)
+            with self._condition:
+                self._finish_job(record, result)
 
     def health(self) -> dict:
         if self._closing.is_set():
@@ -120,12 +218,6 @@ class SolveService:
         deadline = started + request.deadline_s - min(
             self.config.response_reserve_s, request.deadline_s / 4)
         try:
-            if request.nonce in self._nonces:
-                raise ServiceError(409, "nonce_reused")
-            self._nonces.add(request.nonce)
-            self._nonce_order.append(request.nonce)
-            if len(self._nonce_order) > 4096:
-                self._nonces.remove(self._nonce_order.popleft())
             workspace = Workspace(self.config.work_root / uuid.uuid4().hex)
             workspace.root.mkdir(mode=0o700)
             task_dir, out_dir = workspace.path("input"), workspace.path("output")
@@ -196,3 +288,7 @@ class SolveService:
         self._closing.set()
         if hasattr(self.runner, "cancel"):
             self.runner.cancel()
+        with self._condition:
+            self._condition.notify_all()
+        if self._worker is not None:
+            self._worker.join(timeout=10)

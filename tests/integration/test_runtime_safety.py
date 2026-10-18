@@ -65,8 +65,7 @@ class ToolFailureRepairTests(unittest.TestCase):
         tools = {name: name for name in ("vivado", "xvlog", "xelab", "xsim")}
         with patch("agent.tools.vivado.candidate.discover_tools", return_value=tools), \
                 patch("agent.tools.vivado.candidate.native.execute", side_effect=fake_execute):
-            result = Runtime(model, verify, Limits(), skills_enabled=skills_enabled,
-                             selftest_mode="off").solve(
+            result = Runtime(model, verify, Limits(), skills_enabled=skills_enabled).solve(
                 prompt=PROMPT, interface=INTERFACE, output=Workspace(root), events=events,
                 archive=RunArtifacts(root / "runs", "fixture", {"problem": PROMPT}))
         trace = [json.loads(line) for line in (root / "trace.jsonl").read_text(
@@ -246,7 +245,7 @@ class TraceSafetyTests(unittest.TestCase):
             root = Path(directory)
             events = Events(root / "trace.jsonl")
             try:
-                result = Runtime(model, Mock(), Limits(), selftest_mode="off").solve(
+                result = Runtime(model, Mock(), Limits()).solve(
                     prompt="Implement module TopModule(input a, output y).", interface="",
                     output=Workspace(root), events=events,
                     archive=RunArtifacts(root / "runs", "fixture", {"problem": "fixture"}))
@@ -281,6 +280,8 @@ class TraceSafetyTests(unittest.TestCase):
 class DeadlineConfigurationTests(unittest.TestCase):
     def test_environment_and_cli_limits_reach_request_validation(self):
         for extra, environment, expected in [
+                ([], {}, 900),
+                ([], {"AGENT_DEADLINE_S": "600"}, 600),
                 ([], {"FODEX_MAX_DEADLINE_S": "600"}, 600),
                 (["--max-deadline-s", "900"], {"FODEX_MAX_DEADLINE_S": "600"}, 900),
                 (["--max-deadline-s", "3600"], {}, 3600)]:

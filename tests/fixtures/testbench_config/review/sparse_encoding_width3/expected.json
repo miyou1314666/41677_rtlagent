@@ -1,8 +1,0 @@
-{
-  "basis": "R-VAL-CONN-002「net 位宽必须等于 driver 位宽，不做隐式截断/扩展」：编码 0/7 需要 3 位，n_state=3 ⇒ 合法。",
-  "defect": "V07 control",
-  "findings": [],
-  "reason": "R-VAL-FSM-ENCODING permits distinct nonnegative encodings; 7 requires three bits and the declared state net has three bits.",
-  "rule_ids": [],
-  "status": "passed"
-}

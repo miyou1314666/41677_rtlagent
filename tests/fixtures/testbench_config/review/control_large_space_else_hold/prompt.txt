@@ -1,1 +1,0 @@
-The same thirteen-input machine explicitly holds when no transition matches. It therefore has defined behavior for every input assignment. Clock is rising-edge, reset asynchronous active-low zero, and q is committed encoded state.

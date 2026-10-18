@@ -65,7 +65,8 @@ class SolveRequestTests(unittest.TestCase):
     def test_parses_defaults_and_preserves_required_fields(self):
         request = SolveRequest.parse({"task_id": "t", "nonce": "n", "prompt": "p"})
         self.assertEqual((request.task_id, request.nonce, request.mode), ("t", "n", "agent"))
-        self.assertEqual((request.interface, request.deadline_s), ("", 360.0))
+        self.assertEqual((request.interface, request.deadline_s), ("", 900.0))
+        self.assertEqual(SolveRequest.parse(request_body(deadline_s=900)).deadline_s, 900)
 
     def test_rejects_invalid_mode_deadline_and_required_text(self):
         invalid = [
@@ -73,7 +74,7 @@ class SolveRequestTests(unittest.TestCase):
             {**request_body(), "deadline_s": True},
             {**request_body(), "deadline_s": float("nan")},
             {**request_body(), "deadline_s": 1},
-            {**request_body(), "deadline_s": 361},
+            {**request_body(), "deadline_s": 901},
             {**request_body(), "task_id": "  "},
             {**request_body(), "nonce": ""},
             {**request_body(), "prompt": ""},
@@ -135,7 +136,7 @@ class ServiceHTTPTests(unittest.TestCase):
 
         def run(**kwargs):
             limits = Limits(deadline_s=15)
-            runtime = Runtime(model, cancelled_tool, limits, selftest_mode="off",
+            runtime = Runtime(model, cancelled_tool, limits,
                               skills_enabled=False, allow_unverified=True)
             with patch("agent.main.bootstrap.build_runtime", return_value=runtime), \
                     patch("agent.main.config.limits_from_env", return_value=limits), \
@@ -217,7 +218,8 @@ class ServiceHTTPTests(unittest.TestCase):
 
     def http(self, method, path, *, payload=None, token: str | None = TOKEN,
              content_type: str | None = "application/json",
-             raw=None, headers=None):
+             raw=None, headers=None, wait=True):
+        """Optionally follow the official 202 response through authenticated GET polling."""
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
         self.addCleanup(connection.close)
         body = raw if raw is not None else (json.dumps(payload).encode() if payload is not None else None)
@@ -230,6 +232,15 @@ class ServiceHTTPTests(unittest.TestCase):
         response = connection.getresponse()
         content = response.read()
         decoded = json.loads(content)
+        if response.status == 202 and wait:
+            until = time.monotonic() + 10
+            while time.monotonic() < until:
+                status, result = self.http("GET", "/v1/jobs/" + decoded["job_id"], token=token)
+                self.assertEqual(status, 200)
+                if result["status"] == "done":
+                    return status, result
+                time.sleep(0.01)
+            self.fail("Job did not become done")
         return response.status, decoded
 
     def test_health_requires_auth_and_reports_rtl_model_and_measured_vram(self):
@@ -310,11 +321,12 @@ class ServiceHTTPTests(unittest.TestCase):
         self.assertEqual(json.loads(result["trace"])["nested"]["siliconflow"], "[redacted]")
         self.assertEqual(json.loads(result["trace"])["nested"]["legacy"], "[redacted]")
 
-    def test_each_request_has_separate_workspace_and_reused_nonce_is_rejected(self):
+    def test_each_request_has_separate_workspace_and_reused_nonce_returns_same_job(self):
         first_status, first = self.http("POST", "/v1/solve", payload=request_body(nonce="unique"))
         second_status, second = self.http("POST", "/v1/solve",
                                           payload=request_body(task_id="task-2", nonce="unique"))
-        self.assertEqual((first_status, second_status), (200, 409))
+        self.assertEqual((first_status, second_status), (200, 200))
+        self.assertEqual(first, second)
         self.assertEqual(first["solution"], SOLUTION)
         self.assertEqual(len(self.calls), 1)
         first_root = self.calls[0]["task_dir"].parent
@@ -328,7 +340,7 @@ class ServiceHTTPTests(unittest.TestCase):
         self.assertNotEqual(first_root, second_root)
         self.assertEqual(third["solution"], SOLUTION)
 
-    def test_service_busy_returns_503_and_only_one_request_enters_runner(self):
+    def test_service_queues_next_job_and_only_one_request_enters_runner(self):
         started, release = threading.Event(), threading.Event()
 
         def blocking_runner(**kwargs):
@@ -348,9 +360,10 @@ class ServiceHTTPTests(unittest.TestCase):
         thread.start()
         try:
             self.assertTrue(started.wait(3))
-            busy_status, busy_body = self.http("POST", "/v1/solve", payload=request_body(nonce="busy-2"))
-            self.assertEqual(busy_status, 503)
-            self.assertEqual(busy_body["error"], "service_busy")
+            busy_status, busy_body = self.http("POST", "/v1/solve",
+                                             payload=request_body(nonce="busy-2"), wait=False)
+            self.assertEqual(busy_status, 202)
+            self.assertEqual(busy_body["status"], "queued")
         finally:
             release.set()
         thread.join(timeout=5)
@@ -392,7 +405,8 @@ class ReadinessTests(unittest.TestCase):
         client = ChatClient("http://127.0.0.1:8000/v1", MODEL)
         opener = FakeOpener({"data": [{"id": MODEL}]})
         with patch("serve.health.urllib.request.build_opener", return_value=opener):
-            missing = Readiness(client, None)()
+            with patch("serve.health.measure_vram_gb", side_effect=ValueError("no assigned GPU")):
+                missing = Readiness(client, None)()
             self.assertFalse(missing["ready"])
             self.assertIsNone(missing["vram_gb"])
             self.assertEqual(opener.requests[0][0].full_url, "http://127.0.0.1:8000/v1/models")
@@ -445,10 +459,9 @@ class JobTests(unittest.TestCase):
                 runner(mode="agent", out_dir=agent_out, **common)
                 runner(mode="baseline", out_dir=baseline_out, **common)
             calls = [item.args[0] for item in run.call_args_list]
-            self.assertIn("-m", calls[0])
-            self.assertIn("agent.main", calls[0])
-            self.assertEqual(Path(calls[1][2]).name, "baseline.py")
-            self.assertEqual(calls[1][-1], "rtl")
+            self.assertEqual(Path(calls[0][1]).name, "run.sh")
+            self.assertEqual(Path(calls[1][1]).name, "run_baseline.sh")
+            self.assertEqual(calls[0][0], "/bin/bash")
             environments = [item.kwargs["environment"] for item in run.call_args_list]
             self.assertEqual(environments[0]["MODEL_NAME"], environments[1]["MODEL_NAME"])
             self.assertEqual(environments[0]["LLM_API_KEY"], environments[1]["LLM_API_KEY"])
@@ -462,7 +475,7 @@ class JobTests(unittest.TestCase):
             self.assertNotIn("hard_timeout", baseline_call.kwargs)
             self.assertIn("EDA_TMP", environments[0])
             self.assertNotIn("EDA_TMP", environments[1])
-            self.assertEqual(len(list(root.glob("eda-*"))), 1)
+            self.assertEqual(len(list(root.glob("eda-*"))), 0)
             self.assertEqual(json.loads((root / "job-result.json").read_text()), {
                 "returncode": 0, "timed_out": False, "elapsed_s": 0.01,
                 "cleanup_error": None,
@@ -519,10 +532,11 @@ class JobTests(unittest.TestCase):
             process.wait.side_effect = wait
             with patch("serve.job.time.monotonic", side_effect=lambda: clock["now"]), \
                     patch("serve.job.subprocess.Popen", side_effect=start), \
-                    patch("serve.job._kill_group", side_effect=cleanup):
+                    patch("serve.job._kill_group", side_effect=cleanup), \
+                    patch("serve.job.os.killpg") as terminate:
                 result = run_job(["worker"], cwd=root, log=root / "worker.log", environment={},
                                  timeout=2, grace_s=6, hard_timeout=8)
-            process.terminate.assert_called_once()
+            terminate.assert_called_once_with(process.pid, signal.SIGTERM)
             process.wait.assert_called_once_with(timeout=5.0)
             self.assertTrue(result.timed_out)
             self.assertEqual(result.elapsed_s, 8.0)
@@ -574,7 +588,8 @@ class JobTests(unittest.TestCase):
             process.wait.side_effect = wait
             with patch("serve.job.time.monotonic", side_effect=lambda: clock["now"]), \
                     patch("serve.job.subprocess.Popen", return_value=process), \
-                    patch("serve.job._kill_group", side_effect=cleanup):
+                    patch("serve.job._kill_group", side_effect=cleanup), \
+                    patch("serve.job.os.killpg"):
                 result = run_job(["worker"], cwd=root, log=root / "worker.log", environment={},
                                  timeout=15, grace_s=5, hard_timeout=20, cancelled=cancelled)
             process.wait.assert_called_once_with(timeout=4.0)
@@ -587,7 +602,8 @@ class JobTests(unittest.TestCase):
         canonical = data.replace(b"\r\n", b"\n")
         self.assertNotIn(b"\r", canonical)
         digest = hashlib.sha256(canonical).hexdigest()
-        self.assertEqual(digest, "537783e39db22079c33c19af475dbdb760a29ff1656a48c481d434131f84fb51")
+        # Official rtlagent2026 f7a8bd4, example/baseline.py (2026-10-17).
+        self.assertEqual(digest, "17aaa609d4dbd36a94d1390e39f769394448f8588f3ccdd2bd37db9e34ed05e2")
 
     def test_run_job_returns_normally_and_preserves_nonzero_exit(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -662,26 +678,6 @@ class ManagedServiceEndToEndTests(unittest.TestCase):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
         model_requests = []
-        testbench = """`timescale 1ns/1ps
-module tb_fodex;
-  logic a;
-  wire y;
-  TopModule dut (.a(a), .y(y));
-  initial begin
-    a = 1'b0; #1;
-    if (y !== 1'b0) $fatal(1, "low mismatch");
-    a = 1'b1; #1;
-    if (y !== 1'b1) $fatal(1, "high mismatch");
-    $display("FODEX_TB_PASS");
-    $finish;
-  end
-  initial begin #100; $fatal(1, "watchdog"); end
-endmodule
-"""
-        testbench_payload = json.dumps({
-            "requirements": [{"id": "R1", "requirement": "y follows a", "checks": ["normal"]}],
-            "testbench": testbench,
-        })
         rtl = "module TopModule(input a, output y); assign y = a; endmodule\n"
 
         class ModelHandler(BaseHTTPRequestHandler):
@@ -706,11 +702,8 @@ endmodule
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", "0"))
                 payload = json.loads(self.rfile.read(length))
-                messages = payload["messages"]
-                is_testbench = "self-checking SystemVerilog testbench from the specification only" in \
-                    messages[0]["content"]
                 model_requests.append(("POST", self.path, self.headers.get("Authorization"), payload))
-                content = testbench_payload if is_testbench else rtl
+                content = rtl
                 self._respond(200, {"model": MODEL,
                                     "choices": [{"message": {"content": content},
                                                  "finish_reason": "stop"}],
@@ -732,10 +725,10 @@ endmodule
             self.addCleanup(stop_model_server)
             base_url = f"http://127.0.0.1:{model_server.server_port}/v1"
             environment = {
-                "PATH": str(empty_path),
+                # Shell entry points require coreutils; no Vivado directories are exposed.
+                "PATH": str(empty_path) + os.pathsep + "/usr/bin:/bin",
                 "LLM_BASE_URL": base_url,
                 "MODEL_NAME": MODEL,
-                "AGENT_SELFTEST": "generate",
                 "AGENT_MAX_ROUNDS": "1",
                 "AGENT_DEADLINE_S": "30",
                 "AGENT_RESERVE_S": "1",
@@ -769,7 +762,21 @@ endmodule
                                        headers={"Authorization": "Bearer " + token,
                                                 "Content-Type": "application/json"})
                     response = connection.getresponse()
-                    return response.status, json.loads(response.read())
+                    admitted = json.loads(response.read())
+                    self.assertEqual(response.status, 202)
+                    until = time.monotonic() + 40
+                    while time.monotonic() < until:
+                        connection.close()
+                        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                        connection.request("GET", "/v1/jobs/" + admitted["job_id"],
+                                           headers={"Authorization": "Bearer " + token})
+                        response = connection.getresponse()
+                        result = json.loads(response.read())
+                        self.assertEqual(response.status, 200)
+                        if result["status"] == "done":
+                            return response.status, result
+                        time.sleep(0.01)
+                    self.fail("Job did not finish")
                 finally:
                     connection.close()
 
@@ -783,12 +790,12 @@ endmodule
             self.assertEqual(baseline_result["task_id"], "e2e-baseline")
 
             agent_events = [json.loads(line) for line in agent_result["trace"].splitlines() if line]
-            self.assertTrue(any(event.get("tool") == "selftest" and event.get("event") == "frozen"
-                                for event in agent_events))
+            self.assertFalse(any(event.get("tool", "").startswith("selftest")
+                                 for event in agent_events))
             agent_finish = next(event for event in reversed(agent_events)
                                 if event.get("tool") == "agent" and event.get("event") == "finished")
             self.assertEqual(agent_finish["verification"], "unavailable")
-            self.assertEqual(agent_finish["selftest"], "frozen_unverified")
+            self.assertNotIn("selftest", agent_finish)
             self.assertTrue(agent_finish["unverified_publication"])
             self.assertIsNone(agent_finish["official_level"])
 
@@ -798,7 +805,8 @@ endmodule
             self.assertFalse(any(event.get("tool") in {"selftest", "verify_candidate", "check_interface"}
                                  for event in baseline_events))
 
-            workspaces = sorted(path for path in (root / "work").iterdir() if path.is_dir())
+            workspaces = sorted(path for path in (root / "work").iterdir()
+                                if path.is_dir() and (path / "request.json").is_file())
             self.assertEqual(len(workspaces), 2)
             self.assertNotEqual(workspaces[0], workspaces[1])
             records = [json.loads((path / "request.json").read_text()) for path in workspaces]
@@ -808,24 +816,26 @@ endmodule
             solve_summary = json.loads((agent_workspace / "output/solve-result.json").read_text())
             archive_dirs = list((agent_workspace / "output/runs").iterdir())
             self.assertEqual(len(archive_dirs), 1)
-            manifest = json.loads((archive_dirs[0] / "selftest/manifest.json").read_text())
+            self.assertFalse((archive_dirs[0] / "selftest").exists())
             self.assertEqual(solve_summary["verification"], "unavailable")
-            self.assertEqual(solve_summary["selftest"], "frozen_unverified")
+            self.assertNotIn("selftest", solve_summary)
             self.assertEqual(
                 solve_summary["experience_candidate_collection"]["status"], "updated")
             review_catalog = json.loads(
                 (root / "experience-review/candidates.json").read_text())
             self.assertIsInstance(review_catalog["candidates"], list)
             self.assertTrue(list((root / "experience-review/collection-results").glob("*.json")))
-            self.assertEqual(manifest["functional_correctness"], "not_verified")
-            self.assertEqual(manifest["coverage"], "model_proposed_unreviewed")
 
             completion_requests = [request for request in model_requests if request[0] == "POST"]
-            self.assertEqual(len(completion_requests), 3)
+            self.assertEqual(len(completion_requests), 2)
             self.assertTrue(all(request[2] is None for request in completion_requests))
             self.assertEqual(sum(request[1] == "/v1/chat/completions"
-                                 for request in completion_requests), 3)
+                                 for request in completion_requests), 2)
             baseline_payload = completion_requests[-1][3]
+            self.assertTrue(all(request[3]["chat_template_kwargs"]["enable_thinking"]
+                                for request in completion_requests))
+            self.assertTrue(all(request[3]["reasoning_effort"] == "medium"
+                                for request in completion_requests))
             self.assertEqual(len(baseline_payload["messages"]), 2)
             self.assertIn("Implement TopModule", baseline_payload["messages"][1]["content"])
 

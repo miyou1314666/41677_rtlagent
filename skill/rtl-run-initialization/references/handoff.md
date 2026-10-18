@@ -47,7 +47,7 @@ continue to identify the same run.
     "verifier": {
       "identity": "configured_non_secret_identity",
       "availability": "configured",
-      "stages": ["preflight", "compile", "elaborate", "simulate", "synthesize"]
+      "stages": ["preflight", "compile", "elaborate", "synthesize"]
     }
   },
   "storage": {

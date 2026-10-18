@@ -7,6 +7,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 GUIDES = (
     "AGENTS.md", "README.md", "adapter/README.md", "docs/architecture.md",
+    "docs/container.md", "docs/generation-budget.md", "serve/README.md", "model/MODEL.md", "skill/README.md",
     "docs/migration-plan.md", "docs/fusion-record.md", "docs/skills.md", "docs/vivado-tools.md",
     "docs/baseline.md", "docs/团队工作路线.md", "docs/开发环境安装说明.md",
     "docs/运行产物结构.md", "docs/WSL调用Windows-Vivado.md",

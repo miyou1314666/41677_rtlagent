@@ -1,8 +1,0 @@
-{
-  "basis": "R-VAL-CHK-OVL-BACKEND 的前提是「检查声明后端」；message/id 是作者文案，不是配置开关 ⇒ 合法配置必须通过。",
-  "defect": "V09",
-  "findings": [],
-  "reason": "R-VAL-CHK-OVL-BACKEND restricts backend declarations; message text selects no backend",
-  "rule_ids": [],
-  "status": "passed"
-}

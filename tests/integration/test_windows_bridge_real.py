@@ -16,7 +16,6 @@ from adapter.windows.bridge import WindowsConfig, translate
 from agent.run.artifacts import RunArtifacts
 from agent.run.events import Events
 from agent.solver.runtime import Limits, Runtime
-from agent.verification.selftest_flow import verify_selftest
 
 check_candidate = bridge.verify_candidate
 
@@ -48,10 +47,6 @@ class RealWindowsBridgeTests(unittest.TestCase):
         example = ROOT / 'examples/counter'
         good = (example / 'counter.v').read_text()
         bad = good.replace('endmodule', 'assign broken = ;\nendmodule')
-        bench = (example / 'tb_counter.sv').read_text().replace('tb_counter', 'tb_fodex')
-        content = json.dumps({'requirements': [{'id': 'counter', 'requirement':
-            'Synchronous reset, enable, hold and 4-bit wraparound',
-            'checks': ['reset', 'enable', 'hold', 'wrap']}], 'testbench': bench})
 
         class ScriptedModel:
             name = 'scripted-bridge-integration'
@@ -59,7 +54,7 @@ class RealWindowsBridgeTests(unittest.TestCase):
                 self.requests = []
             def complete(self, messages, **kwargs):
                 self.requests.append(messages)
-                return Completion([content, bad, good][len(self.requests) - 1], self.name, 'stop')
+                return Completion([bad, good][len(self.requests) - 1], self.name, 'stop')
 
         model = ScriptedModel()
         folder = Path(os.environ.get('FODEX_TEST_ARTIFACT_ROOT', tempfile.gettempdir())) / 'windows-feedback' / uuid.uuid4().hex
@@ -68,11 +63,8 @@ class RealWindowsBridgeTests(unittest.TestCase):
         archive = RunArtifacts(folder / 'runs', 'integration', {'test_id': self.id()})
         events = Events(folder / 'trace.jsonl')
         try:
-            from functools import partial
             summary = Runtime(model, check_candidate, Limits(deadline_s=300),
-                              selftest_mode='generate', availability=bridge.availability,
-                              simulation_verifier=partial(verify_selftest, run_design=bridge.run_flow,
-                                                          check_availability=bridge.availability)).solve(
+                              availability=bridge.availability).solve(
                 prompt='Implement counter: 4-bit synchronous active-high reset, enable increments; otherwise hold.',
                 interface='module counter(input wire clk, input wire rst, input wire en, output reg [3:0] count);',
                 output=output, events=events, archive=archive)
@@ -81,7 +73,7 @@ class RealWindowsBridgeTests(unittest.TestCase):
         self.assertEqual(summary['stop_reason'], 'checks_passed', summary)
         self.assertEqual(summary['selected_attempt'], 2)
         self.assertIsNone(summary['official_level'])
-        self.assertEqual(len(model.requests), 3)
+        self.assertEqual(len(model.requests), 2)
         self.assertIn('VRFC', json.dumps(model.requests[-1]))
         reports = [json.loads(p.read_text()) for p in sorted(archive.path.glob('attempts/*/verification/vivado-result.json'))]
         self.assertEqual(len(reports), 2)
@@ -92,14 +84,13 @@ class RealWindowsBridgeTests(unittest.TestCase):
         self.assertEqual(passed['vivado_version'], '2026.1')
         self.assertEqual(passed['part'], 'xczu3eg-sbva484-1-e')
         self.assertEqual([s['name'] for s in passed['stages']],
-                         ['preflight', 'compile', 'elaborate', 'simulate', 'synthesize'])
-        simulation = next(s for s in passed['stages'] if s['name'] == 'simulate')
-        self.assertIn('CHECKS=67', Path(simulation['log']).read_text())
+                         ['preflight', 'compile', 'elaborate', 'synthesize'])
+        self.assertEqual(passed['simulation'], 'not_run')
         for report in reports:
             self.assertTrue(all(Path(s['log']).is_file() for s in report['stages']))
         self.assertTrue(all(Path(p).is_file() for p in passed['artifacts'].values()))
-        self.assertEqual([i['sha256'] for i in failed['inputs'] if i['role'] == 'tb'],
-                         [i['sha256'] for i in passed['inputs'] if i['role'] == 'tb'])
+        for report in reports:
+            self.assertFalse(any(i['role'] == 'tb' for i in report['inputs']))
         self.assertNotIn('error_memory', failed)
         print(f'\nWindows repair evidence: {folder}', flush=True)
 

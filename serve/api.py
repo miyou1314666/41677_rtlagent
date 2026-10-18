@@ -11,7 +11,10 @@ import socket
 import time
 
 from agent.models.chat import ChatClient
+from agent.bootstrap import verification_backend
+import agent.config as runtime_config
 from serve.health import Readiness
+from serve.processes import enable_subreaper
 from serve.service import ServiceConfig, ServiceError, SolveRequest, SolveService
 
 
@@ -89,10 +92,15 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
         def do_GET(self):
             if not self.authenticated():
                 return
-            if self.path != "/v1/health":
+            if self.path == "/v1/health":
+                self.reply(200, service.health())
+            elif self.path.startswith("/v1/jobs/"):
+                try:
+                    self.reply(200, service.get_job(self.path[len("/v1/jobs/"):]))
+                except ServiceError as exc:
+                    self.reply(exc.status, {"error": exc.code})
+            else:
                 self.reply(404, {"error": "not_found"})
-                return
-            self.reply(200, service.health())
 
         def do_POST(self):
             if not self.authenticated():
@@ -116,9 +124,9 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
                 if len(raw) != length:
                     raise ServiceError(400, "incomplete_body")
                 self.body_consumed = True
-                request = SolveRequest.parse(json.loads(raw), max_deadline_s=config.max_deadline_s)
-                self.response_deadline = self.request_started + request.deadline_s
-                response = service.solve(request, started_at=self.request_started)
+                request = SolveRequest.parse(json.loads(raw), max_deadline_s=config.max_deadline_s,
+                                             default_deadline_s=config.default_deadline_s)
+                response = service.submit(request, started_at=self.request_started)
             except ServiceError as exc:
                 self.reply(exc.status, {"error": exc.code})
             except (ValueError, UnicodeError, TimeoutError):
@@ -126,7 +134,7 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
             except Exception:
                 self.reply(500, {"error": "internal_error"})
             else:
-                self.reply(200, response)
+                self.reply(202, response)
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = False
@@ -134,26 +142,34 @@ def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7
 
 
 def main(argv=None):
+    manifest = runtime_config.load_manifest()
+    environment = runtime_config.resolve_environment(manifest=manifest)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=7860)
-    parser.add_argument("--work-root", type=Path, default=Path("/tmp/fodex-service"))
+    parser.add_argument("--work-root", type=Path,
+                        default=Path(os.environ.get("AGENT_TMP", "/var/tmp/fodex")) / "service")
     parser.add_argument("--telemetry-file", type=Path)
     parser.add_argument("--response-reserve-s", type=float,
                         default=os.environ.get("FODEX_RESPONSE_RESERVE_S", "1"),
                         help="Reserve for response assembly and transport; deployment-tunable")
     parser.add_argument("--max-deadline-s", type=float,
-                        default=os.environ.get("FODEX_MAX_DEADLINE_S", "360"),
+                        default=environment.get("FODEX_MAX_DEADLINE_S", environment["AGENT_DEADLINE_S"]),
                         help="Accepted task deadline ceiling, 2..3600 seconds; "
-                             "default: FODEX_MAX_DEADLINE_S or 360")
+                             "default: FODEX_MAX_DEADLINE_S, AGENT_DEADLINE_S, then manifest")
     args = parser.parse_args(argv)
     if os.name != "posix":
         parser.error("The managed HTTP service requires Linux/WSL; standalone CLI also supports Windows")
     try:
-        client = ChatClient.from_env()
+        runtime_config.validate_official_environment(environment, manifest=manifest)
+        environment["FODEX_OFFICIAL_RUN"] = "1"
+        enable_subreaper()
+        client = ChatClient.from_env(environment=environment, generation=manifest.get("generation"))
         config = ServiceConfig(args.work_root, client.name, os.environ.get("FPGACHINA_TOKEN", ""),
-                               dict(os.environ), max_deadline_s=args.max_deadline_s,
+                               environment, max_deadline_s=args.max_deadline_s,
                                response_reserve_s=args.response_reserve_s)
-        service = SolveService(config, health_provider=Readiness(client, args.telemetry_file))
+        availability, _, _ = verification_backend(freeze=True)
+        service = SolveService(config, health_provider=Readiness(
+            client, args.telemetry_file, availability=availability))
         server = create_server(config, service, port=args.port)
     except ValueError as exc:
         parser.error(str(exc))

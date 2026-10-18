@@ -11,7 +11,6 @@ from agent.context.prompts import SYSTEM
 from agent.solver.runtime import Limits, Runtime
 from agent.verification.base import ToolResult
 from tests.unit import test_runtime as fixtures
-from tests.unit import test_selftest as selftest_fixtures
 
 
 class SkillSwitchTests(unittest.TestCase):
@@ -35,76 +34,6 @@ class SkillSwitchTests(unittest.TestCase):
         self.assertEqual(limits.context_tokens, 9_000)
         self.assertEqual(limits.guidance_chars, 1_500)
 
-    def test_explicit_generate_mode_is_preserved(self):
-        with patch.dict(os.environ, {"LLM_BACKEND": "mock", "AGENT_SELFTEST": "generate"}, clear=True):
-            self.assertEqual(bootstrap.build_runtime(Limits()).selftest_mode, "generate")
-
-    def test_startup_switches_are_independent_for_all_six_combinations(self):
-        for skill_mode in ("off", "on"):
-            for selftest_mode in ("off", "auto", "generate"):
-                with self.subTest(skill=skill_mode, selftest=selftest_mode), patch.dict(
-                        os.environ, {"LLM_BACKEND": "mock", "AGENT_SKILLS": skill_mode,
-                                     "AGENT_SELFTEST": selftest_mode}, clear=True):
-                    runtime = bootstrap.build_runtime(Limits())
-                    os.environ["AGENT_SKILLS"] = "off" if skill_mode == "on" else "on"
-                    os.environ["AGENT_SELFTEST"] = "off" if selftest_mode != "off" else "generate"
-                    self.assertEqual(runtime.skills_enabled, skill_mode == "on")
-                    self.assertEqual(runtime.selftest_mode, selftest_mode)
-
-    def test_runtime_switch_matrix_with_available_and_unavailable_tools(self):
-        for enabled in (False, True):
-            for mode in ("off", "auto", "generate"):
-                for available in ("passed", "unavailable"):
-                    with self.subTest(skills=enabled, selftest=mode, availability=available):
-                        generates = mode == "generate" or (mode == "auto" and available == "passed")
-                        replies = ([selftest_fixtures.response(), selftest_fixtures.RTL_A]
-                                   if mode == "generate" else
-                                   [selftest_fixtures.RTL_A, selftest_fixtures.response()]
-                                   if generates else [selftest_fixtures.RTL_A])
-                        runner = selftest_fixtures.RuntimeSelftestTests()
-                        self.addCleanup(runner.doCleanups)
-                        result, _, model, archive, dut_calls, simulation_calls = runner.run_runtime(
-                            replies, mode=mode, skills_enabled=enabled, rounds=1,
-                            availability_status=available,
-                            simulation=[ToolResult("passed", "fake simulation checked")])
-                        self.assertEqual(len(model.calls), 2 if generates else 1)
-                        self.assertEqual(len(simulation_calls), int(generates))
-                        self.assertEqual(len(dut_calls), int(not generates))
-                        self.assertEqual(result["skills_enabled"], enabled)
-                        self.assertEqual(bool(result["invoked_skills"]), enabled)
-                        self.assertEqual(result["selftest"], "passed_coverage_unreviewed" if generates
-                                         else "disabled" if mode == "off" else "tool_unavailable")
-                        self.assertEqual((archive.path / "selftest/manifest.json").exists(), generates)
-                        rtl_call = 1 if mode == "generate" else 0
-                        testbench_call = 0 if mode == "generate" else 1
-                        rtl_messages = model.calls[rtl_call][0]
-                        self.assertEqual("Active competition runtime Skill" in rtl_messages[0]["content"], enabled)
-                        self.assertTrue(rtl_messages[0]["content"].startswith(SYSTEM))
-                        if generates:
-                            self.assertNotIn("Active competition runtime Skill",
-                                             model.calls[testbench_call][0][0]["content"])
-                            simulation_calls[0][1]["testbench"].check_integrity()
-
-    def test_selftest_repair_freezes_same_bench_in_both_skill_modes(self):
-        for enabled in (False, True):
-            with self.subTest(skills=enabled):
-                runner = selftest_fixtures.RuntimeSelftestTests()
-                self.addCleanup(runner.doCleanups)
-                result, output, model, _, dut_calls, calls = runner.run_runtime(
-                    [selftest_fixtures.response(), selftest_fixtures.RTL_A, selftest_fixtures.RTL_B],
-                    skills_enabled=enabled, simulation=[
-                        ToolResult("failed", "testbench assertion failed", retryable=True),
-                        ToolResult("passed", "fake simulation checked")])
-                self.assertEqual(len(model.calls), 3)
-                self.assertEqual(len(calls), 2)
-                self.assertFalse(dut_calls)
-                first, second = (call[1]["testbench"] for call in calls)
-                self.assertEqual(first.sha256, second.sha256)
-                self.assertEqual(first.path, second.path)
-                second.check_integrity()
-                self.assertEqual(output.read("solution.v"), selftest_fixtures.RTL_B)
-                self.assertEqual(result["selftest"], "passed_coverage_unreviewed")
-                self.assertEqual("Active competition runtime Skill" in model.calls[-1][0][0]["content"], enabled)
 
     def run_solve(self, replies, outcomes, **kwargs):
         runner = fixtures.RuntimeTests()
@@ -116,17 +45,28 @@ class SkillSwitchTests(unittest.TestCase):
             self.assertTrue(config.skills_from_env())
             runtime = bootstrap.build_runtime(Limits())
             self.assertTrue(runtime.skills_enabled)
-            self.assertEqual(runtime.selftest_mode, "generate")
             os.environ["AGENT_SKILLS"] = "off"
-            os.environ["AGENT_SELFTEST"] = "off"
             self.assertTrue(runtime.skills_enabled)
-            self.assertEqual(runtime.selftest_mode, "generate")
             disabled = bootstrap.build_runtime(Limits())
             self.assertFalse(disabled.skills_enabled)
-            self.assertEqual(disabled.selftest_mode, "off")
         direct = Runtime(runtime.model, runtime.verifier, Limits())
         self.assertTrue(direct.skills_enabled)
-        self.assertEqual(direct.selftest_mode, "generate")
+
+    def test_candidate_generation_has_no_selftest_call_or_artifact_in_both_skill_modes(self):
+        for enabled in (False, True):
+            with self.subTest(skills=enabled):
+                result, _, model, calls, trace = self.run_solve(
+                    [fixtures.GOOD], [ToolResult("passed", "checked")],
+                    skills_enabled=enabled)
+                self.assertEqual(len(model.contexts), 1)
+                self.assertEqual(calls, [fixtures.GOOD])
+                self.assertEqual(result["verification"], "dut_checks_passed_function_unverified")
+                archive = Path(result["archive"])
+                self.assertFalse((archive / "selftest").exists())
+                plan = json.loads((archive / "attempts/attempt_001/verification-plan.json").read_text())
+                self.assertEqual(plan["stages"], ["preflight", "compile", "elaborate", "synthesize"])
+                self.assertIsNone(plan["testbench"])
+                self.assertFalse(any(row["tool"].startswith("selftest") for row in trace))
 
     def test_invalid_mode_rejected_before_building_model(self):
         for value in ("", "false", "auto", "enabled"):

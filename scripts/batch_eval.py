@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Batch evaluation scheduler and statistics reporter for Fodex task sets.
 
-Standard library only. This script never imports or modifies agent/, adapter/,
-skill/ or baseline.py: it launches the given runner (run.sh / run_baseline.sh)
+This script reuses startup configuration and evidence helpers without executing
+the solving loop. It never modifies agent/, adapter/, skill/ or baseline.py:
+it launches the given runner (run.sh / run_baseline.sh)
 in isolated per-task output directories, collects artifacts and renders
 Markdown / JSON reports. Each agent child writes its completed run-local
 candidates to the versioned review directory; after the batch finishes this
@@ -45,6 +46,9 @@ if not __package__:
     os.execve(sys.executable, [
         sys.executable, "-B", "-m", "scripts.batch_eval", *sys.argv[1:]
     ], environment)
+
+from agent import config as runtime_config
+from agent.models.chat import ChatClient
 
 if __package__:
     from scripts.artifact_io import atomic_write_text
@@ -126,11 +130,16 @@ def _implementation_identity(repository: Path) -> str:
                 "path": path.relative_to(repository).as_posix(),
                 "sha256": _sha256_file(path),
             })
-    for name in ("run.sh", "scripts/batch_eval.py"):
+    for name in ("run.sh", "manifest.json", "scripts/batch_eval.py"):
         path = repository / name
         if path.is_file():
             files.append({"path": name, "sha256": _sha256_file(path)})
     return _canonical_hash(files)
+
+
+def default_runner_timeout(environment=None) -> float:
+    """Allow child startup/cleanup without shortening its own solve deadline."""
+    return runtime_config.default_deadline_s(environment) + 30
 
 
 def build_experiment_contract(tasks: list[Path], runner: Path, timeout: float,
@@ -138,7 +147,7 @@ def build_experiment_contract(tasks: list[Path], runner: Path, timeout: float,
                               strict: bool = False) -> dict:
     """Freeze all inputs that must be equal across a Skill A/B experiment."""
     required = (
-        "AGENT_SKILLS", "AGENT_SELFTEST", "AGENT_MAX_ROUNDS",
+        "AGENT_SKILLS", "AGENT_MAX_ROUNDS",
         "AGENT_DEADLINE_S", "AGENT_RESERVE_S", "AGENT_MAX_TOKENS",
         "AGENT_CONTEXT_CHARS", "AGENT_CONTEXT_TOKENS", "AGENT_GUIDANCE_CHARS",
         "FODEX_VIVADO_BACKEND", "FODEX_REQUIRED_VIVADO_VERSION",
@@ -160,6 +169,10 @@ def build_experiment_contract(tasks: list[Path], runner: Path, timeout: float,
         if missing:
             raise ValueError(
                 "strict experiment requires explicit settings: " + ", ".join(missing))
+    manifest = runtime_config.load_manifest()
+    environment = runtime_config.resolve_environment(environment, manifest=manifest)
+    limits = runtime_config.limits_from_env(environment, manifest=manifest)
+    model = ChatClient.from_env(environment=environment, generation=manifest.get('generation'))
     skill_mode = _configured(environment, "AGENT_SKILLS", "on").lower()
     if skill_mode not in ("off", "on"):
         raise ValueError("AGENT_SKILLS must be off or on")
@@ -196,22 +209,40 @@ def build_experiment_contract(tasks: list[Path], runner: Path, timeout: float,
             "service_version": environment.get("FODEX_MODEL_SERVICE_VERSION"),
             "backend": _configured(environment, "LLM_BACKEND", "openai"),
             "endpoint_sha256": _sha256_bytes(endpoint.encode("utf-8")) if endpoint else None,
-            "temperature": 0.0,
-            "top_p": 1.0,
+            "temperature": model.temperature,
+            "top_p": model.top_p,
+            "top_k": model.top_k,
+            "min_p": model.min_p,
+            "stream": model.stream,
+            "reasoning_effort": model.reasoning_effort,
+            "thinking_budget": model.thinking_budget,
+            "chat_template_kwargs": model.chat_template_kwargs,
+            "declared_serving": manifest['serving'],
             "enable_thinking": enable_thinking,
             "thinking_format": thinking_format,
         },
         "budgets": {
-            "max_rounds": int(_configured(environment, "AGENT_MAX_ROUNDS", "3")),
-            "agent_deadline_s": float(_configured(environment, "AGENT_DEADLINE_S", "360")),
-            "reserve_s": float(_configured(environment, "AGENT_RESERVE_S", "5")),
-            "max_output_tokens": int(_configured(environment, "AGENT_MAX_TOKENS", "8192")),
-            "context_chars": int(_configured(environment, "AGENT_CONTEXT_CHARS", "60000")),
-            "context_tokens": int(_configured(environment, "AGENT_CONTEXT_TOKENS", "60000")),
-            "guidance_chars": int(_configured(environment, "AGENT_GUIDANCE_CHARS", "4000")),
+            "max_rounds": limits.rounds,
+            "agent_deadline_s": limits.deadline_s,
+            "reserve_s": limits.reserve_s,
+            "max_output_tokens": limits.max_tokens,
+            "context_chars": limits.context_chars,
+            "context_tokens": limits.context_tokens,
+            "guidance_chars": limits.guidance_chars,
+            "initial_timeout_s": limits.initial_timeout_s,
+            "verification_reserve_s": limits.verification_reserve_s,
+            "verification_timeout_s": limits.verification_timeout_s,
+            "repair_compile_timeout_s": limits.repair_compile_timeout_s,
+            "repair_other_timeout_s": limits.repair_other_timeout_s,
+            "repair_verification_reserve_s": limits.repair_verification_reserve_s,
+            "decode_tokens_per_s": limits.decode_tokens_per_s,
+            "prefill_allowance_s": limits.prefill_allowance_s,
+            "model_context_tokens": limits.model_context_tokens,
+            "initial_thinking_budget": limits.initial_thinking_budget,
+            "repair_thinking_budget": limits.repair_thinking_budget,
             "timeout_per_task_s": timeout,
         },
-        "selftest": _configured(environment, "AGENT_SELFTEST", "generate"),
+        "selftest": "removed",
         "vivado": {
             "backend": _configured(environment, "FODEX_VIVADO_BACKEND", "native"),
             "required_version": _configured(
@@ -1297,7 +1328,7 @@ def main(argv=None) -> int:
     parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--filter", default=None, help="regex on task directory name")
     parser.add_argument("--max-tasks", type=int, default=None)
-    parser.add_argument("--timeout-per-task", type=float, default=420.0)
+    parser.add_argument("--timeout-per-task", type=float, default=default_runner_timeout())
     parser.add_argument(
         "--strict-experiment", action="store_true",
         help="require every frozen Skill-ablation setting to be explicit")
@@ -1337,7 +1368,7 @@ def main(argv=None) -> int:
         "timeout_per_task_s": args.timeout_per_task,
         "model": os.environ.get("MODEL_NAME"),
         "llm_base_url": os.environ.get("LLM_BASE_URL"),
-        "selftest": os.environ.get("AGENT_SELFTEST"),
+        "selftest": "removed",
         "experience_review_root": (str(args.experience_review_root)
                                    if args.experience_review_root else None),
     }
@@ -1368,6 +1399,8 @@ def main(argv=None) -> int:
             meta["experiment_contract"] = build_experiment_contract(
                 tasks, runner, args.timeout_per_task, dict(os.environ),
                 strict=args.strict_experiment)
+            meta['model'] = meta['experiment_contract']['model']['name']
+            meta['selftest'] = meta['experiment_contract']['selftest']
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
         if args.compare_summary:
@@ -1386,7 +1419,7 @@ def main(argv=None) -> int:
             contract_path,
             json.dumps(meta["experiment_contract"], ensure_ascii=False, indent=2))
         print(f"[batch] {len(tasks)} task(s) -> {output_dir} (runner={runner.name}, "
-              f"timeout={args.timeout_per_task}s, model={os.environ.get('MODEL_NAME', '?')})", flush=True)
+              f"timeout={args.timeout_per_task}s, model={meta['model']})", flush=True)
 
     unknown_judge_tasks = sorted(set(judge_results) - {task.name for task in tasks})
     if unknown_judge_tasks:

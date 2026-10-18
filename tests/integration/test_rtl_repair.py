@@ -12,8 +12,6 @@ from agent.run.events import Events
 from agent.run.workspace import Workspace
 from agent.solver.runtime import Limits, Runtime
 from agent.verification.base import ToolResult
-from tests.integration.test_configured_selftest import (
-    CONFIG, PORT_LIST, SelftestHarness)
 
 
 SOURCE = ("module TopModule(input clk, input [7:0] d, output [7:0] q);\n"
@@ -75,7 +73,7 @@ class RepairRuntimeTests(unittest.TestCase):
                               {'report': report})
 
         runtime = Runtime(model, verify, limits or Limits(rounds=rounds, deadline_s=deadline_s),
-                          selftest_mode='off', skills_enabled=skills_enabled,
+                          skills_enabled=skills_enabled,
                           allow_unverified=allow_unverified)
         result = runtime.solve(prompt=PROMPT, interface=INTERFACE, output=output,
                                events=events, archive=archive)
@@ -175,7 +173,7 @@ class RepairRuntimeTests(unittest.TestCase):
             with self.subTest(stage=stage):
                 result, _, archive, model, calls, _ = self.solve(
                     [SOURCE, CORRECT], [(stage, SYNTAX), (None, 'checked')],
-                    limits=Limits(repair_compile_timeout_s=45, repair_other_timeout_s=90))
+                    limits=Limits(max_tokens=8192, repair_compile_timeout_s=45, repair_other_timeout_s=90))
                 self.assertEqual(result['selected_attempt'], 2)
                 self.assertIn('ONLY one complete verilog code fence', model.calls[1][0][0]['content'])
                 # Preparing/recording the call consumes its allowance too.
@@ -184,7 +182,10 @@ class RepairRuntimeTests(unittest.TestCase):
                 self.assertEqual(model.calls[1][1]['max_tokens'], 8192)
                 self.assertEqual(calls, [SOURCE, CORRECT])
                 record = json.loads((archive.path / 'calls/002.json').read_text())
-                self.assertEqual(record['timeout_s'], cap)
+                self.assertEqual(record['timeout_s'], model.calls[1][1]['timeout'])
+                generation = json.loads((archive.path /
+                    'attempts/attempt_002/generation.json').read_text())
+                self.assertEqual(generation['parameters']['timeout_s'], model.calls[1][1]['timeout'])
 
     def test_model_repair_reserves_time_and_does_not_start_when_it_cannot(self):
         result, output, _, model, _, trace = self.solve(
@@ -221,22 +222,3 @@ class RepairRuntimeTests(unittest.TestCase):
         rejected = [event for event in trace if event['tool'] == 'extract_rtl'
                     and event.get('rc') == 1]
         self.assertEqual(len(rejected), 1)
-
-
-class FrozenTestbenchRepairTests(SelftestHarness, unittest.TestCase):
-    def test_declaration_tool_preserves_the_frozen_testbench_and_configuration(self):
-        source = (PORT_LIST + '\n always @(posedge clk) q <= d;\n'
-                  ' assign ack = req; assign pulse = q[0];\nendmodule\n')
-        failed = ToolResult('failed', MISSING, True, {'statuses': {'compile': False}})
-        result, output, model, archive, _, calls, trace, _ = self.solve(
-            [source, json.dumps(CONFIG)], outcomes=[failed, ToolResult('passed', 'checked')])
-        self.assertEqual(result['selected_attempt'], 2)
-        self.assertEqual(len(model.calls), 2)  # One RTL call, one configuration call.
-        self.assertEqual(len(self.config_calls(model)), 1)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0][1].sha256, calls[1][1].sha256)
-        self.assertEqual(calls[0][1].config_sha256, calls[1][1].config_sha256)
-        self.assertIn('output reg [2:0] q', calls[1][0])
-        identities = [(archive.path / f'attempts/attempt_{n:03d}/selftest-config.json').read_bytes()
-                      for n in (1, 2)]
-        self.assertEqual(identities[0], identities[1])

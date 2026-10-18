@@ -1,6 +1,7 @@
 """One isolated solve process, with the service owning its entire process group."""
 
 from dataclasses import asdict, dataclass
+from contextlib import ExitStack
 import json
 import math
 import os
@@ -13,6 +14,7 @@ import threading
 import time
 
 from agent.run.workspace import Workspace
+from serve.processes import enable_subreaper, reap_group
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,8 @@ def _kill_group(process: subprocess.Popen, *, deadline: float | None = None) -> 
                 if time.monotonic() >= until:
                     return "Process-group members did not stop after SIGKILL"
                 time.sleep(min(0.01, max(until - time.monotonic(), 0)))
+            if sys.platform.startswith("linux"):
+                return reap_group(process.pid, deadline=deadline)
     except (OSError, subprocess.TimeoutExpired):
         if process.poll() is None:
             try:
@@ -119,6 +123,8 @@ def run_job(argv: list[str], *, cwd: Path, log: Path, environment: dict[str, str
     cleanup_deadline = hard_deadline
     cleanup_error = None
     timed_out = False
+    if os.name == "posix" and sys.platform.startswith("linux"):
+        enable_subreaper()
     with log.open("wb") as stream:
         process = subprocess.Popen(argv, cwd=cwd, env=environment, stdout=stream,
                                    stderr=subprocess.STDOUT, start_new_session=os.name != "nt")
@@ -134,7 +140,10 @@ def run_job(argv: list[str], *, cwd: Path, log: Path, environment: dict[str, str
         except subprocess.TimeoutExpired:
             timed_out = True
             try:
-                process.terminate()  # Agent SIGTERM handler saves its cancellation event.
+                if os.name == "nt":
+                    process.terminate()
+                else:
+                    os.killpg(process.pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
             grace = grace_s
@@ -172,42 +181,45 @@ class JobRunner:
         hard_deadline = (started + deadline_s if hard_deadline is None
                          else min(hard_deadline, started + deadline_s))
         if mode == "agent":
-            command = [sys.executable, "-B", "-m", "agent.main", "--input", str(task_dir),
-                       "--output", str(out_dir)]
+            script = "run.sh"
         elif mode == "baseline":
-            command = [sys.executable, "-B", str(self.repository / "baseline.py"),
-                       str(task_dir), str(out_dir), "rtl"]
+            script = "run_baseline.sh"
         else:
             raise ValueError("Unknown solve mode")
+        command = ["/bin/bash", str(self.repository / script), str(task_dir), str(out_dir)]
         env = {**environment, "AGENT_DEADLINE_S": str(deadline_s),
                "AGENT_RESERVE_S": str(min(5.0, deadline_s / 4)),
-               "FODEX_MANAGED_PROCESS_GROUP": "1"}
+               "FODEX_MANAGED_PROCESS_GROUP": "1", "TRACK": "rtl",
+               "PATH": str(Path(sys.executable).parent) + os.pathsep
+                       + environment.get("PATH", os.defpath)}
         env.pop("FODEX_HARD_DEADLINE_MONOTONIC", None)
-        # Only the agent can launch EDA tools. Baseline requests must not leak
-        # an otherwise unused scratch directory per service call.
-        if mode == "agent":
-            scratch = Path(tempfile.mkdtemp(prefix="eda-", dir=out_dir.parent))
-            env["EDA_TMP"] = str(scratch)
-            env["FODEX_HARD_DEADLINE_MONOTONIC"] = str(hard_deadline)
-        remaining = hard_deadline - time.monotonic()
-        if mode == "agent":
-            if remaining <= 0:
-                result = JobResult(-9, True, time.monotonic() - started)
+        with ExitStack() as resources:
+            # Only the agent can launch EDA tools. Baseline requests must not leak
+            # an otherwise unused scratch directory per service call.
+            if mode == "agent":
+                scratch = resources.enter_context(tempfile.TemporaryDirectory(
+                    prefix="eda-", dir=out_dir.parent))
+                env["EDA_TMP"] = str(scratch)
+                env["FODEX_HARD_DEADLINE_MONOTONIC"] = str(hard_deadline)
+            remaining = hard_deadline - time.monotonic()
+            if mode == "agent":
+                if remaining <= 0:
+                    result = JobResult(-9, True, time.monotonic() - started)
+                else:
+                    reserve = min(5.0, remaining / 4)
+                    env["AGENT_DEADLINE_S"] = str(remaining)
+                    env["AGENT_RESERVE_S"] = str(reserve)
+                    result = run_job(
+                        command, cwd=self.repository, log=out_dir.parent / "worker.log",
+                        environment=env, timeout=max(remaining - reserve, 0), grace_s=reserve,
+                        hard_timeout=remaining, hard_deadline=hard_deadline,
+                        cancelled=self.cancelled)
             else:
-                reserve = min(5.0, remaining / 4)
-                env["AGENT_DEADLINE_S"] = str(remaining)
-                env["AGENT_RESERVE_S"] = str(reserve)
-                result = run_job(
-                    command, cwd=self.repository, log=out_dir.parent / "worker.log",
-                    environment=env, timeout=max(remaining - reserve, 0), grace_s=reserve,
-                    hard_timeout=remaining, hard_deadline=hard_deadline,
-                    cancelled=self.cancelled)
-        else:
-            if remaining <= 0:
-                result = JobResult(None, True, time.monotonic() - started)
-            else:
-                result = run_job(command, cwd=self.repository, log=out_dir.parent / "worker.log",
-                                 environment=env, timeout=max(0.1, remaining - 1.5), grace_s=0.5,
-                                 hard_deadline=hard_deadline, cancelled=self.cancelled)
-        Workspace(out_dir.parent).write("job-result.json", json.dumps(asdict(result)))
-        return result
+                if remaining <= 0:
+                    result = JobResult(None, True, time.monotonic() - started)
+                else:
+                    result = run_job(command, cwd=self.repository, log=out_dir.parent / "worker.log",
+                                     environment=env, timeout=max(0.1, remaining - 1.5), grace_s=0.5,
+                                     hard_deadline=hard_deadline, cancelled=self.cancelled)
+            Workspace(out_dir.parent).write("job-result.json", json.dumps(asdict(result)))
+            return result

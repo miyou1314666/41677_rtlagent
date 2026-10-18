@@ -22,7 +22,7 @@ class RequestDeadlineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             config = ServiceConfig(Path(folder), "model", "token", {})
             service = Mock()
-            service.solve.return_value = dict(task_id="t", solution="", trace="", elapsed_s=0)
+            service.submit.return_value = dict(task_id="t", job_id="fixture-job", status="queued")
             server = create_server(config, service, port=0)
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
@@ -41,8 +41,8 @@ class RequestDeadlineTests(unittest.TestCase):
                                        {"Authorization": "Bearer token", "Content-Type": "application/json"})
                     response = connection.getresponse()
                     response.read()
-                self.assertEqual(response.status, 200)
-                self.assertLessEqual(service.solve.call_args.kwargs["started_at"], parsed_at[0])
+                self.assertEqual(response.status, 202)
+                self.assertLessEqual(service.submit.call_args.kwargs["started_at"], parsed_at[0])
             finally:
                 connection.close()
                 server.shutdown()

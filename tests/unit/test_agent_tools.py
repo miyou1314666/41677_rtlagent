@@ -20,8 +20,6 @@ from agent.tools.vivado.candidate import availability, diagnostic_record, verify
 from agent.tools.vivado.flow import run_flow
 from agent.tools.execution.base import ProcessResult
 from agent.verification.base import ToolResult
-from agent.verification.selftest import TestbenchArtifact
-from agent.verification.selftest_flow import verify_selftest
 
 
 class RtlTests(unittest.TestCase):
@@ -845,47 +843,6 @@ class CandidateFlowTests(unittest.TestCase):
                                  allow_latches=invalid)
 
 
-
-class SelftestDiagnosticTests(unittest.TestCase):
-    def test_only_failed_stage_log_is_summarized(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            source = root / "solution.sv"
-            source.write_text("module TopModule(input a, output y); assign y=a; endmodule")
-            testbench_path = root / "tb_fodex.sv"
-            testbench_path.write_text(
-                "module tb_fodex; TopModule dut(); initial $finish; endmodule")
-            testbench = TestbenchArtifact(
-                testbench_path, hashlib.sha256(testbench_path.read_bytes()).hexdigest(), ())
-            preflight_log = root / "preflight.console.log"
-            compile_log = root / "compile.console.log"
-            preflight_log.write_text("\n".join(
-                f"WARNING: passed-stage noise {index}" for index in range(300)))
-            compile_log.write_text(
-                "ERROR: [VRFC 10-4982] syntax error [solution.sv:23]\n")
-            report = {
-                "success": False,
-                "status": "failed",
-                "current_stage": "compile",
-                "result_file": str(root / "result.json"),
-                "stages": [
-                    {"name": "preflight", "success": True, "log": str(preflight_log)},
-                    {"name": "compile", "success": False, "log": str(compile_log)},
-                ],
-            }
-
-            result = verify_selftest(
-                source, testbench=testbench, top="TopModule", timeout=10,
-                run_design=lambda **_kwargs: report,
-                check_availability=lambda: ToolResult("passed", "available"))
-
-        self.assertEqual(result.status, "failed")
-        self.assertIn("ERROR: [VRFC 10-4982]", result.summary)
-        self.assertNotIn("passed-stage noise", result.summary)
-        self.assertEqual(result.evidence["report"]["diagnostic"]["location"],
-                         {"file": "solution.sv", "line": 23})
-
-
 class FullFlowPolicyTests(unittest.TestCase):
     def test_latch_gate_is_removed_only_by_explicit_problem_policy(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -996,6 +953,17 @@ class TransportTests(unittest.TestCase):
         client.complete([], timeout=3, max_tokens=100)
         self.assertEqual(self.requests[0]["chat_template_kwargs"], {"enable_thinking": False})
         self.assertIsNone(self.client.enable_thinking, "ordinary generation/baseline must keep its original payload")
+
+    def test_injected_manifest_generation_reaches_the_model_request(self):
+        client = ChatClient.from_env(
+            environment={"MODEL_NAME": "fixture", "LLM_BASE_URL": self.client.base_url},
+            generation={"chat_template_kwargs": {"enable_thinking": False, "custom": 3},
+                        "reasoning_effort": "medium"})
+        client.complete([], timeout=3, max_tokens=16384)
+        self.assertEqual(self.requests[0]["chat_template_kwargs"],
+                         {"enable_thinking": False, "custom": 3})
+        self.assertEqual(self.requests[0]["reasoning_effort"], "medium")
+        self.assertEqual(self.requests[0]["max_tokens"], 16384)
 
     def test_siliconflow_environment_uses_top_level_thinking_parameter(self):
         environment = {
