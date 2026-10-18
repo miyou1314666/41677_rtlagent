@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from typing import TypeGuard
 
 
 def _unique_strings(values) -> list[str]:
@@ -404,7 +405,7 @@ def _detail_excerpts(evidence: dict, source: str, digest: str) -> list[str] | No
     return excerpts
 
 
-def _valid_span(span, source: str) -> bool:
+def _valid_span(span: object, source: str) -> TypeGuard[dict]:
     return (isinstance(span, dict)
             and type(span.get("start")) is int and type(span.get("end")) is int
             and 0 <= span["start"] < span["end"] <= len(source))
