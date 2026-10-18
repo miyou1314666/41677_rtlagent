@@ -485,18 +485,23 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 "user", "candidate_observation",
                 "\n## Current check (data)\n" + current_observation_text,
             ))
-        visible_excerpts = ([(index, excerpt)
-                             for index, excerpt in enumerate(repair_focus["excerpts"])
-                             if not duplicate_view or excerpt.strip() != candidate.strip()]
-                            if include_source_excerpt and repair_focus else [])
+        visible_excerpts = []
+        if include_source_excerpt and repair_focus:
+            if slang_errors:
+                # Packing removes these optional excerpts before dropping groups.
+                excerpts = zip(repair_focus["excerpt_errors"], repair_focus["excerpts"])
+            else:
+                excerpts = [([], text) for text in repair_focus["excerpts"]]
+            visible_excerpts = [(indices, text) for indices, text in excerpts
+                                if not duplicate_view or text.strip() != candidate.strip()]
         if visible_excerpts:
             sections.append((
                 "user", "repair_source_excerpt",
                 "\n## Source excerpts for Current check (data; exact slices of Current source)\n"
-                + "\n".join(("Errors " + ", ".join(map(str, repair_focus["excerpt_errors"][index]))
+                + "\n".join(("Errors " + ", ".join(map(str, indices))
                              + ":\n" if slang_errors else "") + "```verilog\n" + excerpt
                             + ("" if excerpt.endswith("\n") else "\n") + "```\n"
-                            for index, excerpt in visible_excerpts),
+                            for indices, excerpt in visible_excerpts),
             ))
         if task and repair_response:
             sections.append(("user", "request_task", "\n## Task\n" + task))

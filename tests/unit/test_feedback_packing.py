@@ -4,7 +4,8 @@ import copy
 import hashlib
 import unittest
 
-from agent.context.observation import slang_feedback_groups, slang_feedback_text
+from agent.context.observation import (slang_feedback_excerpts, slang_feedback_groups,
+                                       slang_feedback_text)
 from agent.context.prompts import build_messages
 from agent.run.context_metrics import ContextBudgetExceeded
 from agent.solver.runtime import Limits
@@ -13,6 +14,57 @@ from agent.tools.types import ToolResult
 
 
 class FeedbackPackingTests(unittest.TestCase):
+    def test_shared_declaration_uses_displayed_error_id(self):
+        source = "wire q;\nwire r;\n"
+        errors = [self.error(declaration_offset=0,
+                            source_spans=[{"start": 0, "end": 8}]) for _ in range(111)]
+        before = copy.deepcopy(errors)
+        self.assertEqual(slang_feedback_excerpts(errors, source, slang_feedback_groups(errors)),
+                         [([1], "wire q;\n")])
+        self.assertEqual(errors, before)
+
+    def test_selected_groups_do_not_pull_in_omitted_adjacent_code(self):
+        source = "wire q;\nwire r;\n"
+        errors = [self.error(code="FutureDiagnostic", declaration_offset=start,
+                            source_spans=[{"start": start, "end": start + 8}])
+                  for start in (0, 8)]
+        self.assertEqual(slang_feedback_excerpts(errors, source, [[0]]),
+                         [([1], "wire q;\n")])
+        self.assertEqual(slang_feedback_excerpts(errors, source, [[1]]),
+                         [([2], "wire r;\n")])
+        self.assertEqual(slang_feedback_excerpts(errors, source, []), [])
+
+    def test_different_diagnostics_share_only_exact_source_evidence(self):
+        source = "wire q;\n" + " " * 610 + "wire q;\n"
+        errors = [self.error(code=code, declaration_offset=start,
+                            source_spans=[{"start": start, "end": start + 8}])
+                  for code, start in (("UnknownA", 0), ("UnknownB", 0), ("UnknownA", 618))]
+        self.assertEqual(slang_feedback_excerpts(errors, source, slang_feedback_groups(errors)),
+                         [([1, 2], "wire q;\n"), ([3], "wire q;\n")])
+        self.assertEqual(slang_feedback_text(errors).count("compiler output:"), 3)
+
+    def test_prompt_references_group_representatives_without_changing_native_notes(self):
+        source = "module TopModule;\nwire q;\nendmodule\n"
+        start = source.index("wire")
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        common = dict(source_sha256=digest, declaration_offset=start,
+                      source_spans=[{"start": start, "end": start + 8}], excerpts=["wire q;\n"])
+        errors = [self.error(**common) for _ in range(12)]
+        native = "error: another problem\nq\n^\nnote: preserve this context"
+        errors.append(self.error(**common, code="FutureDiagnostic", compiler_diagnostic=native))
+        tool = ToolResult("failed", "compiler errors", True, {
+            "diagnostic_code": "FODEX-STATIC-SLANG-001", "source_sha256": digest,
+            "repair_errors": errors})
+        observation = static_observation("attempt_001", digest,
+            ToolResult("passed", "supported"), None, semantic_results=[("slang", tool)], source=source)
+        bundle = build_messages("task", "", source, "", 60000,
+                                repair_response=True, observation=observation)
+        content = bundle.messages[-1]["content"]
+        self.assertIn("Errors 1, 13:\n", content)
+        self.assertNotIn("Errors 1, 2,", content)
+        self.assertEqual(content.count(native.replace("\n", "\n  ")), 1)
+        self.assertEqual(content.count("compiler output:"), 2)
+
     def error(self, **changes):
         return {"code": "DiagCode(AssignToNet)", "message": "cannot assign to a net",
                 "source_sha256": "a" * 64, "identifier": "q", "declaration_offset": 30,
@@ -87,7 +139,8 @@ class FeedbackPackingTests(unittest.TestCase):
         source = "module TopModule; endmodule"
         digest = hashlib.sha256(source.encode()).hexdigest()
         errors = [self.error(code="FutureDiagnostic", source_sha256=digest,
-                  source_spans=[], excerpts=[],
+                  declaration_offset=0,
+                  source_spans=[{"start": 0, "end": len(source)}], excerpts=[source],
                   compiler_diagnostic=f"error: problem {i}\n" + "x" * 400 + "\nnote: related object")
                   for i in range(100)]
         tool = ToolResult("failed", "compiler errors", True, {
@@ -104,6 +157,7 @@ class FeedbackPackingTests(unittest.TestCase):
         self.assertEqual(packing["slang_errors_included"] + packing["slang_errors_omitted"], 100)
         self.assertEqual(content.count("note: related object"), packing["slang_errors_included"])
         self.assertIn("Omitted diagnostic counts", content)
+        self.assertNotIn("## Source excerpts", content)
         self.assertEqual(bundle.manifest["reserved_output_tokens"], 20480)
         self.assertEqual(len(errors), 100)
 

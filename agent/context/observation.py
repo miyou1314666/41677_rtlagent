@@ -254,6 +254,33 @@ def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = Non
     return "\n\n".join(messages)
 
 
+def slang_feedback_excerpts(errors: list[dict], source: str,
+                            groups: list[list[int]]) -> list[tuple[list[int], str]]:
+    """Project already validated spans for displayed groups, using their error IDs."""
+    regions = []
+    for members in groups:
+        for index in members:
+            error = errors[index]
+            for span in error.get("source_spans", []):
+                declaration = error.get("declaration_offset")
+                # Native output already carries the error and note code. Only
+                # the separately resolved declaration needs an extra excerpt.
+                if error.get("compiler_diagnostic") and not (
+                        type(declaration) is int
+                        and span["start"] <= declaration < span["end"]):
+                    continue
+                regions.append((span["start"], span["end"], members[0] + 1))
+    merged = []
+    for start, end, index in sorted(set(regions)):
+        if (merged and start <= merged[-1][1]
+                and max(end, merged[-1][1]) - merged[-1][0] <= 600):
+            merged[-1][1] = max(end, merged[-1][1])
+            merged[-1][2].add(index)
+        else:
+            merged.append([start, end, {index}])
+    return [(sorted(indices), source[start:end]) for start, end, indices in merged]
+
+
 def model_repair_focus(observation: dict, view: dict, source: str) -> dict | None:
     """Locate repair evidence only when both records identify this exact source.
 
@@ -277,8 +304,7 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
                 and gate.get("summary") == view.get("causal_message")):
             errors = evidence.get("repair_errors")
             if isinstance(errors, list) and errors:
-                regions = []
-                for index, error in enumerate(errors, 1):
+                for error in errors:
                     if (not isinstance(error, dict) or error.get("source_sha256") != digest
                             or not isinstance(error.get("code"), str)
                             or not isinstance(error.get("message"), str)):
@@ -287,26 +313,9 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
                                 if error.get("source_spans") else [])
                     if excerpts is None:
                         return None
-                    # Native rendering includes error/note code. Preserve the
-                    # separately resolved declaration when the compiler omits it.
-                    for span in error.get("source_spans", []):
-                        declaration = error.get("declaration_offset")
-                        if error.get("compiler_diagnostic") and not (
-                                type(declaration) is int
-                                and span["start"] <= declaration < span["end"]):
-                            continue
-                        regions.append((span["start"], span["end"], index))
-                merged = []
-                for start, end, index in sorted(regions):
-                    if (merged and start <= merged[-1][1]
-                            and max(end, merged[-1][1]) - merged[-1][0] <= 600):
-                        merged[-1][1] = max(end, merged[-1][1])
-                        merged[-1][2].add(index)
-                    else:
-                        merged.append([start, end, {index}])
-                snippets = [source[start:end] for start, end, _ in merged]
-                excerpt_errors = [sorted(indices) for _, _, indices in merged]
-                return {"message": slang_feedback_text(errors), "excerpts": snippets,
+                snippets = slang_feedback_excerpts(errors, source, slang_feedback_groups(errors))
+                return {"message": slang_feedback_text(errors),
+                        "excerpts": [text for _, text in snippets],
                         "required_change": (
                             "Modify Current source to resolve the slang Verilog/SystemVerilog compiler errors "
                             "listed in Current check.\n"
@@ -319,7 +328,8 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
                             "- Preserve the functionality, module interface, widths, clock events, reset behavior "
                             "and output timing required by Original specification. Update references affected "
                             "by the repair and preserve unrelated code."),
-                        "slang_errors": errors, "excerpt_errors": excerpt_errors}
+                        "slang_errors": errors,
+                        "excerpt_errors": [indices for indices, _ in snippets]}
             excerpts = _detail_excerpts(evidence, source, digest)
             message, compiler_code = evidence.get("error_message"), evidence.get("compiler_code")
             if (excerpts is not None and len(excerpts) == 1
