@@ -100,7 +100,8 @@ def check_source(source: Path, *, top: str, timeout: float, python: str) -> Tool
         details.append({"code": error["code"], "message": error["message"],
                         "source_sha256": digest, "source_spans": spans, "excerpts": excerpts,
                         "required_change": instruction,
-                        **{key: error[key] for key in ("compiler_diagnostic", "declaration_offset")
+                        **{key: error[key] for key in ("compiler_diagnostic", "declaration_offset",
+                                                       "identifier", "offset")
                            if key in error}})
     evidence.update(diagnostic_code="FODEX-STATIC-SLANG-001", repair_errors=details,
                     source_spans=all_spans, excerpts=all_excerpts)

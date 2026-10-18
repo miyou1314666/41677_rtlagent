@@ -201,15 +201,52 @@ def model_duplicate_view(feedback: dict, observation: dict, source: str) -> dict
             "repeated_attempt_id": feedback["repeated_attempt_id"]}
 
 
-def slang_feedback_text(errors: list[dict]) -> str:
+def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
+    """Group proven references to one net; unknown diagnostics remain independent.
+
+    Indices refer to the complete archived repair_errors list. This is display
+    compression, not root-cause classification or evidence that an edit is safe.
+    """
+    groups, by_identity = [], {}
+    for index, error in enumerate(errors):
+        native = error.get("compiler_diagnostic", "")
+        declaration = error.get("declaration_offset")
+        name = error.get("identifier")
+        # The worker resolves AssignToNet through the compiler's lexical scope.
+        # Do not parse arbitrary native notes: any extra diagnostic stays atomic.
+        can_group = (error.get("code") == "DiagCode(AssignToNet)"
+                     and type(declaration) is int and declaration >= 0
+                     and isinstance(name, str) and bool(name)
+                     and bool(error.get("source_sha256"))
+                     and bool(native) and native.startswith("error: " + error["message"] + "\n")
+                     and not re.search(r"(?m)^\s*(?:note|warning|error|fatal error):", native.split("\n", 1)[1]))
+        key = (error.get("source_sha256"), error.get("code"), declaration, name,
+               error.get("message"), error.get("required_change")) if can_group else None
+        if key is not None and key in by_identity:
+            groups[by_identity[key]].append(index)
+        else:
+            if key is not None:
+                by_identity[key] = len(groups)
+            groups.append([index])
+    return groups
+
+
+def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = None) -> str:
     """Keep every error; share identical editing instructions without implying causality."""
     messages, edits = [], {}
-    for index, error in enumerate(errors, 1):
+    for members in slang_feedback_groups(errors) if groups is None else groups:
+        index = members[0] + 1
+        error = errors[members[0]]
         compiler_text = error.get("compiler_diagnostic")
         if compiler_text:
             messages.append(f"Error {index} [{error['code']}], compiler output:\n{compiler_text}")
         else:
             messages.append(f"Error {index} [{error['code']}]: {error['message']}")
+        if len(members) > 1:
+            messages.append(f"{len(members)} occurrences refer to the same declared net "
+                            f"'{error['identifier']}' with this diagnostic. "
+                            "One representative is shown; inspect all assignments to this net in Current source. "
+                            "This grouping does not establish a common root cause.")
         if error.get("required_change"):
             edits.setdefault(error["required_change"], []).append(index)
     for instruction, indices in edits.items():

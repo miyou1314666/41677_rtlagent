@@ -7,7 +7,7 @@ from typing import Any
 
 from agent.context.guidance import model_guidance_view
 from agent.context.observation import (model_additional_diagnostics, model_diagnostic_message, model_duplicate_view, model_observation_view,
-                                       model_repair_focus, slang_feedback_text)
+                                       model_repair_focus, slang_feedback_groups, slang_feedback_text)
 from agent.context.problem import (annotate_referenced_requirements,
                                    focused_requirement_ids, model_problem_view,
                                    requirement_annotation_ids)
@@ -190,7 +190,8 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
     observation_text = (_observation_text(display_view)
                         if display_view else "")
     slang_errors = repair_focus.get("slang_errors", []) if repair_focus else []
-    included_slang_errors = len(slang_errors)
+    slang_groups = slang_feedback_groups(slang_errors)
+    included_slang_groups = len(slang_groups)
     include_source_excerpt = bool(repair_focus)
     actionable_failure = bool(
         repair_response and observation is not None and observation_view is not None
@@ -275,12 +276,19 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         current_observation_text = (_observation_text(display_view, tool_name=duplicate_tool)
                                     if duplicate_tool else observation_text)
         if slang_errors:
+            included_slang_errors = sum(map(len, slang_groups[:included_slang_groups]))
             omitted = len(slang_errors) - included_slang_errors
-            message = slang_feedback_text(slang_errors[:included_slang_errors])
+            message = slang_feedback_text(slang_errors, slang_groups[:included_slang_groups])
             if omitted:
+                inventory = {}
+                for group in slang_groups[included_slang_groups:]:
+                    error = slang_errors[group[0]]
+                    key = error["code"]
+                    inventory[key] = inventory.get(key, 0) + len(group)
                 message += (f"\n\n{omitted} additional errors are omitted from this input because of "
                             "the context budget. The complete diagnostic report remains archived. "
-                            "The displayed errors are not a complete list or a priority ranking.")
+                            "The displayed errors are not a complete list or a priority ranking. "
+                            "Omitted diagnostic counts: " + json.dumps(inventory, separators=(",", ":")))
             current_observation_text = _observation_text(
                 {**display_view, "causal_message": message}, tool_name=duplicate_tool)
         sections = [("system", "system_policy", SYSTEM)]
@@ -504,9 +512,13 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         if required_rules:
             manifest["packing"]["required_rule_pack_ids"] = [pack_id for pack_id, _ in required_rules]
         if slang_errors:
+            included_slang_errors = sum(map(len, slang_groups[:included_slang_groups]))
             manifest["packing"].update(slang_errors_available=len(slang_errors),
                                        slang_errors_included=included_slang_errors,
-                                       slang_errors_omitted=len(slang_errors) - included_slang_errors)
+                                       slang_errors_omitted=len(slang_errors) - included_slang_errors,
+                                       slang_groups_available=len(slang_groups),
+                                       slang_groups_included=included_slang_groups,
+                                       slang_group_members=[[i + 1 for i in group] for group in slang_groups])
         return sections, manifest
 
     included = len(model_guidance)
@@ -534,11 +546,11 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         if included_diagnostics:
             included_diagnostics -= 1
             continue
-        if included_slang_errors > 1:
-            included_slang_errors -= 1
-            continue
         if selected_conditional:
             selected_conditional = selected_conditional[:-1]
+            continue
+        if included_slang_groups > 1:
+            included_slang_groups -= 1
             continue
         break
     enforce_context_budget(
