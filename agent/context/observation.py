@@ -234,7 +234,9 @@ def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
 def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = None) -> str:
     """Keep every error; share identical editing instructions without implying causality."""
     messages, edits = [], {}
-    for members in slang_feedback_groups(errors) if groups is None else groups:
+    groups = slang_feedback_groups(errors) if groups is None else groups
+    share_group_note = sum(len(members) > 1 for members in groups) > 1
+    for members in groups:
         index = members[0] + 1
         error = errors[members[0]]
         compiler_text = error.get("compiler_diagnostic")
@@ -243,12 +245,20 @@ def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = Non
         else:
             messages.append(f"Error {index} [{error['code']}]: {error['message']}")
         if len(members) > 1:
-            messages.append(f"{len(members)} occurrences refer to the same declared net "
-                            f"'{error['identifier']}' with this diagnostic. "
-                            "One representative is shown; inspect all assignments to this net in Current source. "
-                            "This grouping does not establish a common root cause.")
+            group_text = (f"{len(members)} occurrences refer to the same declared net "
+                          f"'{error['identifier']}' with this diagnostic.")
+            if not share_group_note:
+                group_text += (
+                    " One representative is shown; inspect all assignments to this net in Current source. "
+                    "This grouping does not establish a common root cause.")
+            messages.append(group_text)
         if error.get("required_change"):
             edits.setdefault(error["required_change"], []).append(index)
+    if share_group_note:
+        messages.append(
+            "For each group with an occurrence count, one representative is shown; "
+            "inspect all assignments to that group's declared net in Current source. "
+            "Grouping does not establish a common root cause.")
     for instruction, indices in edits.items():
         messages.append("Required edit for errors " + ", ".join(map(str, indices)) + ": " + instruction)
     return "\n\n".join(messages)

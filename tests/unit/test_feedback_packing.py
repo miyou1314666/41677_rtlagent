@@ -100,6 +100,38 @@ class FeedbackPackingTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.assertEqual(slang_feedback_groups([self.error(), self.error(**changes)]), [[0], [1]])
 
+    def test_multiple_groups_share_only_display_guidance(self):
+        errors = [self.error() for _ in range(2)] + [
+            self.error(identifier="r", declaration_offset=40,
+                       compiler_diagnostic="error: cannot assign to a net\nr = 2;\n^")
+            for _ in range(3)]
+        native = "error: different failure\nr\n^\nnote: related declaration"
+        errors.append(self.error(code="FutureDiagnostic", compiler_diagnostic=native))
+        before = copy.deepcopy(errors)
+        groups = slang_feedback_groups(errors)
+        text = slang_feedback_text(errors, groups)
+        separate = "\n\n".join(slang_feedback_text(errors, [group]) for group in groups)
+        self.assertLess(len(text), len(separate))
+        self.assertIn("2 occurrences refer to the same declared net 'q'", text)
+        self.assertIn("3 occurrences refer to the same declared net 'r'", text)
+        for group in groups:
+            self.assertIn(errors[group[0]]["compiler_diagnostic"], text)
+        self.assertEqual(text.count("inspect all assignments"), 1)
+        self.assertIn("For each group with an occurrence count", text)
+        self.assertEqual(errors, before)
+        # Budget selection must choose the single-group wording again; no stale
+        # shared note or reference to an omitted group may survive.
+        selected = slang_feedback_text(errors, groups[:1])
+        self.assertNotIn("For each group", selected)
+        self.assertNotIn("'r'", selected)
+        self.assertEqual(selected,
+            "Error 1 [DiagCode(AssignToNet)], compiler output:\n"
+            "error: cannot assign to a net\nq = 1;\n^\n\n"
+            "2 occurrences refer to the same declared net 'q' with this diagnostic. "
+            "One representative is shown; inspect all assignments to this net in Current source. "
+            "This grouping does not establish a common root cause.")
+        self.assertEqual(slang_feedback_text(errors, []), "")
+
     def test_large_repair_keeps_all_diagnostics_source_and_positive_output(self):
         source = ("module TopModule(input a, output y);\nwire q;\nalways @* begin\n"
                   + "\n".join(f"q = a; // assignment {i}" for i in range(111))
