@@ -350,49 +350,6 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 "- These rules govern response format; preserve all functionality and interface requirements in the specification.\n"
                 "- End the response immediately after the closing code fence.\n"
         )
-        output += (
-                "\nFollow the response format shown below. Implement Original specification; "
-                "do not copy the example's module name, ports or logic.\n"
-        )
-        if full_source_response:
-            output += (
-                "Example response:\n"
-                "```verilog\n"
-                "module FormatExample (\n"
-                "    input wire clk,\n"
-                "    input wire reset,\n"
-                "    input wire d,\n"
-                "    output reg q\n"
-                ");\n"
-                "    always @(posedge clk) begin\n"
-                "        if (reset)\n"
-                "            q <= 1'b0;\n"
-                "        else\n"
-                "            q <= d;\n"
-                "    end\n"
-                "endmodule\n"
-                "```\n"
-            )
-        else:
-            output += (
-                "Example Current source:\n"
-                "```text\n"
-                "module FormatExample(input wire a, output wire y);\n"
-                "    assign y = a;\n"
-                "endmodule\n"
-                "```\n"
-                "Example task: invert a before assigning y.\n"
-                "Example response:\n"
-                "```diff\n"
-                "--- previous.sv\n"
-                "+++ revised.sv\n"
-                "@@ -1,3 +1,3 @@\n"
-                " module FormatExample(input wire a, output wire y);\n"
-                "-    assign y = a;\n"
-                "+    assign y = ~a;\n"
-                " endmodule\n"
-                "```\n"
-            )
         sections.append(("system", "output_format",
                          "\n## Output for this request (overrides Skill format preferences)\n" + output))
         referenced_ids = []
