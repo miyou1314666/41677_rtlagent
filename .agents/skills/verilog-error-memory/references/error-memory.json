@@ -2,6 +2,108 @@
   "schema_version": 1,
   "lessons": [
     {
+      "id": "fixture-verification-unavailable-versus-not-run",
+      "stage": "integration",
+      "keywords": [
+        "ManagedServiceEndToEndTests",
+        "unavailable",
+        "not_run"
+      ],
+      "cause": "The end-to-end fixture expected not_run even though the static gate accepted the legal DUT and the verifier was invoked. The missing Vivado backend is reported as unavailable; removing self-test generation does not remove DUT verification.",
+      "actions": [
+        "Preserve the concurrent expectation diff and the failing end-to-end evidence.",
+        "Trace static eligibility and the DUT verifier contract; use not_run only when verification was never invoked.",
+        "Keep an exact unavailable assertion for this no-Vivado fixture rather than accepting either state; rerun the end-to-end case and final software checks."
+      ],
+      "verification": "2026-10-17: the focused 371-test run failed only at unavailable != not_run after two concurrent expectation edits. Restoring the precise tool-unavailable contract passed the HTTP Agent/baseline end-to-end case. Evidence: /home/yl/fodex-foundation-validation/pr-publication/12-expectation-error.txt and 12-e2e-tests.txt.",
+      "limitations": "This fixture requires the declared source frontend and intentionally hides Vivado. Do not infer that all source-check or environment failures should be marked unavailable after a verifier call."
+    },
+    {
+      "id": "staged-test-future-feature-import",
+      "stage": "test_import",
+      "keywords": [
+        "ImportError",
+        "cannot import name",
+        "measure_vram_gb",
+        "staged tests"
+      ],
+      "cause": "A protocol test module also imported and tested the independent GPU health-sampling feature. Copying the complete final test module into the earlier protocol commit introduced an import of a provider that was intentionally scheduled for the next commit.",
+      "actions": [
+        "Retain the intermediate failing import log; do not claim that only the final working tree being green validates every commit.",
+        "Stage the protocol tests independently and defer health-specific imports and cases until their provider is present.",
+        "Run the corrected intermediate tests, then add back the deferred cases with the health implementation."
+      ],
+      "verification": "2026-10-17: the initial intermediate invocation had one import error for measure_vram_gb. After deferring the two health cases and their import, the protocol group ran 54 tests in 34.193s, OK. Evidence: /home/yl/fodex-foundation-validation/pr-publication/07-dependency-error.txt and 07-tests.txt.",
+      "limitations": "Git staging/test organization only. Does not imply the final production module was missing or establish GPU deployment behavior."
+    },
+    {
+      "id": "unittest-dotted-selector-class-name",
+      "stage": "test_invocation",
+      "keywords": [
+        "unittest.loader._FailedTest",
+        "has no attribute",
+        "SolveRequestTests"
+      ],
+      "cause": "The unittest command selected a class name that does not exist in the module. This creates a loader error before the intended tests execute; it does not identify an implementation regression.",
+      "actions": [
+        "Keep the original command and loader traceback before changing the invocation.",
+        "Inspect the real class name in the source and select its exact dotted path, or select the whole maintained module.",
+        "Rerun the intended suite and verify the executed count before using its result as commit evidence."
+      ],
+      "verification": "2026-10-17: RequestTests was incorrectly selected instead of SolveRequestTests; the initial 121-test invocation had one loader error. The corrected startup/configuration suite ran 122 tests in 9.373s, OK. Evidence: /home/yl/fodex-foundation-validation/pr-publication/02-invocation-error.txt and 02-tests.txt.",
+      "limitations": "Developer test invocation only. A corrected selector does not resolve unrelated suite failures or prove real model/Vivado behavior."
+    },
+    {
+      "id": "sandbox-local-regression-permissions",
+      "stage": "regression",
+      "keywords": [
+        "PermissionError: [Errno 1] Operation not permitted",
+        "socket.socket",
+        "Read-only file system",
+        "/var/tmp/eda"
+      ],
+      "cause": "The restricted execution sandbox forbids local socket creation and writes to the default /var/tmp/eda root. Loopback protocol tests fail before exercising the service and a mock CLI exits before creating its archive. This is an execution-environment failure, not evidence that RTL or service logic is defective.",
+      "actions": [
+        "Retain the original test output and distinguish denied socket/path operations from assertions caused by the implementation.",
+        "Run the same local fake-model regression in an approved execution context that permits loopback listeners and temporary EDA directories; do not weaken protocol checks or silently turn real tools on.",
+        "Record both the restricted result and the verified rerun; retain failed full-suite gates separately."
+      ],
+      "verification": "2026-10-17: the restricted focused run reported 1 failure and 36 errors over 354 tests; CLI reproduction retained Errno 30 for /var/tmp/eda. After using an approved execution context, the expanded affected suite ran 371 tests in 35.840s, OK. Evidence: /home/yl/fodex-foundation-validation/selftest-removal-validation/focused-unrestricted.txt.",
+      "limitations": "Applies only when the current traceback proves sandbox socket/path denial. This is software-test execution evidence, not cloud, Docker, model or Vivado acceptance."
+    },
+    {
+      "id": "model-call-archive-actual-timeout",
+      "stage": "integration",
+      "keywords": [
+        "test_other_errors_use_complete_source_with_stage_specific_time_caps",
+        "timeout_s",
+        "actual timeout"
+      ],
+      "cause": "The call archive was corrected to record the actual timeout sent to the model after preparation and event-recording overhead, while the integration fixture still expected the nominal 45/90-second cap exactly.",
+      "actions": [
+        "Keep the positive timeout and upper-cap assertions on the model invocation.",
+        "Compare both call archive timeout_s and candidate generation parameters.timeout_s with the exact timeout captured by the recording model; do not restore the nominal cap or add an arbitrary floating-point tolerance."
+      ],
+      "verification": "2026-10-17: the joint regression retained nominal-versus-actual failures for both compile and synthesize repairs. After asserting exact agreement with the captured invocation, tests.integration.test_rtl_repair and tests.integration.test_model_deadline ran 25 tests successfully. Evidence: /tmp/fodex-pr-preparation/fixture-verification.txt.",
+      "limitations": "Software fixture and archive-contract verification only; does not establish real model latency, RTL correctness or target deployment."
+    },
+    {
+      "id": "http-shell-entry-fixture-coreutils-path",
+      "stage": "integration",
+      "keywords": [
+        "run.sh",
+        "mkdir: command not found"
+      ],
+      "cause": "An HTTP end-to-end fixture hid Vivado by replacing PATH with an empty directory. After workers were correctly routed through the shell entry point, that fixture also hid mkdir and dirname, so the entry failed before invoking the model.",
+      "actions": [
+        "Preserve the shell entry point; do not bypass it to make the test pass.",
+        "Give the fixture coreutils and the selected Python interpreter without adding Vivado installation directories.",
+        "Rerun HTTP submission, authenticated polling, agent and unchanged baseline requests against the loopback fake model; retain output, trace and configuration assertions."
+      ],
+      "verification": "2026-10-17: restricted-PATH reproduction reported mkdir: command not found. tests.integration.test_service.ManagedServiceEndToEndTests and tests.integration.test_official_http then passed all 8 tests, including three fake-model completions, unchanged baseline isolation, concurrent nonce deduplication, queued expiration, 210 sequential requests and grandchild reaping.",
+      "limitations": "Developer HTTP fixture configuration only; this does not prove real GPU, Vivado, Docker or public-tunnel deployment."
+    },
+    {
       "id": "skill-validator-missing-pyyaml",
       "stage": "skill_validation",
       "keywords": [
@@ -473,7 +575,7 @@
         "For subprocess-based cases, pass the same literal no_proxy in the child environment rather than relying on inherited wildcards.",
         "Keep production transport proxy behaviour unchanged; do not add a retry layer or disable proxies globally in the product."
       ],
-      "verification": "Verified on 2026-10-06 in worktrees/compact-model-interface: with the ambient wildcard no_proxy the isolated transport case returned Model HTTP 502 and the handler counter stayed 0, while proxy_bypass('127.0.0.1') was False; with literal no_proxy the same request returned 200, proxy_bypass was True, and the handler recorded the request. After the test-side fix, tests/unit/test_agent_tools.TransportTests passed 3 consecutive runs and the SIGTERM loopback case passed; unit 603, integration 82 and contract 89 all reported OK with 0 failures.",
+      "verification": "Verified on 2026-10-06 in worktrees/compact-model-interface: with the ambient wildcard no_proxy the isolated transport case returned Model HTTP 502 and the handler counter stayed 0, while proxy_bypass('127.0.0.1') was False; with literal no_proxy the same request returned 200, proxy_bypass was True, and the handler recorded the request. After the test-side fix, tests/unit/test_agent_tools.TransportTests passed 3 consecutive runs and the SIGTERM loopback case passed; unit 603, integration 82 and contract 89 all reported OK with 0 failures. 2026-10-17: the PR-preparation shell again reported loopback_proxy_bypass=false with HTTP/HTTPS proxies configured. The model-deadline fixture now pins literal loopback no_proxy values and restores them after each test; the repair/deadline pair ran 25 tests successfully (fixture-verification.txt under the PR-preparation evidence directory).",
       "limitations": "Applies to in-test loopback HTTP servers inherited from a shell that exports a proxy. It does not describe real provider endpoints, where proxy use may be required, and it does not explain the Vivado Common17-1257 startup incident, which remains unresolved."
     },
     {

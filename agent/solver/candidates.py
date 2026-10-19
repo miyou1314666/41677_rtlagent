@@ -116,8 +116,7 @@ def _apply_unified_diff(parent: str, patch: str) -> tuple[str, int]:
         raise CandidateResponseError("the patch contains no changes")
     rebuilt.extend(original[original_cursor:])
     source = "\n".join(rebuilt).rstrip() + "\n"
-    if source == parent.rstrip() + "\n":
-        raise CandidateResponseError("the patch reconstructs the unchanged parent")
+    # Reconstructed duplicates go through the solver's shared candidate check.
     if not complete_module_text(source):
         raise CandidateResponseError("the reconstructed source is not complete RTL")
     return source, hunks
@@ -147,6 +146,17 @@ def extract_candidate(content: str, *, parent_source: str | None = None,
 
     source = extract_rtl(content)
     if not source:
+        if allow_patch and parent_source is not None:
+            headers = "--- previous.sv\n+++ revised.sv"
+            if any(block.replace("\r\n", "\n").strip().startswith(headers)
+                   for block in rtl_blocks):
+                raise CandidateResponseError(
+                    "a unified diff was placed in an RTL code fence; it is not complete RTL "
+                    "and was not applied. Return the corrected complete source in one verilog fence")
+            if content.replace("\r\n", "\n").strip().startswith(headers):
+                raise CandidateResponseError(
+                    "a unified diff was returned without a diff code fence and was not applied. "
+                    "Return the corrected complete source in one verilog fence")
         expected = ("one fenced unified diff or one fenced complete Verilog source"
                     if allow_patch else "one fenced complete Verilog source")
         raise CandidateResponseError(f"no usable {expected} was found")

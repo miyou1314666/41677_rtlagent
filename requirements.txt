@@ -1,6 +1,5 @@
-attrs==26.1.0
-jsonschema==4.26.0
-jsonschema-specifications==2025.9.1
-referencing==0.37.0
-rpds-py==0.30.0
-typing-extensions==4.16.0
+# Professional frontend. Install before offline deployment, never at runtime.
+# Python >=3.11; platform wheel / glibc compatibility must be checked for deployment.
+pyslang==12.0.0
+# Binary runtime helper required by pyslang; pin its otherwise open dependency.
+nanobind-backend==1.0.0

@@ -93,8 +93,49 @@ class BundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'provenance'):
             import_report(self.payload, self.bundle, self.inputs)
 
+    def test_candidate_latch_policy_is_forwarded_without_adapter_policy_decisions(self):
+        response = {"observation": {"status": "unavailable", "summary": "probe", "retryable": False},
+                    "report": None, "transport_dir": "fixture"}
+        for allowed in (False, True):
+            with self.subTest(allowed=allowed), patch(
+                    "adapter.windows.bridge.invoke", return_value=response) as invoke:
+                bridge.verify_candidate(Path("fixture.sv"), top="TopModule", timeout=1,
+                                        allow_latches=allowed)
+                self.assertIs(invoke.call_args.kwargs["allow_latches"], allowed)
+
+
+    def test_candidate_worker_passes_the_existing_latch_field_to_core(self):
+        import json
+        from adapter.windows import worker
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "inputs").mkdir()
+            source = root / "inputs" / "dut.sv"
+            source.write_text("module TopModule; endmodule")
+            request = {"schema_version": 1, "timeout": 1, "mode": "candidate",
+                       "request_id": "fixture", "vivado_root": "D:/Vivado", "top": "TopModule",
+                       "part": "part", "required_version": "2026.1", "allow_latches": True,
+                       "inputs": [{"name": "dut.sv", "role": "rtl", "sha256": digest(source)}]}
+            (root / "request.json").write_text(json.dumps(request))
+            with patch.dict(os.environ, {}), patch.object(worker, "contain_current_process"), \
+                    patch.object(worker.threading, "Thread"), \
+                    patch("agent.tools.vivado.candidate.verify_candidate",
+                          return_value=ToolResult("unavailable", "probe")) as verify:
+                worker.serve_request(root)
+            self.assertIs(verify.call_args.kwargs["allow_latches"], True)
+
+
 
 class RoutingTests(unittest.TestCase):
+    def test_candidate_timing_is_explicitly_forwarded(self):
+        response = {'observation': {'status': 'passed', 'summary': 'checked', 'retryable': False},
+                    'transport_dir': 'external-test-evidence'}
+        for enabled in (False, True):
+            with patch('adapter.windows.bridge.invoke', return_value=response) as invoke:
+                bridge.verify_candidate(Path('rtl.sv'), top='top', timeout=10,
+                                        timing_report=enabled)
+            self.assertIs(invoke.call_args.kwargs['timing_report'], enabled)
+
     def test_backends_share_observation_type(self):
         self.assertIs(base.ToolResult, ToolResult)
         with patch('agent.tools.vivado.candidate.discover_tools', side_effect=ValueError('missing tools')):
@@ -138,9 +179,7 @@ class RoutingTests(unittest.TestCase):
         from agent.solver.runtime import Limits
         with patch.dict(os.environ, {'FODEX_VIVADO_BACKEND': 'windows', 'LLM_BACKEND': 'mock'}), \
                 patch('adapter.windows.bridge.run_flow') as remote:
-            runtime = bootstrap.build_runtime(Limits())
-            assert runtime.simulation_verifier is not None
-            selected = runtime.simulation_verifier.keywords['run_design']
+            selected = bootstrap.verification_backend(freeze=True)[2]
             self.assertIs(selected.func, remote)
             self.assertFalse(selected.keywords['read_environment'])
 

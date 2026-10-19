@@ -2081,7 +2081,6 @@ print(f"preflight passed for {len(task_dirs)} frozen tasks")
         }
     }
 
-    $env:AGENT_SELFTEST = $SelfTest
     $env:AGENT_MAX_ROUNDS = [string]$MaxRounds
     $env:AGENT_DEADLINE_S = [string]$AgentDeadlineSeconds
     $env:AGENT_RESERVE_S = [string]$AgentReserveSeconds

@@ -33,6 +33,7 @@
       "cause": "The candidate RTL contains an incomplete or malformed declaration or statement that the Vivado SystemVerilog compiler cannot parse.",
       "actions": [
         "Start with the first causal VRFC diagnostic and its retained candidate source location.",
+        "When a syntax diagnostic points at a case-item colon, inspect the preceding case item in the actual parent source: comments are not statements. If that item has no statement, provide the behavior required by the task. Only if it must perform no operation, use an explicit null statement (;) or an empty begin/end block. Do not assume every colon error has this cause, and do not change valid case items or intended cycle latency.",
         "Correct the smallest incomplete declaration or statement and its affected uses, preferably with a localized patch; preserve the exact public interface.",
         "For sequential RTL, compare affected state branches with the original task and parent. Preserve specified reset, cancellation, start, hold and completion priority; a branch that holds state can still block a lower-priority action. Do not preserve parent behavior that contradicts the task.",
         "If returning full source, retain unrelated parent branches and check simultaneous controls in affected states; a declaration diagnostic does not justify redesigning the controller.",
@@ -44,8 +45,7 @@
         "The failure is owned by the tool installation, environment, license, invocation or cancellation."
       ],
       "limitations": [
-        "The seed covers the recorded Vivado 2026.1 declaration-or-statement syntax class and must not be generalized to unrelated VRFC diagnostics.",
-        "Software regression validates extraction, matching and exclusion behavior; it does not claim a fresh live Vivado run on every closeout."
+        "Apply the case-item advice only after confirming a missing statement in the source. Syntax repair does not establish functional correctness."
       ],
       "verification_scope": [
         "compile",
@@ -72,7 +72,15 @@
         "reviewer": "repository-reviewed-full-regression",
         "policy_version": "full-regression-error-seed-v1",
         "evaluation_ref": "tests/fixtures/runtime_error_experience/evaluation.json"
-      }
+      },
+      "reviewed_amendments": [
+        {
+          "decision": "merged",
+          "reviewer": "Codex; explicitly authorized by project user",
+          "policy_version": "user-authorized-bounded-syntax-amendment-v1",
+          "evaluation_ref": "dataset:test/015_Qwen3-14B_single-task-development-tests/data/development/001_repair-format-recovery/retries/retry_007_error-memory107/audit/formal-promotion/review.json"
+        }
+      ]
     },
     {
       "id": "ansi-port-redeclaration",
@@ -123,9 +131,7 @@
         "Environment, testbench, license or cancellation failures."
       ],
       "limitations": [
-        "Reviewed against Vivado 2026.1 and the Fodex static ANSI declaration check version 1.",
-        "No change to the design algorithm is justified by this diagnostic.",
-        "Software tests establish retrieval and exclusion, not model-quality improvement."
+        "No change to the design algorithm is justified by this diagnostic."
       ],
       "verification_scope": [
         "compile",
@@ -159,12 +165,10 @@
       "id": "procedural-assignment-variable-target",
       "kind": "error_lesson",
       "applicability": [
-        "Vivado reports procedural assignment to a non-register and the source confirms a procedural assignment to a net."
+        "Vivado reports procedural assignment to a non-register or slang reports AssignToNet, and the source confirms a procedural assignment to a net."
       ],
       "limitations": [
-        "Applies only to candidate-owned procedural assignments to nets confirmed by the diagnostic and source.",
-        "Successful declaration correction does not establish correctness of unrelated arithmetic, state or timing behavior.",
-        "Retained Qwen3-14B repairs passed independent functional checks; isolated score gain from this lesson has not been measured."
+        "Successful declaration correction does not establish correctness of unrelated arithmetic, state or timing behavior."
       ],
       "verification_scope": [
         "compile",
@@ -175,26 +179,19 @@
       "evidence": {
         "source_hashes": [
           "sha256:897f2f7edd8e2f7bbab3d25b94158aa95dcdb860d20d7512f614a60b647bf598",
-          "sha256:822208426a45a9f4d190e343cd933b91fb978c5f34339661e5c6a8e52caa4373",
-          "sha256:54bdaa0cf48b141a63d9de15820e60493b91202611f87f35bb5b5a75e6dcafba",
-          "sha256:6064c69eeb7ba894945584f24d97f17588cad5939c8b2fd91df77268a508f873",
-          "sha256:6745532e15622f3ab969ef244a8329f496422fca0dc2398fddbb8a88c367ecac",
-          "sha256:c8709441d869a10001c02421b67bbc5168d7faa405791eaa504e97a4866eae7f",
-          "sha256:58513fe6ccedaa5a665f3798a1d6f0d1bfc2dee9a92e6825c12497ca01c22f6a",
-          "sha256:c0bc4f0c05ad6d7eb9578c80a8db008bb8d11eb200e936df95c6dd6f05faf15e",
-          "sha256:b9f375edf1bd459d938d29853d2bf7a03e15139f60f822a5cf205065b1f3aa5e",
-          "sha256:f0c593db78da98aa62075810a1f1968e9837ad1cd2ae30bd5e95f9d8ccf0c232"
+          "sha256:822208426a45a9f4d190e343cd933b91fb978c5f34339661e5c6a8e52caa4373"
         ],
         "evidence_refs": [
           "experience-review/reviews/procedural-assignment-variable-target.json",
-          "experience-review/candidates.json#exp_722977c5aac42102"
+          "tests/integration/test_assign_to_net_knowledge.py"
         ]
       },
       "diagnostic_codes": [
         "[VRFC 10-1280]"
       ],
       "stable_phrases": [
-        "procedural assignment to a non-register"
+        "procedural assignment to a non-register",
+        "pyslang DiagCode(AssignToNet): cannot assign to a net within a procedural context"
       ],
       "cause": "An object assigned in an always block is declared as a wire or default net port and cannot be a procedural assignment target.",
       "actions": [
@@ -210,13 +207,16 @@
       ],
       "match_conditions": {
         "stages": [
-          "compile"
+          "compile",
+          "static"
         ],
         "tools": [
-          "vivado"
+          "vivado",
+          "fodex-static"
         ],
         "tool_versions": [
-          "2026.1"
+          "2026.1",
+          "1"
         ],
         "languages": [
           "systemverilog"
@@ -231,6 +231,148 @@
         "reviewer": "user-authorized-evidence-review",
         "policy_version": "bounded-declaration-repair-14b-review-v1",
         "evaluation_ref": "experience-review/reviews/procedural-assignment-variable-target.json"
+      },
+      "reviewed_amendments": [
+        {
+          "decision": "merged",
+          "reviewer": "Codex; explicitly authorized by project user",
+          "policy_version": "bounded-slang-diagnostic-adaptation-v1",
+          "evaluation_ref": "tests/integration/test_assign_to_net_knowledge.py",
+          "scope": "Extend the existing declaration repair to the exact slang AssignToNet phrase; retain existing actions and Vivado matching. Local compiler and prompt-routing verification only; no model gain claim."
+        }
+      ]
+    },
+    {
+      "id": "slang-sized-literal-negative-sign",
+      "kind": "error_lesson",
+      "applicability": [
+        "slang ExpectedVectorDigits with a minus sign between the base marker and digits of a sized integer literal; confirm this spelling in the reported source."
+      ],
+      "diagnostic_codes": [],
+      "stable_phrases": [
+        "pyslang DiagCode(ExpectedVectorDigits): expected vector literal digits"
+      ],
+      "match_conditions": {
+        "stages": [
+          "static"
+        ],
+        "tools": [
+          "fodex-static"
+        ],
+        "tool_versions": [
+          "1"
+        ],
+        "languages": [
+          "systemverilog"
+        ],
+        "rtl_constructs": [
+          "module_declaration"
+        ]
+      },
+      "cause": "A minus sign between a based integer literal's base marker and digits is invalid syntax.",
+      "actions": [
+        "Locate the minus sign after the base marker in the reported literal. Move it before the complete literal: 5'sd-8 becomes -5'sd8. Keep the original width, base, signed marker and digits.",
+        "Correct every reported literal with this sign placement. Preserve the value and surrounding operators."
+      ],
+      "counterindications": [],
+      "limitations": [
+        "This lesson covers misplaced minus signs in sized integer literals."
+      ],
+      "verification_scope": [
+        "static"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:66239fe990f1e7526a9549404d9655dd94ddec65ed70480ab4c496962fb19614",
+          "sha256:8df255096f946228f5a3e3e638c8d51f91887ba19cb7faf82bff825bc020ac4d",
+          "sha256:9302e9a4d21f02cee2d734bda0a250a612feeea82b1e3c7e98ba5225d840a097",
+          "sha256:b1dcd0cc9b5a66af154af9412d4a396882e636e2fff5ba89ac1f9c6dbc1cba65",
+          "sha256:0b81e9652715fe66136ed646321e08aef89ac35b0953a6c2ff4da90196037646",
+          "sha256:386c1a0fbc10eebd669a6cc86d6e047c5ee8c157be31fe01631f4ce1ca6b5903"
+        ],
+        "evidence_refs": [
+          "tests/integration/test_negative_literal_knowledge.py",
+          "tests/fixtures/runtime_error_experience/negative_literal_review.json"
+        ]
+      },
+      "trust_state": "promoted",
+      "promotion": {
+        "reviewer": "Codex; explicitly authorized by project user",
+        "policy_version": "user-authorized-literal-syntax-v1",
+        "evaluation_ref": "tests/fixtures/runtime_error_experience/negative_literal_review.json"
+      }
+    },
+    {
+      "id": "slang-missing-structure-closer",
+      "kind": "error_lesson",
+      "applicability": [
+        "slang reports an expected end, endcase, endmodule, endfunction, endtask or endgenerate in the candidate RTL."
+      ],
+      "diagnostic_codes": [],
+      "stable_phrases": [
+        "pyslang DiagCode(ExpectedToken): expected 'end'",
+        "pyslang DiagCode(ExpectedToken): expected 'endcase'",
+        "pyslang DiagCode(ExpectedToken): expected 'endmodule'",
+        "pyslang DiagCode(ExpectedToken): expected 'endfunction'",
+        "pyslang DiagCode(ExpectedToken): expected 'endtask'",
+        "pyslang DiagCode(ExpectedToken): expected 'endgenerate'"
+      ],
+      "match_conditions": {
+        "stages": [
+          "static"
+        ],
+        "tools": [
+          "fodex-static"
+        ],
+        "tool_versions": [
+          "1"
+        ],
+        "languages": [
+          "systemverilog"
+        ],
+        "rtl_constructs": [
+          "module_declaration"
+        ]
+      },
+      "cause": "The slang Verilog/SystemVerilog compiler expected a structure-closing keyword. A closing keyword may be missing, misplaced or of the wrong kind.",
+      "actions": [
+        "Locate the reported closing-keyword error in Current source. Use the compiler's opening-token note when present; otherwise trace the enclosing construct in the complete source.",
+        "Match nested blocks from the innermost outward: begin/end, case/casex/casez/endcase, module/endmodule, function/endfunction, task/endtask, generate/endgenerate. An if, else or loop with a single statement needs no begin/end pair.",
+        "Identify which statements belong to the affected block from the task requirements. Insert the missing closer, or correct the misplaced or wrong-kind closer, at that block's boundary. Keep each assignment in its required branch and execution order; pair each else with its intended if.",
+        "Check the repaired block and its enclosing blocks for matching closing keywords. Preserve the specified clock and reset events, public ports and expressions."
+      ],
+      "counterindications": [],
+      "limitations": [
+        "Compiler closure diagnostics identify syntax requirements; statement ownership is determined from the task and source."
+      ],
+      "verification_scope": [
+        "static"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:087066ed09f46cedb076456b4c93854485fd50384cc9b8b8faf53e9a801d7934",
+          "sha256:4112e05833fae2a26f3699ecd5d2f53d15c32008fc5a56d6a2c4179875f76534",
+          "sha256:6afaf144df638187177ab935e40a2c620ad76dc3280ddf38d058c8d654c5a44b",
+          "sha256:377e5710a1b1731eb315a1cb92e2a54b35015f0402162af311883e259f9f8719",
+          "sha256:939ea12ee0b6e316f2f6deec838069a134e89a6f3aa125943e1eb5bf1b466f3b",
+          "sha256:f47b394bb04b812d231f253190191dbfc63656c589eb62c423c9a71451c6d227",
+          "sha256:5314a6688e919ab91015e6823331505edc6b6119137eda2eaa91d3794ab62705",
+          "sha256:6b3c4766a95b867fea5243f8ae7b2786fd489ed130595e8bbdafb80c9598ce92",
+          "sha256:329cb2c7baa3317c0bdd953d9ee50c45f05d147644a3080c5c50076a4c944b09",
+          "sha256:715d889a5a968f4feb9b15a89267c64b1cc09d9858939c7b0332f5faeb0c8cd7",
+          "sha256:ce80e7736de8539fcece1688bca8e001ccf7a3d6e268e24378f1e1dbbba4a2b6",
+          "sha256:2128d3f6b96f851af8cce71c7ee72d45b5aad150d4c2deceb2c99a52db6c2390"
+        ],
+        "evidence_refs": [
+          "tests/fixtures/runtime_error_experience/closure_review.json",
+          "tests/integration/test_closure_knowledge.py"
+        ]
+      },
+      "trust_state": "promoted",
+      "promotion": {
+        "reviewer": "Codex; explicitly authorized by project user",
+        "policy_version": "user-authorized-closure-syntax-v1",
+        "evaluation_ref": "tests/fixtures/runtime_error_experience/closure_review.json"
       }
     }
   ]

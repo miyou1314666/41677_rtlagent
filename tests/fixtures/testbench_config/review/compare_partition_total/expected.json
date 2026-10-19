@@ -1,8 +1,0 @@
-{
-  "basis": "同上：一位输入被 eq 0 / eq 1 完整划分 ⇒ 合法，必须通过（防止把完备划分误拒）。",
-  "defect": "V02",
-  "findings": [],
-  "reason": "For each state i==0 and i==1 partition the entire declared one-bit input domain.",
-  "rule_ids": [],
-  "status": "passed"
-}

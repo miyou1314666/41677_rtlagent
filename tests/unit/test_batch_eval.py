@@ -11,6 +11,7 @@ from scripts.batch_eval import (aggregate, apply_judge_result,
                                build_experiment_contract, classify,
                                collect_attempt_metrics, collect_task,
                                compare_experiment_contracts, compare_summaries,
+                               default_runner_timeout,
                                evaluate_task, fresh_dir, main as batch_main,
                                parse_trace, render_comparison_markdown,
                                render_markdown, tail_lines)
@@ -21,6 +22,47 @@ class BatchEvaluationTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+
+    def test_contract_defaults_follow_current_startup_configuration(self):
+        task = self.root / 'task'
+        task.mkdir()
+        (task / 'prompt.txt').write_text('Implement module m.')
+        runner = self.root / 'run.sh'
+        runner.write_text('#!/bin/sh\n')
+        # Explicit experiment snapshots must not inherit unrelated process values.
+        with patch.dict(os.environ, {'AGENT_MAX_TOKENS': '1024'}):
+            contract = build_experiment_contract([task], runner, 930, {})
+        self.assertEqual(contract['model']['name'], 'Qwen3.8-27B-Q4_K_M')
+        self.assertIs(contract['model']['enable_thinking'], True)
+        self.assertEqual(contract['model']['reasoning_effort'], 'medium')
+        self.assertEqual(contract['model']['declared_serving']['llama_cpp'],
+                         {'parallel': 1, 'mtp_draft': 0, 'reasoning_budget_tokens': 8196})
+        self.assertEqual(contract['budgets']['agent_deadline_s'], 900)
+        self.assertEqual(contract['budgets']['initial_timeout_s'], 540)
+        self.assertEqual(contract['budgets']['max_output_tokens'], 20480)
+        self.assertEqual(contract['budgets']['verification_timeout_s'], 90)
+        self.assertEqual(contract['selftest'], 'removed')
+
+    def test_sampling_and_phase_changes_are_frozen_for_comparison(self):
+        task = self.root / 'task'
+        task.mkdir()
+        (task / 'prompt.txt').write_text('Implement module m.')
+        runner = self.root / 'run.sh'
+        runner.write_text('#!/bin/sh\n')
+        environment = {'LLM_TEMPERATURE': '0.6', 'LLM_TOP_P': '0.95',
+                       'LLM_TOP_K': '20', 'LLM_MIN_P': '0', 'LLM_STREAM': 'on'}
+        contract = build_experiment_contract([task], runner, 930, environment)
+        self.assertEqual([contract['model'][k] for k in
+                          ('temperature', 'top_p', 'top_k', 'min_p', 'stream')],
+                         [0.6, 0.95, 20, 0, True])
+        changed = build_experiment_contract(
+            [task], runner, 930, {**environment, 'AGENT_INITIAL_TIMEOUT_S': '450'})
+        with self.assertRaises(ValueError):
+            compare_experiment_contracts(contract, changed)
+
+    def test_outer_timeout_follows_agent_deadline_with_cleanup_allowance(self):
+        self.assertEqual(default_runner_timeout({}), 930)
+        self.assertEqual(default_runner_timeout({'AGENT_DEADLINE_S': '120'}), 150)
 
     def test_existing_directory_is_never_deleted(self):
         marker = self.root / 'evidence.txt'
@@ -257,13 +299,12 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertEqual(contract["budgets"]["verification_reserve_s"], 30.0)
         self.assertEqual(contract["vivado"]["part"], "part-one")
         self.assertEqual(contract["skill"]["mode"], "off")
+        self.assertEqual(contract["runtime"]["allow_unverified"], "on")
         self.assertEqual(len(contract["contract_sha256"]), 64)
 
-        missing_reserve = dict(environment)
-        del missing_reserve["AGENT_VERIFICATION_RESERVE_S"]
-        with self.assertRaisesRegex(ValueError, "AGENT_VERIFICATION_RESERVE_S"):
-            build_experiment_contract(
-                [task], runner, 420.0, missing_reserve, strict=True)
+        strict_publication = build_experiment_contract(
+            [task], runner, 420.0, {**environment, "AGENT_ALLOW_UNVERIFIED": "off"}, strict=True)
+        self.assertEqual(strict_publication["runtime"]["allow_unverified"], "off")
 
         del environment["FODEX_MODEL_SERVICE_VERSION"]
         with self.assertRaisesRegex(ValueError, "FODEX_MODEL_SERVICE_VERSION"):

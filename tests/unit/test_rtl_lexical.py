@@ -5,8 +5,6 @@ import unittest
 from agent.tools.rtl import check_interface, check_standalone, code_tokens
 from agent.solver.candidates import extract_rtl
 from agent.verification.rtl import complete_module_text
-from agent.verification.selftest import TestbenchError, parse_testbench
-from tests.unit.test_selftest import TB, response
 
 
 INTERFACE = "module TopModule(input a, output y);"
@@ -59,24 +57,6 @@ class LexicalBoundaryTests(unittest.TestCase):
         self.assertEqual([i for i, c in enumerate(masked) if c in '\r\n'],
                          [i for i, c in enumerate(code) if c in '\r\n'])
         self.assertEqual(masked.index('module Real'), code.index('module Real'))
-
-    def test_testbench_messages_may_describe_code(self):
-        source = TB.replace('low mismatch', 'module endmodule $fopen DPI // low mismatch')
-        parsed, _ = parse_testbench(response(source=source), design_top='TopModule')
-        self.assertEqual(parsed, source)
-
-    def test_testbench_cannot_hide_required_constructs_in_strings(self):
-        mutations = (
-            TB.replace('TopModule dut (.a(a), .y(y));',
-                       'initial $display("TopModule dut (.a(a), .y(y));");'),
-            TB.replace('$finish;', '$display("$finish;");'),
-            TB.replace('initial begin #100; $fatal(1, "watchdog"); end',
-                       'initial $display("initial begin #100; $fatal(1); end");'),
-            TB.replace('!==', '!=').replace('low mismatch', '!=='),
-        )
-        for source in mutations:
-            with self.subTest(source=source), self.assertRaises(TestbenchError):
-                parse_testbench(response(source=source), design_top='TopModule')
 
 
 if __name__ == '__main__':

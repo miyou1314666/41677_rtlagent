@@ -5,7 +5,7 @@ import unittest
 from agent.context.prompts import build_messages
 from agent.context.runtime_skills import RuntimeSkillCatalog, select_conditional_rule_packs
 from agent.solver.stages import decompose_problem
-from agent.tools.rtl import check_bcd_increment_encoding, check_invalid_procedural_syntax
+from agent.tools.rtl import check_bcd_increment_encoding
 from agent.verification.rtl import review_semantics
 
 
@@ -28,6 +28,13 @@ else begin next_bcd = {tens, ones}; carry = 0; end
 
 
 class BCDGenerationTests(unittest.TestCase):
+    def test_truncated_digit_is_detected_in_a_legal_procedural_scope(self):
+        body = BAD_BODY.replace('tens = bcd[7:4];', 'always_comb begin\ntens = bcd[7:4];') + '\nend\n'
+        result = check_bcd_increment_encoding(INTERFACE + body + 'endmodule',
+                                              PROMPT, 'TopModule', ['combinational'])
+        self.assertEqual(result.status, 'failed')
+        self.assertEqual(result.evidence['diagnostic_code'], 'FODEX-STATIC-BCD-DIGIT-WIDTH-001')
+
     def test_computed_overflow_is_not_misclassified_as_an_invalid_input_digit(self):
         body = """
 logic [3:0] upper_digit, lower_digit, new_upper, new_lower;
@@ -78,40 +85,8 @@ end
                     code, PROMPT, "TopModule", ["combinational"])
                 self.assertEqual(result.status, "passed")  # Not a claim that this DUT is correct.
 
-    def test_bare_module_assignments_receive_actionable_syntax_diagnostic(self):
-        code = INTERFACE + BAD_BODY + "endmodule"
-        result = check_invalid_procedural_syntax(code)
-        self.assertEqual(result.status, "failed")
-        self.assertTrue(result.retryable)
-        self.assertEqual(result.evidence["diagnostic_code"],
-                         "FODEX-STATIC-MODULE-PROCEDURAL-001")
-        self.assertEqual(result.evidence["location"]["line"], 4)
-        self.assertIn("always_comb begin", result.summary)
 
-    def test_legal_module_items_and_procedural_scopes_are_not_rejected(self):
-        items = (
-            "assign next_bcd = bcd; assign carry = 0;",
-            "wire [7:0] v = bcd; assign next_bcd = v; assign carry = 0;",
-            "logic [7:0] x, y = 0; assign next_bcd = bcd;",
-            "always_comb begin next_bcd = bcd; carry = 0; end",
-            "always @* next_bcd = bcd;",
-            "initial begin next_bcd = 0; carry = 0; end",
-            "function logic f(input logic x); f = x; endfunction",
-            "task t; begin next_bcd = 0; carry = 0; end endtask",
-            "generate if (1) begin assign next_bcd = bcd; end endgenerate",
-            "if (1) begin : g assign next_bcd = bcd; assign carry = 0; end",
-            "`COMB_PROCESS begin next_bcd = bcd; carry = 0; end",
-            '// bare = illegal;\n/* bare = illegal; */ assign next_bcd = bcd;',
-        )
-        for item in items:
-            with self.subTest(item=item):
-                self.assertEqual(check_invalid_procedural_syntax(
-                    INTERFACE + "\n" + item + "\nendmodule").status, "passed")
 
-    def test_invalid_helper_is_checked_even_with_legal_top_process(self):
-        code = (INTERFACE + "always_comb begin next_bcd = bcd; carry = 0; end "
-                "endmodule\nmodule Helper(input a, output logic y); y = a; endmodule")
-        self.assertEqual(check_invalid_procedural_syntax(code).status, "failed")
 
     def test_truncated_decimal_digit_is_rejected_before_compilation(self):
         for width in (1, 2, 3):
@@ -140,11 +115,6 @@ end
             unrelated.replace("(tens <= 9) && (ones <= 9)", "enable"),
             PROMPT, "TopModule", ["combinational"]).status, "passed")
 
-    def test_existing_review_reports_both_independent_hazards(self):
-        checks = dict(review_semantics(INTERFACE + BAD_BODY + "endmodule", PROMPT,
-                                      "TopModule", features=["combinational"]))
-        self.assertEqual(checks["invalid_procedural_syntax"].status, "failed")
-        self.assertEqual(checks["bcd_increment_encoding"].status, "failed")
 
     def test_frozen_problem_selects_specialty_without_task_id(self):
         problem = decompose_problem(PROMPT, INTERFACE)

@@ -11,8 +11,11 @@ import time
 
 from agent.tools.types import Status, ToolResult
 from agent.tools.rtl import code_tokens
+from agent.tools.rtl_structure import assignment_scope_feedback
 from agent.tools.execution import native
-from agent.tools.vivado.flow import ERROR_LINE, IDENTIFIER, tcl_quote, discover_tools, latch_guard
+from agent.tools.vivado.flow import (ERROR_LINE, IDENTIFIER, tcl_quote, discover_tools,
+                                     filesystem_error, tcl_error_handler, tcl_resource_error,
+                                     latch_guard)
 
 
 PART = "xczu3eg-sbva484-1-e"
@@ -22,7 +25,13 @@ _WARNING = re.compile(r"^\s*(?:CRITICAL )?WARNING\s*:", re.I)
 _IMPORTANT_FALLBACK = re.compile(
     r"\b(?:failed|failure|timeout|timed out|crashed|abnormal termination)\b"
     r"|FODEX_\w*FAIL", re.I)
+_COMMAND_FAILURE = re.compile(
+    r"(?:ERROR\s*:\s*)+\[Common\s+17-69\]\s*Command failed"
+    r"(?:\s*:\s*(?:Vivado\s+)?Synthesis failed)?\.?", re.I)
 _LOCATION_PATTERNS = (
+    re.compile(
+        r'["\'](?P<file>[^"\'\r\n]+?\.(?:sv|svh|v|vh))["\']'
+        r'\s+Line\s+(?P<line>\d+)\b', re.I),
     re.compile(
         r"\[(?P<file>(?:[A-Za-z]:)?[^\[\]\r\n]+?\."
         r"(?:sv|svh|v|vh|xdc|tcl)):(?P<line>\d+)(?::\d+)?\]", re.I),
@@ -122,6 +131,36 @@ def _primary_record(lines: list[str], primary: int, limit: int) -> dict:
             "log_lines": [index + 1 for index in indices], "truncated": truncated}
 
 
+def _tcl_diagnostic_index(lines: list[str], stage: str | None) -> int | None:
+    """Accept a coded cause only from a complete catch for this tool stage.
+
+    Arbitrary Tcl prose or stack commands do not establish an RTL error. No
+    source location is required: synthesis can diagnose a net without a file.
+    """
+    if stage is None:
+        return None
+    family = {"compile": "VRFC", "elaborate": "(?:VRFC|XSIM)",
+              "synthesize": "Synth"}.get(stage)
+    if family is None:
+        return None
+    coded_cause = re.compile(r"^\[" + family + r"\s+\d+-\d+\]\s+\S", re.I)
+    for index, line in enumerate(lines):
+        if line != f"FODEX_TCL_STAGE={stage}":
+            continue
+        begin = index + 1
+        if begin < len(lines) and lines[begin].startswith("FODEX_TCL_ERRORCODE="):
+            begin += 1
+        if begin + 1 >= len(lines) or lines[begin] != "FODEX_TCL_ERRORINFO_BEGIN":
+            continue
+        end = begin + 2
+        while end < len(lines) and not lines[end].startswith("FODEX_TCL_"):
+            end += 1
+        if (end < len(lines) and lines[end] == "FODEX_TCL_ERRORINFO_END"
+                and coded_cause.match(lines[begin + 1].strip())):
+            return begin + 1
+    return None
+
+
 def _related_warning_indices(lines: list[str], primary: int,
                              primary_codes: list[str], limit: int = 2) -> list[int]:
     causal = lines[primary]
@@ -181,9 +220,11 @@ def license_failure(log: str) -> bool:
         r"(?:obtain|acquire|check out) (?:a |the )?license\b", log, re.I))
 
 
-def _process_exit_record(returncode: int) -> dict:
+def _process_exit_record(returncode: int | None) -> dict:
     """Retain OS termination evidence separately from RTL diagnostics."""
     record = {"returncode": returncode, "kind": "exit"}
+    if returncode is None:
+        return {**record, "kind": "unknown"}
     if -128 < returncode < 0:
         return {**record, "kind": "signal", "signal": -returncode}
     code = returncode & 0xFFFFFFFF
@@ -215,13 +256,20 @@ def diagnostic_record(log: str, limit: int = 2000, *, stage: str | None = None) 
     lines = log.splitlines()
     error_indices = [index for index, line in enumerate(lines)
                      if ERROR_LINE.search(line)]
+    # A command-failed wrapper reports the outcome, not its cause. Preserve it
+    # in the summary but select an actual error when the full log provides one.
+    causal_indices = [index for index in error_indices
+                      if not _COMMAND_FAILURE.fullmatch(lines[index].strip())]
+    tcl_cause = _tcl_diagnostic_index(lines, stage)
+    if tcl_cause is not None:
+        causal_indices = sorted(_unique([*causal_indices, tcl_cause]))
     fallback_indices = [index for index, line in enumerate(lines)
                         if not line.lstrip().startswith(("#", "//"))
                         and (license_failure(line) or (
                             _IMPORTANT_FALLBACK.search(line)
                             and not re.match(r"^\s*(?:INFO|NOTE)\s*:", line, re.I)))]
     warning_indices = [index for index, line in enumerate(lines) if _WARNING.search(line)]
-    primary = next(iter(error_indices or fallback_indices or warning_indices), None)
+    primary = next(iter(causal_indices or error_indices or fallback_indices or warning_indices), None)
 
     if primary is None:
         candidates = [index for index, line in enumerate(lines) if line.strip()][-20:]
@@ -262,12 +310,96 @@ def summarize(log: str, limit: int = 2000, *, stage: str | None = None) -> str:
     return diagnostic_record(log, limit, stage=stage)["summary"]
 
 
+def _candidate_compile_diagnostic(details: dict, staged_source: Path) -> bool:
+    """Require one compiler diagnostic to identify the staged candidate itself."""
+    primary = details.get("primary") or {}
+    location = primary.get("location") or {}
+    filename = location.get("file")
+    line = location.get("line")
+    if (not isinstance(filename, str) or not filename
+            or not isinstance(line, int) or isinstance(line, bool) or line <= 0
+            or not ERROR_LINE.search(primary.get("summary", ""))
+            or not any(re.fullmatch(r"\[(?:VRFC|XSIM)\s+\d+-\d+\]", code, re.I)
+                       for code in primary.get("diagnostic_codes", []))):
+        return False
+    diagnostic_source = Path(filename)
+    if not diagnostic_source.is_absolute():
+        diagnostic_source = staged_source.parent / diagnostic_source
+    try:
+        return diagnostic_source.resolve() == staged_source.resolve()
+    except (OSError, ValueError):
+        return False
+
+
+def _rtl_failure_evidence(log: str, stage: str, staged_source: Path,
+                          source: str | None = None) -> list[dict]:
+    """Find HDL diagnostics in the actual failed invocation, before truncation.
+
+    Severity alone and arbitrary diagnostic families do not establish ownership.
+    Located messages must refer to the staged input. A small location-free HDL
+    grammar covers syntax and design-object errors; other messages remain unknown.
+    No task identifiers or specific diagnostic numbers participate in this rule.
+    """
+    family = {"compile": "VRFC", "elaborate": "(?:VRFC|XSIM)",
+              "synthesize": "(?:VRFC|Synth)"}.get(stage)
+    if family is None:
+        return []
+    coded = re.compile(r"^(?:(?:ERROR|FATAL|CRITICAL WARNING)\s*:\s*)*"
+                       r"\[" + family + r"\s+\d+-\d+\]\s+\S", re.I)
+    unlocated_hdl = re.compile(
+        r"\b(?:syntax error|invalid RTL|multi[- ]driven net|unresolved reference"
+        r"|undefined system (?:function|task)|is not declared)\b", re.I)
+    lines = log.splitlines()
+    caught = _tcl_diagnostic_index(lines, stage)
+    source_lines = (re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", source)
+                    if source is not None else [])
+    source_location_reliable = source is not None and not re.search(
+        r"`line(?![A-Za-z0-9_$])", code_tokens(source))
+    evidence = []
+    for index, line in enumerate(lines):
+        if not (ERROR_LINE.search(line) or index == caught) or not coded.match(line.strip()):
+            continue
+        primary = _primary_record(lines, index, 2000)
+        location = primary.get("location")
+        if location:
+            filename, number = location.get("file"), location.get("line")
+            if not filename or not isinstance(number, int) or number <= 0:
+                continue
+            path = Path(filename)
+            if not path.is_absolute():
+                path = staged_source.parent / path
+            try:
+                if path.resolve() != staged_source.resolve():
+                    continue
+            except (OSError, ValueError):
+                continue
+        elif not unlocated_hdl.search(line):
+            continue
+        issue = {"owner": "candidate", "kind": "rtl_diagnostic", **primary}
+        if (source is not None and source_location_reliable and location
+                and not isinstance(location.get("line"), bool)
+                and location["line"] <= len(source_lines)):
+            issue["source_sha256"] = hashlib.sha256(source.encode("utf-8")).hexdigest()
+            if (not evidence and stage == "compile"
+                    and re.search(r"\bsyntax error\b", primary["summary"], re.I)):
+                detail = assignment_scope_feedback(source, location["line"])
+                if detail is not None:
+                    issue["repair_detail"] = detail
+        evidence.append(issue)
+    return evidence
+
+
 # 调度 Vivado 对候选代码执行语法预检、xvlog 编译、xelab 分析与轻量综合
 def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART,
                      required_version: str = "2026.1", vivado_root=None,
                      use_environment=True, search_path=None, scratch=None,
+                     verification_scope: str = "full", timing_report: bool = False,
                      allow_latches: bool = False) -> ToolResult:
-    """Use a shared deadline across preflight, compile, elaborate and synthesis."""
+    """Run a shared-deadline plan; partial compilation never confirms an interface."""
+    if verification_scope not in ("full", "compile_elaborate"):
+        raise ValueError("verification_scope must be full or compile_elaborate")
+    if type(timing_report) is not bool or (timing_report and verification_scope != "full"):
+        raise ValueError("timing_report requires a boolean and full verification scope")
     if (not isinstance(top, str) or not IDENTIFIER.fullmatch(top) or timeout <= 0
             or not isinstance(required_version, str) or not isinstance(part, str)
             or not re.fullmatch(r"[A-Za-z0-9_.-]+", required_version)
@@ -298,7 +430,14 @@ def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART
                           "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}],
               "scope": "DUT-only compilation, elaboration and synthesis; functional correctness unverified",
               "official_level": None, "simulation": "not_run",
-              "policy": {"allow_latches": allow_latches}}
+              "policy": {"allow_latches": allow_latches},
+              "timing_report_requested": timing_report, "timing_closure": "not_verified"}
+    if verification_scope == "compile_elaborate":
+        report.update(
+            verification_scope=verification_scope,
+            compile_elaborate_passed=False,
+            scope="DUT-only compilation and elaboration diagnostics; public interface "
+                  "and functional correctness unverified; synthesis not run")
 
     def finish(status: Status, diagnostic: str, retryable: bool = False,
                details: dict | None = None):
@@ -319,33 +458,41 @@ def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART
 if {{[version -short] ne {tcl_quote(required_version)}}} {{error "Required Vivado version mismatch"}}
 if {{[llength [get_parts -quiet {tcl_quote(part)}]] != 1}} {{error "Requested part is not installed"}}
 puts "FODEX_PREFLIGHT_PASS"
-}} message]}} {{puts stderr "ERROR: $message"; exit 1}}
+}} message options]}} {{
+{tcl_error_handler('preflight')}
+}}
 exit 0
 '''
+    timing_commands = '''set clocks [get_ports -quiet -filter {DIRECTION == IN && (NAME == clk || NAME == clock)}]
+foreach port $clocks {create_clock -period 5.000 $port}
+report_timing_summary -file timing_summary.rpt
+''' if timing_report else ""
     synthesis = f'''if {{[catch {{
 set_param general.maxThreads 2
 read_verilog -sv solution.sv
 synth_design -top {tcl_quote(top)} -part {tcl_quote(part)} -mode out_of_context
 {latch_gate}
-set clocks [get_ports -quiet -filter {{DIRECTION == IN && (NAME == clk || NAME == clock)}}]
-foreach port $clocks {{create_clock -period 5.000 $port}}
 report_utilization -file utilization.rpt
-report_timing_summary -file timing_summary.rpt
-write_checkpoint -force synthesized.dcp
+{timing_commands}write_checkpoint -force synthesized.dcp
 puts "FODEX_SYNTH_PASS"
-}} message]}} {{puts stderr "ERROR: $message"; exit 1}}
+}} message options]}} {{
+{tcl_error_handler('synthesize')}
+}}
 exit 0
 '''
     (work / "preflight.tcl").write_text(preflight, encoding="utf-8")
-    (work / "synthesize.tcl").write_text(synthesis, encoding="utf-8")
     stages = [
         ("preflight", "vivado", ["-mode", "batch", "-nojournal", "-nolog", "-source", "preflight.tcl"],
          "FODEX_PREFLIGHT_PASS", []),
         ("compile", "xvlog", ["-sv", "solution.sv"], None, []),
         ("elaborate", "xelab", [top, "-s", "fodex_candidate", "-timescale", "1ps/1ps"], None, []),
-        ("synthesize", "vivado", ["-mode", "batch", "-nojournal", "-nolog", "-source", "synthesize.tcl"],
-         "FODEX_SYNTH_PASS", ["synthesized.dcp", "utilization.rpt", "timing_summary.rpt"]),
     ]
+    if verification_scope == "full":
+        (work / "synthesize.tcl").write_text(synthesis, encoding="utf-8")
+        stages.append(
+            ("synthesize", "vivado", ["-mode", "batch", "-nojournal", "-nolog", "-source", "synthesize.tcl"],
+             "FODEX_SYNTH_PASS", ["synthesized.dcp", "utilization.rpt"]
+             + (["timing_summary.rpt"] if timing_report else [])))
     for name, executable, arguments, marker, artifacts in stages:
         report["current_stage"] = name
         remaining = deadline - time.monotonic()
@@ -359,16 +506,26 @@ exit 0
         log = Path(result.log).read_text(encoding="utf-8", errors="replace")
         marker_ok = marker is None or marker in [line.strip() for line in log.splitlines()]
         artifacts_ok = all((work / item).is_file() and (work / item).stat().st_size for item in artifacts)
+        resource_error = tcl_resource_error(log, name)
+        license_error = license_failure(log)
         ok = (result.returncode == 0 and not result.timed_out and not result.cleanup_error
-              and not ERROR_LINE.search(log) and marker_ok and artifacts_ok)
+              and not ERROR_LINE.search(log) and not resource_error and not license_error
+              and marker_ok and artifacts_ok)
         record = {**asdict(result), "name": name, "success": bool(ok),
                   "command": [tools[executable], *arguments], "marker_found": marker_ok}
+        file_error = filesystem_error(log)
+        if file_error:
+            record["filesystem_error"] = file_error
+        if resource_error:
+            record["tcl_resource_error"] = resource_error
         records.append(record)
         if not ok:
             details = diagnostic_record(log, stage=name)
             details["source_ref"] = str(result.log)
             process_exit = _process_exit_record(result.returncode)
             details["process_exit"] = process_exit
+            if resource_error:
+                details["tcl_resource_error"] = resource_error
             has_error = bool(ERROR_LINE.search(log))
             process_failure = process_exit["kind"] != "exit"
             diagnostic = details["summary"]
@@ -378,12 +535,12 @@ exit 0
             elif result.cleanup_error:
                 message = f"{name} process cleanup failed: {result.cleanup_error}"
             elif process_failure:
-                code = process_exit.get("hex_code", str(result.returncode))
+                exit_code = process_exit.get("hex_code", str(result.returncode))
                 exception = process_exit.get("name")
                 message = (f"{name} process terminated abnormally with exit code "
-                           f"{result.returncode} ({code}"
+                           f"{result.returncode} ({exit_code}"
                            + (f" {exception}" if exception else "") + ")")
-            elif not has_error:
+            elif not has_error and not license_error:
                 message = (f"{name} exited with code {result.returncode} without an error diagnostic"
                            if result.returncode else
                            f"{name} did not produce the required verification evidence")
@@ -405,10 +562,48 @@ exit 0
             details["truncated"] = details.get("truncated", False) or shortened
             details["summary"] = diagnostic
             environment = (name == "preflight" or result.timed_out or result.cleanup_error
-                           or license_failure(log) or process_failure or not has_error)
+                           or license_error or file_error or resource_error
+                           or process_failure or not has_error)
+            rtl_issues = _rtl_failure_evidence(log, name, work / "solution.sv", source=code)
+            execution_issues = []
+            for kind, present in (
+                    ("preflight", name == "preflight"),
+                    ("license", license_error),
+                    ("filesystem", file_error or resource_error),
+                    ("process_termination", process_failure),
+                    ("cleanup", result.cleanup_error)):
+                if present:
+                    execution_issues.append({"owner": "environment", "kind": kind})
+            # An interruption is an execution state, not a claim about the RTL.
+            execution_state = ("timed_out" if result.timed_out else
+                               "cleanup_failed" if result.cleanup_error else
+                               "terminated" if process_failure else "completed")
+            category = ("execution" if execution_issues else
+                        "rtl" if rtl_issues else "unknown")
+            details["classification"] = {
+                "category": category, "execution_state": execution_state,
+                "issues": [*rtl_issues, *execution_issues]}
+            if not environment and not rtl_issues:
+                details["failure_kind"] = "unexplained_command_failure"
+                return finish("unknown", diagnostic, details=details)
+            if rtl_issues and not environment:
+                # Select the supported cause even when unrelated tool prose
+                # preceded it. Mixed evidence remains in classification/issues.
+                details["primary"] = {
+                    key: value for key, value in rtl_issues[0].items()
+                    if key not in ("owner", "kind")}
+            if (verification_scope == "compile_elaborate" and not environment
+                    and not _candidate_compile_diagnostic(details, work / "solution.sv")):
+                return finish(
+                    "unknown", diagnostic, details=details)
             return finish("unavailable" if environment else "failed", diagnostic,
                           not environment, details)
         if name == "preflight":
             # The preflight Tcl exits successfully only after exact-version validation.
             report["vivado_version"] = required_version
+    if verification_scope == "compile_elaborate":
+        report["compile_elaborate_passed"] = True
+        return finish(
+            "unknown", "DUT compiled and elaborated; public interface remains unconfirmed; "
+            "synthesis and functional tests were not run")
     return finish("passed", "DUT compiled, elaborated and synthesized; no functional test was run")

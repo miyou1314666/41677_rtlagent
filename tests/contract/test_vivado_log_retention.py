@@ -10,12 +10,12 @@ from agent.tools.execution.base import ProcessResult
 
 
 class VivadoLogRetentionTests(unittest.TestCase):
-    def run_log(self,content, **options):
+    def run_log(self,content, *, stage='simulate', **options):
         with tempfile.TemporaryDirectory() as directory:
             def execute(argv,*,cwd,log,timeout):
                 log.write_text(content)
                 return ProcessResult(0,False,0.1,str(log))
-            record=run_stage('simulate','fake',[],Path(directory),1,execute_command=execute,
+            record=run_stage(stage,'fake',[],Path(directory),1,execute_command=execute,
                              pass_marker='FODEX_TB_PASS',max_log_bytes=1000, **options)
             return record,Path(record['log']).read_text()
 
@@ -28,6 +28,30 @@ class VivadoLogRetentionTests(unittest.TestCase):
         self.assertEqual(record['first_error']['text'],'FATAL: middle')
         self.assertEqual(record['retained_byte_intervals'][0][0],0)
         self.assertLessEqual(len(retained.encode()),1000)
+
+    def test_filesystem_cause_survives_truncation_after_another_error(self):
+        diagnostic = "ERROR: [Common 17-1257] Failed to create directory '/scratch/job'."
+        record, retained = self.run_log(
+            'ERROR: earlier diagnostic\n' + 'a\n' * 1000 + diagnostic + '\n'
+            + 'b\n' * 1000 + 'FODEX_TB_PASS\n')
+        self.assertFalse(record['success'])
+        self.assertNotIn(diagnostic, retained)
+        self.assertEqual(record['first_error']['text'], 'ERROR: earlier diagnostic')
+        self.assertEqual(record['filesystem_error']['text'], diagnostic)
+        self.assertEqual(record['filesystem_error']['line'], 1002)
+
+    def test_tcl_resource_errno_survives_middle_log_truncation(self):
+        context = ('FODEX_TCL_STAGE=synthesize\n'
+                   'FODEX_TCL_ERRORCODE=POSIX ENOSPC {OS message}\n'
+                   'FODEX_TCL_ERRORINFO_BEGIN\nstack\nFODEX_TCL_ERRORINFO_END\n')
+        record, retained = self.run_log('a\n'*1000 + context + 'b\n'*1000
+                                       + 'FODEX_TB_PASS\n', stage='synthesize')
+        self.assertFalse(record['success'])
+        self.assertNotIn('POSIX ENOSPC', retained)
+        resource = record['tcl_resource_error']
+        self.assertEqual(resource['stage'], 'synthesize')
+        self.assertEqual(resource['error_code'], 'ENOSPC')
+        self.assertEqual(resource['line'], 1002)
 
     def test_middle_pass_marker_is_scanned_before_retention(self):
         record,_=self.run_log('a\n'*1000+'FODEX_TB_PASS\n'+'b\n'*1000)

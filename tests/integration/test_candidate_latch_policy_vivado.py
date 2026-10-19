@@ -115,7 +115,7 @@ class CandidateLatchPolicyVivadoTests(unittest.TestCase):
                 model.complete.return_value = Completion(source, model.name, "stop", 0, 0)
                 events = Events(root / "trace.jsonl")
                 try:
-                    result = Runtime(model, verify, Limits(rounds=1), selftest_mode="off",
+                    result = Runtime(model, verify, Limits(rounds=1),
                                      skills_enabled=skills_enabled).solve(
                         prompt=prompt, interface=interface, output=Workspace(root), events=events,
                         archive=RunArtifacts(root / "runs", "public-latch", {"problem": prompt}))

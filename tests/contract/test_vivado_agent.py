@@ -2,6 +2,7 @@
 
 import os
 import json
+import io
 from pathlib import Path
 import sys
 import tempfile
@@ -14,6 +15,59 @@ from scripts.incident_memory import consult_error_memory, remember_failure
 
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "counter"
+
+
+class CandidateCommandTests(unittest.TestCase):
+    """External report invocation and output ownership without real EDA tools."""
+
+    def test_explicit_report_exports_evidence_and_source_identity(self):
+        from agent.vivado_agent import main
+        from agent.tools.types import ToolResult
+        for status in ("passed", "failed"):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                work = root / "scratch"
+                work.mkdir()
+                log = work / "synthesize.console.log"
+                log.write_text("FODEX_SYNTH_PASS" if status == "passed" else "ERROR: failure")
+                timing = work / "timing_summary.rpt"
+                timing.write_text("test report")
+                (work / "synthesize.tcl").write_text("# test script")
+                report = {"success": status == "passed", "status": status,
+                          "workdir": str(work), "result_file": str(work / "result.json"),
+                          "inputs": [{"role": "rtl", "sha256": "a" * 64}],
+                          "stages": [{"name": "synthesize", "log": str(log)}],
+                          "artifacts": {"timing_summary.rpt": str(timing)}}
+                outcome = ToolResult(status, "test", status == "failed", {"report": report})
+                destination = root / "output with spaces"
+                with patch("sys.argv", ["vivado", "--candidate-only", "--rtl", "final.sv",
+                                        "--top", "TopModule", "--timing-report", "--out", str(destination)]), \
+                        patch("agent.bootstrap.verification_backend") as backend, \
+                        patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                    backend.return_value[1].return_value = outcome
+                    self.assertEqual(main(), 0 if status == "passed" else 1)
+                    self.assertTrue(backend.return_value[1].call_args.kwargs["timing_report"])
+                    saved = json.loads(stdout.getvalue())["evidence"]["report"]
+                self.assertEqual(saved["inputs"], report["inputs"])
+                self.assertEqual(saved["success"], report["success"])
+                self.assertEqual(Path(saved["artifacts"]["timing_summary.rpt"]).read_text(), "test report")
+                self.assertEqual(Path(saved["stages"][0]["log"]).parent, destination)
+                self.assertTrue((destination / "result.json").is_file())
+                self.assertEqual(report["workdir"], str(work))
+
+    def test_output_collision_and_wrong_mode_stop_before_tool_call(self):
+        from agent.vivado_agent import main
+        with tempfile.TemporaryDirectory() as folder:
+            for arguments in (["--timing-report"],
+                              ["--candidate-only", "--rtl", "final.sv", "--top", "TopModule",
+                               "--out", folder]):
+                with patch("sys.argv", ["vivado", *arguments]), \
+                        patch("agent.bootstrap.verification_backend") as backend, \
+                        patch("sys.stderr", new_callable=io.StringIO):
+                    with self.assertRaises(SystemExit) as stopped:
+                        main()
+                    self.assertEqual(stopped.exception.code, 2)
+                    backend.assert_not_called()
 
 
 class ContractTests(unittest.TestCase):

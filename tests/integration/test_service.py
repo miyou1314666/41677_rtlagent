@@ -6,15 +6,17 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from agent.models.chat import ChatClient
 from serve.health import Readiness
+from serve import job
 from serve.job import JobResult, JobRunner, run_job
 from serve.service import ServiceConfig, ServiceError, SolveRequest, SolveService
 from serve.api import create_server
@@ -63,7 +65,8 @@ class SolveRequestTests(unittest.TestCase):
     def test_parses_defaults_and_preserves_required_fields(self):
         request = SolveRequest.parse({"task_id": "t", "nonce": "n", "prompt": "p"})
         self.assertEqual((request.task_id, request.nonce, request.mode), ("t", "n", "agent"))
-        self.assertEqual((request.interface, request.deadline_s), ("", 360.0))
+        self.assertEqual((request.interface, request.deadline_s), ("", 900.0))
+        self.assertEqual(SolveRequest.parse(request_body(deadline_s=900)).deadline_s, 900)
 
     def test_rejects_invalid_mode_deadline_and_required_text(self):
         invalid = [
@@ -71,7 +74,7 @@ class SolveRequestTests(unittest.TestCase):
             {**request_body(), "deadline_s": True},
             {**request_body(), "deadline_s": float("nan")},
             {**request_body(), "deadline_s": 1},
-            {**request_body(), "deadline_s": 361},
+            {**request_body(), "deadline_s": 901},
             {**request_body(), "task_id": "  "},
             {**request_body(), "nonce": ""},
             {**request_body(), "prompt": ""},
@@ -85,6 +88,98 @@ class SolveRequestTests(unittest.TestCase):
 
 
 class ServiceHTTPTests(unittest.TestCase):
+    def recovered_runner(self, result, *, valid_hash=True, record_present=True,
+                         own_archive=True, cancelled=True):
+        def run(**kwargs):
+            output = kwargs["out_dir"]
+            output.joinpath("solution.v").write_bytes(SOLUTION.encode())
+            output.joinpath("trace.jsonl").write_text(TRACE, encoding="utf-8")
+            archive = output / "runs" / "recovered"
+            (archive / "final").mkdir(parents=True)
+            digest = "sha256:" + hashlib.sha256(SOLUTION.encode()).hexdigest()
+            record = {"schema_version": 1, "status": "published",
+                      "selected_attempt_id": "attempt_001", "selected_candidate_hash": digest,
+                      "selection": {"eligible": True, "verification_status": "unverified",
+                                    "required_plan_complete": False, "unverified_publication": True},
+                      "publication": {"output_ref": "solution.v",
+                                      "output_hash": digest if valid_hash else "sha256:" + "0" * 64}}
+            if record_present:
+                (archive / "final/selection-record.json").write_text(json.dumps(record), encoding="utf-8")
+            output.joinpath("solve-result.json").write_text(json.dumps({
+                "stop_reason": "cancelled" if cancelled else "checks_passed",
+                "archive": str(archive if own_archive else self.root / "other-run")}), encoding="utf-8")
+            return result
+        return run
+
+    def test_soft_worker_timeout_keeps_completed_agent_publication(self):
+        self.service.runner = self.recovered_runner(JobResult(0, True, 0.01))
+        status, result = self.http("POST", "/v1/solve", payload=request_body(nonce="recovered"))
+        self.assertEqual(status, 200)
+        self.assertEqual(result["solution"], SOLUTION)
+
+    def test_timeout_racing_with_normal_exit_keeps_completed_publication(self):
+        self.service.runner = self.recovered_runner(JobResult(0, True, 0.01), cancelled=False)
+        status, result = self.http("POST", "/v1/solve", payload=request_body(nonce="timeout-race"))
+        self.assertEqual(status, 200)
+        self.assertEqual(result["solution"], SOLUTION)
+
+    def test_actual_entry_recovery_reaches_service_response_after_soft_timeout(self):
+        from agent.main import Cancelled, main
+        from agent.solver.runtime import Limits, Runtime
+        from tests.unit.test_runtime import GOOD, INTERFACE, PROMPT, SequenceModel
+        model = SequenceModel([GOOD])
+        tool_calls = []
+
+        def cancelled_tool(source, **kwargs):
+            tool_calls.append(source.read_text(encoding="utf-8"))
+            raise Cancelled()
+
+        def run(**kwargs):
+            limits = Limits(deadline_s=15)
+            runtime = Runtime(model, cancelled_tool, limits,
+                              skills_enabled=False, allow_unverified=True)
+            with patch("agent.main.bootstrap.build_runtime", return_value=runtime), \
+                    patch("agent.main.config.limits_from_env", return_value=limits), \
+                    patch("agent.main.signal.signal"), \
+                    patch("agent.main.signal.setitimer", create=True), \
+                    patch("agent.main.signal.SIGALRM", 14, create=True), \
+                    patch("agent.main.signal.ITIMER_REAL", 0, create=True):
+                code = main(["--input", str(kwargs["task_dir"]), "--output", str(kwargs["out_dir"]),
+                             "--experience-review-root", str(self.root / "review")])
+            return JobResult(code, True, 0.01)
+
+        self.service.runner = run
+        status, result = self.http("POST", "/v1/solve", payload=request_body(
+            nonce="actual-recovery", prompt=PROMPT, interface=INTERFACE))
+        self.assertEqual(status, 200)
+        self.assertEqual(result["solution"], GOOD)
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(tool_calls, [GOOD])
+        events = [json.loads(line) for line in result["trace"].splitlines()]
+        self.assertTrue(any(event.get("event") == "cancelled" and event.get("publication_preserved") is True
+                            for event in events))
+
+    def test_timeout_publication_requires_clean_exit_and_current_run_proof(self):
+        cases = [
+            (JobResult(1, True, 0.01), {}),
+            (JobResult(0, True, 0.01, "worker still running"), {}),
+            (JobResult(0, True, 0.01), {"valid_hash": False}),
+            (JobResult(0, True, 0.01), {"record_present": False}),
+            (JobResult(0, True, 0.01), {"own_archive": False}),
+        ]
+        for index, (job_result, kwargs) in enumerate(cases):
+            with self.subTest(index=index):
+                self.service.runner = self.recovered_runner(job_result, **kwargs)
+                status, result = self.http("POST", "/v1/solve", payload=request_body(nonce=f"invalid-{index}"))
+                self.assertEqual(status, 200)
+                self.assertEqual(result["solution"], "")
+
+    def test_baseline_timeout_keeps_existing_empty_output_policy(self):
+        self.service.runner = self.recovered_runner(JobResult(0, True, 0.01))
+        status, result = self.http("POST", "/v1/solve", payload=request_body(mode="baseline", nonce="baseline-timeout"))
+        self.assertEqual(status, 200)
+        self.assertEqual(result["solution"], "")
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -123,7 +218,8 @@ class ServiceHTTPTests(unittest.TestCase):
 
     def http(self, method, path, *, payload=None, token: str | None = TOKEN,
              content_type: str | None = "application/json",
-             raw=None, headers=None):
+             raw=None, headers=None, wait=True):
+        """Optionally follow the official 202 response through authenticated GET polling."""
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
         self.addCleanup(connection.close)
         body = raw if raw is not None else (json.dumps(payload).encode() if payload is not None else None)
@@ -136,6 +232,15 @@ class ServiceHTTPTests(unittest.TestCase):
         response = connection.getresponse()
         content = response.read()
         decoded = json.loads(content)
+        if response.status == 202 and wait:
+            until = time.monotonic() + 10
+            while time.monotonic() < until:
+                status, result = self.http("GET", "/v1/jobs/" + decoded["job_id"], token=token)
+                self.assertEqual(status, 200)
+                if result["status"] == "done":
+                    return status, result
+                time.sleep(0.01)
+            self.fail("Job did not become done")
         return response.status, decoded
 
     def test_health_requires_auth_and_reports_rtl_model_and_measured_vram(self):
@@ -216,11 +321,12 @@ class ServiceHTTPTests(unittest.TestCase):
         self.assertEqual(json.loads(result["trace"])["nested"]["siliconflow"], "[redacted]")
         self.assertEqual(json.loads(result["trace"])["nested"]["legacy"], "[redacted]")
 
-    def test_each_request_has_separate_workspace_and_reused_nonce_is_rejected(self):
+    def test_each_request_has_separate_workspace_and_reused_nonce_returns_same_job(self):
         first_status, first = self.http("POST", "/v1/solve", payload=request_body(nonce="unique"))
         second_status, second = self.http("POST", "/v1/solve",
                                           payload=request_body(task_id="task-2", nonce="unique"))
-        self.assertEqual((first_status, second_status), (200, 409))
+        self.assertEqual((first_status, second_status), (200, 200))
+        self.assertEqual(first, second)
         self.assertEqual(first["solution"], SOLUTION)
         self.assertEqual(len(self.calls), 1)
         first_root = self.calls[0]["task_dir"].parent
@@ -234,7 +340,7 @@ class ServiceHTTPTests(unittest.TestCase):
         self.assertNotEqual(first_root, second_root)
         self.assertEqual(third["solution"], SOLUTION)
 
-    def test_service_busy_returns_503_and_only_one_request_enters_runner(self):
+    def test_service_queues_next_job_and_only_one_request_enters_runner(self):
         started, release = threading.Event(), threading.Event()
 
         def blocking_runner(**kwargs):
@@ -254,9 +360,10 @@ class ServiceHTTPTests(unittest.TestCase):
         thread.start()
         try:
             self.assertTrue(started.wait(3))
-            busy_status, busy_body = self.http("POST", "/v1/solve", payload=request_body(nonce="busy-2"))
-            self.assertEqual(busy_status, 503)
-            self.assertEqual(busy_body["error"], "service_busy")
+            busy_status, busy_body = self.http("POST", "/v1/solve",
+                                             payload=request_body(nonce="busy-2"), wait=False)
+            self.assertEqual(busy_status, 202)
+            self.assertEqual(busy_body["status"], "queued")
         finally:
             release.set()
         thread.join(timeout=5)
@@ -298,7 +405,8 @@ class ReadinessTests(unittest.TestCase):
         client = ChatClient("http://127.0.0.1:8000/v1", MODEL)
         opener = FakeOpener({"data": [{"id": MODEL}]})
         with patch("serve.health.urllib.request.build_opener", return_value=opener):
-            missing = Readiness(client, None)()
+            with patch("serve.health.measure_vram_gb", side_effect=ValueError("no assigned GPU")):
+                missing = Readiness(client, None)()
             self.assertFalse(missing["ready"])
             self.assertIsNone(missing["vram_gb"])
             self.assertEqual(opener.requests[0][0].full_url, "http://127.0.0.1:8000/v1/models")
@@ -344,27 +452,151 @@ class JobTests(unittest.TestCase):
             agent_out.mkdir()
             baseline_out.mkdir()
             runner = JobRunner(Path(__file__).resolve().parents[2])
-            with patch("serve.job.run_job", return_value=JobResult(0, False, 0.01)) as run:
+            with patch("serve.job.run_job", return_value=JobResult(0, False, 0.01)) as run, \
+                    patch("serve.job.time.monotonic", return_value=100.0):
                 common = {"task_dir": task, "deadline_s": 20,
                           "environment": {"MODEL_NAME": MODEL, "LLM_API_KEY": "test-key"}}
                 runner(mode="agent", out_dir=agent_out, **common)
                 runner(mode="baseline", out_dir=baseline_out, **common)
             calls = [item.args[0] for item in run.call_args_list]
-            self.assertIn("-m", calls[0])
-            self.assertIn("agent.main", calls[0])
-            self.assertEqual(Path(calls[1][2]).name, "baseline.py")
-            self.assertEqual(calls[1][-1], "rtl")
+            self.assertEqual(Path(calls[0][1]).name, "run.sh")
+            self.assertEqual(Path(calls[1][1]).name, "run_baseline.sh")
+            self.assertEqual(calls[0][0], "/bin/bash")
             environments = [item.kwargs["environment"] for item in run.call_args_list]
             self.assertEqual(environments[0]["MODEL_NAME"], environments[1]["MODEL_NAME"])
             self.assertEqual(environments[0]["LLM_API_KEY"], environments[1]["LLM_API_KEY"])
-            self.assertEqual(environments[0]["AGENT_DEADLINE_S"], "20")
+            self.assertEqual(environments[0]["AGENT_DEADLINE_S"], "20.0")
+            self.assertEqual(environments[0]["AGENT_RESERVE_S"], "5.0")
+            agent_call, baseline_call = run.call_args_list
+            self.assertEqual((agent_call.kwargs["timeout"], agent_call.kwargs["grace_s"],
+                              agent_call.kwargs["hard_timeout"]), (15.0, 5.0, 20.0))
+            self.assertEqual((baseline_call.kwargs["timeout"], baseline_call.kwargs["grace_s"]),
+                             (18.5, 0.5))
+            self.assertNotIn("hard_timeout", baseline_call.kwargs)
             self.assertIn("EDA_TMP", environments[0])
             self.assertNotIn("EDA_TMP", environments[1])
-            self.assertEqual(len(list(root.glob("eda-*"))), 1)
+            self.assertEqual(len(list(root.glob("eda-*"))), 0)
             self.assertEqual(json.loads((root / "job-result.json").read_text()), {
                 "returncode": 0, "timed_out": False, "elapsed_s": 0.01,
                 "cleanup_error": None,
             })
+
+    def test_agent_preparation_consumes_the_shared_deadline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runner = JobRunner(Path(__file__).resolve().parents[2])
+            with patch("serve.job.time.monotonic", side_effect=[100.0, 102.0]), \
+                    patch("serve.job.run_job", return_value=JobResult(0, False, 0.01)) as run:
+                runner(mode="agent", task_dir=root / "task", out_dir=root / "out",
+                       deadline_s=360, environment={})
+            options = run.call_args.kwargs
+            self.assertEqual(float(options["environment"]["AGENT_DEADLINE_S"]), 358.0)
+            self.assertEqual(float(options["environment"]["AGENT_RESERVE_S"]), 5.0)
+            self.assertEqual((options["timeout"], options["hard_timeout"], options["grace_s"]),
+                             (353.0, 358.0, 5.0))
+
+    def test_expired_agent_preparation_does_not_start_a_worker(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runner = JobRunner(Path(__file__).resolve().parents[2])
+            with patch("serve.job.time.monotonic", side_effect=[100.0, 120.0, 120.0]), \
+                    patch("serve.job.run_job") as run:
+                result = runner(mode="agent", task_dir=root / "task", out_dir=root / "out",
+                                deadline_s=20, environment={})
+            run.assert_not_called()
+            self.assertTrue(result.timed_out)
+            self.assertEqual(result.elapsed_s, 20.0)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process-group signal contract")
+    def test_worker_recovery_and_cleanup_share_the_hard_deadline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            clock = {"now": 100.0}
+            process = Mock(returncode=-9, args=["worker"])
+            process.poll.return_value = None
+
+            def start(*args, **kwargs):
+                clock["now"] = 102.0
+                return process
+
+            def wait(*, timeout):
+                clock["now"] += timeout
+                raise subprocess.TimeoutExpired(process.args, timeout)
+
+            def cleanup(worker, *, deadline):
+                self.assertIs(worker, process)
+                self.assertEqual(deadline, 108.0)
+                self.assertEqual(clock["now"], 107.0)
+                clock["now"] = deadline
+                return None
+
+            process.wait.side_effect = wait
+            with patch("serve.job.time.monotonic", side_effect=lambda: clock["now"]), \
+                    patch("serve.job.subprocess.Popen", side_effect=start), \
+                    patch("serve.job._kill_group", side_effect=cleanup), \
+                    patch("serve.job.os.killpg") as terminate:
+                result = run_job(["worker"], cwd=root, log=root / "worker.log", environment={},
+                                 timeout=2, grace_s=6, hard_timeout=8)
+            terminate.assert_called_once_with(process.pid, signal.SIGTERM)
+            process.wait.assert_called_once_with(timeout=5.0)
+            self.assertTrue(result.timed_out)
+            self.assertEqual(result.elapsed_s, 8.0)
+
+    def test_cleanup_fallback_does_not_get_a_new_wait_budget(self):
+        clock = {"now": 100.0}
+        process = Mock(returncode=None, pid=42, args=["worker"])
+        process.poll.return_value = None
+
+        def taskkill(*args, timeout, **kwargs):
+            self.assertEqual(timeout, 3.0)
+            clock["now"] += 2.0
+            return Mock(returncode=0)
+
+        def wait(*, timeout):
+            self.assertEqual(timeout, 2.0)
+            clock["now"] += timeout
+            raise subprocess.TimeoutExpired(process.args, timeout)
+
+        process.wait.side_effect = wait
+        with patch("serve.job.time.monotonic", side_effect=lambda: clock["now"]), \
+                patch("serve.job.os.name", "nt"), \
+                patch("serve.job.subprocess.run", side_effect=taskkill):
+            error = job._kill_group(process, deadline=104.0)
+        self.assertEqual(error, "Process-group cleanup could not be confirmed")
+        process.kill.assert_called_once()
+        process.wait.assert_called_once_with(timeout=2.0)
+        self.assertEqual(clock["now"], 104.0)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process-group signal contract")
+    def test_early_cancellation_uses_only_the_recovery_window(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            clock = {"now": 100.0}
+            cancelled = threading.Event()
+            cancelled.set()
+            process = Mock(returncode=-9, args=["worker"])
+            process.poll.return_value = None
+
+            def wait(*, timeout):
+                clock["now"] += timeout
+                raise subprocess.TimeoutExpired(process.args, timeout)
+
+            def cleanup(worker, *, deadline):
+                self.assertEqual(deadline, 105.0)
+                self.assertEqual(clock["now"], 104.0)
+                clock["now"] = deadline
+                return None
+
+            process.wait.side_effect = wait
+            with patch("serve.job.time.monotonic", side_effect=lambda: clock["now"]), \
+                    patch("serve.job.subprocess.Popen", return_value=process), \
+                    patch("serve.job._kill_group", side_effect=cleanup), \
+                    patch("serve.job.os.killpg"):
+                result = run_job(["worker"], cwd=root, log=root / "worker.log", environment={},
+                                 timeout=15, grace_s=5, hard_timeout=20, cancelled=cancelled)
+            process.wait.assert_called_once_with(timeout=4.0)
+            self.assertTrue(result.timed_out)
+            self.assertEqual(result.elapsed_s, 5.0)
 
     def test_baseline_script_hash_matches_official_contract(self):
         repository = Path(__file__).resolve().parents[2]
@@ -372,7 +604,8 @@ class JobTests(unittest.TestCase):
         canonical = data.replace(b"\r\n", b"\n")
         self.assertNotIn(b"\r", canonical)
         digest = hashlib.sha256(canonical).hexdigest()
-        self.assertEqual(digest, "537783e39db22079c33c19af475dbdb760a29ff1656a48c481d434131f84fb51")
+        # Official rtlagent2026 f7a8bd4, example/baseline.py (2026-10-17).
+        self.assertEqual(digest, "17aaa609d4dbd36a94d1390e39f769394448f8588f3ccdd2bd37db9e34ed05e2")
 
     def test_run_job_returns_normally_and_preserves_nonzero_exit(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -447,26 +680,6 @@ class ManagedServiceEndToEndTests(unittest.TestCase):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
         model_requests = []
-        testbench = """`timescale 1ns/1ps
-module tb_fodex;
-  logic a;
-  wire y;
-  TopModule dut (.a(a), .y(y));
-  initial begin
-    a = 1'b0; #1;
-    if (y !== 1'b0) $fatal(1, "low mismatch");
-    a = 1'b1; #1;
-    if (y !== 1'b1) $fatal(1, "high mismatch");
-    $display("FODEX_TB_PASS");
-    $finish;
-  end
-  initial begin #100; $fatal(1, "watchdog"); end
-endmodule
-"""
-        testbench_payload = json.dumps({
-            "requirements": [{"id": "R1", "requirement": "y follows a", "checks": ["normal"]}],
-            "testbench": testbench,
-        })
         rtl = "module TopModule(input a, output y); assign y = a; endmodule\n"
 
         class ModelHandler(BaseHTTPRequestHandler):
@@ -491,11 +704,8 @@ endmodule
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", "0"))
                 payload = json.loads(self.rfile.read(length))
-                messages = payload["messages"]
-                is_testbench = "self-checking SystemVerilog testbench from the specification only" in \
-                    messages[0]["content"]
                 model_requests.append(("POST", self.path, self.headers.get("Authorization"), payload))
-                content = testbench_payload if is_testbench else rtl
+                content = rtl
                 self._respond(200, {"model": MODEL,
                                     "choices": [{"message": {"content": content},
                                                  "finish_reason": "stop"}],
@@ -517,10 +727,10 @@ endmodule
             self.addCleanup(stop_model_server)
             base_url = f"http://127.0.0.1:{model_server.server_port}/v1"
             environment = {
-                "PATH": str(empty_path),
+                # Shell entry points require coreutils; no Vivado directories are exposed.
+                "PATH": str(empty_path) + os.pathsep + "/usr/bin:/bin",
                 "LLM_BASE_URL": base_url,
                 "MODEL_NAME": MODEL,
-                "AGENT_SELFTEST": "generate",
                 "AGENT_MAX_ROUNDS": "1",
                 "AGENT_DEADLINE_S": "30",
                 "AGENT_RESERVE_S": "1",
@@ -554,7 +764,21 @@ endmodule
                                        headers={"Authorization": "Bearer " + token,
                                                 "Content-Type": "application/json"})
                     response = connection.getresponse()
-                    return response.status, json.loads(response.read())
+                    admitted = json.loads(response.read())
+                    self.assertEqual(response.status, 202)
+                    until = time.monotonic() + 40
+                    while time.monotonic() < until:
+                        connection.close()
+                        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                        connection.request("GET", "/v1/jobs/" + admitted["job_id"],
+                                           headers={"Authorization": "Bearer " + token})
+                        response = connection.getresponse()
+                        result = json.loads(response.read())
+                        self.assertEqual(response.status, 200)
+                        if result["status"] == "done":
+                            return response.status, result
+                        time.sleep(0.01)
+                    self.fail("Job did not finish")
                 finally:
                     connection.close()
 
@@ -568,12 +792,12 @@ endmodule
             self.assertEqual(baseline_result["task_id"], "e2e-baseline")
 
             agent_events = [json.loads(line) for line in agent_result["trace"].splitlines() if line]
-            self.assertTrue(any(event.get("tool") == "selftest" and event.get("event") == "frozen"
-                                for event in agent_events))
+            self.assertFalse(any(event.get("tool", "").startswith("selftest")
+                                 for event in agent_events))
             agent_finish = next(event for event in reversed(agent_events)
                                 if event.get("tool") == "agent" and event.get("event") == "finished")
             self.assertEqual(agent_finish["verification"], "unavailable")
-            self.assertEqual(agent_finish["selftest"], "frozen_unverified")
+            self.assertNotIn("selftest", agent_finish)
             self.assertTrue(agent_finish["unverified_publication"])
             self.assertIsNone(agent_finish["official_level"])
 
@@ -583,7 +807,8 @@ endmodule
             self.assertFalse(any(event.get("tool") in {"selftest", "verify_candidate", "check_interface"}
                                  for event in baseline_events))
 
-            workspaces = sorted(path for path in (root / "work").iterdir() if path.is_dir())
+            workspaces = sorted(path for path in (root / "work").iterdir()
+                                if path.is_dir() and (path / "request.json").is_file())
             self.assertEqual(len(workspaces), 2)
             self.assertNotEqual(workspaces[0], workspaces[1])
             records = [json.loads((path / "request.json").read_text()) for path in workspaces]
@@ -593,24 +818,26 @@ endmodule
             solve_summary = json.loads((agent_workspace / "output/solve-result.json").read_text())
             archive_dirs = list((agent_workspace / "output/runs").iterdir())
             self.assertEqual(len(archive_dirs), 1)
-            manifest = json.loads((archive_dirs[0] / "selftest/manifest.json").read_text())
+            self.assertFalse((archive_dirs[0] / "selftest").exists())
             self.assertEqual(solve_summary["verification"], "unavailable")
-            self.assertEqual(solve_summary["selftest"], "frozen_unverified")
+            self.assertNotIn("selftest", solve_summary)
             self.assertEqual(
                 solve_summary["experience_candidate_collection"]["status"], "updated")
             review_catalog = json.loads(
                 (root / "experience-review/candidates.json").read_text())
             self.assertIsInstance(review_catalog["candidates"], list)
             self.assertTrue(list((root / "experience-review/collection-results").glob("*.json")))
-            self.assertEqual(manifest["functional_correctness"], "not_verified")
-            self.assertEqual(manifest["coverage"], "model_proposed_unreviewed")
 
             completion_requests = [request for request in model_requests if request[0] == "POST"]
-            self.assertEqual(len(completion_requests), 3)
+            self.assertEqual(len(completion_requests), 2)
             self.assertTrue(all(request[2] is None for request in completion_requests))
             self.assertEqual(sum(request[1] == "/v1/chat/completions"
-                                 for request in completion_requests), 3)
+                                 for request in completion_requests), 2)
             baseline_payload = completion_requests[-1][3]
+            self.assertTrue(all(request[3]["chat_template_kwargs"]["enable_thinking"]
+                                for request in completion_requests))
+            self.assertTrue(all(request[3]["reasoning_effort"] == "medium"
+                                for request in completion_requests))
             self.assertEqual(len(baseline_payload["messages"]), 2)
             self.assertIn("Implement TopModule", baseline_payload["messages"][1]["content"])
 

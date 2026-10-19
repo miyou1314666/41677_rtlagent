@@ -1,13 +1,14 @@
 # Current Repair Attempt Handoff
 
 A successful repair is archived as another `CandidateAttempt` whose status is
-`repaired`. The host may use the bounded declaration repair tool first; otherwise
-it calls the model and accepts one complete RTL fence or one strict unified diff
-that reconstructs a complete source in memory.
+`repaired`. The host may first use a bounded declaration repair or source-bound
+negative-decimal-literal repair; otherwise it calls the model and accepts one
+complete RTL fence or one strict unified diff that reconstructs a complete source
+in memory.
 
 Invalid/no-op patches, incomplete source, repeated source, model failure or
 budget exhaustion create no repaired CandidateAttempt. Their available event,
-call or declaration-probe evidence remains separate; the current runtime does
+call or host-repair probe evidence remains separate; the current runtime does
 not serialize the larger typed no-repair result vocabulary from earlier designs.
 
 ## Preconditions
@@ -39,7 +40,7 @@ verification plan.
   "repair": {
     "observation_ref": "run-relative observation reference",
     "repair_index": 1,
-    "method": "model | declaration_tool",
+    "method": "model | declaration_tool | negative_literal_tool",
     "response_format": "full_rtl | unified_diff | tool_repair",
     "patch_hunks": 0,
     "affected_requirement_ids": [],
@@ -56,7 +57,7 @@ absent or unknown and is not inferred from diff text. `change_summary` contains
 at most 8000 characters inline rather than a separate diff reference.
 `guidance_ids` carries the compact guidance IDs actually sent on that repair call.
 
-`generation_ref` identifies either model-call metadata or the declaration-tool
-metadata that says the model was not invoked. The repaired child's source hash
+`generation_ref` identifies either model-call metadata or host-tool metadata that
+says the model was not invoked. The repaired child's source hash
 and all later observations are independent of its parent. A parent pass or
 failure is never transferred to changed source.

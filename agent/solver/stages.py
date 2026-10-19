@@ -8,7 +8,7 @@ from agent.context.guidance import (DEFAULT_GUIDANCE_CONTEXT_CHARS,
                                     select_guidance_prefix)
 from agent.context.problem import focused_requirement_ids
 from agent.solver.requirements import source_requirements
-from agent.verification.rtl import code_tokens
+from agent.verification.rtl import code_tokens, interface_ports
 
 
 def sha256_text(value: str) -> str:
@@ -18,96 +18,66 @@ def sha256_text(value: str) -> str:
 _IDENT = r"[A-Za-z_][A-Za-z0-9_$]*"
 _NAMED_MODULE_PREFIX = (
     r"\b(?:module\s+named|"
-    r"(?:implement|design|write)\s+(?:a\s+)?module(?:\s+named)?)"
+    r"(?:implement|design|write)\s+(?:(?:a|the)\s+)?module(?:\s+named)?)"
 )
-
-
-def _problem_code_tokens(text: str) -> str:
-    """Mask non-code text without importing the verification/tool layer."""
-    return re.sub(r'"(?:\\[\s\S]|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/|\\[^\s]+',
-                  lambda match: re.sub(r"[^\r\n]", " ", match[0]), text)
-
-
-def _simple_ansi_ports(source: str, top: str) -> list[dict] | None:
-    """Fully parse the supported numeric ANSI subset or return unconfirmed."""
-    clean = _problem_code_tokens(source)
-    match = re.search(r"\bmodule\s+" + re.escape(top) + r"\s*\((.*?)\)\s*;",
-                      clean, re.S)
-    if not match:
-        return None
-    if not match[1].strip():
-        return []
-    ports = []
-    names = set()
-    declaration = None
-    for entry in match[1].split(","):
-        item = entry.strip()
-        declared = re.match(r"(input|output|inout)\b", item)
-        if declared:
-            item = item[declared.end():].strip()
-        if declared is None and declaration is None:
-            return None
-        qualifiers = re.match(
-            r"(?:(?:wire\b\s*(?:logic\b\s*)?|(?:reg|logic)\b\s*))?"
-            r"(?:(signed|unsigned)\b\s*)?", item)
-        assert qualifiers is not None
-        signed = qualifiers[1] == "signed"
-        item = item[qualifiers.end():].strip()
-        packed = re.match(r"\[\s*(\d+)\s*:\s*(\d+)\s*\]", item)
-        width = f"[{packed[1]}:{packed[2]}]" if packed else "1"
-        if packed:
-            item = item[packed.end():].strip()
-        if declared or qualifiers.end() or packed:
-            direction = declared[1] if declared else declaration[0]
-            declaration = (direction, width, signed)
-        if not re.fullmatch(_IDENT, item) or item in names:
-            return None
-        names.add(item)
-        ports.append({"name": item, "direction": declaration[0],
-                      "width": declaration[1], "signed": declaration[2]})
-    return ports
 
 
 def _named_module(source: str, clean: str) -> str | None:
     """Read one prose top name without losing a quoted identifier."""
+    inferred = None
     for prefix in re.finditer(_NAMED_MODULE_PREFIX, clean, re.I):
         suffix = source[prefix.end():]
+        explicit = bool(re.search(r"\bnamed$", prefix[0], re.I))
+        if not explicit:
+            # A lifetime on an inline declaration is not the declared name.
+            suffix = re.sub(r"^\s+(?:automatic|static)\b", "", suffix, count=1)
         match = re.match(
             rf"\s+(?:\"({_IDENT})\"|'({_IDENT})'|`({_IDENT})`?|({_IDENT}))",
             suffix,
         )
-        if match:
-            return next(value for value in match.groups() if value is not None)
-    return None
+        if match is None:
+            continue
+        name = next(value for value in match.groups() if value is not None)
+        if explicit or any(match[index] is not None for index in (1, 2, 3)):
+            return name
+        # A bare name in an imperative needs its own sentence/header boundary.
+        # In "implement a module with the following interface", 'with' has no
+        # such boundary and cannot become the top merely by following 'module'.
+        if inferred is None and re.match(
+                r"\s*(?:[.,:;(#]|$|(?:with|that)\b)", suffix[match.end():], re.I):
+            inferred = name
+    return inferred
 
 
 def _interface(prompt: str, interface: str) -> tuple[
         str | None, str, list[dict], bool]:
     source = interface if interface.strip() else prompt
     basis = "explicit" if interface.strip() else "inferred"
-    clean = _problem_code_tokens(source)
+    clean = code_tokens(source)
     named = _named_module(source, clean)
     declared = re.findall(
-        r"\bmodule\s+(?!named\b)([A-Za-z_][A-Za-z0-9_$]*)\b", clean, re.I)
+        r"\bmodule\s+(?:(?:automatic|static)\s+)?(?!named\b)"
+        r"([A-Za-z_][A-Za-z0-9_$]*)\s*(?=[;#(])", clean, re.I)
     candidates = list(dict.fromkeys([
         *([named] if named else []), *declared,
     ]))
     if not candidates:
         return None, "missing", [], False
-    top, parsed = candidates[0], None
-    for candidate in candidates:
-        candidate_ports = _simple_ansi_ports(source, candidate)
-        if candidate_ports is not None:
-            top, parsed = candidate, candidate_ports
-            break
+    # Interface support cannot change an explicitly named or first declared top.
+    # A parseable helper is never a fallback for an unsupported top declaration.
+    top = candidates[0]
+    parsed = interface_ports(source, top)
     if parsed is None:
         return top, basis, [], False
     ports = []
-    for port in parsed:
-        name = port["name"]
+    for name, port in parsed.items():
         role = ("clock" if name in ("clk", "clock") else
                 "reset" if "reset" in name or name.startswith("rst") else "data")
-        ports.append({**port, "role": role, "basis": basis})
+        width = ("1" if port.packed_range is None else
+                 f"[{port.packed_range[0]}:{port.packed_range[1]}]")
+        ports.append({"name": name, "direction": port.direction,
+                      "width": width, "signed": port.signed,
+                      "role": role, "basis": basis})
     return top, basis, ports, True
 
 
@@ -186,8 +156,6 @@ _LATCH_MODIFIERS = r"(?:(?:active[- ](?:high|low)|" + _LATCH_WIDTH + r")\s+){0,2
 _LATCH_BODY = (r"(?:(?:transparent\s+)?(?:d|sr|jk|transparent|level[- ]sensitive)\s+"
                r"(?:" + _LATCH_WIDTH + r"\s+)?latch(?:es)?|"
                r"level[- ]sensitive\s+storage)")
-# Match the whole qualified request once, including its verb when present.
-# A second overlapping bare-latch match could otherwise escape "do not implement".
 _LATCH_REQUIREMENT = (r"\b(?:" + _LATCH_INTENT + _LATCH_MODIFIERS
                       + r"(?:" + _LATCH_BODY + r"|latch(?:es)?)|"
                       + _LATCH_MODIFIERS + _LATCH_BODY + r")\b")
@@ -271,9 +239,32 @@ _FEATURE_PATTERNS = {
     "finite_state_machine": (r"\bfsm\b", r"\bfinite(?:\s+|-)state(?:\s+|-)machine\b",
                              r"\bstate(?:\s+|-)machine\b"),
     "sequence_detector": (
+        # Symbol patterns require an explicit temporal input relationship, not
+        # just a symbol decoder, parallel comparator or transmitted pattern.
+        r"\b(?:recognize|recognise|detect|match)\s+"
+        r"(?:(?:a|the|two|multiple|target|specified|fixed|\d+)\s+){0,3}"
+        r"symbol\s+patterns?\s+(?:on\s+accepted\s+(?:events|symbols)|"
+        r"(?:in|within)\s+(?:a\s+|the\s+)?(?:input\s+)?symbol\s+stream)\b",
+        r"\b(?:recognize|recognise|detect|match)\s+"
+        r"(?:(?:a|the|two|multiple|target|specified|fixed|\d+)\s+){0,3}"
+        r"patterns?\s+(?:in|within)\s+(?:a\s+|the\s+)?"
+        r"(?:input\s+)?(?:symbol\s+stream|stream\s+of\s+symbols)\b",
+        r"\baccepted\s+(?:input\s+)?symbols\s+match(?:es)?\s+"
+        r"(?:(?:a|the|target|specified|fixed|symbol)\s+){0,3}patterns?\b",
         r"\bdetect(?:s|ed|ing|or)?\b[^.;:!?]{0,100}\bsequence\b",
         r"\bsequence\b[^.;:!?]{0,100}\b(?:detect|match|overlap)\w*\b",
-        r"\baccepted(?:\s+|-)bits?\s+sequence\b"),
+        r"\baccepted(?:\s+|-)bits?\s+sequence\b",
+        # Keep the action, serial input and target in one explicit relationship.
+        # Bare mentions of patterns (e.g. a transmitter payload) are insufficient.
+        r"\b(?:classify|match|detect)\s+(?:a\s+|the\s+)?"
+        r"serial\s+(?:bit\s+)?stream\s+(?:using|against|for)\s+"
+        r"(?:(?:a|the|two|multiple|target|bit)\s+){0,3}patterns?\b",
+        r"\b(?:accepted\s+(?:input\s+)?bits|serial\s+(?:bit\s+)?stream|"
+        r"accepted\s+input\s+history)\s+match(?:es)?\s+"
+        r"(?:(?:a|the|target|specified|bit)\s+){0,3}patterns?\b",
+        r"\b(?:detect|match)\s+(?:(?:a|the|target|specified|bit)\s+){0,3}"
+        r"patterns?\s+(?:in|within)\s+(?:a\s+|the\s+)?"
+        r"serial\s+(?:bit\s+)?stream\b"),
     "retry_controller": (r"\bretr(?:y|ies|ied|ying)\b", r"\bmax_retries\b"),
     "packed_bcd_increment": (
         r"\b(?:packed\s+)?bcd\s+increment(?:er)?\b",
@@ -283,7 +274,9 @@ _FEATURE_PATTERNS = {
         r"\bserial\s+transmitter\b",
         r"\bpresent\s+one\s+captured\s+bit\s+per\s+cycle\s+in\s+lsb-first\s+order\b"),
     "handshake_timeout": (
-        r"\bnext\s+elapsed\s+value\b[^.;!?]{0,100}\btimeout_limit\b",),
+        r"\b(?:(?:compare\s+(?:the\s+)?|complete\s+when\s+(?:the\s+)?))?"
+        r"next\s+elapsed\s+value\s*(?:==\s*|"
+        r"(?:would\s+|will\s+)?(?:equals?|reaches?)\s+(?:the\s+)?)timeout_limit\b",),
     "parameter_edge_cases": (r"\bparameters?\b", r"\bparameteri[sz](?:e|ed|ation)\b",
                              r"\bnon(?:\s+|-)power(?:\s+|-)of(?:\s+|-)two\b"),
 }
@@ -298,11 +291,10 @@ def decompose_problem(prompt: str, interface: str) -> dict:
     sequential = "sequential" in affirmed
     combinational = "combinational" in affirmed
     classification = "mixed" if sequential and combinational else "sequential" if sequential else "combinational" if combinational else "ambiguous"
-    # This recipe is for an explicitly combinational packed-decimal update,
-    # not a clocked BCD counter or a plain binary counter with decimal bounds.
     if ("packed_bcd_increment" in affirmed
             and (classification != "combinational"
-                 or not _has_affirmed_feature(lowered, r"\bbcd\b"))):
+                 or not _has_affirmed_feature(lowered, r"\bbcd\b")
+                 or not _has_affirmed_feature(lowered, r"\bincrement(?:s|ed|ing|er)?\b"))):
         affirmed.remove("packed_bcd_increment")
     requirements = source_requirements(prompt)
     ambiguities = []
@@ -335,7 +327,7 @@ def decompose_problem(prompt: str, interface: str) -> dict:
             "port_list": {
                 "completeness": "complete" if ports_complete else "unconfirmed",
                 "source": "interface" if interface.strip() else "problem",
-                "basis": "ansi_header_parser" if ports_complete else "not_established",
+                "basis": "interface_declaration_parser" if ports_complete else "not_established",
             },
             "classification": classification,
             "behavioral_evidence": [], "requirements": requirements,
@@ -539,9 +531,21 @@ def static_observation(attempt_id: str, candidate_hash: str, standalone, interfa
                       "diagnostic_code": evidence.get("diagnostic_code"),
                       "summary": result.summary,
                       "source_ref": attempt_id, "location": evidence.get("location"),
-                      "requirement_ids": []})
+                      "requirement_ids": [], "evidence": evidence})
     status = "failed" if "failed" in statuses else "unavailable" if "unavailable" in statuses else "unknown" if "unknown" in statuses else "passed"
     owner = "candidate" if status == "failed" else "tool" if status in ("unknown", "unavailable") else "none"
+    interface_evidence = (interface_result.evidence
+                          if interface_result is not None
+                          and isinstance(interface_result.evidence, dict) else {})
+    if status == "unknown" and (interface_evidence.get("expected_supported") is False
+                               or interface_evidence.get("diagnostic_code") == "advisory_interface_mismatch"):
+        owner = "input"
+    diagnostic_eligible = bool(
+        status == "unknown" and standalone.status == "passed"
+        and interface_result is not None and interface_result.status == "unknown"
+        and interface_evidence.get("requires_candidate_diagnostics") is True
+        and all(result is None or result.status == "passed"
+                for result in (arithmetic_result, counter_result)))
     retryable = status == "failed" and any(getattr(result, "retryable", False) for _, result in results if result)
     failed_gates = [gate for gate in gates if gate["status"] == "failed"]
     diagnostic = "\n".join(gate["summary"] for gate in failed_gates)
@@ -553,6 +557,7 @@ def static_observation(attempt_id: str, candidate_hash: str, standalone, interfa
     return {"schema_version": 1, "attempt_id": attempt_id,
             "candidate_hash": f"sha256:{candidate_hash}", "status": status,
             "eligible_for_vivado": status == "passed",
+            "eligible_for_diagnostics": diagnostic_eligible,
             "producer": {"tool": "fodex-static", "version": "1",
                          "language": "systemverilog"},
             "rtl_constructs": sorted(rtl_constructs),
@@ -582,14 +587,29 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
                          "verification deadline exhausted"}
     stopped = stopped or any(text.strip().lower() in deadline_messages
                              for text in (status_message, diagnostic, report.get("error", "")))
+    classification = structured.get("classification")
+    classification = classification if isinstance(classification, dict) else {}
+    category = classification.get("category")
+    issues = classification.get("issues", [])
+    issues = issues if isinstance(issues, list) else []
+    issues = [item for item in issues if isinstance(item, dict)]
     if result.status == "passed":
         owner = "none"
     elif stopped:
         owner = "cancellation"
     elif cleanup_failed:
         owner = "environment"
+    elif category == "execution":
+        owner = "license" if any(item.get("kind") == "license" for item in issues) else "environment"
+    elif category == "unknown":
+        owner = "tool"
+    elif category == "rtl" and result.status == "failed":
+        owner = "candidate"
     elif result.status == "unknown" and status_message.startswith("Frozen testbench needs review;"):
         owner = "testbench"
+    elif (result.status == "unknown"
+          and structured.get("failure_kind") == "unexplained_command_failure"):
+        owner = "tool"
     elif result.status == "failed":
         owner = "candidate"
     elif result.status == "unavailable":
@@ -598,7 +618,7 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
             r"|\bflexnet licensing error\b|\bunable to obtain a license\b"
             r"|\ba valid license was not found\b", status_message, re.I) else "environment"
     else:
-        owner = "internal"
+        owner = "tool"
     actionable = owner == "candidate" and bool(result.retryable)
     structured_codes = repair_diagnostic.get("diagnostic_codes", [])
     structured_codes = structured_codes if isinstance(structured_codes, list) else []
@@ -610,6 +630,8 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
     stages = []
     for item in report.get("stages", []):
         outcome = "passed" if item.get("success") else "unavailable" if item.get("timed_out") or item.get("cleanup_error") else "failed"
+        if not item.get("success") and item is records[-1] and result.status in ("unknown", "unavailable"):
+            outcome = result.status
         stages.append({"name": item.get("name"), "outcome": outcome,
                        "diagnostic_codes": diagnostic_codes if outcome == "failed" else [],
                        "stable_phrases": [],
@@ -634,9 +656,16 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
             "rtl_constructs": _rtl_constructs(source, diagnostic),
             "cause": {"owner": owner, "kind": f"{owner}_{result.status}",
                       "retryable": actionable, "actionable": actionable},
+            "execution_state": ("timed_out" if stopped else "cleanup_failed" if cleanup_failed else
+                                classification.get("execution_state", "completed")),
+            "issues": issues,
             "stages": stages,
             "diagnostic": {"summary": diagnostic,
                            "source_ref": structured.get("source_ref"),
+                           **({"source_sha256": repair_diagnostic["source_sha256"]}
+                              if "source_sha256" in repair_diagnostic else {}),
+                           **({"repair_detail": repair_diagnostic["repair_detail"]}
+                              if "repair_detail" in repair_diagnostic else {}),
                            **({"log_lines": primary.get("log_lines", [])}
                               if primary is not None else {}),
                            "location": repair_diagnostic.get("location"),

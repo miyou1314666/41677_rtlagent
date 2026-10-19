@@ -29,21 +29,25 @@ class DeclarationRepairTests(unittest.TestCase):
         self.assertEqual(len(result.edits), 2)
         self.assertIsNone(repair_negative_decimal_literals(result.source).source)
 
-    def test_literal_wrapper_requires_matching_static_gate_and_source_hash(self):
+    def test_literal_wrapper_requires_bound_source_failure_and_source_hash(self):
         source = "module Top; logic signed [7:0] y = 8'd-128; endmodule\n"
         observation = {
             'status': 'failed',
             'candidate_hash': 'sha256:' + hashlib.sha256(source.encode()).hexdigest(),
             'cause': {'owner': 'candidate', 'actionable': True, 'retryable': True},
-            'gates': [{'status': 'failed',
-                       'diagnostic_code': 'FODEX-STATIC-NEGATIVE-LITERAL-001'}],
+            'gates': [{'name': 'slang', 'status': 'failed',
+                       'diagnostic_code': 'DiagCode(ExpectedToken)'}],
         }
         repaired = repair_candidate_literals(source, observation)
         self.assertIn("-9'sd128", repaired.source)
+        legacy = {**observation, 'gates': [{
+            'name': 'legacy_source_syntax', 'status': 'failed',
+            'diagnostic_code': 'FODEX-STATIC-NEGATIVE-LITERAL-001'}]}
+        self.assertIn("-9'sd128", repair_candidate_literals(source, legacy).source)
         for change in ({'status': 'unknown'}, {'candidate_hash': 'sha256:wrong'},
                        {'cause': {'owner': 'tool', 'actionable': True,
                                   'retryable': True}},
-                       {'gates': [{'status': 'failed',
+                       {'gates': [{'name': 'interface', 'status': 'failed',
                                    'diagnostic_code': 'OTHER'}]}):
             with self.subTest(change=change):
                 self.assertIsNone(repair_candidate_literals(
@@ -148,6 +152,9 @@ class DeclarationRepairTests(unittest.TestCase):
                                 repair_response=True, repair_full_source=True)
         self.assertIn('ONLY one complete verilog code fence', bundle.messages[0]['content'])
         self.assertIn(MISSING, bundle.messages[1]['content'])
-        self.assertIn('repair_output_format', [s['name'] for s in bundle.manifest['sections']])
+        self.assertIn('output_format', [s['name'] for s in bundle.manifest['sections']])
+        self.assertIn('Do not return a diff, prose or a testbench.',
+                      bundle.messages[0]['content'])
+        self.assertEqual(bundle.messages[1]['content'].count(MISSING), 1)
         with self.assertRaises(ValueError):
             build_messages('register', '', '', '', 20000, repair_full_source=True)

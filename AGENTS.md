@@ -112,14 +112,14 @@ DUT compilation, model-generated tests, and synthesis do not prove official L2/L
 
 ## Rules and Collaboration
 
-When the user asks to call the competition agent for a test without naming a
-model, use `Qwen/Qwen3-14B` through the existing OpenAI-compatible model client and
-the SiliconFlow endpoint. Use non-streaming, non-thinking mode
-(`LLM_ENABLE_THINKING=off`) unless the user explicitly requests another tested
-combination. Collect `SILICONFLOW_API_KEY` only through a secure local prompt;
-never persist it in the repository, logs, reports, or chat. This is a
-coding-agent test preference and does not change the official baseline, the
-competition runtime contract, or deployment model selection.
+For competition-agent tests, use the model, endpoint, streaming, thinking and
+sampling settings explicitly selected for the experiment. Reuse confirmed
+settings when continuing that experiment; ask once before paid calls if required
+settings remain unspecified. Use the existing OpenAI-compatible client and
+record the actual settings in the experiment configuration. Collect credentials
+through the agreed local method; read the clipboard only after the user confirms
+copying the key. Keep credentials in process memory and never persist them in
+the repository, logs, reports or chat. Reuse the maintained test entry point.
 
 When the user asks to invoke the local or competition agent for a test without
 specifying an arm or protocol, default to a controlled `AGENT_SKILLS=off` then

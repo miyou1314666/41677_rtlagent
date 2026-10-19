@@ -218,7 +218,13 @@ class RunArtifacts:
             required.add((base / category / name).resolve())
         if not required.issubset(records):
             raise ValueError("Archived verification manifest omits result evidence")
-        expected_inputs = self._input_signature(attempt["inputs"])
+        diagnostic_only = verification.get("diagnostic_only", False)
+        if diagnostic_only and (result.get("verification_scope") != "compile_elaborate"
+                                or result.get("success") is not False):
+            raise ValueError("Archived interface diagnostics cannot claim full verification")
+        checked_inputs = ([item for item in attempt["inputs"] if item["role"] == "rtl"]
+                          if diagnostic_only else attempt["inputs"])
+        expected_inputs = self._input_signature(checked_inputs)
         observed_inputs = self._input_signature(result.get("inputs", []))
         source_match = bool(observed_inputs) and observed_inputs == expected_inputs
         if verification.get("source_match") != source_match:
@@ -388,13 +394,14 @@ class RunArtifacts:
         _write_json(self.path / "result.json", self.summary)
         return attempt["verification_observation"]["path"]
 
-    def validate_stage_evidence(self, number, *, require_verification=False):
+    def validate_stage_evidence(self, number, *, require_verification=False,
+                                require_static=True, include_verification=False):
         """Revalidate structured observations before runtime candidate selection."""
         attempt = self._attempt(number)
         self._check_snapshot(attempt)
-        specifications = [
-            ("static_observation", "observations/static.json", "status"),
-        ]
+        specifications = []
+        if require_static or attempt.get("static_observation") is not None:
+            specifications.append(("static_observation", "observations/static.json", "status"))
         if require_verification:
             specifications.append(
                 ("verification_observation", "observations/vivado.json", "outcome"))
@@ -413,16 +420,32 @@ class RunArtifacts:
                     or value.get(state_field) != metadata.get(state_field)):
                 raise ValueError(f"Archived {key} does not match the candidate")
             values[key] = value
+        if include_verification and attempt.get("verification") is not None:
+            verification = self._check_verification(attempt)
+            if verification["source_match"]:
+                values["verification_report"] = json.loads(
+                    (self.path / verification["path"]).read_text(encoding="utf-8"))
         return values
 
-    def add_vivado_result(self, number, result):
+    def add_vivado_result(self, number, result, *, diagnostic_only=False):
         """Retain stage logs and artifacts; reject a result for different source files."""
         attempt = self._attempt(number)
         self._check_snapshot(attempt)
         if attempt["verification"] is not None:
             raise ValueError("This attempt already has a Vivado result")
         observed = result.get("inputs", [])
-        expected_inputs = self._input_signature(attempt["inputs"])
+        if diagnostic_only:
+            stage_names = [stage.get("name") for stage in result.get("stages", [])]
+            expected_stages = ["preflight", "compile", "elaborate"]
+            if (result.get("success") is not False
+                    or result.get("verification_scope") != "compile_elaborate"
+                    or result.get("status") not in ("unknown", "failed", "unavailable")
+                    or stage_names != expected_stages[:len(stage_names)]
+                    or result.get("artifacts")):
+                raise ValueError("Interface diagnostics require an unsuccessful, compile/elaborate-only report")
+        checked_inputs = ([item for item in attempt["inputs"] if item["role"] == "rtl"]
+                          if diagnostic_only else attempt["inputs"])
+        expected_inputs = self._input_signature(checked_inputs)
         observed_inputs = self._input_signature(observed)
         if observed and observed_inputs != expected_inputs:
             raise ValueError("Vivado result inputs do not match the archived candidate")
@@ -473,10 +496,75 @@ class RunArtifacts:
                                    "source_match": bool(observed),
                                    "files": files_path.relative_to(self.path).as_posix(),
                                    "files_sha256": _sha256(files_path)}
+        if diagnostic_only:
+            attempt["verification"]["diagnostic_only"] = True
         _write_json(self.path / "result.json", self.summary)
         return attempt["verification"]["path"]
 
-    def select_final(self, number, *, acceptance_note):
+    def validate_final_selection(self, number, *, verified):
+        """Validate a completed export before restoring its external output."""
+        attempt = self._attempt(number)
+        self._check_snapshot(attempt)
+        record = json.loads((self.path / "final/selection.json").read_text(encoding="utf-8"))
+        if (record.get("attempt") != number
+                or (record.get("verification_status") != "unverified") != verified):
+            raise ValueError("Final export belongs to another candidate or verification mode")
+        expected = {}
+        for item in attempt["inputs"]:
+            if not verified and item["role"] != "rtl":
+                continue
+            category = {"rtl": "rtl", "tb": "testbench", "xdc": "constraints"}[item["role"]]
+            path = f"final/{category}/{Path(item['path']).name}"
+            expected[path] = (item["role"], item["sha256"])
+        files = record.get("files", [])
+        actual = {item["path"]: (item["role"], item["sha256"]) for item in files}
+        if len(actual) != len(files) or actual != expected:
+            raise ValueError("Final export manifest does not match the selected snapshot")
+        for path, (_, digest) in expected.items():
+            source = (self.path / path).resolve()
+            if not source.is_relative_to(self.path) or _sha256(source) != digest:
+                raise ValueError("Final export changed after its hash was recorded")
+        if verified:
+            verification = self._check_verification(attempt)
+            if (record.get("vivado_result") != verification["path"]
+                    or record.get("vivado_result_sha256") != verification["sha256"]
+                    or record.get("verification_files_sha256") != verification["files_sha256"]):
+                raise ValueError("Final export does not match retained verification")
+        elif (record.get("static_status") != (attempt.get("static_observation") or {}).get("status", "not_run")
+              or record.get("verification_outcome") != (
+                  attempt.get("verification_observation") or {}).get("outcome", "not_run")):
+            raise ValueError("Unverified export conflicts with retained observations")
+        return record
+
+    def _selection_folder(self, number, *, verified, resume):
+        selected = self.summary["selected_attempt"]
+        mode = "verified" if verified else "unverified"
+        if selected is not None and (not resume or selected != number):
+            raise ValueError("A final candidate has already been selected")
+        folder = self.path / "final"
+        if folder.resolve() != folder:
+            raise ValueError("Final export directory is not canonical")
+        if (folder / "selection-record.json").exists():
+            raise ValueError("A publication record already exists")
+        if folder.exists() and (not resume or selected != number):
+            raise ValueError("Cannot resume an unowned final export")
+        if resume and selected is not None:
+            retained_mode = self.summary.get("selection_mode")
+            if retained_mode is None and (folder / "selection.json").is_file():
+                record = json.loads((folder / "selection.json").read_text(encoding="utf-8"))
+                retained_mode = "unverified" if record.get("verification_status") == "unverified" else "verified"
+            if retained_mode != mode:
+                raise ValueError("Cannot resume a different verification mode")
+        completed = False
+        if (folder / "selection.json").is_file():
+            self.validate_final_selection(number, verified=verified)
+            completed = True
+        # Keep ownership in this run before an interruptible copy begins.
+        self.summary.update(selected_attempt=number, selection_mode=mode)
+        folder.mkdir(exist_ok=resume)
+        return folder, completed
+
+    def select_final(self, number, *, acceptance_note, resume=False):
         """Publish a verified candidate only after an explicit requirement review."""
         attempt = self._attempt(number)
         self._check_snapshot(attempt)
@@ -485,10 +573,10 @@ class RunArtifacts:
             raise ValueError("Final candidate needs a successful matching Vivado result")
         if not acceptance_note.strip():
             raise ValueError("Record why the candidate meets the task requirements")
-        if self.summary["selected_attempt"] is not None:
-            raise ValueError("A final candidate has already been selected")
-        folder = self.path / "final"
-        folder.mkdir()
+        folder, completed = self._selection_folder(number, verified=True, resume=resume)
+        if completed:
+            _write_json(self.path / "result.json", self.summary)
+            return
         exported = []
         for item in attempt["inputs"]:
             source = self.path / item["path"]
@@ -506,24 +594,27 @@ class RunArtifacts:
         self.summary["selected_attempt"] = number
         _write_json(self.path / "result.json", self.summary)
 
-    def select_unverified(self, number, *, acceptance_note, allow_unverified=False):
+    def select_unverified(self, number, *, acceptance_note, allow_unverified=False,
+                          best_effort=False, resume=False):
         """Archive an explicit unverified publication without calling it verified."""
         if not allow_unverified:
             raise ValueError("Unverified publication requires explicit policy")
         attempt = self._attempt(number)
-        self._check_snapshot(attempt)
+        evidence = self.validate_stage_evidence(
+            number, require_static=not best_effort,
+            require_verification=attempt.get("verification_observation") is not None)
         static = attempt.get("static_observation") or {}
-        if static.get("status") != "passed":
+        if not best_effort and static.get("status") != "passed":
             raise ValueError("Unverified publication still requires passing static gates")
         verification = attempt.get("verification_observation") or {}
-        if verification.get("outcome") == "failed":
+        if not best_effort and verification.get("outcome") == "failed":
             raise ValueError("A failed candidate cannot be published")
         if not acceptance_note.strip():
             raise ValueError("Record the unverified publication scope")
-        if self.summary["selected_attempt"] is not None:
-            raise ValueError("A final candidate has already been selected")
-        folder = self.path / "final"
-        folder.mkdir()
+        folder, completed = self._selection_folder(number, verified=False, resume=resume)
+        if completed:
+            _write_json(self.path / "result.json", self.summary)
+            return
         exported = []
         for item in attempt["inputs"]:
             if item["role"] != "rtl":
@@ -537,6 +628,10 @@ class RunArtifacts:
         _write_json(folder / "selection.json", {"attempt": number,
                                                  "acceptance_note": acceptance_note,
                                                  "verification_status": "unverified",
+                                                 "best_effort": bool(best_effort),
+                                                 "static_status": static.get("status", "not_run"),
+                                                 "verification_outcome": verification.get("outcome", "not_run"),
+                                                 "issues": evidence.get("verification_observation", {}).get("issues", []),
                                                  "files": exported,
                                                  "selected_at_utc": datetime.now(timezone.utc).isoformat()})
         self.summary["selected_attempt"] = number

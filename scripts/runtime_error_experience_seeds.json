@@ -54,6 +54,7 @@
         "cause": "The candidate RTL contains an incomplete or malformed declaration or statement that the Vivado SystemVerilog compiler cannot parse.",
         "actions": [
           "Start with the first causal VRFC diagnostic and its retained candidate source location.",
+          "When a syntax diagnostic points at a case-item colon, inspect the preceding case item in the actual parent source: comments are not statements. If that item has no statement, provide the behavior required by the task. Only if it must perform no operation, use an explicit null statement (;) or an empty begin/end block. Do not assume every colon error has this cause, and do not change valid case items or intended cycle latency.",
           "Correct the smallest incomplete declaration or statement and its affected uses, preferably with a localized patch; preserve the exact public interface.",
           "For sequential RTL, compare affected state branches with the original task and parent. Preserve specified reset, cancellation, start, hold and completion priority; a branch that holds state can still block a lower-priority action. Do not preserve parent behavior that contradicts the task.",
           "If returning full source, retain unrelated parent branches and check simultaneous controls in affected states; a declaration diagnostic does not justify redesigning the controller.",
@@ -65,8 +66,7 @@
           "The failure is owned by the tool installation, environment, license, invocation or cancellation."
         ],
         "limitations": [
-          "The seed covers the recorded Vivado 2026.1 declaration-or-statement syntax class and must not be generalized to unrelated VRFC diagnostics.",
-          "Software regression validates extraction, matching and exclusion behavior; it does not claim a fresh live Vivado run on every closeout."
+          "Apply the case-item advice only after confirming a missing statement in the source. Syntax repair does not establish functional correctness."
         ],
         "verification_scope": [
           "compile",
@@ -77,7 +77,15 @@
           "evidence_refs": [
             "tests/fixtures/runtime_error_experience/evaluation.json"
           ]
-        }
+        },
+        "reviewed_amendments": [
+          {
+            "decision": "merged",
+            "reviewer": "Codex; explicitly authorized by project user",
+            "policy_version": "user-authorized-bounded-syntax-amendment-v1",
+            "evaluation_ref": "dataset:test/015_Qwen3-14B_single-task-development-tests/data/development/001_repair-format-recovery/retries/retry_007_error-memory107/audit/formal-promotion/review.json"
+          }
+        ]
       }
     },
     {
@@ -140,9 +148,7 @@
           "Environment, testbench, license or cancellation failures."
         ],
         "limitations": [
-          "Reviewed against Vivado 2026.1 and the Fodex static ANSI declaration check version 1.",
-          "No change to the design algorithm is justified by this diagnostic.",
-          "Software tests establish retrieval and exclusion, not model-quality improvement."
+          "No change to the design algorithm is justified by this diagnostic."
         ],
         "verification_scope": [
           "compile",

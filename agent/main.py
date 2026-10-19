@@ -1,11 +1,12 @@
 """Single-task competition entry point. Run with python3 -B -m agent.main."""
 
 import argparse
-import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import signal
+import tempfile
 import time
 import traceback
 import uuid
@@ -14,6 +15,7 @@ from agent import bootstrap, config
 from agent.run.workspace import Workspace
 from agent.run.artifacts import RunArtifacts
 from agent.run.events import Events
+from agent.run.publication import published_selection
 from agent.run.experience_review import (
     CandidateStoreError,
     DEFAULT_REVIEW_ROOT,
@@ -27,23 +29,6 @@ class Cancelled(BaseException):
 
 def _cancel(signum, frame):
     raise Cancelled("Solve cancelled or deadline reached")
-
-
-def _published_selection(output: Workspace, archive: RunArtifacts | None) -> dict | None:
-    """Recognize only this run's completed publication when handling an error."""
-    if archive is None:
-        return None
-    try:
-        record = json.loads((archive.path / "final/selection-record.json").read_text(encoding="utf-8"))
-        publication = record.get("publication", {})
-        digest = hashlib.sha256(output.path("solution.v").read_bytes()).hexdigest()
-        if (record.get("status") in ("published", "published_empty")
-                and publication.get("output_ref") == "solution.v"
-                and publication.get("output_hash") == "sha256:" + digest):
-            return record
-    except (OSError, ValueError, TypeError, AttributeError):
-        pass
-    return None
 
 
 def _record_candidate_collection(output: Workspace, archive: RunArtifacts | None,
@@ -122,6 +107,7 @@ def _retain_interruption(events: Events, archive: RunArtifacts | None, *,
 
 
 def main(argv=None):
+    entry_started = time.monotonic()
     # 命令行参数解析与输入输出路径校验
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path)
@@ -137,7 +123,6 @@ def main(argv=None):
     source, destination = args.input.resolve(), args.output.resolve()
     if destination == source or source.is_relative_to(destination) or destination.is_relative_to(source):
         parser.error("Input and output directories must be separate, non-nested roots")
-    entry_started = time.monotonic()
     destination.mkdir(parents=True, exist_ok=True)
 
     # 输出工作区初始化与历史结果隔离
@@ -155,16 +140,27 @@ def main(argv=None):
     previous_handlers = {}
     alarm_armed = False
     archive = None
+    runtime = None
+    scratch = None
+    previous_eda = os.environ.get("EDA_TMP")
     try:
         # 读取环境变量预算限制并注册高精度硬超时闹钟
         limits = config.limits_from_env()
         hard_deadline = entry_started + limits.deadline_s
+        inherited_value = os.environ.get("FODEX_HARD_DEADLINE_MONOTONIC")
+        if inherited_value is not None:
+            inherited_deadline = float(inherited_value)
+            if not math.isfinite(inherited_deadline):
+                raise ValueError("Invalid inherited deadline")
+            hard_deadline = min(hard_deadline, inherited_deadline)
         for name in ("SIGTERM", "SIGINT"):
             number = getattr(signal, name)
             previous_handlers[number] = signal.signal(number, _cancel)
         if hasattr(signal, "setitimer"):
             previous_handlers[signal.SIGALRM] = signal.signal(signal.SIGALRM, _cancel)
-            signal.setitimer(signal.ITIMER_REAL, max(hard_deadline - time.monotonic(), 0.001))
+            # Interrupt blocking work before the publication reserve is spent.
+            signal.setitimer(signal.ITIMER_REAL,
+                            max(hard_deadline - limits.reserve_s - time.monotonic(), 0.001))
             alarm_armed = True
 
         # 读取题目要求并初始化模型客户端与工具链
@@ -175,6 +171,10 @@ def main(argv=None):
         if not prompt.strip():
             raise ValueError("prompt.txt is empty")
         events.emit("read_task", "result", rc=0)
+        if previous_eda:
+            Path(previous_eda).mkdir(parents=True, exist_ok=True)
+        scratch = tempfile.TemporaryDirectory(prefix="fodex-task-", dir=previous_eda)
+        os.environ["EDA_TMP"] = scratch.name
         runtime = bootstrap.build_runtime(limits)
 
         # 构建运行归档并启动核心求解引擎
@@ -186,21 +186,43 @@ def main(argv=None):
 
     # 异常安全兜底与比赛契约保护
     except Cancelled as exc:
-        publication = _published_selection(output, archive)
+        if alarm_armed:
+            # SIGTERM may arrive before the work alarm. Replace that pending
+            # alarm with the hard boundary so recovery gets the reserved time.
+            signal.setitimer(signal.ITIMER_REAL,
+                            max(hard_deadline - time.monotonic(), 0.001))
+        publication = published_selection(output, archive.path if archive else None)
+        recovery_error = None
+        recovered = False
+        if publication is None and runtime is not None and archive is not None:
+            try:
+                runtime.recover_publication(archive=archive, output=output)
+            except (Exception, Cancelled) as error:
+                # One recovery attempt only. A second cancellation must not
+                # erase an atomic output that already matches its record.
+                recovery_error = type(error).__name__
+            publication = published_selection(output, archive.path if archive else None)
+            recovered = publication is not None
         if publication is None:
             output.write("solution.v", "")
         failure = _retain_interruption(
             events, archive, exception=exc, stop_reason="cancelled", cancelled=True,
             publication_preserved=publication is not None)
+        if recovery_error is not None:
+            failure["publication_recovery_error"] = recovery_error
         output.write("solve-result.json", json.dumps({
             "stop_reason": "cancelled", "official_level": None, "failure": failure,
             "archive": str(archive.path) if archive else None,
             "history_record": failure.get("history_record"),
             "publication_preserved": publication is not None,
+            "publication_recovered": recovered,
+            "selected_attempt": archive.summary["selected_attempt"] if publication else None,
+            "unverified_publication": (
+                publication["selection"]["unverified_publication"] if publication else False),
             "selection_record": (str(archive.path / "final/selection-record.json")
                                  if publication is not None and archive is not None else None)}))
     except Exception as exc:
-        publication = _published_selection(output, archive)
+        publication = published_selection(output, archive.path if archive else None)
         stop_reason = "post_publication_error" if publication else "error"
         failure = _retain_interruption(events, archive, exception=exc, stop_reason=stop_reason)
         if publication is None:
@@ -222,6 +244,14 @@ def main(argv=None):
             signal.signal(number, handler)
         _record_candidate_collection(output, archive, review_root)
         events.close()
+        if scratch is not None:
+            try:
+                scratch.cleanup()
+            finally:
+                if previous_eda is None:
+                    os.environ.pop("EDA_TMP", None)
+                else:
+                    os.environ["EDA_TMP"] = previous_eda
     return 0
 
 

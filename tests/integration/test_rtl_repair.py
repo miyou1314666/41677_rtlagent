@@ -12,8 +12,6 @@ from agent.run.events import Events
 from agent.run.workspace import Workspace
 from agent.solver.runtime import Limits, Runtime
 from agent.verification.base import ToolResult
-from tests.integration.test_configured_selftest import (
-    CONFIG, PORT_LIST, SelftestHarness)
 
 
 SOURCE = ("module TopModule(input clk, input [7:0] d, output [7:0] q);\n"
@@ -43,7 +41,8 @@ class RecordingModel:
 
 class RepairRuntimeTests(unittest.TestCase):
     def solve(self, replies, outcomes, *, rounds=3, skills_enabled=False,
-              deadline_s=360, allow_unverified=False):
+              deadline_s=360, allow_unverified=False, limits=None,
+              source_checker=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -77,9 +76,10 @@ class RepairRuntimeTests(unittest.TestCase):
             return ToolResult('passed' if passed else 'failed', diagnostic, not passed,
                               {'report': report})
 
-        runtime = Runtime(model, verify, Limits(rounds=rounds, deadline_s=deadline_s),
-                          selftest_mode='off', skills_enabled=skills_enabled,
-                          allow_unverified=allow_unverified)
+        runtime = Runtime(model, verify, limits or Limits(rounds=rounds, deadline_s=deadline_s),
+                          skills_enabled=skills_enabled,
+                          allow_unverified=allow_unverified,
+                          source_checker=source_checker)
         result = runtime.solve(prompt=PROMPT, interface=INTERFACE, output=output,
                                events=events, archive=archive)
         trace = [json.loads(line) for line in (root / 'trace.jsonl').read_text().splitlines()]
@@ -129,8 +129,19 @@ class RepairRuntimeTests(unittest.TestCase):
                                      for event in projections))
 
     def test_negative_literal_tool_repairs_all_static_evidence_before_model_retry(self):
+        def source_checker(path, **_kwargs):
+            source = path.read_text(encoding='utf-8')
+            digest = hashlib.sha256(source.encode()).hexdigest()
+            if source == BAD_LITERAL:
+                return ToolResult(
+                    'failed', 'slang rejected a malformed decimal literal', True,
+                    {'source_sha256': digest,
+                     'diagnostic_code': 'DiagCode(ExpectedToken)'})
+            return ToolResult('passed', 'slang accepted the repaired source',
+                              evidence={'source_sha256': digest})
+
         result, output, archive, model, calls, trace = self.solve(
-            [BAD_LITERAL], [(None, 'checked')])
+            [BAD_LITERAL], [(None, 'checked')], source_checker=source_checker)
 
         self.assertEqual(output.read('solution.v'), CORRECT_LITERAL)
         self.assertEqual(result['selected_attempt'], 2)
@@ -163,14 +174,16 @@ class RepairRuntimeTests(unittest.TestCase):
         probe = json.loads((archive.path / 'repairs/002-declarations.json').read_text())
         self.assertEqual(len(probe['edits']), 2)
 
-    def test_failed_tool_child_is_not_published_even_with_unverified_policy(self):
+    def test_failed_tool_child_is_only_a_best_effort_fallback(self):
         result, output, archive, model, calls, _ = self.solve(
             [SOURCE], [('compile', MISSING), ('compile', SYNTAX)],
             rounds=2, allow_unverified=True)
         self.assertEqual(calls, [SOURCE, CORRECT])
         self.assertEqual(len(model.calls), 1)
-        self.assertEqual(output.read('solution.v'), '')
-        self.assertIsNone(result['selected_attempt'])
+        self.assertEqual(output.read('solution.v'), CORRECT)
+        self.assertEqual(result['selected_attempt'], 2)
+        self.assertTrue(result['unverified_publication'])
+        self.assertEqual(result['verification'], 'failed')
         self.assertEqual(len(archive.summary['attempts']), 2)
 
     def test_tool_failure_returns_to_the_model_with_the_child_as_parent(self):
@@ -197,14 +210,20 @@ class RepairRuntimeTests(unittest.TestCase):
         for stage, cap in (('compile', 45.0), ('synthesize', 90.0)):
             with self.subTest(stage=stage):
                 result, _, archive, model, calls, _ = self.solve(
-                    [SOURCE, CORRECT], [(stage, SYNTAX), (None, 'checked')])
+                    [SOURCE, CORRECT], [(stage, SYNTAX), (None, 'checked')],
+                    limits=Limits(max_tokens=8192, repair_compile_timeout_s=45, repair_other_timeout_s=90))
                 self.assertEqual(result['selected_attempt'], 2)
                 self.assertIn('ONLY one complete verilog code fence', model.calls[1][0][0]['content'])
-                self.assertEqual(model.calls[1][1]['timeout'], cap)
+                # Preparing/recording the call consumes its allowance too.
+                self.assertGreater(model.calls[1][1]['timeout'], 0)
+                self.assertLessEqual(model.calls[1][1]['timeout'], cap)
                 self.assertEqual(model.calls[1][1]['max_tokens'], 8192)
                 self.assertEqual(calls, [SOURCE, CORRECT])
                 record = json.loads((archive.path / 'calls/002.json').read_text())
-                self.assertEqual(record['timeout_s'], cap)
+                self.assertEqual(record['timeout_s'], model.calls[1][1]['timeout'])
+                generation = json.loads((archive.path /
+                    'attempts/attempt_002/generation.json').read_text())
+                self.assertEqual(generation['parameters']['timeout_s'], model.calls[1][1]['timeout'])
 
     def test_model_repair_reserves_time_and_does_not_start_when_it_cannot(self):
         result, output, _, model, _, trace = self.solve(
@@ -232,27 +251,12 @@ class RepairRuntimeTests(unittest.TestCase):
         self.assertNotIn('ONLY one complete verilog code fence', model.calls[1][0][0]['content'])
         self.assertIn('ONLY one complete verilog code fence', model.calls[2][0][0]['content'])
         self.assertIn(source, model.calls[2][0][-1]['content'])
+        recovery = model.calls[2][0][-1]['content']
+        self.assertIn(SYNTAX, recovery)
+        self.assertIn('was rejected and was not applied', recovery)
+        self.assertIn('patch context does not exactly match', recovery)
         self.assertEqual(len(archive.summary['attempts']), 2)
         self.assertEqual(calls, [source, corrected])
         rejected = [event for event in trace if event['tool'] == 'extract_rtl'
                     and event.get('rc') == 1]
         self.assertEqual(len(rejected), 1)
-
-
-class FrozenTestbenchRepairTests(SelftestHarness, unittest.TestCase):
-    def test_declaration_tool_preserves_the_frozen_testbench_and_configuration(self):
-        source = (PORT_LIST + '\n always @(posedge clk) q <= d;\n'
-                  ' assign ack = req; assign pulse = q[0];\nendmodule\n')
-        failed = ToolResult('failed', MISSING, True, {'statuses': {'compile': False}})
-        result, output, model, archive, _, calls, trace, _ = self.solve(
-            [source, json.dumps(CONFIG)], outcomes=[failed, ToolResult('passed', 'checked')])
-        self.assertEqual(result['selected_attempt'], 2)
-        self.assertEqual(len(model.calls), 2)  # One RTL call, one configuration call.
-        self.assertEqual(len(self.config_calls(model)), 1)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0][1].sha256, calls[1][1].sha256)
-        self.assertEqual(calls[0][1].config_sha256, calls[1][1].config_sha256)
-        self.assertIn('output reg [2:0] q', calls[1][0])
-        identities = [(archive.path / f'attempts/attempt_{n:03d}/selftest-config.json').read_bytes()
-                      for n in (1, 2)]
-        self.assertEqual(identities[0], identities[1])

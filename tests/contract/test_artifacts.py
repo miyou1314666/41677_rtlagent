@@ -3,13 +3,169 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from agent.run.artifacts import RunArtifacts
 
 
 class RunArtifactsTests(unittest.TestCase):
+    def _publication_archive(self, root):
+        first, design = root / "first.sv", root / "design.sv"
+        first.write_text("package first_pkg; endpackage\n", encoding="utf-8")
+        archive = RunArtifacts(root / "runs", "publication", {"problem": "Preserve candidates"})
+        numbers = []
+        for version in range(2):
+            design.write_text(f"module design; wire candidate_{version}; endmodule\n", encoding="utf-8")
+            number = archive.add_attempt(rtl=[first, design])
+            attempt = archive.summary["attempts"][number - 1]
+            archive.add_static_observation(number, {
+                "attempt_id": attempt["attempt_id"],
+                "candidate_hash": "sha256:" + attempt["candidate_hash"], "status": "passed"})
+            archive.add_vivado_result(number, {
+                "success": True,
+                "inputs": [{"role": item["role"], "sha256": item["sha256"]}
+                           for item in attempt["inputs"]],
+                "stages": [], "artifacts": {}})
+            numbers.append(number)
+        return archive, numbers
+
+    def _select_publication(self, archive, number, *, verified, resume=False):
+        if verified:
+            archive.select_final(number, acceptance_note="Recorded verified scope", resume=resume)
+        else:
+            archive.select_unverified(number, acceptance_note="Recorded unverified scope",
+                                      allow_unverified=True, best_effort=True, resume=resume)
+
+    def test_publication_without_resume_still_rejects_repeated_selection(self):
+        for verified in (False, True):
+            with self.subTest(verified=verified), tempfile.TemporaryDirectory() as directory:
+                archive, (number, _) = self._publication_archive(Path(directory))
+                self._select_publication(archive, number, verified=verified)
+                record = (archive.path / "final/selection.json").read_bytes()
+                with self.assertRaisesRegex(ValueError, "already been selected"):
+                    self._select_publication(archive, number, verified=verified)
+                self.assertEqual((archive.path / "final/selection.json").read_bytes(), record)
+
+    def test_interrupted_export_resumes_same_candidate_from_intact_snapshot(self):
+        copy = shutil.copy2
+        for verified in (False, True):
+            with self.subTest(verified=verified), tempfile.TemporaryDirectory() as directory:
+                archive, (number, _) = self._publication_archive(Path(directory))
+                copies = 0
+
+                def interrupt_second_copy(source, destination):
+                    nonlocal copies
+                    copies += 1
+                    if copies == 2:
+                        Path(destination).write_bytes(b"incomplete copy")
+                        raise KeyboardInterrupt("interrupted export")
+                    return copy(source, destination)
+
+                with patch("agent.run.artifacts.shutil.copy2", side_effect=interrupt_second_copy):
+                    with self.assertRaisesRegex(KeyboardInterrupt, "interrupted export"):
+                        self._select_publication(archive, number, verified=verified)
+                self.assertEqual(archive.summary["selected_attempt"], number)
+                self.assertFalse((archive.path / "final/selection.json").exists())
+                self.assertEqual((archive.path / "final/rtl/1_design.sv").read_bytes(), b"incomplete copy")
+
+                self._select_publication(archive, number, verified=verified, resume=True)
+
+                record = archive.validate_final_selection(number, verified=verified)
+                self.assertEqual(record["attempt"], number)
+                for item in archive.summary["attempts"][number - 1]["inputs"]:
+                    exported = archive.path / "final/rtl" / Path(item["path"]).name
+                    self.assertEqual(exported.read_bytes(), (archive.path / item["path"]).read_bytes())
+                persisted = json.loads((archive.path / "result.json").read_text(encoding="utf-8"))
+                self.assertEqual(persisted["selected_attempt"], number)
+
+    def test_resume_cannot_switch_candidate_or_verification_mode(self):
+        for verified in (False, True):
+            for completed in (False, True):
+                with self.subTest(verified=verified, completed=completed), \
+                        tempfile.TemporaryDirectory() as directory:
+                    archive, (number, other) = self._publication_archive(Path(directory))
+                    if completed:
+                        self._select_publication(archive, number, verified=verified)
+                    else:
+                        with patch("agent.run.artifacts.shutil.copy2", side_effect=KeyboardInterrupt()):
+                            with self.assertRaises(KeyboardInterrupt):
+                                self._select_publication(archive, number, verified=verified)
+                    with self.assertRaisesRegex(ValueError, "already been selected"):
+                        self._select_publication(archive, other, verified=verified, resume=True)
+                    with self.assertRaisesRegex(ValueError, "different verification mode"):
+                        self._select_publication(archive, number, verified=not verified, resume=True)
+                    self.assertEqual(archive.summary["selected_attempt"], number)
+
+    def test_completed_export_resume_preserves_record_without_recopied_files(self):
+        for verified in (False, True):
+            with self.subTest(verified=verified), tempfile.TemporaryDirectory() as directory:
+                archive, (number, _) = self._publication_archive(Path(directory))
+                self._select_publication(archive, number, verified=verified)
+                original = (archive.path / "final/selection.json").read_bytes()
+                with patch("agent.run.artifacts.shutil.copy2") as copy:
+                    self._select_publication(archive, number, verified=verified, resume=True)
+                copy.assert_not_called()
+                self.assertEqual((archive.path / "final/selection.json").read_bytes(), original)
+                archive.record_selection({"schema_version": 1, "status": "published"})
+                with self.assertRaisesRegex(ValueError, "publication record already exists"):
+                    self._select_publication(archive, number, verified=verified, resume=True)
+
+    def test_tampered_final_files_or_selection_record_cannot_be_resumed(self):
+        for verified in (False, True):
+            for target in ("rtl", "manifest", "attempt", "verification_mode", "evidence"):
+                with self.subTest(verified=verified, target=target), \
+                        tempfile.TemporaryDirectory() as directory:
+                    archive, (number, other) = self._publication_archive(Path(directory))
+                    self._select_publication(archive, number, verified=verified)
+                    path = archive.path / "final/selection.json"
+                    record = json.loads(path.read_text(encoding="utf-8"))
+                    if target == "rtl":
+                        (archive.path / record["files"][0]["path"]).write_bytes(b"changed final source")
+                    else:
+                        if target == "manifest":
+                            record["files"][0]["sha256"] = "0" * 64
+                        elif target == "attempt":
+                            record["attempt"] = other
+                        elif target == "verification_mode":
+                            if verified:
+                                record["verification_status"] = "unverified"
+                            else:
+                                del record["verification_status"]
+                        elif verified:
+                            record["vivado_result_sha256"] = "0" * 64
+                        else:
+                            record["verification_outcome"] = "passed"
+                        path.write_text(json.dumps(record), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        self._select_publication(archive, number, verified=verified, resume=True)
+
+    def test_compile_diagnostics_bind_rtl_without_claiming_to_check_frozen_testbench(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rtl, tb = root / "dut.sv", root / "tb.sv"
+            rtl.write_text("module dut(input bit a); endmodule", encoding="utf-8")
+            tb.write_text("module tb; endmodule", encoding="utf-8")
+            archive = RunArtifacts(root / "runs", "diagnostic", {"problem": "Check interface"})
+            attempt = archive.add_attempt(rtl=[rtl], testbench=[tb])
+            report = {"status": "unknown", "success": False,
+                      "verification_scope": "compile_elaborate",
+                      "inputs": [{"role": "rtl", "sha256": hashlib.sha256(rtl.read_bytes()).hexdigest()}],
+                      "stages": [], "artifacts": {}}
+            with self.assertRaisesRegex(ValueError, "do not match"):
+                archive.add_vivado_result(attempt, report)
+            with self.assertRaisesRegex(ValueError, "do not match"):
+                archive.add_vivado_result(attempt, {**report, "inputs": [
+                    {"role": "rtl", "sha256": "0" * 64}]}, diagnostic_only=True)
+            with self.assertRaisesRegex(ValueError, "compile/elaborate-only"):
+                archive.add_vivado_result(attempt, {**report, "success": True}, diagnostic_only=True)
+            archive.add_vivado_result(attempt, report, diagnostic_only=True)
+            with self.assertRaisesRegex(ValueError, "successful matching"):
+                archive.select_final(attempt, acceptance_note="Compilation alone is insufficient")
+            self.assertFalse((archive.path / "final").exists())
+
     def test_verified_candidate_and_testbench_origin_reach_final(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -139,6 +295,63 @@ class RunArtifactsTests(unittest.TestCase):
             path.write_text("{}", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "changed after its hash"):
                 archive.validate_stage_evidence(attempt)
+
+    def test_best_effort_requires_explicit_policy_and_preserves_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rtl = root / "design.sv"
+            rtl.write_text("module design; endmodule\n", encoding="utf-8")
+            archive = RunArtifacts(root / "runs", "fallback", {"problem": "requirement"})
+            number = archive.add_attempt(rtl=[rtl])
+            identity = {"attempt_id": "attempt_001", "candidate_hash": "sha256:" +
+                        archive.summary["attempts"][0]["candidate_hash"]}
+            archive.add_static_observation(number, {**identity, "status": "failed"})
+            with self.assertRaisesRegex(ValueError, "explicit policy"):
+                archive.select_unverified(number, acceptance_note="fallback", best_effort=True)
+            with self.assertRaisesRegex(ValueError, "passing static"):
+                archive.select_unverified(number, acceptance_note="fallback", allow_unverified=True)
+            archive.select_unverified(number, acceptance_note="fallback", allow_unverified=True,
+                                      best_effort=True)
+            record = json.loads((archive.path / "final/selection.json").read_text())
+            self.assertEqual(record["static_status"], "failed")
+            self.assertEqual(record["verification_status"], "unverified")
+
+    def test_best_effort_cannot_bypass_snapshot_or_observation_integrity(self):
+        for target in ("source", "observation"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                rtl = root / "design.sv"
+                rtl.write_text("module design; endmodule\n", encoding="utf-8")
+                archive = RunArtifacts(root / "runs", "tamper", {"problem": "requirement"})
+                number = archive.add_attempt(rtl=[rtl])
+                record = archive.summary["attempts"][0]
+                archive.add_static_observation(number, {
+                    "attempt_id": record["attempt_id"], "candidate_hash": "sha256:" + record["candidate_hash"],
+                    "status": "failed"})
+                path = (archive.attempt_path(number) if target == "source" else
+                        archive.path / record["static_observation"]["path"])
+                path.write_text("changed", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "changed after its hash"):
+                    archive.select_unverified(number, acceptance_note="fallback", allow_unverified=True,
+                                              best_effort=True)
+                self.assertFalse((archive.path / "final").exists())
+
+    def test_unbound_report_is_excluded_from_selection_progress(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rtl = root / "design.sv"
+            rtl.write_text("module design; endmodule\n", encoding="utf-8")
+            archive = RunArtifacts(root / "runs", "unbound", {"problem": "requirement"})
+            number = archive.add_attempt(rtl=[rtl])
+            archive.add_vivado_result(number, {"success": False, "inputs": [], "stages": []})
+            evidence = archive.validate_stage_evidence(
+                number, require_static=False, include_verification=True)
+            self.assertNotIn("verification_report", evidence)
+            archive.select_unverified(number, acceptance_note="unchecked fallback",
+                                      allow_unverified=True, best_effort=True)
+            record = json.loads((archive.path / "final/selection.json").read_text())
+            self.assertEqual(record["verification_status"], "unverified")
+            self.assertEqual(record["static_status"], "not_run")
 
     def test_testbench_can_be_frozen_once_after_static_and_before_verification(self):
         with tempfile.TemporaryDirectory() as directory:

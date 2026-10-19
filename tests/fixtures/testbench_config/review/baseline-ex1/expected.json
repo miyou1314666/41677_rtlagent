@@ -1,8 +1,0 @@
-{
-  "basis": "T02 §2.1 正例基线：ex1 逐字节副本必须 passed 且 0 条目（控制例，防止后续修复把合法配置也拒掉）。",
-  "defect": "control",
-  "findings": [],
-  "reason": "T02 frozen positive",
-  "rule_ids": [],
-  "status": "passed"
-}

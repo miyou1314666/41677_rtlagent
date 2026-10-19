@@ -6,6 +6,11 @@ from agent.tools import rtl
 from agent.tools.rtl import code_tokens
 
 
+def interface_ports(source: str, top: str):
+    """Expose the shared, bounded public-interface reader to the solver."""
+    return rtl.interface_ports(source, top)
+
+
 # 纯文本快速完整性检查：验证 module 声明合法性与 module/endmodule 数量闭合平衡
 def complete_module_text(code: str) -> bool:
     # 注释或字符串里出现的 module/endmodule 不算模块，先排除它们再计数。
@@ -26,13 +31,21 @@ def review_text(code: str, prompt: str, interface: str, top: str, *, features=()
             rtl.check_counter_transition_pulse(code, prompt, top, features))
 
 
-def review_semantics(code: str, prompt: str, top: str, *, features=()):
+def review_semantics(code: str, prompt: str, top: str, *, features=(), source_result=None):
     """Run conservative requirement-triggered source hazards after interface review."""
+    source_checks = (("slang", source_result),) if source_result is not None else ()
+    if any(result.status != "passed" for _, result in source_checks):
+        # Semantic patterns assume well-formed scopes. Do not derive secondary
+        # behavioral diagnoses from a structurally broken candidate.
+        return source_checks
+    scoped = rtl.module_code_view(code, top)
+    if scoped is None:
+        return source_checks
+    code = scoped
     checks = (
-        ("source_delimiters", rtl.check_source_delimiters(code)),
-        ("invalid_procedural_syntax", rtl.check_invalid_procedural_syntax(code)),
+        *source_checks,
         ("transparent_latch_structure",
-         rtl.check_transparent_latch_structure(code, prompt)),
+         rtl.check_transparent_latch_structure(code, prompt, features)),
         ("uncommitted_next_state",
          rtl.check_uncommitted_next_state(code, features)),
         ("one_cycle_done_pulse_clear",

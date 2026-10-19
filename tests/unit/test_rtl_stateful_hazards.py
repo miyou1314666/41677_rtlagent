@@ -13,7 +13,6 @@ from agent.tools.rtl import (
     check_handshake_timeout_progress,
     check_handshake_timeout_busy_hold,
     check_handshake_timeout_limit_use,
-    check_invalid_procedural_syntax,
     check_memory_read_write_exclusion,
     check_mixed_output_drivers,
     check_one_cycle_done_pulse_clear,
@@ -33,23 +32,12 @@ from agent.tools.rtl import (
     check_transparent_latch_structure,
     check_uncommitted_next_state,
     check_retry_undriven_state,
-    check_source_delimiters,
     check_two_entry_fifo_structure,
 )
 from agent.verification.rtl import review_semantics
 
 
 class StatefulHazardTests(unittest.TestCase):
-    def test_unmatched_literal_delimiter_is_repairable_source_error(self):
-        bad = ("module TopModule(input logic a, output logic y);\n"
-               "always_comb if ((a) == 1'b1)) y = 1'b1;\nendmodule\n")
-        result = check_source_delimiters(bad)
-        self.assertEqual(result.status, "failed")
-        self.assertEqual(result.evidence["diagnostic_code"],
-                         "FODEX-STATIC-DELIMITER-001")
-        self.assertEqual(check_source_delimiters(
-            bad.replace("1'b1))", "1'b1)" )).status, "passed")
-
     def test_synchronous_reset_rejects_reset_edge_in_event_control(self):
         prompt = "rst_n is an active-low synchronous reset. All state uses clk."
         bad = ("module TopModule(input logic clk, input logic rst_n, output logic q);\n"
@@ -200,35 +188,6 @@ endmodule
             controller, controller_prompt, "TopModule", ["sequential"]).status,
             "failed")
 
-    def test_invalid_procedural_syntax_is_repairable_before_vivado(self):
-        bad_latch = (
-            "module TopModule(input logic rst_n, gate, d, output logic q);\n"
-            "always_latch @(rst_n or gate or d) begin "
-            "if (!rst_n) q <= 0; else if (gate) q <= d; end\nendmodule\n")
-        latch = check_invalid_procedural_syntax(bad_latch)
-        self.assertEqual(latch.status, "failed")
-        self.assertEqual(latch.evidence["diagnostic_code"],
-                         "FODEX-STATIC-ALWAYS-EVENT-001")
-        good_latch = bad_latch.replace("always_latch @(rst_n or gate or d)",
-                                       "always_latch")
-        self.assertEqual(check_invalid_procedural_syntax(good_latch).status,
-                         "passed")
-
-        bad_literal = (
-            "module TopModule(input logic signed [7:0] a, "
-            "output logic signed [7:0] y);\n"
-            "always_comb if (a < 8'd-128) y = -8'sd128; else y = a;\nendmodule\n")
-        literal = check_invalid_procedural_syntax(bad_literal)
-        self.assertEqual(literal.status, "failed")
-        self.assertEqual(literal.evidence["diagnostic_code"],
-                         "FODEX-STATIC-NEGATIVE-LITERAL-001")
-        self.assertIn("`-9'sd128`", literal.summary)
-        self.assertEqual(check_invalid_procedural_syntax(
-            bad_literal.replace("8'd-128", "-9'sd128")).status, "passed")
-        wide_literal = check_invalid_procedural_syntax(
-            bad_literal.replace("8'd-128", "16'sd-128"))
-        self.assertIn("`-16'sd128`", wide_literal.summary)
-
     def test_transparent_latch_rejects_edge_triggered_gate_substitution(self):
         prompt = (
             "Implement an active-high transparent eight-bit latch with an "
@@ -239,7 +198,8 @@ endmodule
             "output logic [7:0] q);\n"
             "always @(posedge gate or negedge rst_n) begin "
             "if (!rst_n) q <= '0; else q <= d; end\nendmodule\n")
-        result = check_transparent_latch_structure(bad, prompt)
+        result = check_transparent_latch_structure(
+            bad, prompt, ["level_sensitive_storage"])
         self.assertEqual(result.status, "failed")
         self.assertEqual(result.evidence["diagnostic_code"],
                          "FODEX-STATIC-LATCH-EDGE-001")
@@ -248,13 +208,15 @@ endmodule
             "always @(posedge gate or negedge rst_n) begin if (!rst_n) q <= '0; else q <= d;",
             "always_latch begin if (!rst_n) q <= '0; else if (gate) q <= d;")
         self.assertEqual(
-            check_transparent_latch_structure(good, prompt).status, "passed")
+            check_transparent_latch_structure(
+                good, prompt, ["level_sensitive_storage"]).status, "passed")
         generic = good.replace(
             "always_latch", "always @(rst_n or gate or d)")
         self.assertEqual(
-            check_transparent_latch_structure(generic, prompt).status, "passed")
+            check_transparent_latch_structure(
+                generic, prompt, ["level_sensitive_storage"]).status, "passed")
         self.assertIsNone(check_transparent_latch_structure(
-            bad, "Implement an edge-triggered register."))
+            bad, "Implement an edge-triggered register.", []))
 
     def test_fsm_next_state_must_be_committed(self):
         bad = """module TopModule(input logic clk, start, output logic busy);
@@ -672,10 +634,9 @@ endmodule
             two_processes, "TopModule").status, "failed")
         two_process_result = check_mixed_output_drivers(
             two_processes, "TopModule")
-        self.assertIn("one `always_ff`", two_process_result.summary)
-        self.assertIn("delete writes to those signals from `always_comb`",
-                      two_process_result.summary)
-        self.assertIn("one-cycle pulse", two_process_result.summary)
+        self.assertIn("Signals have conflicting owners", two_process_result.summary)
+        self.assertIn("`q`", two_process_result.summary)
+        self.assertIn("one driver and one state owner", two_process_result.summary)
         aliased_two_processes = (
             "module TopModule(input logic clk, input logic d, output logic q);\n"
             "logic q_reg; assign q = q_reg;\n"
@@ -691,7 +652,7 @@ endmodule
         internal_result = check_mixed_output_drivers(
             internal_two_processes, "TopModule")
         self.assertEqual(internal_result.status, "failed")
-        self.assertIn("retained internal signal `state_reg`",
+        self.assertIn("internal signal `state_reg`",
                       internal_result.summary)
         repeated_self_assignments = (
             "module TopModule(input logic clk, input logic d, "
@@ -1056,11 +1017,9 @@ endmodule
             "busy <= 1; end\nendmodule\n")
         undeclared_result = check_retry_undriven_state(
             undeclared, "TopModule", ["retry_controller"])
-        self.assertEqual(undeclared_result.status, "failed")
-        self.assertEqual(undeclared_result.evidence["diagnostic_code"],
-                         "FODEX-STATIC-RETRY-UNDECLARED-001")
+        self.assertIsNone(undeclared_result)
 
-    def test_retry_public_outputs_cannot_lag_nonblocking_shadow_state(self):
+    def test_registered_retry_reads_are_advisory_without_latency_proof(self):
         bad = (
             "module TopModule(input logic clk, output logic busy, "
             "output logic [2:0] attempts_used, wait_count, output logic success_out);\n"
@@ -1071,9 +1030,9 @@ endmodule
             "wait_count <= current_wait_count; end\nendmodule\n")
         result = check_retry_public_state_ownership(
             bad, "TopModule", ["retry_controller"])
-        self.assertEqual(result.status, "failed")
-        self.assertEqual(result.evidence["diagnostic_code"],
-                         "FODEX-STATIC-RETRY-PUBLIC-MIRROR-001")
+        self.assertEqual(result.status, "passed")
+        self.assertTrue(result.evidence["advisory"])
+        self.assertFalse(result.retryable)
         self.assertIn("`busy`", result.summary)
         self.assertIn("`attempts_used`", result.summary)
         self.assertIn("`wait_count`", result.summary)
@@ -1090,10 +1049,12 @@ endmodule
 
     def test_retry_count_starting_at_one_cannot_compare_strictly_with_retry_limit(self):
         prompt = ("max_retries means retries after the initial attempt, so issue exactly "
-                  "1 + max_retries attempts.")
-        bad = ("module TopModule(input logic clk);\n"
+                  "1 + max_retries attempts. retry_count counts all attempts, "
+                  "including the initial attempt.")
+        bad = ("module TopModule(input logic clk, input logic [2:0] max_retries);\n"
                "logic [2:0] retry_count, max_retries_latched;\n"
                "always_ff @(posedge clk) begin\n"
+               "  max_retries_latched <= max_retries;\n"
                "  retry_count <= 3'b001;\n"
                "  if (retry_count < max_retries_latched) retry_count <= retry_count + 1;\n"
                "end\nendmodule\n")
@@ -1104,13 +1065,13 @@ endmodule
                          "FODEX-STATIC-RETRY-BOUND-001")
         good = bad.replace("retry_count < max_retries_latched",
                            "retry_count <= max_retries_latched")
-        self.assertEqual(check_retry_attempt_bound(
-            good, prompt, ["retry_controller"]).status, "passed")
+        self.assertIsNone(check_retry_attempt_bound(
+            good, prompt, ["retry_controller"]))
         commuted = bad.replace(
             "retry_count < max_retries_latched",
             "retry_count < (3'd1 + max_retries_latched)")
-        self.assertEqual(check_retry_attempt_bound(
-            commuted, prompt, ["retry_controller"]).status, "passed")
+        self.assertIsNone(check_retry_attempt_bound(
+            commuted, prompt, ["retry_controller"]))
         extra_retry = commuted.replace(
             "retry_count < (3'd1 + max_retries_latched)",
             "retry_count <= (3'd1 + max_retries_latched)")
@@ -1119,12 +1080,12 @@ endmodule
         self.assertEqual(extra_result.status, "failed")
         self.assertEqual(extra_result.evidence["diagnostic_code"],
                          "FODEX-STATIC-RETRY-BOUND-001")
-        self.assertIn("one extra retry", extra_result.summary)
+        self.assertIn("R=0", extra_result.summary)
         pulse_only = (
             "module TopModule(input logic clk, output logic attempt_pulse);\n"
             "always_ff @(posedge clk) attempt_pulse <= 1'b1;\nendmodule\n")
-        self.assertEqual(check_retry_attempt_bound(
-            pulse_only, prompt, ["retry_controller"]).status, "passed")
+        self.assertIsNone(check_retry_attempt_bound(
+            pulse_only, prompt, ["retry_controller"]))
         shadow = bad.replace(
             "retry_count <= 3'b001;",
             "logic_placeholder <= 3'b001;").replace(
@@ -1132,18 +1093,17 @@ endmodule
             "retry_count < (max_retries_latched + 1)")
         shadow_result = check_retry_attempt_bound(
             shadow, prompt, ["retry_controller"])
-        self.assertEqual(shadow_result.status, "failed")
-        self.assertEqual(shadow_result.evidence["diagnostic_code"],
-                         "FODEX-STATIC-RETRY-COUNT-INIT-001")
+        self.assertIsNone(shadow_result)
         mirrored_public = bad.replace(
             "retry_count", "current_attempts_used").replace(
-            "module TopModule(input logic clk);",
-            "module TopModule(input logic clk, output logic [2:0] attempts_used);")
+            "input logic [2:0] max_retries);",
+            "input logic [2:0] max_retries, output logic [2:0] attempts_used);")
         mirror_result = check_retry_attempt_bound(
-            mirrored_public, prompt, ["retry_controller"])
+            mirrored_public, prompt.replace("retry_count", "current_attempts_used"),
+            ["retry_controller"])
         self.assertEqual(mirror_result.status, "failed")
         self.assertEqual(mirror_result.evidence["diagnostic_code"],
-                         "FODEX-STATIC-RETRY-COUNT-MIRROR-001")
+                         "FODEX-STATIC-RETRY-BOUND-001")
 
         timeout_only = (
             "module TopModule(input logic clk, input logic [2:0] timeout_limit, "
@@ -1153,10 +1113,7 @@ endmodule
             "endmodule\n")
         missing = check_retry_attempt_bound(
             timeout_only, prompt, ["retry_controller"])
-        self.assertEqual(missing.status, "failed")
-        self.assertEqual(missing.evidence["diagnostic_code"],
-                         "FODEX-STATIC-RETRY-PATH-MISSING-001")
-        self.assertNotIn("wait_count`, but that used-attempt", missing.summary)
+        self.assertIsNone(missing)
 
     def test_retry_controller_must_latch_both_explicit_limits(self):
         prompt = "Accepted start latches both limits for the active transaction."

@@ -1,1 +1,0 @@
-A two-state rising-edge machine has asynchronous active-low zero reset. Its transition condition shifts input i left by input i, then treats the result as a flag. It holds by default. Output q is committed encoded state. Only input values determine the transition.

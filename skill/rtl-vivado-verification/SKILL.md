@@ -1,6 +1,6 @@
 ---
 name: rtl-vivado-verification
-description: Execute the current DUT-only or frozen-self-test Vivado path for a statically passing candidate and map retained tool evidence into a bounded VerificationObservation.
+description: Execute the current DUT-only Vivado path for a statically passing candidate and map retained tool evidence into a bounded VerificationObservation.
 ---
 
 # RTL Vivado Verification
@@ -11,23 +11,17 @@ gates. The host invokes one configured verifier for that attempt.
 ## Attempt Plan
 
 Before invocation, the runtime writes `verification-plan.json` containing the
-attempt ID and candidate hash, verifier identity, DUT top, stage names, optional
-testbench origin/hash, latch policy and remaining total timeout. Its plan ID is a
+attempt ID and candidate hash, verifier identity, DUT top, stage names, a null
+testbench field, latch policy and remaining total timeout. Its plan ID is a
 short SHA-256-derived identity over those fields.
 
 The current plan does not record language mode, Vivado version, FPGA part, clock
 constraints or XDC identity. Those settings must be read from the retained tool
 report and scripts when present; do not claim they were frozen by the plan.
 
-The plan selects one of two paths:
-
-- DUT-only: `preflight`, `compile`, `elaborate`, `synthesize`.
-- Frozen self-test: `preflight`, `compile`, `elaborate`, `simulate`,
-  `synthesize`.
-
-The same frozen testbench artifact is reused across a repair chain. The current
-defaults in both built-in paths are Vivado `2026.1` and part
-`xczu3eg-sbva484-1-e`.
+The plan runs `preflight`, `compile`, `elaborate`, and `synthesize`.
+The current defaults are Vivado `2026.1` and part `xczu3eg-sbva484-1-e`.
+The competition runtime does not generate or execute a self-testbench.
 
 ## Current DUT-only Path
 
@@ -40,21 +34,6 @@ During synthesis it adds a 5 ns clock only to input ports named exactly `clk` or
 `clock`. It does not consume a task XDC. A pass establishes tool acceptance for
 the executed compile/elaborate/synthesis path; its report explicitly leaves
 functional correctness unverified.
-
-## Current Frozen-Self-Test Path
-
-When a frozen testbench and simulation verifier are available, the flow stages
-the DUT and testbench, checks Vivado version/part, compiles both, elaborates the
-testbench top, runs `xsim` with a required pass marker and waveform artifacts,
-then synthesizes the DUT. It records utilization, timing, DRC, synthesized RTL
-and a checkpoint.
-
-The runtime currently passes no XDC files to this path. Test coverage is marked
-`model_proposed_unreviewed` or `configured_requirements_unreviewed`; neither is
-an official correctness verdict or independently reviewed coverage. Configured
-self-tests can forward retained requirement IDs and expected/actual values when
-their emitted findings match the frozen configuration. Other diagnostics may
-leave those fields empty.
 
 ## Retention and Consistency Checks
 

@@ -1,0 +1,27 @@
+[
+  {
+    "fixture": "set5_on_prob091_after_edit.sv",
+    "source": "024-set5-structure-14B-on\\data\\runs\\Prob091\\agent\\runs\\00364e34369c4c11bc289f45f935d953\\attempts\\attempt_002\\inputs\\rtl\\0_candidate.sv",
+    "sha256": "a641036a7f63b73e2f13d159206fa36d90f7346073078ce1154dc13f359abe58"
+  },
+  {
+    "fixture": "set5_on_prob092.sv",
+    "source": "024-set5-structure-14B-on\\data\\runs\\Prob092\\agent\\runs\\bb6c0eae86be4b1c8d6237de51e54a5a\\attempts\\attempt_001\\inputs\\rtl\\0_candidate.sv",
+    "sha256": "8077d0832b7b8935bff789cb7cb7598c7dcecd103bdd2db834bb49b40dc25726"
+  },
+  {
+    "fixture": "set5_on_prob091_repair.json",
+    "source": "024-set5-structure-14B-on/data/runs/Prob091/agent/runs/00364e34369c4c11bc289f45f935d953/attempts/attempt_002/candidate-attempt.json and attempt_001/observations/static.json",
+    "extracted_fields": [
+      "change_summary",
+      "change_summary_truncated",
+      "failed gate summary"
+    ],
+    "sha256": "3058cb1aa3d7f4d22ced05127df1cf0a4ce35e6aa2d58141d7d92c8f8c02c083"
+  },
+  {
+    "fixture": "set5_on_prob016_unclosed_expression.sv",
+    "source": "E:\\Fodex-dataset\\test\\028-set5-9case-on\\data\\runs\\Prob016\\agent\\runs\\cd04349f208543daaa37b5d5eb794074\\attempts\\attempt_001\\inputs\\rtl\\0_candidate.sv",
+    "sha256": "c94b674cfa6f487c857ec15adf67dda767b9ed6f0ad2dd955174eec0276556fa"
+  }
+]

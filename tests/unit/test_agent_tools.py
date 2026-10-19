@@ -20,8 +20,6 @@ from agent.tools.vivado.candidate import availability, diagnostic_record, verify
 from agent.tools.vivado.flow import run_flow
 from agent.tools.execution.base import ProcessResult
 from agent.verification.base import ToolResult
-from agent.verification.selftest import TestbenchArtifact
-from agent.verification.selftest_flow import verify_selftest
 
 
 class RtlTests(unittest.TestCase):
@@ -80,6 +78,18 @@ class RtlTests(unittest.TestCase):
         with self.assertRaises(CandidateResponseError):
             extract_candidate(response)
 
+    def test_mislabeled_or_unfenced_diff_is_explained_but_not_applied(self):
+        parent = "module TopModule();\nendmodule\n"
+        diff = ("--- previous.sv\n+++ revised.sv\n@@ -1,2 +1,2 @@\n"
+                "-module TopModule();\n+module Other();\n endmodule\n")
+        for reply, reason in (("```verilog\n" + diff + "```", "placed in an RTL code fence"),
+                              (diff, "without a diff code fence")):
+            with self.subTest(reply=reply), self.assertRaisesRegex(CandidateResponseError, reason):
+                extract_candidate(reply, parent_source=parent, allow_patch=True)
+        accepted = extract_candidate("```diff\n" + diff + "```",
+                                     parent_source=parent, allow_patch=True)
+        self.assertEqual(accepted.source, parent.replace("TopModule", "Other"))
+
     def test_patch_mismatch_reports_parent_and_patch_coordinates(self):
         parent = "module TopModule();\nendmodule\n"
         response = ("```diff\n--- previous.sv\n+++ revised.sv\n"
@@ -120,10 +130,10 @@ class RtlTests(unittest.TestCase):
         result = check_interface(code, "Fix module TopModule(input d, input q); endmodule", "", "TopModule")
         self.assertEqual(result.status, "unknown")
 
-    def test_symbolic_nonansi_and_partial_prompt_are_unknown(self):
+    def test_symbolic_declarations_and_partial_prompt_are_unknown(self):
         for code, prompt in [
             ("module TopModule(input [W-1:0] a); endmodule", " - input a"),
-            ("module TopModule(a); input a; endmodule", " - input a"),
+            ("module TopModule(a); input [W-1:0] a; endmodule", " - input a"),
             ("module TopModule(input a); endmodule", " - input a\n - output b (WIDTH bits)"),
         ]:
             self.assertEqual(check_interface(code, prompt, "", "TopModule").status, "unknown")
@@ -152,9 +162,75 @@ class FoundationTests(unittest.TestCase):
 class CandidateFlowTests(unittest.TestCase):
     """Fake executable results verify orchestration, never actual RTL behavior."""
 
+    def test_error_severity_or_subsystem_alone_does_not_authorize_repair(self):
+        for stage, diagnostic in (
+                ("compile", "ERROR: an unspecified failure"),
+                ("compile", "ERROR: [VRFC 10-99999] an unspecified failure"),
+                ("synthesize", "ERROR: [Synth 8-99999] an unspecified failure"),
+                ("synthesize", "ERROR: [Common 17-99999] failure [solution.sv:3]"),
+                ("compile", "ERROR: [Synth 8-99999] failure [solution.sv:3]"),
+                ("compile", "ERROR: [VRFC 10-99999] failure [other.sv:3]")):
+            with self.subTest(stage=stage, diagnostic=diagnostic):
+                result, _ = self.run_flow(bad_stage=stage, diagnostic=diagnostic,
+                                          bad_returncode=1)
+                self.assertEqual(result.status, "unknown")
+                self.assertFalse(result.retryable)
+                self.assertEqual(result.evidence["report"]["diagnostic"]
+                                 ["classification"]["category"], "unknown")
+
+    def test_candidate_location_supports_new_hdl_diagnostic_numbers(self):
+        for stage, family in (("compile", "VRFC"), ("elaborate", "XSIM"),
+                              ("synthesize", "Synth")):
+            with self.subTest(stage=stage):
+                message = f"ERROR: [{family} 99-99999] new HDL diagnosis [solution.sv:3]"
+                result, _ = self.run_flow(bad_stage=stage, diagnostic=message,
+                                          bad_returncode=1)
+                self.assertEqual(result.status, "failed")
+                self.assertTrue(result.retryable)
+                self.assertEqual(result.evidence["report"]["diagnostic"]
+                                 ["classification"]["category"], "rtl")
+
+    def test_supported_cause_after_unknown_error_is_the_repair_input(self):
+        from agent.solver.stages import verification_observation
+        concrete = "ERROR: [VRFC 10-2989] 'new_identifier' is not declared [solution.sv:3]"
+        result, _ = self.run_flow(bad_stage="compile", bad_returncode=1,
+                                  diagnostic="ERROR: unclassified tool message\n" + concrete)
+        self.assertEqual(result.status, "failed")
+        observation = verification_observation("attempt_001", "a" * 64, result)
+        self.assertEqual(observation["diagnostic"]["summary"], concrete)
+        self.assertEqual(observation["issues"][0]["log_lines"], [2])
+
+    def test_rtl_evidence_survives_environment_failure_and_timeout(self):
+        from agent.solver.stages import verification_observation
+        concrete = "ERROR: [Synth 8-6859] multi-driven net new_signal [solution.sv:3]"
+        for extra, timed_out, owner in (
+                ("ERROR: cannot write checkpoint: no space left on device", False, "environment"),
+                ("", True, "cancellation")):
+            with self.subTest(timed_out=timed_out):
+                result, _ = self.run_flow(bad_stage="synthesize", bad_returncode=1,
+                                          diagnostic=concrete + "\n" + extra, timed_out=timed_out)
+                self.assertEqual(result.status, "unavailable")
+                self.assertFalse(result.retryable)
+                observation = verification_observation("attempt_001", "a" * 64, result)
+                self.assertEqual(observation["cause"]["owner"], owner)
+                self.assertFalse(observation["cause"]["actionable"])
+                self.assertTrue(any(item["owner"] == "candidate" for item in observation["issues"]))
+                if timed_out:
+                    self.assertEqual(observation["execution_state"], "timed_out")
+                else:
+                    self.assertTrue(any(item["owner"] == "environment" for item in observation["issues"]))
+
+    def test_quoted_source_line_diagnostic_is_bound_to_candidate(self):
+        message = 'ERROR: [XSIM 43-4286] "solution.sv" Line 29. Undefined system function \'$abs\''
+        result, _ = self.run_flow(bad_stage="elaborate", diagnostic=message, bad_returncode=1)
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["report"]["diagnostic"]["primary"]["location"],
+                         {"file": "solution.sv", "line": 29})
+
     def run_flow(self, *, bad_stage=None, diagnostic="", bad_returncode=0, missing_artifact=False,
                  code="module TopModule(input a, output y); assign y=a; endmodule",
-                 allow_latches=None):
+                 verification_scope=None, timed_out=False, cleanup_error=None,
+                 timing_report=False, omit_artifact=None, allow_latches=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -170,40 +246,67 @@ class CandidateFlowTests(unittest.TestCase):
             if name == bad_stage:
                 text = diagnostic
             if name == "synthesize" and not missing_artifact:
-                for filename in ("synthesized.dcp", "utilization.rpt", "timing_summary.rpt"):
-                    (cwd / filename).write_text("fake contract evidence")
-            log.write_text(text)
+                self.synthesis_script = (cwd / "synthesize.tcl").read_text()
+                filenames = ["synthesized.dcp", "utilization.rpt"]
+                if timing_report:
+                    filenames.append("timing_summary.rpt")
+                for filename in filenames:
+                    if filename != omit_artifact:
+                        (cwd / filename).write_text("fake contract evidence")
+            log.write_text(text, encoding="utf-8", newline="")
             return ProcessResult(bad_returncode if name == bad_stage else 0,
-                                 False, 0.001, str(log))
+                                 timed_out if name == bad_stage else False,
+                                 0.001, str(log),
+                                 cleanup_error if name == bad_stage else None)
 
         tools = {name: name for name in ("vivado", "xvlog", "xelab", "xsim")}
         with patch.dict(os.environ, {"EDA_TMP": str(root)}), \
                 patch("agent.tools.vivado.candidate.discover_tools", return_value=tools), \
                 patch("agent.tools.vivado.candidate.native.execute", side_effect=fake_execute):
-            policy = {} if allow_latches is None else {"allow_latches": allow_latches}
-            result = verify_candidate(source, top="TopModule", timeout=10, **policy)
+            options = ({"verification_scope": verification_scope}
+                       if verification_scope is not None else {})
+            result = verify_candidate(source, top="TopModule", timeout=10,
+                                      timing_report=timing_report, allow_latches=allow_latches, **options)
         return result, calls
 
-    def test_dut_synthesis_reuses_the_full_flow_latch_policy(self):
+    def test_default_keeps_synthesis_evidence_without_timing_analysis(self):
         result, _ = self.run_flow()
-        script = (Path(result.evidence["report"]["workdir"]) / "synthesize.tcl").read_text()
-        self.assertIn("Latches require explicit design review", script)
-        self.assertIn("REF_NAME =~ LD*", script)
-        self.assertEqual(result.evidence["report"]["policy"], {"allow_latches": False})
+        self.assertEqual(result.status, "passed")
+        self.assertNotIn("report_timing_summary", self.synthesis_script)
+        self.assertNotIn("create_clock", self.synthesis_script)
+        self.assertIn("synth_design", self.synthesis_script)
+        self.assertFalse(result.evidence["report"]["timing_report_requested"])
+        self.assertEqual(set(result.evidence["report"]["artifacts"]),
+                         {"synthesized.dcp", "utilization.rpt"})
+        for name in ("synthesized.dcp", "utilization.rpt"):
+            with self.subTest(missing=name):
+                result, _ = self.run_flow(omit_artifact=name)
+                self.assertEqual(result.status, "unavailable")
 
-    def test_explicit_latch_requirement_removes_only_the_latch_rejection(self):
-        result, calls = self.run_flow(allow_latches=True)
-        script = (Path(result.evidence["report"]["workdir"]) / "synthesize.tcl").read_text()
-        self.assertNotIn("Latches require explicit design review", script)
-        self.assertIn("synth_design", script)
-        self.assertEqual(len(calls), 4)
-        self.assertEqual(result.evidence["report"]["policy"], {"allow_latches": True})
+    def test_unconfirmed_process_exit_is_unavailable_with_unknown_returncode(self):
+        result, _ = self.run_flow(bad_stage='compile', bad_returncode=None,
+                                  timed_out=True, cleanup_error='cleanup deadline exhausted')
+        self.assertEqual(result.status, 'unavailable')
+        report = result.evidence['report']
+        self.assertIsNone(report['stages'][-1]['returncode'])
+        self.assertEqual(report['stages'][-1]['cleanup_error'], 'cleanup deadline exhausted')
 
-    def test_latch_policy_rejects_non_boolean_before_tools(self):
-        for invalid in ("false", 0, None):
-            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                verify_candidate(Path("not-read.sv"), top="TopModule", timeout=1,
-                                 allow_latches=invalid)
+    def test_explicit_timing_report_requires_report_and_keeps_errors(self):
+        result, _ = self.run_flow(timing_report=True)
+        self.assertEqual(result.status, "passed")
+        self.assertIn("create_clock -period 5.000", self.synthesis_script)
+        self.assertIn("report_timing_summary", self.synthesis_script)
+        self.assertIn("timing_summary.rpt", result.evidence["report"]["artifacts"])
+        self.assertEqual(result.evidence["report"]["timing_closure"], "not_verified")
+        result, _ = self.run_flow(timing_report=True, omit_artifact="timing_summary.rpt")
+        self.assertEqual(result.status, "unavailable")
+        for enabled in (False, True):
+            result, _ = self.run_flow(timing_report=enabled, bad_stage="synthesize",
+                                     diagnostic="ERROR: [Synth 8-1] invalid RTL\nFODEX_SYNTH_PASS")
+            self.assertEqual(result.status, "failed")
+            self.assertTrue(result.retryable)
+        with self.assertRaises(ValueError):
+            self.run_flow(timing_report=True, verification_scope="compile_elaborate")
 
     def test_success_has_no_simulation_or_official_grade(self):
         result, calls = self.run_flow()
@@ -214,6 +317,115 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertEqual(result.evidence["report"]["simulation"], "not_run")
         self.assertIsNone(result.evidence["report"]["official_level"])
         self.assertEqual(result.evidence["report"]["vivado_version"], "2026.1")
+
+    def test_compile_elaborate_success_cannot_confirm_interface_or_synthesis(self):
+        result, calls = self.run_flow(verification_scope="compile_elaborate")
+        report = result.evidence["report"]
+        self.assertEqual(result.status, "unknown")
+        self.assertFalse(result.retryable)
+        self.assertFalse(report["success"])
+        self.assertTrue(report["compile_elaborate_passed"])
+        self.assertEqual(report["verification_scope"], "compile_elaborate")
+        self.assertEqual([item[0] for item in calls], ["preflight", "compile", "elaborate"])
+        self.assertEqual([stage["name"] for stage in report["stages"]],
+                         ["preflight", "compile", "elaborate"])
+        self.assertTrue(all(stage["success"] for stage in report["stages"]))
+        self.assertEqual(report["artifacts"], {})
+        self.assertFalse((Path(report["workdir"]) / "synthesize.tcl").exists())
+        self.assertIn("interface remains unconfirmed", result.summary)
+        self.assertEqual(report["simulation"], "not_run")
+        self.assertIsNone(report["official_level"])
+        self.assertGreaterEqual(calls[0][2], calls[-1][2])
+        retained = json.loads(Path(result.evidence["result_file"]).read_text(encoding="utf-8"))
+        self.assertEqual(retained, report)
+
+    def test_compile_elaborate_repairs_only_located_candidate_compiler_errors(self):
+        for stage, code in (("compile", "VRFC 10-4982"), ("elaborate", "XSim 43-3316")):
+            for returncode in (0, 1):
+                with self.subTest(stage=stage, returncode=returncode):
+                    result, calls = self.run_flow(
+                        verification_scope="compile_elaborate", bad_stage=stage,
+                        bad_returncode=returncode,
+                        diagnostic=f"ERROR: [{code}] invalid declaration [solution.sv:1]")
+                    self.assertEqual(result.status, "failed")
+                    self.assertTrue(result.retryable)
+                    report = result.evidence["report"]
+                    self.assertFalse(report["success"])
+                    self.assertFalse(report["compile_elaborate_passed"])
+                    self.assertEqual(report["diagnostic"]["primary"]["location"],
+                                     {"file": "solution.sv", "line": 1})
+                    self.assertEqual(calls[-1][0], stage)
+                    self.assertNotIn("synthesize", [item[0] for item in calls])
+
+    def test_compile_elaborate_uncertain_errors_do_not_drive_rtl_repair(self):
+        diagnostics = [
+            "ERROR: [Common 17-69] command failed [solution.sv:1]",
+            "ERROR: [VRFC 10-4982] syntax error without a source location",
+            "ERROR: [VRFC 10-4982] syntax error [other.sv:1]",
+            "ERROR: [VRFC 10-4982] syntax error [../other/solution.sv:1]",
+            "ERROR: [VRFC 10-4982] syntax error [solution.sv:0]",
+            ("ERROR: [VRFC 10-4982] syntax error without a source location\n"
+             "WARNING: source note [solution.sv:1]"),
+        ]
+        for diagnostic in diagnostics:
+            with self.subTest(diagnostic=diagnostic):
+                result, calls = self.run_flow(
+                    verification_scope="compile_elaborate", bad_stage="compile",
+                    diagnostic=diagnostic, bad_returncode=1)
+                self.assertEqual(result.status, "unknown")
+                self.assertFalse(result.retryable)
+                self.assertFalse(result.evidence["report"]["compile_elaborate_passed"])
+                self.assertEqual([item[0] for item in calls], ["preflight", "compile"])
+
+    def test_compile_elaborate_concrete_error_after_wrapper_is_repairable(self):
+        for stage, code in (("compile", "VRFC 10-4982"), ("elaborate", "XSim 43-3316")):
+            with self.subTest(stage=stage):
+                result, calls = self.run_flow(
+                    verification_scope="compile_elaborate", bad_stage=stage, bad_returncode=1,
+                    diagnostic="ERROR: [Common 17-69] command failed\n"
+                    f"ERROR: [{code}] invalid declaration [solution.sv:1]")
+                self.assertEqual(result.status, "failed")
+                self.assertTrue(result.retryable)
+                primary = result.evidence["report"]["diagnostic"]["primary"]
+                self.assertEqual(primary["diagnostic_codes"], [f"[{code}]"])
+                self.assertEqual(primary["location"], {"file": "solution.sv", "line": 1})
+                self.assertEqual(primary["log_lines"], [2])
+                self.assertEqual(calls[-1][0], stage)
+
+    def test_compile_elaborate_environment_failures_take_precedence(self):
+        located = "ERROR: [VRFC 10-4982] invalid declaration [solution.sv:1]"
+        cases = [
+            {"bad_stage": "preflight", "diagnostic": located},
+            {"bad_stage": "compile", "diagnostic": "License checkout failed\n" + located},
+            {"bad_stage": "compile", "diagnostic": located, "timed_out": True},
+            {"bad_stage": "compile", "diagnostic": located, "cleanup_error": "still running"},
+            {"bad_stage": "compile", "diagnostic": located, "bad_returncode": -11},
+            {"bad_stage": "compile", "diagnostic": "", "bad_returncode": 1},
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                result, calls = self.run_flow(verification_scope="compile_elaborate", **case)
+                self.assertEqual(result.status, "unavailable")
+                self.assertFalse(result.retryable)
+                self.assertFalse(result.evidence["report"]["compile_elaborate_passed"])
+                self.assertNotIn("synthesize", [item[0] for item in calls])
+
+    def test_compile_elaborate_stops_when_shared_budget_expires(self):
+        with patch("agent.tools.vivado.candidate.time.monotonic",
+                   side_effect=[0.0, 0.0, 1.0, 11.0]):
+            result, calls = self.run_flow(verification_scope="compile_elaborate")
+        self.assertEqual(result.status, "unavailable")
+        self.assertFalse(result.retryable)
+        self.assertFalse(result.evidence["report"]["compile_elaborate_passed"])
+        self.assertEqual([item[0] for item in calls], ["preflight", "compile"])
+        self.assertEqual([item[2] for item in calls], [10.0, 9.0])
+
+    def test_invalid_verification_scope_stops_before_tool_discovery(self):
+        with patch("agent.tools.vivado.candidate.availability") as discover:
+            with self.assertRaisesRegex(ValueError, "verification_scope"):
+                verify_candidate(Path("unused.sv"), top="TopModule", timeout=10,
+                                 verification_scope="synthesis_only")
+        discover.assert_not_called()
 
     def test_dependency_words_in_notes_do_not_block_verification(self):
         result, calls = self.run_flow(code=(
@@ -295,9 +507,216 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertEqual(details["primary"]["log_lines"], [201])
 
     def test_license_error_is_environment_even_with_zero_exit(self):
-        result, _ = self.run_flow(bad_stage="synthesize", diagnostic="License checkout failed")
-        self.assertEqual(result.status, "unavailable")
-        self.assertFalse(result.retryable)
+        from agent.solver.stages import verification_observation
+        from agent.solver.routing import next_stage
+
+        # A known license failure must override markers/artifacts even without
+        # an ERROR prefix. Exercise the result all the way through solver routing.
+        for stage in ("preflight", "compile", "elaborate", "synthesize"):
+            for returncode in (0, 1):
+                with self.subTest(stage=stage, returncode=returncode):
+                    result, calls = self.run_flow(
+                        bad_stage=stage, bad_returncode=returncode,
+                        diagnostic="License checkout failed\nFODEX_PREFLIGHT_PASS\nFODEX_SYNTH_PASS\n")
+                    self.assertEqual(result.status, "unavailable")
+                    self.assertFalse(result.retryable)
+                    self.assertEqual(calls[-1][0], stage)
+                    observation = verification_observation("attempt_001", "a" * 64, result)
+                    self.assertEqual(observation["cause"]["owner"], "license")
+                    self.assertFalse(observation["cause"]["actionable"])
+                    self.assertEqual(observation["diagnostic"]["summary"], "License checkout failed")
+                    self.assertEqual(next_stage(
+                        "vivado_verification", observation, round_number=1,
+                        round_limit=3, remaining_s=300, skills_enabled=False),
+                        "candidate_selection")
+
+    def test_valid_license_notice_does_not_block_success(self):
+        result, _ = self.run_flow(
+            bad_stage="synthesize",
+            diagnostic="INFO: [Common 17-3922] A valid Vivado license has been detected.\n"
+                       "Your current license is active and will expire on 19-nov-2026.\n"
+                       "FODEX_SYNTH_PASS\n")
+        self.assertEqual(result.status, "passed")
+
+    def test_generic_command_failure_is_unknown_across_candidate_stages(self):
+        from agent.solver.stages import verification_observation
+        from agent.solver.routing import can_repair
+
+        for stage in ("compile", "elaborate", "synthesize"):
+            for rc in (0, 1):
+                for message in (
+                        "ERROR: [Common 17-69] Command failed",
+                        "ERROR: ERROR: [Common 17-69] Command failed: Vivado Synthesis failed"):
+                    with self.subTest(stage=stage, returncode=rc, message=message):
+                        result, calls = self.run_flow(
+                            bad_stage=stage, diagnostic=message + "\nFODEX_SYNTH_PASS\n",
+                            bad_returncode=rc)
+                        self.assertEqual(result.status, "unknown")
+                        self.assertFalse(result.retryable)
+                        report = result.evidence["report"]
+                        self.assertFalse(report["success"])
+                        self.assertEqual(report["diagnostic"]["primary"]["summary"], message)
+                        self.assertEqual(calls[-1][0], stage)
+                        observation = verification_observation("attempt_001", "a" * 64, result)
+                        self.assertEqual(observation["cause"]["owner"], "tool")
+                        self.assertFalse(can_repair(
+                            observation, round_number=1, round_limit=3, remaining_s=300))
+
+    def test_concrete_error_after_generic_wrapper_remains_primary_and_repairable(self):
+        wrapper = "ERROR: [Common 17-69] Command failed: Vivado Synthesis failed"
+        for stage, concrete in (
+                ("compile", "ERROR: [VRFC 10-2989] 'q' is not declared [solution.sv:1]"),
+                ("elaborate", "ERROR: [XSIM 43-3316] unresolved reference 'q'"),
+                ("synthesize", "ERROR: [Synth 8-2715] width mismatch [solution.sv:1]"),
+                ("synthesize", "CRITICAL WARNING: [Synth 8-2] unresolved reference 'q'")):
+            for lines in ((wrapper, concrete), (concrete, wrapper)):
+                with self.subTest(stage=stage, lines=lines):
+                    result, _ = self.run_flow(
+                        bad_stage=stage, diagnostic="\n".join(lines), bad_returncode=1)
+                    self.assertEqual(result.status, "failed")
+                    self.assertTrue(result.retryable)
+                    primary = result.evidence["report"]["diagnostic"]["primary"]
+                    self.assertEqual(primary["summary"], concrete)
+                    self.assertEqual(primary["log_lines"], [lines.index(concrete) + 1])
+                    self.assertIn(wrapper, result.summary)
+
+    def test_tcl_context_does_not_hide_concrete_failure_or_invent_a_cause(self):
+        wrapper = "ERROR: [Common 17-69] Command failed: Vivado Synthesis failed"
+        for cause, expected in (
+                ("Command failed: Vivado Synthesis failed", "unknown"),
+                ("can't read file solution.sv", "unknown")):
+            with self.subTest(cause=cause):
+                log = (wrapper + "\nFODEX_TCL_STAGE=synthesize\n"
+                       "FODEX_TCL_ERRORCODE=NONE\nFODEX_TCL_ERRORINFO_BEGIN\n"
+                       + cause + '\n    while executing\n"synth_design -top TopModule"\n'
+                       "FODEX_TCL_ERRORINFO_END\n")
+                result, _ = self.run_flow(bad_stage="synthesize", diagnostic=log, bad_returncode=1)
+                self.assertEqual(result.status, expected)
+                self.assertEqual(result.retryable, expected == "failed")
+
+    def test_arbitrary_tcl_stack_text_does_not_authorize_rtl_repair(self):
+        wrapper = "ERROR: [Common 17-69] Command failed"
+        for cause in ("can't read file solution.sv", "invalid command name launch_worker",
+                      "unexpected tool failure", "while executing"):
+            with self.subTest(cause=cause):
+                log = (wrapper + "\nFODEX_TCL_STAGE=synthesize\n"
+                       "FODEX_TCL_ERRORCODE=NONE\nFODEX_TCL_ERRORINFO_BEGIN\n"
+                       + cause + "\nFODEX_TCL_ERRORINFO_END\n")
+                result, _ = self.run_flow(bad_stage="synthesize", diagnostic=log,
+                                          bad_returncode=1)
+                self.assertEqual(result.status, "unknown")
+                self.assertFalse(result.retryable)
+
+    def test_matching_tcl_rtl_diagnostic_is_primary_and_repairable(self):
+        from agent.solver.stages import verification_observation
+        from agent.solver.routing import can_repair
+
+        wrapper = "ERROR: [Common 17-69] Command failed"
+        for cause in ("[Synth 8-2715] width mismatch [solution.sv:3]",
+                      "[Synth 8-6859] multi-driven net q"):
+            for ending in ("\n", "\r\n"):
+                with self.subTest(cause=cause, ending=ending):
+                    log = ending.join((wrapper, "FODEX_TCL_STAGE=synthesize",
+                                       "FODEX_TCL_ERRORCODE=NONE", "FODEX_TCL_ERRORINFO_BEGIN",
+                                       cause, "    while executing", '"synth_design -top TopModule"',
+                                       "FODEX_TCL_ERRORINFO_END", ""))
+                    result, _ = self.run_flow(bad_stage="synthesize", diagnostic=log,
+                                              bad_returncode=1)
+                    self.assertEqual(result.status, "failed")
+                    observation = verification_observation("attempt_001", "a" * 64, result)
+                    self.assertEqual(observation["diagnostic"]["summary"], cause)
+                    self.assertEqual(observation["diagnostic"]["log_lines"], [5])
+                    self.assertTrue(can_repair(observation, round_number=1,
+                                               round_limit=3, remaining_s=300))
+                    self.assertIn(wrapper, result.summary)
+
+    def test_invalid_tcl_context_cannot_authorize_repair_from_bare_message(self):
+        wrapper = "ERROR: [Common 17-69] Command failed\n"
+        context = ("FODEX_TCL_STAGE=synthesize\nFODEX_TCL_ERRORCODE=NONE\n"
+                   "FODEX_TCL_ERRORINFO_BEGIN\n[Synth 8-2715] width mismatch\n"
+                   "FODEX_TCL_ERRORINFO_END\n")
+        for invalid in (context.replace("STAGE=synthesize", "STAGE=preflight"),
+                        context.replace("FODEX_TCL_ERRORINFO_END\n", ""),
+                        context.replace("FODEX_TCL_STAGE=synthesize\n", ""),
+                        context.replace("FODEX_TCL_ERRORINFO_BEGIN\n", ""),
+                        context.replace("[Synth 8-2715]", "[Common 17-69]"),
+                        context.replace("[Synth 8-2715]", "[VRFC 10-4982]"),
+                        context.replace("FODEX_TCL_ERRORINFO_END\n",
+                                        "FODEX_TCL_STAGE=preflight\nFODEX_TCL_ERRORINFO_END\n")):
+            with self.subTest(context=invalid):
+                result, _ = self.run_flow(bad_stage="synthesize", diagnostic=wrapper + invalid,
+                                          bad_returncode=1)
+                self.assertEqual(result.status, "unknown")
+                self.assertFalse(result.retryable)
+
+    def test_filesystem_error_blocks_repair_even_with_completion_evidence(self):
+        diagnostics = (
+            "ERROR: [Common 17-1257] Failed to create directory 'C'.",
+            "ERROR: couldn't open \"utilization.rpt\": permission denied",
+            "ERROR: cannot write \"synthesized.dcp\": no space left on device",
+            "ERROR: couldn't create \"synthesized.dcp\": read-only file system",
+        )
+        for diagnostic in diagnostics:
+            for rc in (0, 1):
+                with self.subTest(diagnostic=diagnostic, returncode=rc):
+                    result, _ = self.run_flow(
+                        bad_stage="synthesize", diagnostic=diagnostic + "\nFODEX_SYNTH_PASS\n",
+                        bad_returncode=rc)
+                    self.assertEqual(result.status, "unavailable")
+                    self.assertFalse(result.retryable)
+                    report = result.evidence["report"]
+                    self.assertFalse(report["success"])
+                    self.assertTrue(report["artifacts"])
+                    self.assertTrue(report["stages"][-1]["marker_found"])
+                    self.assertEqual(report["stages"][-1]["filesystem_error"]["text"], diagnostic)
+
+    def test_filesystem_words_in_rtl_errors_do_not_suppress_repair(self):
+        for diagnostic in (
+                "ERROR: [VRFC 10-2989] 'directory' is not declared [solution.sv:1]",
+                "ERROR: [VRFC 10-2989] 'permission' is not declared [solution.sv:1]"):
+            with self.subTest(diagnostic=diagnostic):
+                result, _ = self.run_flow(bad_stage="synthesize", diagnostic=diagnostic,
+                                          bad_returncode=1)
+                self.assertEqual(result.status, "failed")
+                self.assertTrue(result.retryable)
+
+    def test_matching_tcl_resource_errno_prevents_rtl_repair(self):
+        for code in ("EACCES", "EPERM", "EROFS", "ENOSPC", "EDQUOT"):
+            for ending in ("\n", "\r\n"):
+                with self.subTest(code=code, ending=ending):
+                    diagnostic = ending.join((
+                        "ERROR: [Common 17-69] Command failed",
+                        "FODEX_TCL_STAGE=synthesize",
+                        f"FODEX_TCL_ERRORCODE=POSIX {code} {{OS message}}",
+                        "FODEX_TCL_ERRORINFO_BEGIN", "stack details",
+                        "FODEX_TCL_ERRORINFO_END", "FODEX_SYNTH_PASS", ""))
+                    result, _ = self.run_flow(bad_stage="synthesize", diagnostic=diagnostic)
+                    self.assertEqual(result.status, "unavailable")
+                    self.assertFalse(result.retryable)
+                    self.assertEqual(result.evidence["report"]["diagnostic"]
+                                     ["tcl_resource_error"]["error_code"], code)
+
+    def test_incomplete_wrong_stage_and_unknown_tcl_context_keeps_repair(self):
+        header = ("FODEX_TCL_STAGE=synthesize\n"
+                  "FODEX_TCL_ERRORCODE=POSIX EACCES {OS message}\n"
+                  "FODEX_TCL_ERRORINFO_BEGIN\n")
+        for context in (header.replace("synthesize", "preflight"),
+                        header.replace("EACCES", "ENOENT"),
+                        header.replace("POSIX EACCES", "NONE"),
+                        header.replace("EACCES", "EACCES_UNKNOWN"),
+                        header.replace("FODEX_TCL_ERRORINFO_BEGIN", "truncated"),
+                        "\n".join("# " + line for line in header.splitlines()),
+                        "\n".join("INFO: " + line for line in header.splitlines())):
+            with self.subTest(context=context):
+                result, _ = self.run_flow(bad_stage="synthesize", bad_returncode=1,
+                    diagnostic="ERROR: [Synth 8-2] unresolved reference 'q'\n"
+                    "ERROR: [Common 17-69] Command failed\n" + context)
+                self.assertEqual(result.status, "failed")
+                self.assertTrue(result.retryable)
+        result, _ = self.run_flow(bad_stage="compile", bad_returncode=1,
+            diagnostic="ERROR: [VRFC 10-2989] 'EACCES' is not declared\n" + header)
+        self.assertEqual(result.status, "failed")
+        self.assertTrue(result.retryable)
 
     def test_license_identifier_compile_error_can_be_repaired(self):
         result, calls = self.run_flow(
@@ -400,45 +819,28 @@ class CandidateFlowTests(unittest.TestCase):
         self.assertEqual(result.status, "unavailable")
         self.assertEqual(len(calls), 1)
 
+    def test_dut_synthesis_reuses_the_full_flow_latch_policy(self):
+        result, _ = self.run_flow()
+        script = (Path(result.evidence["report"]["workdir"]) / "synthesize.tcl").read_text()
+        self.assertIn("Latches require explicit design review", script)
+        self.assertIn("REF_NAME =~ LD*", script)
+        self.assertEqual(result.evidence["report"]["policy"], {"allow_latches": False})
 
-class SelftestDiagnosticTests(unittest.TestCase):
-    def test_only_failed_stage_log_is_summarized(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            source = root / "solution.sv"
-            source.write_text("module TopModule(input a, output y); assign y=a; endmodule")
-            testbench_path = root / "tb_fodex.sv"
-            testbench_path.write_text(
-                "module tb_fodex; TopModule dut(); initial $finish; endmodule")
-            testbench = TestbenchArtifact(
-                testbench_path, hashlib.sha256(testbench_path.read_bytes()).hexdigest(), ())
-            preflight_log = root / "preflight.console.log"
-            compile_log = root / "compile.console.log"
-            preflight_log.write_text("\n".join(
-                f"WARNING: passed-stage noise {index}" for index in range(300)))
-            compile_log.write_text(
-                "ERROR: [VRFC 10-4982] syntax error [solution.sv:23]\n")
-            report = {
-                "success": False,
-                "status": "failed",
-                "current_stage": "compile",
-                "result_file": str(root / "result.json"),
-                "stages": [
-                    {"name": "preflight", "success": True, "log": str(preflight_log)},
-                    {"name": "compile", "success": False, "log": str(compile_log)},
-                ],
-            }
 
-            result = verify_selftest(
-                source, testbench=testbench, top="TopModule", timeout=10,
-                run_design=lambda **_kwargs: report,
-                check_availability=lambda: ToolResult("passed", "available"))
+    def test_explicit_latch_requirement_removes_only_the_latch_rejection(self):
+        result, calls = self.run_flow(allow_latches=True)
+        script = (Path(result.evidence["report"]["workdir"]) / "synthesize.tcl").read_text()
+        self.assertNotIn("Latches require explicit design review", script)
+        self.assertIn("synth_design", script)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(result.evidence["report"]["policy"], {"allow_latches": True})
 
-        self.assertEqual(result.status, "failed")
-        self.assertIn("ERROR: [VRFC 10-4982]", result.summary)
-        self.assertNotIn("passed-stage noise", result.summary)
-        self.assertEqual(result.evidence["report"]["diagnostic"]["location"],
-                         {"file": "solution.sv", "line": 23})
+
+    def test_latch_policy_rejects_non_boolean_before_tools(self):
+        for invalid in ("false", 0, None):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                verify_candidate(Path("not-read.sv"), top="TopModule", timeout=1,
+                                 allow_latches=invalid)
 
 
 class FullFlowPolicyTests(unittest.TestCase):
@@ -551,6 +953,17 @@ class TransportTests(unittest.TestCase):
         client.complete([], timeout=3, max_tokens=100)
         self.assertEqual(self.requests[0]["chat_template_kwargs"], {"enable_thinking": False})
         self.assertIsNone(self.client.enable_thinking, "ordinary generation/baseline must keep its original payload")
+
+    def test_injected_manifest_generation_reaches_the_model_request(self):
+        client = ChatClient.from_env(
+            environment={"MODEL_NAME": "fixture", "LLM_BASE_URL": self.client.base_url},
+            generation={"chat_template_kwargs": {"enable_thinking": False, "custom": 3},
+                        "reasoning_effort": "medium"})
+        client.complete([], timeout=3, max_tokens=16384)
+        self.assertEqual(self.requests[0]["chat_template_kwargs"],
+                         {"enable_thinking": False, "custom": 3})
+        self.assertEqual(self.requests[0]["reasoning_effort"], "medium")
+        self.assertEqual(self.requests[0]["max_tokens"], 16384)
 
     def test_siliconflow_environment_uses_top_level_thinking_parameter(self):
         environment = {

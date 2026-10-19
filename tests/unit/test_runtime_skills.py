@@ -77,19 +77,19 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 "highest authority",
                 "Implement every specified mode",
                 "overlapping drivers",
-                "Nonblocking right-hand sides see the\npre-edge value",
-                "Never\nclock a `next_state` register",
                 "old=1,input=1",
                 "exactly\n  `1+R` attempts",
                 "missing, reordered and repeated tokens",
                 "Return only one complete `verilog` code fence",
             ),
             "rtl-candidate-repair": (
-                "candidate's first",
+                "diagnostic order",
+                "preserve legal shadow state",
+                "preserve counter meaning",
                 "smallest change that removes the cause",
                 "Environment, license\nand board-configuration failures",
                 "changing a\n  temporary does not recompute",
-                "the `1+R` total allowance",
+                "exactly `1+R` attempts",
                 "missing, reordered and repeated tokens",
                 "Never alter constraints",
                 "one `diff` fence with exact headers",
@@ -212,7 +212,14 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
 
     def test_sequential_pack_distinguishes_reset_event_controls(self):
         skill = RuntimeSkillCatalog().load("rtl-candidate-generation")
-        sequential = dict(skill.conditional_rule_packs)["sequential"]
+        packs = dict(skill.conditional_rule_packs)
+        sequential = packs["sequential"]
+
+        for required in (
+                "one clocked owner",
+                "`temp <= expr; out <= temp;` reads pre-update `temp`",
+                "same-edge\nresults"):
+            self.assertIn(required, packs["sequential_base"])
 
         for required in (
                 "synchronous reset",
@@ -223,11 +230,9 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 "`negedge` for active-low",
                 "`posedge` for active-high",
                 "Do not use both reset edges",
-                "one clocked\nowner for related state",
-                "nonblocking temporary written\nand consumed on the same edge",
-                "exact specified reset value",
-                "first valid sample",
-                "Preserve the stated\nreset/load/enable priority"):
+                "Use exact reset values",
+                "first accepted\nsample",
+                "preserve the stated\nreset/load/enable priority"):
             self.assertIn(required, sequential)
 
     def test_stateful_specialist_packs_contain_structural_recipes(self):
@@ -264,24 +269,31 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
         self.assertNotIn("buffer_valid", packs["fsm_handshake"])
         for required in (
                 "ordered `if/else if` chain",
-                "lower-priority tests unable to overwrite",
-                "one-hot vector",
+                "prevent later lower-priority matches from overwriting",
+                "one-hot result",
                 "selected requester"):
             self.assertIn(required, packs["combinational"])
         for required in (
-                "`y = $signed(data) >>> amount;`",
-                "bare\n`data >>> amount`"):
+                "`$signed(data) >>> amount`",
+                "unsigned `data >> amount`"):
             self.assertIn(required, packs["arithmetic_signedness"])
         for required in (
+                "bit or a W-bit symbol",
+                "specified output bit",
+                "`W*(L-1)` history bits",
+                "Count accepted symbols, not individual bits",
+                "bit-specific formulas below apply only to W=1",
                 "last `L-1` accepted bits",
-                "`{history, bit_in} == PATTERN`",
-                "a full-match state",
-                "hold history and clear the pulse",
-                "logic [2:0] accepted_history",
-                "({accepted_history, bit_in} == 4'b1011)",
-                "accepted_history <= {accepted_history[1:0], bit_in}",
-                "`4'b1001` as opaque state encodings",
-                "input one pulses and returns to\nprefix `1`"):
+                "{history, bit_in} == PATTERN",
+                "use an FSM or a history window",
+                "old prefix state and current accepted bit",
+                "CW = (M < 2) ? 1 : $clog2(M+1)",
+                "otherwise hold M",
+                "Discard after ANY hit",
+                "clear history AND count",
+                "Preserve all simultaneous hit",
+                "previous\n  edge's result",
+                "hold history and clear the pulse"):
             self.assertIn(required, packs["sequence_detector"])
         for required in (
                 "exactly one clocked process",
@@ -293,18 +305,17 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 "max_retries_latched <= max_retries",
                 "attempts_used       <= 3'd1",
                 "attempts_used <= attempts_used + 3'd1",
-                "never compare the live limit input",
-                "`attempts_used < (3'd1 + max_retries_latched)`",
-                "never use `<= 1+R`",
-                "initial failure terminates with used==1",
-                "it issues one\nretry and changes used to two",
                 "cancel before completed success",
-                "any other per-operation limit only when the task provides",
+                "latches both `max_retries` and `timeout_limit`",
                 "must test `!busy` before cancel/response/timeout",
-                "following idle no-start edge must\nlower `done_pulse`",
                 "Give timeout the same retry-versus-bound decision",
+                "never compare\nthe active transaction against live limit inputs",
+                "`attempts_used <= latched_max_retries`",
+                "exactly `1+R` attempts",
+                "`attempts_used <= 1+R` permits one too many",
+                "For R=0, first failure ends at used=1",
+                "for R=1, it issues one retry at used=2",
                 "if (attempts_used <= max_retries_latched)",
-                "total\nallowance",
                 "never\nredeclare `busy`",
                 "Do not introduce `state_t`, `current_*` shadows"):
             self.assertIn(required, packs["retry_controller"])
@@ -866,7 +877,7 @@ class StructuredStageTests(unittest.TestCase):
         self.assertEqual([port["name"] for port in problem["ports"]], ["a", "y"])
         self.assertEqual(problem["port_list"], {
             "completeness": "complete", "source": "problem",
-            "basis": "ansi_header_parser",
+            "basis": "interface_declaration_parser",
         })
 
     def test_complete_inline_grouped_ports_inherit_width_and_signedness(self):
@@ -1175,6 +1186,63 @@ class StructuredStageTests(unittest.TestCase):
         self.assertNotIn("serial_transmitter", unrelated["retrieval_features"])
         self.assertNotIn("handshake_timeout", unrelated["retrieval_features"])
 
+    def test_serial_pattern_behavior_selects_sequence_guidance_in_messages(self):
+        skill = RuntimeSkillCatalog().load("rtl-candidate-generation")
+        interface = "module S(input logic clk, input logic din, output logic hit);"
+        positives = (
+            "Recognize two symbol patterns on accepted events: A=[2, 0, 2].",
+            "Recognise fixed symbol patterns on accepted symbols.",
+            "Detect a symbol pattern within the input symbol stream.",
+            "Match target patterns in a stream of symbols.",
+            "Recognize patterns within a symbol stream.",
+            "Assert a hit when accepted input symbols match a specified pattern.",
+            "Do not transmit patterns; recognize symbol patterns on accepted events.",
+            "Classify a serial stream using pattern A=000101 and B=111.",
+            "Classify a serial bit stream using two bit patterns.",
+            "Assert a hit when the accepted input bits match the target pattern.",
+            "Assert a hit when accepted input history matches a specified pattern.",
+            "Detect the target pattern in a serial stream.",
+            "Match a bit pattern within the serial bit stream.",
+            "Do not transmit data; classify a serial stream using target patterns.",
+            "Detect the accepted-bit sequence 1011 with overlapping matches.",
+        )
+        negatives = (
+            "Recognize two symbol patterns in a parallel word.",
+            "Decode each symbol to its output pattern on accepted events.",
+            "Transmit two symbol patterns on accepted events.",
+            "Recognize symbol patterns. Buffer accepted events.",
+            "Do not recognize two symbol patterns on accepted events.",
+            "Never match target patterns in a stream of symbols.",
+            "Recognizing symbol patterns on accepted events is not required.",
+            "Recognize two symbol patterns on accepted events is not required.",
+            "The accepted input symbols do not match a target pattern.",
+            "Shift incoming bits into a word.",
+            "Transmit the supplied data pattern over a serial stream.",
+            "Classify a parallel word using two bit patterns.",
+            "Classify a serial stream using parity.",
+            "Do not classify a serial stream using target patterns.",
+            "Never detect a target pattern in a serial stream.",
+            "The accepted input bits do not match a target pattern.",
+            "Classify a serial stream. Transmit the target pattern.",
+            "Classify a serial stream using patterns is not required.",
+        )
+        for expected, prompts in ((True, positives), (False, negatives)):
+            for prompt in prompts:
+                with self.subTest(prompt=prompt):
+                    prompt += " State updates on every clock; use unsigned state."
+                    problem = decompose_problem(prompt, interface)
+                    self.assertEqual("sequence_detector" in
+                                     problem["retrieval_features"], expected)
+                    bundle = build_messages(
+                        prompt, interface, "", "", 20_000,
+                        stage_instructions=skill.model_instructions,
+                        conditional_rule_packs=skill.conditional_rule_packs,
+                        stage_policy_complete=True, problem_definition=problem)
+                    self.assertEqual("sequence_detector" in
+                                     bundle.conditional_rule_pack_ids, expected)
+                    self.assertEqual("[sequence_detector]" in
+                                     bundle.messages[0]["content"], expected)
+
     def test_decrement_count_transition_pulse_selects_counter_rules(self):
         problem = decompose_problem(
             "Implement module DownCounter(input logic clk, input logic en, "
@@ -1474,6 +1542,41 @@ class StructuredStageTests(unittest.TestCase):
             observations=observations, selected_number=1, selected_verified=True,
             selected_source="module TopModule; endmodule", retrieved_memory_ids=[])
         self.assertEqual(candidates, [])
+
+    def test_width_qualified_latch_and_level_sensitive_storage_requirements(self):
+        statements = (
+            "Implement an active-high transparent eight-bit latch with an active-low asynchronous reset.",
+            "Design a transparent 16-bit latch.",
+            "Use a 32-bit level-sensitive latch.",
+            "Implement level-sensitive storage, not an edge-triggered flip-flop.",
+            "Use level sensitive storage.",
+            "Do not design a transparent 16-bit latch. Instead implement a D latch.",
+        )
+        for statement in statements:
+            with self.subTest(statement=statement):
+                problem = decompose_problem(statement,
+                    "module TopModule(input logic gate, input logic d, output logic q);")
+                self.assertIn("level_sensitive_storage", problem["retrieval_features"])
+
+
+    def test_negated_qualified_latch_requirements_do_not_allow_storage(self):
+        statements = (
+            "Do not implement an active-high transparent eight-bit latch.",
+            "Do not design a transparent 16-bit latch.",
+            "Do not use a 32-bit level-sensitive latch.",
+            "Do not implement a transparent D latch.",
+            "Do not implement level-sensitive storage.",
+            "Avoid level sensitive storage.",
+            "A transparent eight-bit latch is not required.",
+            "Implement combinational logic without a transparent eight-bit latch.",
+            "Use a counter; latch is only a signal name, not a storage requirement.",
+        )
+        for statement in statements:
+            with self.subTest(statement=statement):
+                problem = decompose_problem(statement,
+                    "module TopModule(input logic gate, input logic d, output logic q);")
+                self.assertNotIn("level_sensitive_storage", problem["retrieval_features"])
+
 
 
 if __name__ == "__main__":

@@ -17,25 +17,19 @@ signedness and exact public interface. Declare signals legally and once; use
 complete synthesizable RTL with no overlapping drivers.
 
 - Derive the event predicate from the specification, not stored history alone.
-  Level acceptance permits `old=1,input=1`; rising-edge acceptance does not.
-  Preserve sample enable; update history only on its stated edge.
-- Give each retry counter one meaning. A public attempts-used count starts at one
-  on initial issue, never at `1+R`, and increments per retry.
-  A private retries-consumed count may start at zero and compare below latched R.
-  Update only at the stated boundary. Without success/cancel, allow exactly
+  "High" accepts `old=1,input=1`; add `!previous` only for a specified rise.
+  History update is separate: preserve its sampling enable and old-value use.
+- Give each retry counter one meaning: for `R` retries after the initial attempt,
+  issued attempts start at one. Retry with `consumed<R` from zero, or
+  `remaining>0` from R; preserve the specified public count and gap boundary.
+  Update once per issue. Without success/cancel, allow exactly
   `1+R` attempts, including `R=0`.
 - For a required consecutive-token sequence, map states to reachable accepted prefixes and
   preserve mismatch, overlap and post-match policy. No skipped token may cause
   success; check missing, reordered and repeated tokens, stalls, completion
   reset/abort and required effects of the final token.
 
-Use one clocked owner per state/output. Nonblocking right-hand sides see the
-pre-edge value: never do `next_x <= expression; x <= next_x` on one edge; it adds
-a cycle and may expose an uninitialized value. Assign the result directly, or
-compute next state with blocking assignments in a combinational process. Never
-clock a `next_state` register. Default pulses low before branches. Reuse one
-next count for its register and boundary comparison.
-Reset timing is
+Use nonblocking assignments for state. Reset timing is
 behavior: test a synchronous reset inside clock-only event control and never
 add a reset edge; for an asynchronous reset add only the specified assertion
 edge and polarity. Never infer asynchronous reset from a name or template or
@@ -58,14 +52,12 @@ assignments are concurrent: use stage nets or ordered blocking updates for
 dependent calculations. Select transformed versus raw input before its consumers
 and preserve any consumer that explicitly requires the raw value. Changing a
 temporary does not recompute an expression that was already evaluated.
-For a priority choice, make lower-priority tests unable to overwrite an earlier
-higher-priority match: use an ordered `if/else if` chain or a found flag. If the
-result is a one-hot vector, set the selected bit (`result[index] = 1'b1`) rather
-than assigning the binary index to the whole vector. Update any round-robin start
-pointer from the selected requester, not merely from the old start pointer. A
-round-robin scan must actually derive every tested request index from the current
-pointer, for example `(pointer + offset) % requester_count`; a loop over
-`request[offset]` from zero is fixed priority even if the pointer update is right.
+For priority selection, prevent later lower-priority matches from overwriting
+the winner with an ordered `if/else if` chain or a found flag. A one-hot result
+sets `result[index] = 1'b1`, not the binary index as the whole result. For
+round-robin arbitration, scan `(pointer + offset) % requester_count` (or its
+equivalent), not `request[offset]` from zero; advance from the selected requester
+according to the specified pointer-update policy.
 
 ### packed_bcd_increment
 
@@ -76,7 +68,9 @@ all runtime `if/else` branches inside one `always_comb begin ... end`; bare
 assignments in the module body are illegal, not implicit combinational logic.
 Use blocking assignments and complete defaults, not a clock or retained state.
 
-Start with output equal to the input and carry cleared. First handle invalid
+The following branch recipe assumes two digits, wrap at 99 and invalid-input
+priority over enable. Use the specified digit count, carry, invalid-input and
+enable priority when the task differs. Start with output equal to the input and carry cleared. First handle invalid
 digits using the original upper and lower nibbles; only then handle enable.
 If the task requires invalid input to produce 00 with clear carry, that rule
 still applies while enable is zero. For valid disabled input, retain the input.
@@ -96,6 +90,16 @@ binary byte `+ 1`: 09 must become 10, not 0A. Check invalid digits A..F with bot
 enable values as well as valid 08/09/10/98/99 and disabled 99. This is a behavior
 recipe, not permission to add ports, parameters or task-unspecified behavior.
 
+### sequential_base
+
+Give each state variable one clocked owner and use nonblocking assignments.
+`temp <= expr; out <= temp;` reads pre-update `temp`. For required same-edge
+results, use the expression directly or a combinational intermediate; derive
+related outputs from one shared new value. When a previous-cycle value is
+required, preserve its register stage and latency. Use the specified old or
+new count in boundary decisions; changing assignment operators is not a fix for
+incorrect old-value semantics.
+
 ### sequential
 
 Treat reset timing as observable cycle behavior. For a synchronous reset, use
@@ -104,49 +108,35 @@ inside; assertion or deassertion between clock edges must not update state. For
 an asynchronous reset, include the specified clock edge plus only the reset
 assertion edge: `negedge` for active-low or `posedge` for active-high, then handle
 reset first. Do not use both reset edges, infer timing or polarity from a name,
-or change synchronous reset to asynchronous for convenience. Keep one clocked
-owner for related state and registered outputs. A nonblocking temporary written
-and consumed on the same edge still supplies its old value; assign the public
-register directly or use a genuinely combinational next-state calculation.
-Assign every resettable state and output its exact specified reset value; never
-substitute a conventional all-ones/all-zeros sentinel. Preserve the stated
+or change synchronous reset to asynchronous for convenience. Assign every
+resettable state and output its specified reset value, preserve the stated
 reset/load/enable priority, and retain sampled-old-state semantics, stage boundaries, throughput,
 pulse clearing and cycle latency.
-When a valid flag marks whether an accumulator has data, the first valid sample
-must initialize every tracked value directly; do not rely on reset-time extrema
-as a substitute for that first-sample branch.
-Capture any accepted payload and update its phase, data outputs and busy flag in
-one clocked owner. A one-cycle event pulse must be cleared by default on every
-other non-reset edge. When specified, ignore completion inputs while idle and
-ignore a new start while busy. Trace the accepting edge, every full-cycle payload
-phase and the completion edge so old state cannot delay the first item or pulse.
-When two registered outputs must agree after the same edge, derive both from one
-shared new-value expression, not the sampled-old primary. Never retain a captured
-transaction payload only through incomplete `always_comb` assignment.
+Use exact reset values, not conventional sentinels. If a valid flag marks whether
+an accumulator has data, initialize its tracked values from the first accepted
+sample when required. For one-cycle pulses, clear by default before conditional
+assertions, including idle edges. Trace acceptance, payload phases and completion
+against the required latency; preserve specified idle/busy input handling.
 
 ### arithmetic_signedness
 
-Size and sign operands, intermediates, bounds and destinations deliberately.
-Clamp or reduce before narrowing when specified; modulo-by-slicing requires the
-matching power of two. For unsigned N-bit saturation, zero-extend both operands
-and add into an explicit N+1-bit intermediate, then compare that full value or
-its carry before assigning the N-bit result. For example, an 8-bit operation must
-first compute `sum_wide = {1'b0, a} + {1'b0, b}` in a 9-bit signal and compare
-`sum_wide` with `9'h0FF`. Adapt the names and width to the task. Never test an
-N-bit self-determined `a + b` against the N-bit maximum: its carry may already be
-discarded. Before returning saturated RTL, inspect every bound comparison and
-confirm that no arithmetic result was narrowed first. For N-bit signed addition,
-overflow follows operand and N-bit result signs, not carry bit N. Apply signed
-interpretation to both operands of the affected comparison while preserving
-unsigned consumers. Handle zero, -1 and the minimum two's-complement value where
-relevant.
-The unary minus precedes a sized literal: use a widened signed bound such as
-`-9'sd128`, never invalid syntax such as `8'd-128`; ensure the positive bound and
-sum use that same widened signed domain before narrowing.
-For arithmetic right shift of an unsigned-declared vector, cast the shifted
-operand itself, for example `y = $signed(data) >>> amount;`; bare
-`data >>> amount` remains a logical zero-filling shift when `data` is unsigned,
-but use `data >> amount` for the logical-right mode so the two modes are explicit.
+Size and sign operands, intermediates, bounds and destinations from their ranges.
+Clamp or reduce before narrowing when specified; slicing k bits implements only
+modulo 2**k, not an arbitrary modulus or a replacement for required wraparound.
+For unsigned N-bit saturation, zero-extend both operands into an
+explicit N+1-bit intermediate:
+`sum_wide = {1'b0, a} + {1'b0, b}`. Compare the full value or carry before
+narrowing. For saturation at the N-bit maximum with N=8, the bound stays
+`9'h0FF`, not `9'h1FF`; widening must not
+raise the numeric limit. Never compare a self-determined N-bit sum with its
+maximum after losing carry.
+Signed overflow follows operand/result signs, not carry bit N. Interpret both
+comparison operands consistently while preserving unsigned consumers. Check
+zero, -1 and the minimum signed value. Unary minus precedes a sized literal:
+`-8'sd8`, not `8'sd-8`; widen intermediates when their range requires it.
+Arithmetic right shift uses the shifted operand's sign: use
+`$signed(data) >>> amount` for unsigned-declared data requiring signed shift;
+preserve unsigned `data >> amount` for logical-right mode.
 
 ### counter
 
@@ -183,10 +173,10 @@ and allowed non-power-of-two values.
 
 Infer level-sensitive storage only when required; implement the exact enable,
 transparency and hold behavior without substituting an edge-triggered register.
-For a transparent latch, use `always_latch` without an event control (or an
-equivalent complete level-sensitive event list), put asynchronous reset first,
-assign data only while the gate is asserted, and omit the final `else` to hold.
-Never use `posedge` or `negedge` of the gate as the transparency condition.
+Use `always_latch` without explicit event control or an equivalent level-sensitive
+process. Implement reset only when specified, with its required priority and
+polarity. Assign while enabled and omit the final else to hold when neither
+reset nor gate is asserted. A gate edge alone is not transparency.
 
 ### fsm_handshake
 
@@ -256,18 +246,63 @@ combinational capacity result and must never use `<=` or wait for a clock edge.
 
 ### sequence_detector
 
-For a named fixed consecutive bit pattern of length `L`, unless the problem
-explicitly requires an FSM, retain exactly the last `L-1` accepted bits. Compare
-`{history, current_bit}` with the pattern on the same accepted edge (the literal
-generic shape is `{history, bit_in} == PATTERN`), then shift
-the current bit into history. Never compare an `L`-bit history alone on the next
-edge, enumerate history values, add a full-match state, or add another pulse
-driver. Never use pattern-looking values such as `4'b1001` as opaque state encodings.
+For a fixed-pattern detector whose pulse marks the accepting edge,
+use an FSM or a history window. Determine whether a hit preserves overlap or
+discards history before implementing the state update.
 
-If the task is the synchronous enabled overlapping `1011` detector with ports
-`clk`, `rst`, `en`, `bit_in`, and `match_pulse`, emit this complete module as
-written. Do not widen `accepted_history`, replace the equality with an `if` chain,
-or introduce any additional state:
+The input unit may be a bit or a W-bit symbol. First map each pattern's
+chronological symbols to its specified output bit; do not infer output order
+from pattern names or concatenation order. Preserve every symbol value and its
+position. With newest symbols at the low end, the oldest symbol in a compared
+window occupies the high end. Check this ordering against the original pattern,
+including repeated symbols, before emitting the comparisons.
+
+For W-bit symbols, retain `W*(L-1)` history bits for a length-L pattern and
+compare the last L-1 whole symbols concatenated with the current W-bit symbol.
+Count accepted symbols, not individual bits. For L=1 compare the current symbol
+directly. For multiple lengths, select each pattern's own suffix width and
+history-valid threshold. The bit-specific formulas below apply only to W=1;
+use the symbol widths above otherwise. No example overrides task-specific
+acceptance, reset, clear, overlap, pulse or output-bit requirements.
+
+For a window, retain the last `L-1` accepted bits for each length-L pattern.
+For L>1, `logic [L-2:0] history` makes `{history, bit_in}` exactly L bits.
+With a shared wider history shifting new bits into bit zero, use only its low
+L-1 bits. For L=1, compare bit_in directly; do not declare a negative-width slice.
+When unavailable earlier bits cannot match, count accepted bits BEFORE this edge.
+For longest pattern length M, use an unsigned count of width
+`CW = (M < 2) ? 1 : $clog2(M+1)` and range 0..M. On acceptance increment only
+while count < M; otherwise hold M. A one-bit flag cannot count to M>1.
+
+Compute combinational `match_now` from current input and old history/count:
+`match_now = valid && (count >= L-1) && ({history, bit_in} == PATTERN)`.
+The current bit supplies the Lth bit; old count >= L delays the first legal hit.
+Compute all patterns' matches before changing any shared history. Under the
+specified reset/clear priority, register each output from its own match_now.
+On an accepted edge, choose the history/count update from the task's policy:
+- Overlap allowed: shift in the bit and saturate the count, including on hits.
+- Discard after ANY hit: if any match_now is true, clear history AND count on
+  this same edge; otherwise shift and increment. Preserve all simultaneous hit
+  outputs even though history is cleared. Do not branch on `hit` after
+  `hit <= match_now`: nonblocking assignment leaves hit holding the previous
+  edge's result during this process.
+When valid pauses sampling and pulses last one clock cycle, a disabled edge must
+hold history and clear the pulse; hold the count too. Reset/clear starts a new
+stream only when specified; it takes priority over accepting a bit.
+
+For an FSM, derive match_now from the old prefix state and current accepted bit.
+For overlap, retain the longest suffix that is a proper pattern prefix; for
+discard-on-hit, return to the empty prefix on the matching edge. Do not wait
+another edge in a full-match state to emit an accepting-edge pulse. If progress
+is an output, compute the required prefix length even when using a window.
+For an overlapping `1011` FSM, proper prefixes
+are empty, `1`, `10`, `101`: from `101`, zero returns to `10`, while one matches
+and retains prefix `1`. This example does not prescribe ports or a fixed module.
+
+The following complete example applies only to an overlapping `1011` detector
+with this exact interface, synchronous active-high reset, enabled sampling and
+an accepting-edge pulse. Adapt other patterns and contracts from their requirements;
+for patterns matching reset padding, track the number of accepted bits.
 
 ```systemverilog
 module TopModule(
@@ -294,25 +329,86 @@ module TopModule(
 endmodule
 ```
 
-Nonblocking assignments make the equality use the previous three accepted bits
-and the current accepted bit; shifting retains the overlap suffix. On a disabled
-edge, hold history and clear the pulse. If an FSM is
-explicitly required, every state must denote a reachable proper prefix. For
-`1011` those meanings are empty, `1`, `10`, and `101`; from `101`, input zero
-returns to `10`, while input one pulses and returns to
-prefix `1`.
-
 ### retry_controller
 
+First distinguish a busy/completed-response controller from a protocol with
+separate waiting and retry-gap phases. A `busy` bit cannot distinguish two
+phases that both require busy high. Use the specified phases with distinct,
+representable encodings; do not collapse a retry gap into idle or clear the
+transaction's retry accounting by taking the idle-start path.
+
+For an explicit WAIT/GAP protocol, apply these rules only as specified:
+- On entering a phase with zero elapsed edges, count its subsequent edges;
+  do not also count the entry edge. For a positive limit N and zero initial
+  elapsed count, the Nth counted edge has old elapsed N-1. Handle zero limits
+  separately according to the task; do not invent their meaning.
+- If success requires K consecutive acknowledged WAIT samples, require ack on
+  the current sample as well as the completing streak count. A low ack clears
+  the streak and cannot succeed even when K=1. Do not count ack on start or
+  GAP-to-WAIT when those edges are explicitly excluded. Apply the stated
+  success/expiration/cancel priority.
+- For IDLE/WAIT/GAP with req=(phase==WAIT), busy=(phase!=IDLE), either decode
+  the registered phase continuously or update registered outputs on the same
+  edge as the phase. With registered outputs, assign them in the SAME branch
+  as the destination phase: IDLE-to-WAIT and
+  GAP-to-WAIT set `req <= 1; busy <= 1;`; WAIT-to-GAP sets
+  `req <= 0; busy <= 1;`; any transition to IDLE sets both zero. This includes
+  reset, cancel, success and exhausted retries. Hold the phase's values on
+  non-transition edges. Do not set outputs only at the top of each old-state
+  case arm: `IDLE: if (start) state <= WAIT;` alone leaves outputs in IDLE.
+  Clocking a decode of the old phase into an output register adds one cycle
+  and violates this mapping. Use one driver per output. These assignments
+  apply to this phase-output mapping, not separately specified request pulses.
+
+The following single-busy branch recipe and code fragments apply only when no
+separate WAIT/GAP phase is required. They do not replace the phase rules above.
 Use exactly one clocked process for controller state and every public registered
 output; do not add an output-maintenance process, continuous self-assignment or
-mirror counter. Let a public `attempts_used` be the used-attempt counter itself.
-On reset clear every public output. At the top of every non-reset edge, before
-testing `busy`, `start` or any response, unconditionally clear every event pulse.
+mirror counter. The following branch recipe applies to captured transaction
+limits, cancel-before-response priority and ignored idle responses. For a
+different explicit contract, preserve its limit sampling and event priority.
+Let `attempts_used` be the used-attempt counter itself. On reset
+clear outputs to their specified values. Otherwise clear event pulses before
+testing busy or start, including idle edges after completion. In idle, an accepted
+start captures the per-operation limits required by the task, sets busy, records one used
+attempt, assigns `success_out <= 0`, and pulses the initial attempt. While busy, use only those saved limits
+and apply cancel before completed success before completed failure; never compare
+the active transaction against live limit inputs. If a failed attempt has
+`attempts_used <= latched_max_retries`, increment
+once and pulse the next attempt; otherwise clear busy and pulse done. This permits
+exactly `1+R` attempts, including one for `R=0`. Retain only the state the
+problem explicitly says to retain: a requirement to retain `attempts_used` does
+not retain `wait_count`. On retry and every terminal branch, assign `wait_count`
+and result state exactly as specified; in particular, an explicit failed-bound
+reset to zero must not inherit the prior waiting value. Ignore start while busy
+and ignore cancel/completion while idle.
+When both limits are specified as fixed for a transaction, accepted start
+latches both `max_retries` and `timeout_limit`.
+Do not initialize `attempts_used` to the total allowance `1+R`. For an issued
+count starting at one, `attempts_used <= R` permits another attempt after failure;
+`attempts_used <= 1+R` permits one too many. Size counts for the full range,
+including `1+R`, and capture only limits the task requires to remain fixed.
+For R=0, first failure ends at used=1; for R=1, it issues one retry at used=2.
+Use the direct shape `always_ff @(posedge clk)` with synchronous reset, then default
+both pulses low and branch on `!busy`: accepted start; else `cancel`; else completed
+success; else completed failure. Assign the public registers directly in that one
+process. Do not use `always_comb`, `next_state`, continuous output aliases or
+self-assignments for this controller. This recipe assumes the stated synchronous
+reset, captured limits and priority contract; adapt them to the original task
+when it specifies different behavior.
+The outer non-reset branch must test `!busy` before cancel/response/timeout so idle
+ignores all three. Give timeout the same retry-versus-bound decision and state
+updates as a failed response; do not make every timeout immediately pulse done.
+The ANSI `output logic` entries already declare the retained variables: never
+redeclare `busy`, `attempts_used`, `wait_count`, or `success_out` in the module
+body. Do not introduce `state_t`, `current_*` shadows, or trailing assignments
+such as `wait_count <= current_wait_count` or `busy <= (state == BUSY)`; those
+sample the old shadow state and can override the branch result on the same edge.
 
-When the interface uses the names below, implement these literal nonblocking
-updates in that same process; adapt only widths or names explicitly changed by
-the task:
+Concrete update example for a two-bit captured retry limit and a three-bit
+public used-attempt counter. Place each fragment in its labelled branch of the
+single clocked owner described above; these fragments are not a complete module.
+Adapt widths, reset, priorities and limit sampling only from the task contract.
 
 ```systemverilog
 // retained flip-flop state; match the input width
@@ -336,40 +432,6 @@ end else begin
 end
 ```
 
-The start value is one because one attempt was issued; never assign the total
-allowance to `attempts_used`. Declare the matching-width retained register above:
-it is edge-triggered state, not a prohibited level-sensitive latch. While busy,
-never compare the live limit input. The only equivalent retry-available forms are
-`attempts_used <= max_retries_latched` and
-`attempts_used < (3'd1 + max_retries_latched)`; never use `<= 1+R`, which issues
-one extra attempt. Latch any other per-operation limit only when the task provides
-it. For `R=0`, initial failure terminates with used==1; for `R=1`, it issues one
-retry and changes used to two.
-
-In idle, an accepted start also sets busy, clears the result, and pulses the
-initial attempt. While busy, apply cancel before completed success before
-completed failure. Retain only state the problem explicitly says to retain: a
-requirement to retain `attempts_used` does not retain `wait_count`. On retry and
-every terminal branch, assign `wait_count` and result state exactly as specified;
-in particular, an explicit failed-bound reset to zero must not inherit the prior
-waiting value. Ignore start while busy and ignore cancel/completion while idle.
-Use the direct shape `always_ff @(posedge clk)` with synchronous reset. In its
-single non-reset arm, the first two nonblocking assignments default both pulses
-low; only after those statements branch on `!busy`: accepted start; else `cancel`;
-else completed success; else completed failure. Never put the only pulse clears
-inside the busy branch: after completion, the following idle no-start edge must
-lower `done_pulse`. Assign the public registers directly in that one process. Do
-not use `always_comb`, `next_state`, continuous output aliases or self-assignments
-for this controller.
-The outer non-reset branch must test `!busy` before cancel/response/timeout so idle
-ignores all three. Give timeout the same retry-versus-bound decision and state
-updates as a failed response; do not make every timeout immediately pulse done.
-The ANSI `output logic` entries already declare the retained variables: never
-redeclare `busy`, `attempts_used`, `wait_count`, or `success_out` in the module
-body. Do not introduce `state_t`, `current_*` shadows, or trailing assignments
-such as `wait_count <= current_wait_count` or `busy <= (state == BUSY)`; those
-sample the old shadow state and can override the branch result on the same edge.
-
 ### serial_transmitter
 
 For the captured, one-bit-per-clock LSB-first transmitter whose accepting start
@@ -378,6 +440,10 @@ immediately presents input bit zero, use one clocked owner for the public `tx`,
 public-output mirrors or a second bit counter. Adapt signal names, widths and
 reset timing to the specification. The index must represent the data width as
 well as every bit index (four bits for an eight-bit word).
+
+The following recipe assumes idle-high tx, busy ignoring start, and completion
+after the last bit occupies a full cycle. Do not impose these choices on a task
+with different idle level, framing, bit order or accepting-edge behavior.
 
 Inside the non-reset arm, default `done_pulse <= 0` before all branches. Use this
 complete branch structure, replacing WIDTH with the actual word width:
@@ -415,7 +481,10 @@ For a next-elapsed timeout with idle/start, busy, ack priority and retained resu
 use one clocked owner and the public `busy`, `done_pulse`, `success`, and `elapsed`
 as the state. Do not add an FSM, a shadow counter or registered limit/output
 mirrors. Adapt names and reset timing to the original task. Reset every specified
-output. Inside the non-reset arm, first default `done_pulse <= 0`, then use:
+output. The recipe below assumes live limits, ack before timeout, zero-limit
+completion on a busy edge, and retained elapsed on ack/zero-limit termination.
+Use it only for those behaviors; preserve explicitly different task priorities,
+limit sampling and result retention. Inside the non-reset arm, first default `done_pulse <= 0`, then use:
 
 ```systemverilog
 if (!busy) begin
@@ -442,7 +511,9 @@ end else begin
 end
 ```
 
-Both the register and boundary decision use the same next value. This finishes
+Both the register and boundary decision use the same next value. Size that
+value explicitly to the task's elapsed range, including its required overflow
+behavior; do not compare a wider sum while storing a truncated next count. This finishes
 limit one on the first busy edge and limit N on its Nth non-ack edge. Idle ignores
 ack and retains success/elapsed until accepted start or reset; busy ignores start.
 Keep the input live unless the task explicitly requires capturing its limit.
@@ -454,14 +525,17 @@ using this branch structure; do not leave later assignments that override it.
 The loader hashes this complete UTF-8 Skill file for runtime identity and archives
 that full-file hash. The body of `Model Instructions` is the `core` pack projected
 into every generation call. `Conditional Model Instructions` is the canonical
-shared source for fifteen specialist packs. The host ranks positive
+shared source for a conditional sequential foundation and fifteen specialist packs.
+The foundation is included once for affirmed sequential or pipeline behavior,
+outside the two-specialist cap, and remains subject to the whole-call budget.
+The host ranks positive
 ProblemDefinition feature matches and injects at most two packs into generation
 and later repair calls in the same candidate chain; it never expands them into
 another full Skill. A one-entry ready/valid contract selects the generic
 FSM/handshake pack followed by the dedicated elastic-buffer recipe; an exact
 two-entry FIFO similarly selects the generic handshake pack followed by its
 dedicated FIFO recipe. Neither consumes a third sequential pack. For memory,
-handshake, elastic-buffer, two-entry FIFO, sequence and retry recipes, a selected
+handshake, elastic-buffer, two-entry FIFO, sequence, retry, BCD, serial and timeout recipes, a selected
 generic pack is rendered first so the structural recipe remains next to the
 task. Other pack order is unchanged. The conservative projection selector may remove the three
 event/retry/sequence bullets only for an explicit purely combinational contract

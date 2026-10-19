@@ -1,0 +1,30 @@
+# Allow only the files consumed by Dockerfile into the build context.
+**
+!Dockerfile
+!.dockerignore
+!requirements.txt
+!agent/
+!agent/**
+!skill/
+!skill/**
+!serve/
+!serve/**
+!model/
+!model/MODEL.md
+!run.sh
+!run_baseline.sh
+!baseline.py
+!manifest.json
+!REPORT.md
+
+# Exclude generated files and credentials even inside the allowed directories.
+**/__pycache__/
+**/*.py[cod]
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.gguf
+**/*.safetensors
+**/*.log
+**/*.jsonl

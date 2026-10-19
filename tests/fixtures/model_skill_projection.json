@@ -3,34 +3,39 @@
   "purpose": "mod10_runtime_skill_projection_regression",
   "skills": {
     "rtl-candidate-generation": {
-      "full_skill_chars": 25452,
-      "full_skill_sha256": "sha256:29a34ba9acd350a860db5c0b68a035dd9b69592b23d202faf9bb982dd197e9c3",
-      "model_instructions_chars": 2198,
-      "context_total_chars": 6503,
+      "full_skill_chars": 26153,
+      "full_skill_sha256": "sha256:2da03359d1e244fc8755a872032c0bc780ba1ef52dd1a1a4df22c2f16094d32a",
+      "model_instructions_chars": 1782,
+      "context_total_chars": 7508,
       "context_sections": {
-        "system_policy": 689,
-        "stage_skill": 2258,
-        "conditional_stage_skill": 2563,
-        "original_specification": 784,
-        "explicit_interface": 209
+        "system_policy": 457,
+        "stage_skill": 1842,
+        "required_stage_skill": 557,
+        "conditional_stage_skill": 2132,
+        "output_format": 1473,
+        "original_specification": 770,
+        "explicit_interface": 211,
+        "request_task": 66
       }
     },
     "rtl-candidate-repair": {
-      "full_skill_chars": 6276,
-      "full_skill_sha256": "sha256:4221ec95ccfa5fc0592e389bc8b2a1e6074fdf7395dd222c492f0bea9e2988ff",
-      "model_instructions_chars": 2196,
-      "context_total_chars": 7554,
+      "full_skill_chars": 5959,
+      "full_skill_sha256": "sha256:f107dfe24f84a93f3e5be73dd577f26f8e19008117a8f8a0eea2a13b0f2a88c3",
+      "model_instructions_chars": 2200,
+      "context_total_chars": 9624,
       "context_sections": {
-        "system_policy": 689,
-        "stage_skill": 2256,
-        "conditional_stage_skill": 2563,
-        "original_specification": 789,
-        "explicit_interface": 209,
-        "previous_candidate": 671,
-        "candidate_observation": 377
+        "system_policy": 457,
+        "stage_skill": 2260,
+        "required_stage_skill": 557,
+        "conditional_stage_skill": 2132,
+        "output_format": 2296,
+        "original_specification": 775,
+        "explicit_interface": 211,
+        "previous_candidate": 660,
+        "candidate_observation": 276
       },
-      "pre_observation_projection_context_chars": 8120,
-      "observation_projection_saved_chars": 566
+      "pre_observation_projection_context_chars": 10291,
+      "observation_projection_saved_chars": 667
     }
   }
 }

@@ -1,4 +1,4 @@
-"""Admit a pure declaration repair only for bound candidate compilation evidence."""
+"""Admit bounded host repairs only for source-bound candidate evidence."""
 
 import hashlib
 
@@ -24,18 +24,20 @@ def repair_candidate_declarations(source: str, observation: dict, *, top: str) -
 
 
 def repair_candidate_literals(source: str, observation: dict) -> LiteralRepair:
-    """Admit the lexical repair only for hash-bound candidate static evidence."""
+    """Admit lexical repair only after a hash-bound candidate source failure."""
     cause = observation.get('cause', {})
-    failed_codes = {
-        gate.get('diagnostic_code') for gate in observation.get('gates', [])
-        if gate.get('status') == 'failed'
-    }
+    failed_gates = [gate for gate in observation.get('gates', [])
+                    if gate.get('status') == 'failed']
+    has_source_failure = any(
+        gate.get('name') == 'slang'
+        or gate.get('diagnostic_code') == 'FODEX-STATIC-NEGATIVE-LITERAL-001'
+        for gate in failed_gates)
     admitted = (observation.get('status') == 'failed'
                 and cause.get('owner') == 'candidate'
                 and cause.get('actionable') and cause.get('retryable')
                 and observation.get('candidate_hash') ==
                 'sha256:' + hashlib.sha256(source.encode()).hexdigest()
-                and 'FODEX-STATIC-NEGATIVE-LITERAL-001' in failed_codes)
+                and has_source_failure)
     if not admitted:
         return LiteralRepair(reason='not bound, actionable candidate static evidence')
     return repair_negative_decimal_literals(source)

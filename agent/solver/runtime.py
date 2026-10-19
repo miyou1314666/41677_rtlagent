@@ -13,16 +13,19 @@ from typing import Callable
 from agent.context.experience import DEFAULT_CATALOGS, catalog_snapshot
 from agent.context.guidance import DEFAULT_GUIDANCE_CONTEXT_CHARS
 from agent.context.prompts import build_messages
-from agent.context.observation import model_observation_view
+from agent.context.observation import model_observation_view, model_previous_repair_view
 from agent.context.runtime_skills import RuntimeSkillCatalog, select_model_instructions
 from agent.models.base import Model, ModelError
 from agent.run.artifacts import RunArtifacts
 from agent.run.context_metrics import ContextBudgetExceeded, with_reported_usage
 from agent.run.events import Events
 from agent.run.workspace import Workspace
-from agent.solver.candidates import CandidateExtraction, CandidateResponseError, extract_candidate
+from agent.solver.candidates import (CandidateExtraction, CandidateResponseError,
+                                     extract_candidate)
 from agent.solver import routing
 from agent.solver.requirements import bind_observation_requirements
+from agent.solver.selection import (complete_plan_stages, fallback_rank,
+                                    known_candidate_failure, retained_plan_passed)
 from agent.solver.stages import (affected_requirement_ids, decompose_problem,
                                  design_guidance, error_guidance, extract_experience,
                                  static_observation, verification_observation)
@@ -32,34 +35,46 @@ from agent.verification.repair import (DECLARATION_REPAIR_VERSION,
                                        LITERAL_REPAIR_VERSION,
                                        repair_candidate_declarations,
                                        repair_candidate_literals)
-from agent.verification.selftest import TestbenchError, generate_testbench
-
-
-# One configuration call may never outlive the work budget it borrows; the cap is local to the
-# config mode so the shared deadline, reserve and rounds stay untouched for every other mode.
-CONFIG_MODEL_TIMEOUT_CAP_S = 20.0
-CONFIG_MODEL_MAX_TOKENS = 1024
-CONFIG_VERIFICATION_RESERVE_S = 60.0
 
 # Runtime policy, separate from the pure source-repair tool.
 REPAIR_SMALL_SOURCE_BYTES = 8000
 REPAIR_COMPILE_TIMEOUT_CAP_S = 45.0
-REPAIR_FUNCTION_TIMEOUT_CAP_S = 90.0
-REPAIR_VERIFICATION_RESERVE_S = 30.0
 
 
 @dataclass(frozen=True)
 class Limits:
     rounds: int = 3
-    deadline_s: float = 360
+    deadline_s: float = 900
     reserve_s: float = 5
-    max_tokens: int = 8192
+    max_tokens: int = 20480
     context_chars: int = 60_000
     context_tokens: int = 60_000
     guidance_chars: int = DEFAULT_GUIDANCE_CONTEXT_CHARS
+    initial_timeout_s: float = 0
     verification_reserve_s: float = 0
+    verification_timeout_s: float = 0
+    decode_tokens_per_s: float = 0
+    prefill_allowance_s: float = 0
+    model_context_tokens: int = 0
+    repair_compile_timeout_s: float = 0
+    repair_other_timeout_s: float = 0
+    repair_verification_reserve_s: float = 30
+    initial_thinking_budget: int | None = None
+    repair_thinking_budget: int | None = None
 
     def __post_init__(self):
+        for budget in (self.initial_thinking_budget, self.repair_thinking_budget):
+            if budget is not None and (type(budget) is not int or budget <= 0):
+                raise ValueError("Thinking budget requires a positive integer")
+        for value in (self.repair_compile_timeout_s, self.repair_other_timeout_s,
+                      self.repair_verification_reserve_s, self.initial_timeout_s,
+                      self.verification_timeout_s, self.prefill_allowance_s):
+            if not math.isfinite(value) or not 0 <= value <= 3600:
+                raise ValueError("Phase budgets must be finite and between 0 and 3600 seconds")
+        if not math.isfinite(self.decode_tokens_per_s) or not 0 <= self.decode_tokens_per_s <= 10000:
+            raise ValueError('Decode rate must be finite and between 0 and 10000 tokens/s')
+        if type(self.model_context_tokens) is not int or not 0 <= self.model_context_tokens <= 1000000:
+            raise ValueError('Model context must be a nonnegative integer token count')
         if not 1 <= self.rounds <= 4:
             raise ValueError("Use one generation plus at most three repair attempts")
         if not 0 <= self.reserve_s < self.deadline_s <= 3600:
@@ -73,26 +88,32 @@ class Limits:
                 or not 1 <= self.guidance_chars <= self.context_chars):
             raise ValueError("Invalid model output or context budget")
 
+    def output_tokens_for(self, timeout_s: float, estimated_input_tokens: int) -> int:
+        """A conservative request allowance, never a prediction of correctness."""
+        tokens = self.max_tokens
+        if self.decode_tokens_per_s:
+            tokens = min(tokens, math.floor(max(timeout_s - self.prefill_allowance_s, 0)
+                                            * self.decode_tokens_per_s))
+        if self.model_context_tokens:
+            tokens = min(tokens, self.model_context_tokens - estimated_input_tokens)
+        return max(tokens, 0)
+
 
 class Runtime:
     """Inject model/tool capabilities while the host enforces stage transitions."""
 
     def __init__(self, model: Model, verifier: Callable[..., ToolResult], limits: Limits,
-                 *, selftest_mode: str = "generate", simulation_verifier=None,
-                 skills_enabled: bool = True,
+                 *, skills_enabled: bool = True,
                  availability=None, skill_catalog: RuntimeSkillCatalog | None = None,
                  knowledge_catalog: Path | tuple[Path, ...] = DEFAULT_CATALOGS,
-                 allow_unverified: bool = False,
-                 verifier_identity: str = "injected-verifier", configuration_model: Model | None = None):
+                 allow_unverified: bool = True,
+                 verifier_identity: str = "injected-verifier",
+                 interface_diagnoser: Callable[..., ToolResult] | None = None,
+                 source_checker: Callable[..., ToolResult] | None = None):
         self.model, self.verifier, self.limits = model, verifier, limits
-        self.configuration_model = configuration_model if configuration_model is not None else model
         if not isinstance(skills_enabled, bool):
             raise ValueError("skills_enabled must be a boolean")
         self.skills_enabled = skills_enabled
-        if selftest_mode not in ("off", "auto", "generate", "config"):
-            raise ValueError("Self-test mode must be off, auto, generate, or config")
-        self.selftest_mode = selftest_mode
-        self.simulation_verifier = simulation_verifier
         self.availability = availability or (lambda: ToolResult("unavailable", "No verification backend configured"))
         self.skill_catalog = skill_catalog or RuntimeSkillCatalog()
         self.knowledge_catalog = (tuple(Path(path) for path in knowledge_catalog)
@@ -100,6 +121,8 @@ class Runtime:
                                   else Path(knowledge_catalog))
         self.allow_unverified = bool(allow_unverified)
         self.verifier_identity = verifier_identity
+        self.interface_diagnoser = interface_diagnoser
+        self.source_checker = source_checker
 
     @staticmethod
     def _validate_routes() -> None:
@@ -139,14 +162,25 @@ class Runtime:
                             "max_repair_attempts": self.limits.rounds - 1,
                             "max_total_candidates": self.limits.rounds,
                             "max_guidance_context_chars": self.limits.guidance_chars,
-                            "max_estimated_context_tokens": self.limits.context_tokens},
+                            "max_estimated_context_tokens": self.limits.context_tokens,
+                            "generation_budget": {
+                                "initial_timeout_s": self.limits.initial_timeout_s,
+                                "verification_reserve_s": self.limits.verification_reserve_s,
+                                "verification_timeout_s": self.limits.verification_timeout_s,
+                                "repair_compile_timeout_s": self.limits.repair_compile_timeout_s,
+                                "repair_other_timeout_s": self.limits.repair_other_timeout_s,
+                                "repair_verification_reserve_s": self.limits.repair_verification_reserve_s,
+                                "max_output_tokens": self.limits.max_tokens,
+                                "decode_tokens_per_s": self.limits.decode_tokens_per_s,
+                                "prefill_allowance_s": self.limits.prefill_allowance_s,
+                                "model_context_tokens": self.limits.model_context_tokens}},
                  "publication_policy": {"allow_unverified": self.allow_unverified},
                  "capabilities": {"model": {"identity": self.model.name,
                                              "profile": "temperature-0"},
                                   "verifier": {"identity": self.verifier_identity,
                                                "availability": "configured",
                                                "stages": ["preflight", "compile", "elaborate",
-                                                          "simulate", "synthesize"]}},
+                                                          "synthesize"]}},
                  "storage": {"run_root_ref": str(archive.path)}, "knowledge": snapshot,
                  "attempts": [], "observations": [], "retrieved_memory_ids": [],
                  "skills_enabled": self.skills_enabled,
@@ -174,66 +208,123 @@ class Runtime:
             stop = "deadline"
         return state, sources, stop
 
-    def _prepare_selftest(self, top: str, generate: Callable[[str], object],
-                          remaining: Callable[[], float], events: Events
-                          ) -> tuple[object | None, str, str | None]:
-        if not top or self.selftest_mode == "off":
-            return None, "disabled", None
-        if remaining() <= 0:
-            return None, "disabled", "deadline"
-        if self.selftest_mode == "generate":
-            try:
-                bench = generate(top)
-                if bench is None:
-                    return None, "budget_reserved", "verification_budget_reserved"
-                return bench, "frozen_unverified", None
-            except (TestbenchError, ModelError) as exc:
-                events.emit("selftest", "failed", reason=str(exc))
-                return None, "generation_failed", "selftest_generation_failed"
-        available = self.availability()
-        events.result("selftest_capability", available)
-        if remaining() <= 0:
-            return None, "disabled", "deadline"
-        if available.status == "passed" and self.simulation_verifier is not None:
-            return None, "not_run", None
-        return None, "tool_unavailable", None
+
+    def _retained_selections(self, archive: RunArtifacts, *,
+                              selected_number: int | None = None) -> tuple[dict, dict, dict]:
+        """Read immutable run evidence; cancellation never starts new verification."""
+        candidates, static, observations = {}, {}, {}
+        for attempt in archive.summary["attempts"]:
+            number = attempt["number"]
+            if selected_number is not None and number != selected_number:
+                continue
+            evidence = archive.validate_stage_evidence(
+                number, require_static=False,
+                require_verification=attempt.get("verification_observation") is not None,
+                include_verification=True)
+            static_observation = evidence.get("static_observation", {})
+            observation = evidence.get("verification_observation", {})
+            if "static_observation" in evidence:
+                static[number] = static_observation
+            if "verification_observation" in evidence:
+                observations[number] = observation
+            plan_path = archive.path / attempt["directory"] / "verification-plan.json"
+            plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.is_file() else {}
+            report = evidence.get("verification_report", {})
+            verified = retained_plan_passed(static_observation, observation, report, plan)
+            rank = fallback_rank(number, static_observation, observation, report, plan)
+            candidates[number] = {"verified": verified, "rank": (2, *rank[1:]) if verified else rank}
+        return candidates, static, observations
+
+    def recover_publication(self, *, archive: RunArtifacts, output: Workspace) -> dict | None:
+        """Finish publication after a caught cancellation, using retained data only."""
+        if not archive.summary["attempts"]:
+            return None
+        record_path = archive.path / "final/selection-record.json"
+        number = archive.summary["selected_attempt"]
+        candidates, static, observations = self._retained_selections(archive, selected_number=number)
+        if record_path.is_file():
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            if number not in candidates:
+                raise ValueError("Publication record has no selected candidate")
+            verified = candidates[number]["verified"]
+            source = archive.attempt_path(number).read_bytes().decode("utf-8")
+            digest = "sha256:" + hashlib.sha256(source.encode()).hexdigest()
+            if (record.get("status") != "published"
+                    or record.get("selected_attempt_id") != f"attempt_{number:03d}"
+                    or record.get("selected_candidate_hash") != digest
+                    or record.get("selection", {}).get("required_plan_complete") is not verified
+                    or record.get("selection", {}).get("unverified_publication") is not (not verified)
+                    or record.get("selection", {}).get("verification_status") != (
+                        "passed_recorded_scope" if verified else "unverified")
+                    or record.get("publication", {}).get("output_ref") != "solution.v"
+                    or record.get("publication", {}).get("output_hash") != digest
+                    or (not verified and not self.allow_unverified)):
+                raise ValueError("Publication record conflicts with retained candidate evidence")
+            archive.validate_final_selection(number, verified=verified)
+            output.write("solution.v", source)
+            return record
+
+        if number is None:
+            eligible = [item for item in candidates
+                        if self.allow_unverified or candidates[item]["verified"]]
+            number = max(eligible, key=lambda item: candidates[item]["rank"]) if eligible else None
+        if number is None:
+            return None
+        if number not in candidates or (not self.allow_unverified and not candidates[number]["verified"]):
+            raise ValueError("Interrupted export cannot be resumed under the publication policy")
+        state_path = archive.path / "state/solve-state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
+        return self._publish_selection(
+            selected_number=number, selected_verified=candidates[number]["verified"],
+            observations=observations, static_observations=static,
+            archive=archive, output=output, stop="cancelled", snapshot=state.get("knowledge", {}),
+            invoked=[{"name": name} for name in state.get("invoked_skills", [])],
+            retrieved_memory_ids=state.get("retrieved_memory_ids", []),
+            verification=observations.get(number, {}).get("outcome", "not_run"), resume=True,
+            fallback_rank_value=candidates[number]["rank"])[-1]
 
     def _publish_selection(
             self, *, selected_number: int | None, selected_verified: bool,
-            unverified_candidates: list[int], observations: dict[int, dict],
+            observations: dict[int, dict],
             static_observations: dict[int, dict], archive: RunArtifacts,
             output: Workspace, stop: str, snapshot: dict,
             invoked: list[dict[str, str]], retrieved_memory_ids: list[str],
-            verification: str, context_failure: dict | None = None
+            verification: str, context_failure: dict | None = None,
+            resume: bool = False, fallback_rank_value: tuple | None = None
             ) -> tuple[int | None, str, str, bool, dict]:
+        best_rank = fallback_rank_value if not selected_verified else None
         if selected_number is None and self.allow_unverified:
-            for attempt in unverified_candidates:
-                outcome = observations.get(attempt, {}).get("outcome")
-                if static_observations[attempt]["status"] == "passed" and outcome != "failed":
-                    selected_number = attempt
-                    break
+            # The archive already owns every complete candidate. Derive the best
+            # fallback at the single publication boundary; do not maintain a
+            # second candidate queue that could disagree with the repair loop.
+            candidates, static_observations, observations = self._retained_selections(archive)
+            if candidates:
+                selected_number = max(candidates, key=lambda number: candidates[number]["rank"])
+                selected_verified = candidates[selected_number]["verified"]
+                best_rank = None if selected_verified else candidates[selected_number]["rank"]
         selected = ""
         verification_status = "none"
         unverified_publication = False
         if selected_number is not None:
             archive.validate_stage_evidence(
-                selected_number, require_verification=selected_number in observations)
-            selected = archive.attempt_path(selected_number).read_text(encoding="utf-8")
+                selected_number, require_static=selected_verified,
+                require_verification=selected_number in observations)
+            selected = archive.attempt_path(selected_number).read_bytes().decode("utf-8")
             if selected_verified:
                 archive.select_final(
                     selected_number,
+                    resume=resume,
                     acceptance_note=("Selected after the configured Vivado plan passed; "
                                      "scope remains recorded"))
                 verification_status = "passed_recorded_scope"
             else:
                 archive.select_unverified(
-                    selected_number, allow_unverified=True,
-                    acceptance_note=("Explicit policy permits publication after static gates; "
-                                     "Vivado scope is unverified"))
+                    selected_number, allow_unverified=True, best_effort=True, resume=resume,
+                    acceptance_note=("Best available complete candidate at solve termination; "
+                                     "static and tool outcomes remain recorded, not verified"))
                 verification_status = "unverified"
                 unverified_publication = True
                 verification = observations.get(selected_number, {}).get("outcome", "not_run")
-        output.write("solution.v", selected)
         rejected = []
         for item in archive.summary["attempts"]:
             if item["number"] == selected_number:
@@ -260,8 +351,13 @@ class Runtime:
                 "verification_status": verification_status,
                 "required_plan_complete": selected_verified,
                 "unverified_publication": unverified_publication,
+                "known_candidate_failure": known_candidate_failure(
+                    static_observations.get(selected_number, {}),
+                    observations.get(selected_number, {})),
+                "fallback_rank": list(best_rank) if best_rank is not None else None,
                 "ranking_basis": (["configured plan passed"] if selected_verified else
-                                  ["explicit unverified publication policy"]
+                                  ["static passed without known candidate failure",
+                                   "matching successful stage prefix", "newer candidate"]
                                   if selected_number else []),
                 "requirement_coverage": [],
                 "verification_scope": (
@@ -283,6 +379,8 @@ class Runtime:
             "failure": context_failure,
         }
         archive.record_selection(selection)
+        # The record is recoverable intent until the external hash matches it.
+        output.write("solution.v", selected)
         return selected_number, selected, verification, unverified_publication, selection
 
     def _build_experience_record(
@@ -349,20 +447,20 @@ class Runtime:
         return guidance
 
     def _verification_plan(self, *, attempt_record: dict, digest: str, top: str,
-                           bench: object | None, allow_latches: bool,
-                           remaining_s: float) -> dict:
+                           allow_latches: bool,
+                           remaining_s: float, diagnostic_only: bool = False) -> dict:
         plan = {
             "schema_version": 1, "attempt_id": attempt_record["attempt_id"],
             "candidate_hash": "sha256:" + digest, "verifier": self.verifier_identity,
             "top": top,
-            "stages": (["preflight", "compile", "elaborate", "simulate", "synthesize"]
-                       if bench and self.simulation_verifier else
-                       ["preflight", "compile", "elaborate", "synthesize"]),
-            "testbench": ({"origin": bench.origin, "sha256": bench.sha256}
-                          if bench and self.simulation_verifier else None),
+            "stages": ["preflight", "compile", "elaborate", "synthesize"],
+            "testbench": None,
             "allow_latches": allow_latches,
             "total_timeout": max(remaining_s, 0),
         }
+        if diagnostic_only:
+            plan.update(purpose="interface_diagnostics", stages=["preflight", "compile", "elaborate"],
+                        testbench=None, allow_latches=False)
         plan_digest = hashlib.sha256(json.dumps(
             plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         plan["plan_id"] = "sha256:" + plan_digest[:16]
@@ -378,16 +476,18 @@ class Runtime:
                 "unknown", "Verifier returned passed without retained structured evidence")
         report = result.evidence.get("report")
         verification_ref = None
+        diagnostic_only = verification_plan.get("purpose") == "interface_diagnostics"
+        if diagnostic_only and result.status == "passed":
+            raise ValueError("Interface diagnostics cannot grant verification success")
+        if diagnostic_only and result.status == "failed" and not report:
+            result = ToolResult("unknown", "Interface diagnostic failure lacks retained evidence")
         if report:
-            verification_ref = archive.add_vivado_result(attempt, report)
+            # Preserve the existing full-verification call contract. Only the
+            # partial diagnostic path needs the new archive scope argument.
+            verification_ref = (archive.add_vivado_result(attempt, report, diagnostic_only=True)
+                                if diagnostic_only else archive.add_vivado_result(attempt, report))
             archived_verification = attempt_record["verification"]
-            complete_stage_evidence = (
-                [stage.get("name") for stage in report.get("stages", [])]
-                == verification_plan["stages"] and all(
-                    isinstance(stage, dict) and stage.get("success") is True
-                    and stage.get("returncode") == 0
-                    and not stage.get("timed_out") and not stage.get("cleanup_error")
-                    for stage in report.get("stages", [])))
+            complete_stage_evidence = complete_plan_stages(report, verification_plan)
             if result.status in ("passed", "failed") and not archived_verification["source_match"]:
                 result = ToolResult(
                     "unknown", "Verifier report lacks retained candidate input identity",
@@ -403,6 +503,12 @@ class Runtime:
                 result = ToolResult(
                     "unknown", "Verifier outcome conflicts with a successful retained report",
                     evidence=result.evidence)
+            elif diagnostic_only and result.status == "failed" and not (
+                    report.get("status") == "failed" and report.get("stages")
+                    and report["stages"][-1].get("name") in ("compile", "elaborate")
+                    and report["stages"][-1].get("success") is False):
+                result = ToolResult("unknown", "Diagnostic failure lacks a failed compilation stage",
+                                    evidence=result.evidence)
         return result, report, verification_ref
 
     def solve(self, *, prompt: str, interface: str, output: Workspace,
@@ -412,21 +518,24 @@ class Runtime:
         hard_deadline = (started + self.limits.deadline_s if hard_deadline is None
                          else min(hard_deadline, started + self.limits.deadline_s))
         work_deadline = hard_deadline - self.limits.reserve_s
+        initial_deadline = (min(work_deadline, started + self.limits.initial_timeout_s)
+                            if self.limits.initial_timeout_s else work_deadline)
         self._validate_routes()
         candidate = ""
         feedback = ""
         response_feedback = ""
+        rejected_response = ""
+        duplicate_count = 0
+        duplicate_feedback = None
         stop = "round_limit"
         verification = "not_run"
         selected_number = None
         selected_verified = False
+        last_verification_elapsed = 0.0
         invoked: list[dict[str, str]] = []
         observations: dict[int, dict] = {}
         static_observations: dict[int, dict] = {}
-        unverified_candidates: list[int] = []
         observed: set[str] = set()
-        repeated_response_retried = False
-        repair_reconstruct = False
         parent_attempt = None
         current_guidance: dict = {}
         repair_observation = None
@@ -439,48 +548,6 @@ class Runtime:
         def model_budget():
             return remaining() - self.limits.verification_reserve_s
 
-        def generate_selftest(design_top):
-            timeout = model_budget()
-            if timeout <= 0:
-                events.emit("llm", "skipped", purpose="testbench",
-                            reason="verification_budget_reserved",
-                            remaining_s=remaining(),
-                            verification_reserve_s=self.limits.verification_reserve_s)
-                return None
-            return generate_testbench(
-                self.model, prompt=prompt, interface=interface,
-                design_top=design_top, archive=archive.path, events=events,
-                timeout=timeout, max_tokens=self.limits.max_tokens,
-                context_chars=self.limits.context_chars,
-                context_tokens=self.limits.context_tokens)
-
-        # Imported only for the config mode so that a missing third-party schema validator can
-        # never break off/auto/generate or the official baseline.
-        def configure_selftest(design_top):
-            from agent.verification.selftest_config import generate_configured_testbench
-            budget = remaining() - CONFIG_VERIFICATION_RESERVE_S
-            if budget <= 0:
-                raise TestbenchError("Configured self-test skipped: verification time reserve")
-            return generate_configured_testbench(
-                self.configuration_model, prompt=prompt, interface=interface,
-                design_top=design_top, archive=archive.path, events=events,
-                timeout=min(budget, CONFIG_MODEL_TIMEOUT_CAP_S),
-                max_tokens=min(self.limits.max_tokens, CONFIG_MODEL_MAX_TOKENS),
-                context_chars=self.limits.context_chars,
-                context_tokens=self.limits.context_tokens)
-
-        def write_configuration_identity(attempt_number):
-            from agent.verification.selftest_config import CONFIG_TOOL_VERSIONS
-            archive.write_record(
-                f"attempts/attempt_{attempt_number:03d}/selftest-config.json",
-                {"method": bench.method, "origin": bench.origin,
-                 "testbench_top": bench.top, "testbench_sha256": bench.sha256,
-                 "config_sha256": bench.config_sha256,
-                 "config_file_sha256": bench.config_file_sha256,
-                 "config_archive_ref": "selftest/config.json",
-                 "manifest_archive_ref": "selftest/manifest.json",
-                 "tool_versions": CONFIG_TOOL_VERSIONS,
-                 "requirement_groups": len(bench.requirements)})
 
         state = None
 
@@ -546,7 +613,6 @@ class Runtime:
         persist_state(state)
         events.emit("agent", "started", model=self.model.name,
                     limits=asdict(self.limits), skills_enabled=self.skills_enabled,
-                    selftest_mode=self.selftest_mode,
                     allow_unverified=self.allow_unverified,
                     verifier_identity=self.verifier_identity,
                     workflow_skill=coordinator.sha256 if coordinator else None)
@@ -584,13 +650,7 @@ class Runtime:
             stop = "initialization_routed_to_selection"
 
         top = problem["design_top"]["name"] if generation_next == "candidate_generation" else ""
-        bench, selftest_status, selftest_stop = self._prepare_selftest(
-            top, generate_selftest, remaining, events)
-        if selftest_stop is not None:
-            stop = selftest_stop
-
-        runnable = bool(top and state["status"] == "ready"
-                        and selftest_status not in ("generation_failed", "budget_reserved"))
+        runnable = bool(top and state["status"] == "ready")
         rounds = range(1, self.limits.rounds + 1) if runnable else ()
         for round_number in rounds:
             if remaining() <= 0:
@@ -603,7 +663,8 @@ class Runtime:
                         round_limit=self.limits.rounds, remaining_s=remaining()):
                     stop = "repair_blocked"
                     break
-                code_stage = "candidate_repair"
+                else:
+                    code_stage = "candidate_repair"
                 if self.skills_enabled:
                     if not current_guidance:
                         stop = "error_guidance_unavailable"
@@ -622,7 +683,7 @@ class Runtime:
                     raise ValueError("Repair handoff does not identify the failed candidate")
                 archive.validate_stage_evidence(parent_attempt,
                                                 require_verification=parent_attempt in observations)
-                candidate = archive.attempt_path(parent_attempt).read_text(encoding="utf-8")
+                candidate = archive.attempt_path(parent_attempt).read_bytes().decode("utf-8")
             tool_repair = None
             tool_method = None
             repair_probe = None
@@ -684,7 +745,49 @@ class Runtime:
                     stage_skill, problem, prompt=prompt, interface=interface,
                     observation=repair_observation)
                     if stage_skill is not None else ("", None))
+                call_timeout = model_budget()
+                verification_reserve = self.limits.verification_reserve_s
+                if parent_attempt is None:
+                    # Invalid-format retries share the original first-candidate
+                    # deadline; a retry cannot buy another full initial phase.
+                    call_timeout = min(call_timeout, initial_deadline - time.monotonic())
+                if call_timeout <= 0:
+                    stop = "verification_budget_reserved"
+                    events.emit("llm", "skipped", round=round_number, stage=stage_name,
+                                reason=stop, remaining_s=remaining(),
+                                verification_reserve_s=self.limits.verification_reserve_s)
+                    break
+                if parent_attempt is not None:
+                    verification_reserve = max(
+                        self.limits.verification_reserve_s,
+                        self.limits.repair_verification_reserve_s,
+                        last_verification_elapsed)
+                    call_budget = remaining() - verification_reserve
+                    if call_budget <= 0:
+                        stop = "repair_budget_exhausted"
+                        break
+                    failed_stage = next((stage.get("name") for stage in
+                                         repair_observation.get("stages", [])
+                                         if stage.get("outcome") == "failed"),
+                                        "static" if "gates" in repair_observation else "unknown")
+                    cap = (self.limits.repair_compile_timeout_s
+                           if failed_stage in ("compile", "static")
+                           else self.limits.repair_other_timeout_s)
+                    call_timeout = min(call_budget, cap) if cap else call_budget
+                planned_call_deadline = time.monotonic() + call_timeout
                 try:
+                    previous_repair = None
+                    if repair_call and parent_record.get("parent_attempt_id"):
+                        previous = next(item for item in archive.summary["attempts"]
+                                        if item["attempt_id"] == parent_record["parent_attempt_id"])
+                        number = previous["number"]
+                        evidence = archive.validate_stage_evidence(
+                            number, require_verification=number in observations)
+                        key = ("verification_observation" if number in observations
+                               else "static_observation")
+                        previous_repair = model_previous_repair_view(parent_record, {
+                            **evidence[key], "archive_ref": previous[key]["path"],
+                        }, current_observation=repair_observation)
                     prompt_bundle = build_messages(
                         prompt, interface, candidate, feedback,
                         self.limits.context_chars,
@@ -695,12 +798,16 @@ class Runtime:
                         repair_response=parent_attempt is not None,
                         repair_full_source=(parent_attempt is not None and (
                             len(candidate.encode()) <= REPAIR_SMALL_SOURCE_BYTES or bool(response_feedback))),
-                        repair_reconstruct=repair_reconstruct,
                         response_feedback=response_feedback,
+                        rejected_response=rejected_response,
+                        duplicate_feedback=duplicate_feedback,
                         max_context_tokens=self.limits.context_tokens,
+                        model_context_tokens=self.limits.model_context_tokens,
+                        reserved_output_tokens=self.limits.output_tokens_for(call_timeout, 0),
                         problem_definition=problem if self.skills_enabled else None,
                         guidance=active_guidance if self.skills_enabled else None,
                         observation=repair_observation,
+                        previous_repair=previous_repair,
                     )
                 except ContextBudgetExceeded as exc:
                     events.emit("llm_context", "rejected", round=round_number,
@@ -728,43 +835,46 @@ class Runtime:
                 if remaining() <= 0:
                     stop = "deadline"
                     break
-                call_timeout = model_budget()
-                if call_timeout <= 0:
-                    stop = "verification_budget_reserved"
-                    events.emit("llm", "skipped", round=round_number, stage=stage_name,
-                                reason=stop, remaining_s=remaining(),
-                                verification_reserve_s=self.limits.verification_reserve_s)
-                    break
-                if parent_attempt is not None:
-                    call_budget = call_timeout - REPAIR_VERIFICATION_RESERVE_S
-                    if call_budget <= 0:
-                        stop = "repair_budget_exhausted"
-                        break
-                    failed_stage = next((stage.get("name") for stage in
-                                         repair_observation.get("stages", [])
-                                         if stage.get("outcome") == "failed"),
-                                        "static" if "gates" in repair_observation else "unknown")
-                    cap = (REPAIR_COMPILE_TIMEOUT_CAP_S if failed_stage in ("compile", "static")
-                           else REPAIR_FUNCTION_TIMEOUT_CAP_S)
-                    call_timeout = min(call_budget, cap)
                 if skill_projection is not None:
                     events.emit("skill_projection", "selected", round=round_number,
                                 stage=code_stage, **skill_projection)
+                call_deadline = min(work_deadline - verification_reserve,
+                                    planned_call_deadline)
                 events.emit("llm", "started", round=round_number, stage=stage_name,
                             timeout_s=call_timeout,
-                            verification_reserve_s=self.limits.verification_reserve_s,
+                            verification_reserve_s=verification_reserve,
                             parent_attempt_id=(f"attempt_{parent_attempt:03d}"
                                                if parent_attempt is not None else None),
                             context_manifest=prompt_manifest)
                 call_started = time.monotonic()
+                actual_timeout = call_deadline - call_started
+                if actual_timeout <= 0:
+                    stop = "deadline"
+                    break
+                call_max_tokens = self.limits.output_tokens_for(
+                    actual_timeout, prompt_manifest['estimated_input_tokens'])
+                if call_max_tokens <= 0:
+                    stop = 'generation_budget_exhausted'
+                    events.emit('llm', 'skipped', round=round_number, stage=stage_name,
+                                reason=stop, timeout_s=actual_timeout,
+                                prefill_allowance_s=self.limits.prefill_allowance_s,
+                                model_context_tokens=self.limits.model_context_tokens)
+                    break
                 try:
-                    reply = self.model.complete(context, timeout=min(call_timeout, remaining()),
-                                                max_tokens=self.limits.max_tokens)
+                    generation_options = {}
+                    thinking_budget = (self.limits.initial_thinking_budget if parent_attempt is None
+                                       else self.limits.repair_thinking_budget)
+                    if thinking_budget is not None:
+                        generation_options["thinking_budget"] = thinking_budget
+                    reply = self.model.complete(context, timeout=actual_timeout,
+                                                max_tokens=call_max_tokens,
+                                                **generation_options)
                 except ModelError as exc:
                     events.emit("llm", "result", round=round_number, rc=1,
                                 excerpt=str(exc), stage=stage_name,
+                                exception_type=type(exc).__name__,
                                 elapsed_s=time.monotonic() - call_started,
-                                timeout_s=call_timeout,
+                                timeout_s=actual_timeout, max_tokens=call_max_tokens,
                                 context_manifest=prompt_manifest)
                     stop = "model_error"
                     break
@@ -778,12 +888,14 @@ class Runtime:
                             cache_write_tokens_in=reply.cache_write_tokens_in,
                             finish_reason=reply.finish_reason,
                             reasoning_tokens=reply.reasoning_tokens,
+                            max_tokens=call_max_tokens, timeout_s=actual_timeout,
                             elapsed_s=time.monotonic() - call_started, stage=stage_name,
                             context_manifest=measured_context)
                 archive.write_record(f"calls/{round_number:03d}.json",
                                      {"messages": context, "response": asdict(reply),
                                       "context_manifest": measured_context,
-                                      "stage": code_stage, "timeout_s": call_timeout,
+                                      "stage": code_stage, "timeout_s": actual_timeout,
+                                      "max_tokens": call_max_tokens,
                                       "skills_enabled": self.skills_enabled,
                                       "stage_skill": stage_skill.identity() if stage_skill else None,
                                       "skill_projection": skill_projection})
@@ -794,11 +906,12 @@ class Runtime:
                 parent_source = candidate if repair_call else None
                 try:
                     extracted = extract_candidate(
-                        reply.content,
-                        parent_source=None if repair_reconstruct else parent_source,
-                        allow_patch=repair_call and not repair_reconstruct)
+                        reply.content, parent_source=parent_source,
+                        allow_patch=repair_call)
                 except CandidateResponseError as exc:
+                    duplicate_feedback = None
                     response_feedback = str(exc)
+                    rejected_response = reply.content if repair_call else ""
                     events.emit(
                         "extract_rtl", "result", round=round_number, rc=1,
                         stage=stage_name, repair=repair_call,
@@ -812,8 +925,8 @@ class Runtime:
                 generation_record = {"model_name": reply.model,
                                      "model_version": "provider-unspecified",
                                      "parameters": {"temperature": 0.0,
-                                                    "max_tokens": self.limits.max_tokens,
-                                                    "timeout_s": call_timeout},
+                                                    "max_tokens": call_max_tokens,
+                                                    "timeout_s": actual_timeout},
                                      "response_chars": len(reply.content),
                                      "context_manifest": measured_context,
                                      "prompt": json.dumps(context, ensure_ascii=False),
@@ -822,7 +935,8 @@ class Runtime:
                 guidance_ids = list(prompt_bundle.guidance_ids)
             candidate = extracted.source
             response_feedback = ""
-            repair_reconstruct = False
+            rejected_response = ""
+            duplicate_feedback = None
             events.emit(
                 "extract_rtl", "result", round=round_number, rc=0,
                 stage=stage_name, repair=repair_call,
@@ -831,26 +945,31 @@ class Runtime:
                 patch_hunks=extracted.patch_hunks)
             digest = hashlib.sha256(candidate.encode()).hexdigest()
             if digest in observed:
-                if (repair_call and not tool_used and not repeated_response_retried
-                        and round_number < self.limits.rounds):
-                    repeated_response_retried = True
-                    repair_reconstruct = True
-                    response_feedback = (
-                        "The response reproduced an already rejected candidate. "
-                        "Its unresolved diagnostics still apply. Change the actual "
-                        "RTL behavior for every current failure, not comments or "
-                        "formatting. Derive the affected process again from the "
-                        "original timing requirements; preserve the interface and "
-                        "all other required behavior. Return complete corrected RTL.")
-                    events.emit(
-                        "repair_response", "rejected", round=round_number,
-                        reason="repeated_candidate", retry_within_budget=True,
-                        next_strategy="reconstruct_from_spec",
-                        candidate_hash="sha256:" + digest,
-                        parent_attempt_id=f"attempt_{parent_attempt:03d}")
-                    continue
-                stop = "repeated_candidate"
-                break
+                duplicate_count += 1
+                repeated_record = next(item for item in archive.summary["attempts"]
+                                       if item["candidate_hash"] == digest)
+                retry_duplicate = (duplicate_count == 1 and parent_attempt is not None
+                                   and round_number < self.limits.rounds)
+                events.emit("candidate_duplicate", "result", round=round_number,
+                            sha256=digest, duplicate_count=duplicate_count,
+                            repeated_attempt_id=repeated_record["attempt_id"],
+                            parent_attempt_id=(f"attempt_{parent_attempt:03d}"
+                                               if parent_attempt is not None else None),
+                            retry=retry_duplicate,
+                            observation_ref=(repair_observation or {}).get("archive_ref"))
+                if not retry_duplicate:
+                    stop = "repeated_candidate"
+                    break
+                duplicate_feedback = {
+                    "parent_attempt_id": parent_record["attempt_id"],
+                    "parent_candidate_hash": "sha256:" + parent_record["candidate_hash"],
+                    "repeated_attempt_id": repeated_record["attempt_id"],
+                    "repeated_candidate_hash": "sha256:" + digest,
+                    "observation_ref": repair_observation["archive_ref"],
+                }
+                # The next round reloads the failed parent and its original observation.
+                # This retry consumes the existing round budget, never a new allowance.
+                continue
             observed.add(digest)
             staging = output.write("candidate.sv", candidate)
             basis = {"source_hashes": [item["content_hash"] for item in sources],
@@ -861,7 +980,7 @@ class Runtime:
             repair_record = None
             if parent_attempt is not None:
                 next_attempt = len(archive.summary["attempts"]) + 1
-                parent_code = archive.attempt_path(parent_attempt).read_text(encoding="utf-8")
+                parent_code = archive.attempt_path(parent_attempt).read_bytes().decode("utf-8")
                 source_diff = "".join(difflib.unified_diff(
                     parent_code.splitlines(keepends=True), candidate.splitlines(keepends=True),
                     fromfile=f"attempt_{parent_attempt:03d}", tofile=f"attempt_{next_attempt:03d}",
@@ -879,8 +998,7 @@ class Runtime:
                     "change_summary_truncated": len(source_diff) > 8000,
                 }
             attempt = archive.add_attempt(
-                rtl=[staging], testbench=[bench.path] if bench else [],
-                testbench_origin="model", parent_attempt=parent_attempt,
+                rtl=[staging], parent_attempt=parent_attempt,
                 origin="repair" if parent_attempt is not None else "initial_generation",
                 basis=basis,
                 repair=repair_record,
@@ -891,10 +1009,6 @@ class Runtime:
             attempt_record = archive.summary["attempts"][attempt - 1]
             if attempt_record["candidate_hash"] != digest:
                 raise ValueError("Archived candidate hash differs from generated RTL")
-            if bench is not None and bench.method == "configured":
-                # A repair attempt reuses the same frozen configuration, so it must carry the
-                # same identity record; only the first attempt freezes it.
-                write_configuration_identity(attempt)
             archived_source = archive.attempt_path(attempt)
             events.emit("archive", "result", round=round_number, attempt=attempt,
                         sha256=digest)
@@ -910,16 +1024,28 @@ class Runtime:
             if candidate_next != "static_check":
                 raise ValueError(f"Unsupported transition from {code_stage} to {candidate_next}")
             use_stage(candidate_next)
-            archived_code = archived_source.read_text(encoding="utf-8")
+            archived_code = archived_source.read_bytes().decode("utf-8")
             (standalone, interface_result, arithmetic_result,
              counter_result) = review_text(
                 archived_code, prompt, interface, top,
                 features=problem.get("retrieval_features", []))
             semantic_results = ()
             if standalone.status != "failed":
+                source_result = None
+                if self.source_checker is not None:
+                    events.emit("check_slang", "started", round=round_number)
+                    checked = self.source_checker(
+                        archived_source, top=top, timeout=max(0.0, min(10.0, remaining())))
+                    events.result("check_slang", checked, round=round_number)
+                    source_result = checked
+                    if checked.status != "passed":
+                        # Do not derive requirement diagnoses from a source that
+                        # has not completed compilation successfully.
+                        interface_result = arithmetic_result = counter_result = None
                 semantic_results = review_semantics(
                     archived_code, prompt, top,
-                    features=problem.get("retrieval_features", []))
+                    features=problem.get("retrieval_features", []),
+                    source_result=source_result)
             observation = static_observation(attempt_record["attempt_id"], digest,
                                              standalone, interface_result,
                                              arithmetic_result=arithmetic_result,
@@ -940,13 +1066,13 @@ class Runtime:
                 events.result("check_counter_transition_pulse", counter_result,
                               round=round_number)
             for check_name, check_result in semantic_results:
+                if check_name == "slang":
+                    continue  # Already recorded at the process boundary.
                 events.result("check_" + check_name, check_result,
                               round=round_number)
             static_next = advance("static_check", observation, round_number)
             if static_next not in ("vivado_verification", "error_memory_retrieval", "candidate_repair", "candidate_selection"):
                 raise ValueError(f"Unsupported transition from static_check to {static_next}")
-            if observation["status"] == "passed":
-                unverified_candidates.append(attempt)
             if static_next != "vivado_verification":
                 feedback = "\n".join(gate["summary"] for gate in observation["gates"]
                                      if gate["status"] != "passed")
@@ -965,78 +1091,90 @@ class Runtime:
                     continue
                 stop = "static_" + observation["status"]
                 break
-            # Routing chooses the next stage; it cannot grant tool eligibility.
-            # Keep this gate ahead of both lazy selftest generation and Vivado.
-            if (observation.get("status") != "passed"
-                    or observation.get("eligible_for_vivado") is not True):
+            # Routing chooses a stage, never execution or publication eligibility.
+            diagnostic_only = (observation.get("status") == "unknown"
+                               and observation.get("eligible_for_diagnostics") is True)
+            if not diagnostic_only and (observation.get("status") != "passed"
+                                        or observation.get("eligible_for_vivado") is not True):
                 raise ValueError("Vivado route requires a passed, eligible static observation")
+            if diagnostic_only and self.interface_diagnoser is None:
+                events.emit("interface_diagnostics", "skipped", round=round_number,
+                            reason="No compile/elaborate diagnostic capability configured")
+                stop = "static_unknown"
+                break
+            if diagnostic_only and (round_number >= self.limits.rounds
+                                    or remaining() <= self.limits.repair_verification_reserve_s):
+                events.emit("interface_diagnostics", "skipped", round=round_number,
+                            reason="No remaining repair round or diagnostic budget")
+                stop = "static_unknown"
+                break
             if remaining() <= 0:
                 stop = "deadline"
                 break
 
-            if (self.selftest_mode in ("auto", "config") and bench is None
-                    and selftest_status == "not_run"):
-                try:
-                    bench = (configure_selftest(top) if self.selftest_mode == "config"
-                             else generate_selftest(top))
-                    if bench is None:
-                        selftest_status = "budget_reserved"
-                        stop = "verification_budget_reserved"
-                        break
-                    archive.add_testbench_inputs(
-                        attempt, [bench.path], testbench_origin=bench.origin)
-                    if bench.method == "configured":
-                        write_configuration_identity(attempt)
-                    selftest_status = "frozen_unverified"
-                except (TestbenchError, ModelError) as exc:
-                    if self.selftest_mode == "config":
-                        # A configuration defect stops the configuration only. It is recorded
-                        # once, never re-asked, never fed to the candidate repair path, and the
-                        # existing no-selftest DUT verification continues unchanged.
-                        selftest_status = "config_failed"
-                        events.emit("selftest", "failed", reason=str(exc), method="configured",
-                                    stage=getattr(exc, "stage", "model"),
-                                    findings_ref=getattr(exc, "evidence_ref", None),
-                                    findings=len(getattr(exc, "findings", ()) or ()))
-                    else:
-                        selftest_status = "generation_failed"
-                        stop = "selftest_generation_failed"
-                        events.emit("selftest", "failed", reason=str(exc))
-                        break
-
             use_stage(static_next)
             persist_state(state)
             allow_latches = "level_sensitive_storage" in problem["retrieval_features"]
+            verification_deadline = (min(work_deadline,
+                                         time.monotonic() + self.limits.verification_timeout_s)
+                                     if self.limits.verification_timeout_s else work_deadline)
             verification_plan = self._verification_plan(
-                attempt_record=attempt_record, digest=digest, top=top, bench=bench,
-                allow_latches=allow_latches, remaining_s=remaining())
+                attempt_record=attempt_record, digest=digest, top=top,
+                allow_latches=allow_latches,
+                remaining_s=(min(REPAIR_COMPILE_TIMEOUT_CAP_S,
+                                 max(remaining() - self.limits.repair_verification_reserve_s, 0))
+                             if diagnostic_only else verification_deadline - time.monotonic()),
+                diagnostic_only=diagnostic_only)
             archive.write_record(
                 f"attempts/attempt_{attempt:03d}/verification-plan.json", verification_plan)
             if remaining() <= 0:
                 stop = "deadline"
                 break
+            diagnostic_timeout = None
+            if diagnostic_only:
+                diagnostic_timeout = min(verification_plan["total_timeout"],
+                                         remaining() - self.limits.repair_verification_reserve_s)
+                if diagnostic_timeout <= 0:
+                    stop = "static_unknown"
+                    break
             events.emit("verify_candidate", "started", round=round_number)
             verification_started = time.monotonic()
-            if bench and self.simulation_verifier:
-                result = self.simulation_verifier(archived_source, testbench=bench,
-                                                  top=top, timeout=remaining(),
-                                                  allow_latches=allow_latches)
-                bench.check_integrity()
+            tool_timeout = min(remaining(), verification_deadline - time.monotonic())
+            if tool_timeout <= 0:
+                stop = "deadline"
+                break
+            if diagnostic_only:
+                diagnostic_timeout = min(diagnostic_timeout,
+                                         tool_timeout,
+                                         remaining() - self.limits.repair_verification_reserve_s)
+                if diagnostic_timeout <= 0:
+                    stop = "static_unknown"
+                    break
+                result = self.interface_diagnoser(
+                    archived_source, top=top, timeout=diagnostic_timeout)
             else:
-                # Existing custom verifiers keep their default call shape. The
-                # core DUT checker defaults to rejecting unintended latches;
-                # only an explicit public level-sensitive-storage requirement
-                # enables the same exception used by the full-flow verifier.
+                # The native and bridged DUT verifier share the full-flow policy.
+                # Preserve custom verifiers' default call shape for non-latch tasks.
                 policy = {"allow_latches": True} if allow_latches else {}
-                result = self.verifier(archived_source, top=top, timeout=remaining(), **policy)
+                result = self.verifier(archived_source, top=top, timeout=tool_timeout, **policy)
             result, report, verification_ref = self._retain_verification_result(
                 result, verification_plan=verification_plan, attempt=attempt,
                 attempt_record=attempt_record, archive=archive)
             verification_elapsed = time.monotonic() - verification_started
+            last_verification_elapsed = max(verification_elapsed, 0)
             vivado_observation = verification_observation(attempt_record["attempt_id"],
                                                           digest, result,
                                                           plan_id=verification_plan["plan_id"],
                                                           source=archived_code)
+            if diagnostic_only:
+                vivado_observation["purpose"] = "interface_diagnostics"
+                if result.status == "unknown":
+                    vivado_observation["cause"] = {
+                        "owner": "tool", "kind": "interface_unconfirmed",
+                        "retryable": False, "actionable": False}
+                vivado_observation["scope"]["not_established"] = [
+                    "public_interface", "synthesis", "functional_behavior",
+                    "timing_closure", "bitstream", "hardware"]
             bind_observation_requirements(vivado_observation, problem)
             vivado_observation["artifact_manifest_ref"] = verification_ref
             vivado_observation["archive_ref"] = archive.add_verification_observation(
@@ -1053,16 +1191,13 @@ class Runtime:
                 result.status, result.summary, result.retryable,
                 {"result_file": result.evidence.get("result_file")}), round=round_number,
                 elapsed_s=verification_elapsed)
+            if result.status == "passed":
+                selected_number = attempt
+                selected_verified = True
+                verification = "dut_checks_passed_function_unverified"
             verification_next = advance("vivado_verification", vivado_observation, round_number)
             if verification_next == "candidate_selection":
                 if result.status == "passed":
-                    selected_number = attempt
-                    selected_verified = True
-                    verification = ("model_selftest_passed_coverage_unreviewed"
-                                    if bench and self.simulation_verifier
-                                    else "dut_checks_passed_function_unverified")
-                    selftest_status = ("passed_coverage_unreviewed"
-                                       if bench and self.simulation_verifier else selftest_status)
                     stop = "checks_passed"
                 else:
                     stop = "verification_" + result.status
@@ -1090,7 +1225,7 @@ class Runtime:
         (selected_number, selected, verification, unverified_publication,
          selection) = self._publish_selection(
              selected_number=selected_number, selected_verified=selected_verified,
-             unverified_candidates=unverified_candidates, observations=observations,
+             observations=observations,
              static_observations=static_observations, archive=archive, output=output,
              stop=stop, snapshot=snapshot, invoked=invoked,
              retrieved_memory_ids=state["retrieved_memory_ids"],
@@ -1124,7 +1259,7 @@ class Runtime:
         summary = {"schema_version": 2, "stop_reason": stop,
                    "skills_enabled": self.skills_enabled,
                    "selected_attempt": selected_number, "verification": verification,
-                   "official_level": None, "selftest": selftest_status,
+                   "official_level": None,
                    "unverified_publication": unverified_publication,
                    "solution_sha256": hashlib.sha256(selected.encode()).hexdigest(),
                    "elapsed_s": time.monotonic() - started, "archive": str(archive.path),

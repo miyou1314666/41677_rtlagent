@@ -34,8 +34,7 @@
         "Four-state X/Z treatment requires a separately reviewed policy"
       ],
       "limitations": [
-        "Reviewed on one 8-bit combinational source and one independently checked exhaustive input space",
-        "No claim is made about timing closure, implementation, bitstream, or hardware behavior"
+        "Preserve task-defined four-state X/Z behavior; equal two-state results do not establish four-state equivalence."
       ],
       "verification_scope": [
         "compile",
@@ -90,8 +89,7 @@
         "The packed output requires sequential state"
       ],
       "limitations": [
-        "Reviewed on one two-field 16-bit combinational output with independently checked exhaustive inputs",
-        "No claim is made about timing closure, implementation, bitstream, or hardware behavior"
+        "Concatenation determines bit placement, not the required per-field transformations or cycle latency."
       ],
       "verification_scope": [
         "compile",

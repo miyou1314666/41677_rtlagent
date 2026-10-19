@@ -1,1 +1,0 @@
-A one-bit rising-edge counter has asynchronous active-low zero reset. Input i enables counting. Its step is input i shifted left by this same operation committed counter output q. This creates a circular next-state dependency and must be rejected.

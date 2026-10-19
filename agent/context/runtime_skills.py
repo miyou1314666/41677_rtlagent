@@ -29,6 +29,7 @@ MODEL_EXECUTION_SKILL_IDS = frozenset({
 CONDITIONAL_RULE_PACK_IDS = (
     "combinational",
     "packed_bcd_increment",
+    "sequential_base",
     "sequential",
     "arithmetic_signedness",
     "counter",
@@ -44,8 +45,10 @@ CONDITIONAL_RULE_PACK_IDS = (
     "handshake_timeout",
 )
 MAX_CONDITIONAL_RULE_PACKS = 2
+REQUIRED_RULE_PACK_IDS = frozenset({"sequential_base"})
 _CONDITIONAL_RULE_PACK_FEATURES = {
     "combinational": frozenset({"combinational", "mixed"}),
+    "sequential_base": frozenset({"sequential", "pipeline", "mixed"}),
     "sequential": frozenset({"sequential", "pipeline", "mixed"}),
     "arithmetic_signedness": frozenset({
         "arithmetic_signedness", "saturating_arithmetic", "modulo_arithmetic",
@@ -63,16 +66,15 @@ _CONDITIONAL_RULE_PACK_FEATURES = {
     "two_entry_fifo": frozenset({"two_entry_fifo", "handshake"}),
     "sequence_detector": frozenset({"sequence_detector"}),
     "retry_controller": frozenset({"retry_controller"}),
+    "packed_bcd_increment": frozenset({"packed_bcd_increment"}),
     "serial_transmitter": frozenset({"serial_transmitter"}),
     "handshake_timeout": frozenset({"handshake_timeout"}),
-    "packed_bcd_increment": frozenset({"packed_bcd_increment"}),
 }
 
 _TRAILING_SPECIALTY_PACKS = frozenset({
     "memory_parameter", "fsm_handshake", "elastic_buffer", "two_entry_fifo",
     "sequence_detector", "retry_controller",
-    "serial_transmitter", "handshake_timeout",
-    "packed_bcd_increment",
+    "packed_bcd_increment", "serial_transmitter", "handshake_timeout",
 })
 
 _MODEL_INSTRUCTIONS_TITLE = "Model Instructions"
@@ -319,6 +321,8 @@ def select_conditional_rule_packs(
     ranked = []
     for pack_id, text in packs:
         normalized_id = pack_id.strip().lower()
+        if normalized_id in REQUIRED_RULE_PACK_IDS:
+            continue
         matched_features = _CONDITIONAL_RULE_PACK_FEATURES[normalized_id] & normalized_features
         if not matched_features:
             continue
@@ -335,3 +339,15 @@ def select_conditional_rule_packs(
                 order[item[0]],
             )))
     return matched, selected
+
+def select_model_rule_packs(packs, features):
+    """Keep affirmed foundations outside the existing specialist cap."""
+    # The specialist selector validates every pack, including foundation IDs.
+    features = tuple(features)
+    matched, selected = select_conditional_rule_packs(packs, features)
+    normalized = {value.strip().lower() for value in features
+                  if isinstance(value, str) and value.strip()}
+    required = tuple((identifier, text) for identifier, text in packs
+                     if identifier.strip().lower() in REQUIRED_RULE_PACK_IDS
+                     and _CONDITIONAL_RULE_PACK_FEATURES[identifier.strip().lower()] & normalized)
+    return required, matched, selected

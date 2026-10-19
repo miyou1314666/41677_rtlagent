@@ -98,7 +98,17 @@ class ServiceEdgeCaseTests(unittest.TestCase):
         connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()
         content = response.read()
-        return response.status, json.loads(content)
+        decoded = json.loads(content)
+        if response.status == 202:
+            until = time.monotonic() + timeout
+            while time.monotonic() < until:
+                status, result = self.http("GET", "/v1/jobs/" + decoded["job_id"], token=token)
+                self.assertEqual(status, 200)
+                if result["status"] == "done":
+                    return status, result
+                time.sleep(0.01)
+            self.fail("Job did not become done")
+        return response.status, decoded
 
     def raw(self, request_bytes, *, timeout=12):
         """Speak HTTP directly so tests control framing the client library hides."""
@@ -308,7 +318,7 @@ class ServiceEdgeCaseTests(unittest.TestCase):
             self.assertEqual((error.exception.status, error.exception.code), (400, "invalid_" + name))
 
     def test_parse_deadline_bounds_and_types(self):
-        for bad in (0, -5, 1.999, 361, 3600, "15", "2.5", None, True, float("inf"),
+        for bad in (0, -5, 1.999, 901, 3600, "15", "2.5", None, True, float("inf"),
                     float("-inf"), float("nan"), [2], {"s": 2}):
             with self.subTest(deadline=bad), self.assertRaises(ServiceError) as error:
                 SolveRequest.parse(request_body(deadline_s=bad))
