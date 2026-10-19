@@ -5,6 +5,7 @@ import sys
 from functools import partial
 
 from agent.models import chat
+from agent.models.token_count import configured_token_counter
 from agent import config
 from agent.solver.runtime import Runtime
 from agent.tools.vivado.candidate import PART
@@ -35,6 +36,9 @@ def build_runtime(limits):
                        verification_scope="compile_elaborate") if execution == "native" else None),
                    source_checker=partial(check_source, python=sys.executable),
                    skills_enabled=skills_enabled,
+                   token_counter=(configured_token_counter(
+                       model, manifest['context'].get('tokenizer'), root=config.MANIFEST_PATH.parent)
+                                  if backend != "mock" else None),
                    availability=availability,
                    allow_unverified=config.boolean_from_env("AGENT_ALLOW_UNVERIFIED", default=True),
                    verifier_identity=f"vivado-{execution}:{required_version}:{target_part}")

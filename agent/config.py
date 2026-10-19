@@ -87,7 +87,7 @@ def validate_official_environment(environment, *, manifest=None):
     if (actual is not None and environment.get("LLM_THINKING_FORMAT", "chat_template_kwargs")
             .strip().lower() != "chat_template_kwargs"):
         raise ValueError("Official runs must use manifest chat_template_kwargs thinking format")
-    if any(environment.get(name) for name in (
+    if (declared.get("generation") or {}).get("thinking_budget") is not None or any(environment.get(name) for name in (
             "LLM_THINKING_BUDGET", "AGENT_INITIAL_THINKING_BUDGET", "AGENT_REPAIR_THINKING_BUDGET")):
         raise ValueError("Official runs cannot override only the agent's thinking budget")
 

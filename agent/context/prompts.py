@@ -107,6 +107,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                    max_context_tokens: int | None = None,
                    model_context_tokens: int = 0,
                    reserved_output_tokens: int = 0,
+                   token_counter=None,
                    problem_definition: dict[str, Any] | None = None,
                    guidance: dict[str, Any] | None = None,
                    observation: dict[str, Any] | None = None,
@@ -481,7 +482,8 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         manifest = context_manifest(
             sections, max_chars=max_chars,
             max_estimated_tokens=max_context_tokens,
-            reusable_prefix_sections=reusable_prefix_sections)
+            reusable_prefix_sections=reusable_prefix_sections,
+            token_counter=token_counter)
         manifest["packing"] = {
             "strategy": "ranked_guidance_prefix",
             "conditional_rule_pack_ids": [pack_id for pack_id, _ in selected_conditional],

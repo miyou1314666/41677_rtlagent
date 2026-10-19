@@ -100,6 +100,7 @@ class Runtime:
 
     def __init__(self, model: Model, verifier: Callable[..., ToolResult], limits: Limits,
                  *, skills_enabled: bool = True,
+                 token_counter=None,
                  availability=None, skill_catalog: RuntimeSkillCatalog | None = None,
                  knowledge_catalog: Path | tuple[Path, ...] = DEFAULT_CATALOGS,
                  allow_unverified: bool = True,
@@ -107,6 +108,7 @@ class Runtime:
                  interface_diagnoser: Callable[..., ToolResult] | None = None,
                  source_checker: Callable[..., ToolResult] | None = None):
         self.model, self.verifier, self.limits = model, verifier, limits
+        self.token_counter = token_counter
         if not isinstance(skills_enabled, bool):
             raise ValueError("skills_enabled must be a boolean")
         self.skills_enabled = skills_enabled
@@ -780,6 +782,7 @@ class Runtime:
                         max_context_tokens=self.limits.context_tokens,
                         model_context_tokens=self.limits.model_context_tokens,
                         reserved_output_tokens=self.limits.output_tokens_for(call_timeout, 0),
+                        token_counter=self.token_counter,
                         problem_definition=problem if self.skills_enabled else None,
                         guidance=active_guidance if self.skills_enabled else None,
                         observation=repair_observation,
