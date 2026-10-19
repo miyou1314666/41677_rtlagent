@@ -1206,6 +1206,57 @@
       "verification": "2026-10-16, native Windows Vivado2026.1,xczu3eg-sbva484-1-e: r7 t14 candidate d4da2dcd95ebe36300c66d0df070e91e32b073a0c76596c026ee727de3a8721f and frozen TB3d2426b4b8931746454b65d0872189ab417c741bc6728cf6c80800d808d80739 passed all five real stages after one symmetric tools-only replay. Simulation performed2050checks with0mismatches; actual synthesized netlist/checkpoint and all seven artifacts were retained and hashed. Original crash evidence and first-pass reports are byte-identical archived copies; model calls remained Off53/On43 and published answer hashes did not change. This does not establish an underlying OS/compiler root cause.",
       "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-Fullscore-Comparison-20261016-v2-r7/independent-judge/skill-on/t14_comb_masked_merge_popcount/initial/fodex-vivado-x2bior_d/result.json",
       "limitations": "Operational recovery of one retained process exception, not proof that a reproducible synthesis crash is benign or that all nonzero tool returns are environment failures. Do not exclude or promote official scores by assumption. No runtime knowledge, source, frozen oracle, scoring coefficient or model budget was changed."
+    },
+    {
+      "id": "prompt-example-violates-archived-output-contract",
+      "stage": "regression_testing",
+      "keywords": [
+        "FormatExample",
+        "test_explicit_archived_contract_is_shared_and_real_inputs_are_preserved",
+        "not examples, alternative implementations"
+      ],
+      "cause": "The production prompt appended full-source and diff examples after the repository's exact archived output protocol. The examples changed the stable prompt hash and directly contradicted the protocol's instruction to return one implementation or patch rather than examples. Context tests requiring those examples were introduced with the same regression and did not constitute an independent contract.",
+      "actions": [
+        "Restore the exact archived output-format section for generation, full-source recovery and patch repair; retain all completeness, comment, patch-header and fallback requirements.",
+        "Replace same-change tests that parse the embedded example with tests that assert the complete protocol, fallback rules, unchanged task input and absence of embedded examples in every response mode.",
+        "Run the dedicated output-format and context suites, then the complete maintained closeout suite. Do not update the archived policy or weaken its exact hash to accept the regression."
+      ],
+      "verification": "2026-10-19 on Windows Python3.11: 104 focused prompt/Skill tests and 366 affected context/runtime/RTL tests pass after restoring the archived protocol and aligning the contradictory tests. The maintained closeout suite then ran 1154 tests successfully with 95 configured skips. Evidence: C:/Users/16692/AppData/Local/Temp/Fodex-Merge-20261019/verification-20261019T104236-2a8afcfc.log.",
+      "limitations": "Developer prompt-contract regression only. This does not show that examples are always harmful in other prompts, prove model quality, or authorize changing external response contracts without review."
+    },
+    {
+      "id": "repair-skill-projection-exceeds-fixed-context-budget",
+      "stage": "context_building",
+      "keywords": [
+        "test_mod10_fixed_sample_uses_projected_skill_context",
+        "9624 not less than or equal to 8000",
+        "conditional_stage_skill"
+      ],
+      "cause": "The repair-stage core repeated detailed stateful recipes already selected through task-specific generation rule packs, while a verbose counter pack and the output-format example regression consumed additional space. The deterministic mod10 repair projection reached 9624 characters and correctly failed the unchanged 8000-character ceiling.",
+      "actions": [
+        "Keep the 8000-character assertion. Remove output examples under the separate archived-contract fix, then express the repair core as the stage-specific delta while retaining authority, causality, interface, unrelated-logic, six repair-category and output-form requirements.",
+        "Compact only duplicated wording in selected domain packs while preserving exact timing boundaries, old-state examples, prohibited implementations and test selection markers.",
+        "Recompute the deterministic Skill hashes and section measurements from the reviewed files, retain the observation-savings calculation, and run focused, affected and complete regressions."
+      ],
+      "verification": "2026-10-19 on Windows Python3.11: the fixed mod10 generation projection is 7346 characters and repair projection is 7945, with the ceiling unchanged at 8000. All 104 focused tests, 366 affected tests and the 1154-test closeout suite pass; 95 closeout tests are configured skips. Evidence: C:/Users/16692/AppData/Local/Temp/Fodex-Merge-20261019/verification-20261019T104236-2a8afcfc.log.",
+      "limitations": "This is a deterministic repository fixture and projection-bound fix, not evidence of lower provider token usage or improved official task scores. Future semantic Skill additions still require independent budget measurement rather than blind compression."
+    },
+    {
+      "id": "model-diagnostic-location-boundary-test-drift",
+      "stage": "regression_testing",
+      "keywords": [
+        "test_current_candidate_issues_reach_repair_without_changing_primary_retrieval",
+        "KeyError location",
+        "additional diagnostics"
+      ],
+      "cause": "One diagnostic-binding test expected file/line metadata in the compact model-side additional-diagnostic payload even though the documented projection binds diagnostics to exact source excerpts and deliberately removes redundant locations. The complete archived observation continues to own file/line evidence.",
+      "actions": [
+        "Keep source locations in the archived diagnostic record and exact source excerpts, but assert that the model-side additional-diagnostic payload omits separate location fields and rendered file:line suffixes.",
+        "Retain expected/actual values, primary-retrieval identity and diagnostic ordering assertions so aligning the boundary does not discard causal evidence.",
+        "Run diagnostic binding together with context, feedback packing, runtime and full closeout regression suites."
+      ],
+      "verification": "2026-10-19 on Windows Python3.11: the diagnostic-binding test passes with expected=4 and actual=9 retained and no model-side location; the affected 366-test group and complete 1154-test closeout suite pass, with 3 and 95 configured skips respectively. Evidence: C:/Users/16692/AppData/Local/Temp/Fodex-Merge-20261019/verification-20261019T104236-2a8afcfc.log.",
+      "limitations": "This preserves an established model-projection privacy and size boundary. It does not authorize deleting locations from archives, tool results or source-excerpt binding, and does not claim that every consumer should omit locations."
     }
   ]
 }
