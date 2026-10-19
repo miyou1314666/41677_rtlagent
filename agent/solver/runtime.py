@@ -31,13 +31,9 @@ from agent.solver.stages import (affected_requirement_ids, decompose_problem,
                                  static_observation, verification_observation)
 from agent.verification.base import ToolResult
 from agent.verification.rtl import review_semantics, review_text
-from agent.verification.repair import (DECLARATION_REPAIR_VERSION,
-                                       LITERAL_REPAIR_VERSION,
-                                       repair_candidate_declarations,
-                                       repair_candidate_literals)
+from agent.verification.repair import DECLARATION_REPAIR_VERSION, repair_candidate_declarations
 
 # Runtime policy, separate from the pure source-repair tool.
-REPAIR_SMALL_SOURCE_BYTES = 8000
 REPAIR_COMPILE_TIMEOUT_CAP_S = 45.0
 
 
@@ -685,37 +681,19 @@ class Runtime:
                                                 require_verification=parent_attempt in observations)
                 candidate = archive.attempt_path(parent_attempt).read_bytes().decode("utf-8")
             tool_repair = None
-            tool_method = None
-            repair_probe = None
-            probe_ref = None
             if parent_attempt is not None:
-                repairers = (
-                    ("declaration_tool", "declarations", DECLARATION_REPAIR_VERSION,
-                     repair_candidate_declarations(
-                         candidate, repair_observation, top=top)),
-                    ("negative_literal_tool", "negative-literals", LITERAL_REPAIR_VERSION,
-                     repair_candidate_literals(candidate, repair_observation)),
-                )
-                for method, filename, version, proposal in repairers:
-                    probe = {
-                        "method": method, "version": version,
-                        "parent_attempt_id": repair_observation["attempt_id"],
-                        "parent_hash": repair_observation["candidate_hash"],
-                        "observation_ref": repair_observation["archive_ref"],
-                        "status": ("proposed" if proposal.source is not None
-                                   else "unsupported"),
-                        "reason": proposal.reason, "edits": list(proposal.edits)}
-                    candidate_probe_ref = f"repairs/{round_number:03d}-{filename}.json"
-                    archive.write_record(candidate_probe_ref, probe)
-                    events.emit("repair_" + filename.replace("-", "_"), "result",
-                                round=round_number, execution="host",
-                                status=probe["status"], evidence_ref=candidate_probe_ref)
-                    if proposal.source is not None:
-                        tool_repair = proposal
-                        tool_method = method
-                        repair_probe = probe
-                        probe_ref = candidate_probe_ref
-                        break
+                tool_repair = repair_candidate_declarations(candidate, repair_observation, top=top)
+                repair_probe = {
+                    "method": "declaration_tool", "version": DECLARATION_REPAIR_VERSION,
+                    "parent_attempt_id": repair_observation["attempt_id"],
+                    "parent_hash": repair_observation["candidate_hash"],
+                    "observation_ref": repair_observation["archive_ref"],
+                    "status": "proposed" if tool_repair.source is not None else "unsupported",
+                    "reason": tool_repair.reason, "edits": list(tool_repair.edits)}
+                probe_ref = f"repairs/{round_number:03d}-declarations.json"
+                archive.write_record(probe_ref, repair_probe)
+                events.emit("repair_declarations", "result", round=round_number,
+                            execution="host", status=repair_probe["status"], evidence_ref=probe_ref)
             tool_used = tool_repair is not None and tool_repair.source is not None
             stage_skill = use_stage(code_stage, execution="host" if tool_used else None)
             stage_name = stage_skill.name if stage_skill else code_stage
@@ -736,7 +714,7 @@ class Runtime:
                 guidance_ids = []
                 generation_record = {
                     "model_name": "not-invoked", "model_version": "not-invoked",
-                    "parameters": {}, "method": tool_method,
+                    "parameters": {}, "method": "declaration_tool",
                     "tool_version": repair_probe["version"], "response_chars": 0,
                     "prompt_ref": repair_observation["archive_ref"],
                     "repair_evidence_ref": probe_ref}
@@ -796,8 +774,6 @@ class Runtime:
                                                 if stage_skill is not None else ()),
                         stage_policy_complete=stage_skill is not None,
                         repair_response=parent_attempt is not None,
-                        repair_full_source=(parent_attempt is not None and (
-                            len(candidate.encode()) <= REPAIR_SMALL_SOURCE_BYTES or bool(response_feedback))),
                         response_feedback=response_feedback,
                         rejected_response=rejected_response,
                         duplicate_feedback=duplicate_feedback,
@@ -903,20 +879,17 @@ class Runtime:
                     stop = "incomplete_generation"
                     break
                 repair_call = parent_attempt is not None
-                parent_source = candidate if repair_call else None
                 try:
-                    extracted = extract_candidate(
-                        reply.content, parent_source=parent_source,
-                        allow_patch=repair_call)
+                    extracted = extract_candidate(reply.content)
                 except CandidateResponseError as exc:
                     duplicate_feedback = None
                     response_feedback = str(exc)
-                    rejected_response = reply.content if repair_call else ""
+                    rejected_response = reply.content
                     events.emit(
                         "extract_rtl", "result", round=round_number, rc=1,
                         stage=stage_name, repair=repair_call,
                         response_format="invalid", response_chars=len(reply.content),
-                        candidate_chars=None, patch_hunks=None,
+                        candidate_chars=None,
                         rejection=response_feedback)
                     if self.model.name == "mock-contract-only":
                         stop = "mock_contract_only"
@@ -941,8 +914,7 @@ class Runtime:
                 "extract_rtl", "result", round=round_number, rc=0,
                 stage=stage_name, repair=repair_call,
                 response_format=extracted.response_format,
-                response_chars=response_chars, candidate_chars=len(candidate),
-                patch_hunks=extracted.patch_hunks)
+                response_chars=response_chars, candidate_chars=len(candidate))
             digest = hashlib.sha256(candidate.encode()).hexdigest()
             if digest in observed:
                 duplicate_count += 1
@@ -989,9 +961,8 @@ class Runtime:
                     "observation_ref": (observations.get(parent_attempt) or
                                         static_observations.get(parent_attempt, {})).get("archive_ref"),
                     "repair_index": round_number - 1,
-                    "method": tool_method if tool_used else "model",
+                    "method": "declaration_tool" if tool_used else "model",
                     "response_format": extracted.response_format,
-                    "patch_hunks": extracted.patch_hunks,
                     "affected_requirement_ids": affected_requirement_ids(
                         repair_observation, problem),
                     "change_summary": source_diff[:8000],
@@ -1004,8 +975,7 @@ class Runtime:
                 repair=repair_record,
                 generation={**generation_record,
                             "response_format": extracted.response_format,
-                            "reconstructed_candidate_chars": len(candidate),
-                            "patch_hunks": extracted.patch_hunks})
+                            "reconstructed_candidate_chars": len(candidate)})
             attempt_record = archive.summary["attempts"][attempt - 1]
             if attempt_record["candidate_hash"] != digest:
                 raise ValueError("Archived candidate hash differs from generated RTL")
@@ -1166,6 +1136,8 @@ class Runtime:
                                                           digest, result,
                                                           plan_id=verification_plan["plan_id"],
                                                           source=archived_code)
+            vivado_observation["source_diagnostics"] = [
+                gate for gate in observation["gates"] if gate["name"] == "slang"]
             if diagnostic_only:
                 vivado_observation["purpose"] = "interface_diagnostics"
                 if result.status == "unknown":

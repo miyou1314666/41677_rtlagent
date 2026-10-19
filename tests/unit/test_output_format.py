@@ -1,7 +1,6 @@
-"""Preserve the archived explicit output contract and unchanged task inputs."""
+"""All generation and repair requests require complete RTL and preserve task inputs."""
 
 import hashlib
-from pathlib import Path
 import unittest
 
 from agent.context.prompts import build_messages, infer_top
@@ -12,7 +11,6 @@ SPEC = "Implement ActualTop: output result is the inverse of input data."
 INTERFACE = "module ActualTop(input wire data, output wire result);"
 PARENT = (INTERFACE + '\nlocalparam NOTE = "// literal /* text */";\n'
           "assign result = data;\nendmodule\n")
-ARCHIVED_SYSTEM = (Path(__file__).parents[1] / "fixtures/initial_system_policy_020.txt").read_bytes().decode("utf-8")
 
 
 class OutputFormatTests(unittest.TestCase):
@@ -23,21 +21,22 @@ class OutputFormatTests(unittest.TestCase):
 
     def test_explicit_archived_contract_is_shared_and_real_inputs_are_preserved(self):
         formats = []
-        for options in ({}, {"repair_response": True, "repair_full_source": True},
+        for options in ({}, {"repair_response": True},
                         {"repair_response": True, "response_feedback": "patch context mismatch"}):
             for skill in ("", "Preserve the specified reset and latency."):
                 with self.subTest(options=options, skill=bool(skill)):
                     bundle = self.request(stage_instructions=skill, **options)
                     system, user = (m["content"] for m in bundle.messages)
                     if not skill:
-                        self.assertEqual(system, ARCHIVED_SYSTEM)
+                        self.assertEqual(system, self.request().messages[0]["content"])
                     self.assertIn("Do not generate // line comments or /* ... */ block comments", system)
                     self.assertIn("These markers inside string literals are not comments.", system)
                     self.assertIn("placeholders, TODOs or ellipses", system)
                     self.assertIn("not examples, alternative implementations or intermediate drafts", system)
                     self.assertIn("Do not output explanations, reasoning or self-corrections", system)
                     self.assertIn("with all declarations, statements and endmodule statements", system)
-                    self.assertNotIn("FormatExample", system)
+                    self.assertNotIn("```diff", system)
+                    self.assertNotRegex(system.lower(), r"\b(?:diff|patch|patches)\b")
                     self.assertNotIn("Example request", system)
                     self.assertIn(SPEC, user)
                     self.assertIn(INTERFACE, user)
@@ -66,23 +65,21 @@ class OutputFormatTests(unittest.TestCase):
                 self.assertIn(PARENT, bundle.messages[1]["content"])
                 self.assertIn("output does not invert input", bundle.messages[1]["content"])
 
-    def test_patch_request_has_no_example_or_protocol_change(self):
-        bundle = self.request(repair_response=True)
-        system = bundle.messages[0]["content"]
-        self.assertNotIn("FormatExample", system)
-        self.assertNotIn("Example request", system)
-        section = next(s for s in bundle.manifest["sections"] if s["name"] == "output_format")
-        # Recorded before this prompt-only change; protects the complete patch contract.
-        self.assertEqual(section["sha256"],
-                         "sha256:c0f7696d7b3cc834e74ac6f0e54ce6eae69c8372e7785a82ad09f9d82a3495be")
+    def test_repair_requires_complete_source_without_patch_instructions(self):
+        system = self.request(repair_response=True).messages[0]["content"]
+        self.assertEqual(system, self.request().messages[0]["content"])
+        self.assertIn("Return ONLY one complete verilog code fence", system)
+        for text in ("```diff", "--- previous.sv", "@@ -", "Hunk line counts"):
+            self.assertNotIn(text, system)
 
     def test_restored_contract_is_measured_and_mandatory_inputs_survive_exact_budget(self):
-        options = {"repair_response": True, "repair_full_source": True}
+        options = {"repair_response": True}
         base = self.request(**options)
         self.assertEqual(base.manifest["total_chars"],
                          sum(len(m["content"]) for m in base.messages))
         section = next(s for s in base.manifest["sections"] if s["name"] == "output_format")
-        archived_format = ARCHIVED_SYSTEM[ARCHIVED_SYSTEM.index("\n## Output for this request"):]
+        system = base.messages[0]["content"]
+        archived_format = system[system.index("\n## Output for this request"):]
         self.assertEqual(section["chars"], len(archived_format))
         self.assertEqual(section["sha256"],
                          "sha256:" + hashlib.sha256(archived_format.encode("utf-8")).hexdigest())

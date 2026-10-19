@@ -26,13 +26,15 @@ def analyze(source: str, top: str) -> dict:
         diagnostics.extend(manager.getDiagnostics())
     engine = slang.DiagnosticEngine(tree.sourceManager)
     engine.setErrorLimit(0)
-    # Override this native category only. setWarningOptions also changes which
+    # Override only these native categories. setWarningOptions also changes which
     # unrelated diagnostics are enabled, including retained advisory messages.
-    index_codes = engine.findFromOptionName("index-oob")
-    if not index_codes:
-        raise RuntimeError("pyslang does not support the index-oob diagnostic option")
-    for diagnostic_code in index_codes:
-        engine.setSeverity(diagnostic_code, slang.DiagnosticSeverity.Error)
+    error_options = ("index-oob", "range-oob", "redefinition", "multiple-always-assigns")
+    for option in error_options:
+        codes = engine.findFromOptionName(option)
+        if not codes:
+            raise RuntimeError(f"pyslang does not support the {option} diagnostic option")
+        for diagnostic_code in codes:
+            engine.setSeverity(diagnostic_code, slang.DiagnosticSeverity.Error)
     # The Python binding does not expose Diagnostic.notes. Rendering one
     # diagnostic at a time preserves its native notes and source associations.
     client = slang.TextDiagnosticClient()
@@ -95,7 +97,7 @@ def analyze(source: str, top: str) -> dict:
                             record["output_net"] = True
         records.append(record)
     return {"schema_version": 1, "tool": "pyslang", "version": slang.__version__,
-            "warning_options": ["error=index-oob"],
+            "warning_options": ["error=" + option for option in error_options],
             "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
             "top": top, "fatal_errors": compilation.hasFatalErrors, "diagnostics": records}
 

@@ -325,7 +325,7 @@ the source tree. It establishes the example's behavioral distinctions, not model
 adherence, benchmark improvement, arbitrary X/Z behavior or synthesis quality.
 The existing sequence-prefix rule already covers Prob156's missing intermediate
 state; avoid appending another copy of that rule. Existing declaration and
-strict-patch rules likewise remain the authority for those constructs.
+complete-source output rules likewise remain the authority for those constructs.
 
 Prob145's archived first response took about 593 seconds, including about
 574 seconds before formal content; Skill/context preparation took about 0.118

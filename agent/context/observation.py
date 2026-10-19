@@ -202,6 +202,27 @@ def model_duplicate_view(feedback: dict, observation: dict, source: str) -> dict
             "repeated_attempt_id": feedback["repeated_attempt_id"]}
 
 
+def model_slang_warnings(observation: dict, source: str) -> list[dict]:
+    """Project source-bound advisory diagnostics without changing repair routing."""
+    digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+    if observation.get("candidate_hash") != "sha256:" + digest:
+        return []
+    warnings, seen = [], set()
+    for gate in observation.get("gates", observation.get("source_diagnostics", [])):
+        evidence = gate.get("evidence") or {}
+        if evidence.get("tool") != "pyslang" or evidence.get("source_sha256") != digest:
+            continue
+        for record in evidence.get("diagnostics", []):
+            if record.get("severity") != "warning":
+                continue
+            identity = json.dumps(record, sort_keys=True)
+            if record.get("offset") is not None and identity in seen:
+                continue
+            seen.add(identity)
+            warnings.append(record)
+    return warnings
+
+
 def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
     """Group proven references to one net; unknown diagnostics remain independent.
 
@@ -240,11 +261,12 @@ def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = Non
     for members in groups:
         index = members[0] + 1
         error = errors[members[0]]
+        label = "Warning" if error.get("severity") == "warning" else "Error"
         compiler_text = error.get("compiler_diagnostic")
         if compiler_text:
-            messages.append(f"Error {index} [{error['code']}], compiler output:\n{compiler_text}")
+            messages.append(f"{label} {index} [{error['code']}], compiler output:\n{compiler_text}")
         else:
-            messages.append(f"Error {index} [{error['code']}]: {error['message']}")
+            messages.append(f"{label} {index} [{error['code']}]: {error['message']}")
         if len(members) > 1:
             group_text = (f"{len(members)} occurrences refer to the same declared net "
                           f"'{error['identifier']}' with this diagnostic.")

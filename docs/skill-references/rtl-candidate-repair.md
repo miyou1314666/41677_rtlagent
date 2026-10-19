@@ -13,10 +13,8 @@
 
 - 从报错回到相关表达式、驱动逻辑或状态，确定修改原因和范围。
 - 修正后核对受影响的需求，尤其是周期、优先级、位宽和参数边界。
-- 局部修复优先返回固定 `previous.sv`/`revised.sv` 文件头的单文件 unified diff；
-  修改范围较大或无法可靠给出精确 hunk 时回退为完整代码。
-- 程序只在内存中对已归档父候选应用补丁，严格校验范围、计数和上下文；只保存并验证
-  完整重建候选，同时记录响应格式、hunk 数、源码哈希和修改差异。
+- Model repair returns complete RTL only; patch responses are rejected.
+- Only complete candidate source is archived and verified; source diffs are archive metadata.
 - 修复版状态为 repaired，重新经过静态检查和 Vivado。
 
 ## 当前实现与接入待办
@@ -43,7 +41,7 @@
 - runtime 记录最多 8000 字符的差异。2026-10-09 已把 handoff 改为实际的
   `basis`、`repair`、`generation_ref` 结构；无法可靠映射时 `affected_requirement_ids` 保持为空，
   未产生完整新源码的修复不会创建 typed RepairAttempt。
-- 补丁路径变化、hunk 重叠/越界、计数或上下文不符、空修改和不完整重建均不会创建子候选；
+- Patch responses, incomplete source and repeated candidates do not create a child candidate;
   格式失败可在剩余轮次内携带独立反馈重试。模型失败、重复候选、超时及归档异常仍对应现有停止原因。
 
 详细规则：[handoff.md](../../skill/rtl-candidate-repair/references/handoff.md)。
@@ -52,7 +50,7 @@
 
 两批数据的复核范围见[生成说明](rtl-candidate-generation.md)。9B 归档显示两类具体修复退化：把过程赋值改为连续赋值时删除了显式声明，信号退化为隐式 1 位 net；替换未声明计数函数时，函数返回值和接收变量都装不下最大计数。另有未交付任务连续三轮保留同一个已被指出的非法常量。
 
-因此在模型段加入：修改赋值方式或辅助函数时连同声明、调用端位宽一起检查；核对所报错误构造确实已被消除；再检查受影响的数值范围、复位/保持和相邻周期。修复仍按原诊断确定范围，保持严格 diff 与完整代码回退合同。
+因此在模型段加入：修改赋值方式或辅助函数时连同声明、调用端位宽一起检查；核对所报错误构造确实已被消除；再检查受影响的数值范围、复位/保持和相邻周期。修复仍按原诊断确定范围，统一返回完整 RTL。
 
 ROSS 固定提交 `2cdc9eef1b6b5b17fa45f5e4d468e5483a1c92de` 的
 [guided repair](https://github.com/Xilinx/ross-ai-assistant/blob/2cdc9eef1b6b5b17fa45f5e4d468e5483a1c92de/skills/vivado-simulate-rtl/references/guided-interactive-repair.md)

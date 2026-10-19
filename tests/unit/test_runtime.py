@@ -298,6 +298,34 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(output.read("solution.v"), "")
         self.assertEqual(calls, [])
 
+    def test_initial_incomplete_rtl_is_returned_for_correction_without_verification(self):
+        partial = "```verilog\nmodule TopModule(input a, output y);\n" + "wire unused;\n" * 400
+        checked = []
+
+        def checker(path, **kwargs):
+            checked.append(path.read_text(encoding="utf-8"))
+            return ToolResult("passed", "source checked")
+
+        result, output, model, calls, _ = self.run_solve(
+            [partial, GOOD], [ToolResult("passed", "DUT checks passed")],
+            source_checker=checker)
+        context = model.contexts[1][-1]["content"]
+        self.assertIn(json.dumps(partial), context)
+        self.assertIn("Return the corrected complete RTL", context)
+        self.assertNotIn("This response did not change Current source", context)
+        self.assertEqual(checked, [GOOD])
+        self.assertEqual(calls, [GOOD])
+        self.assertEqual(output.read("solution.v"), GOOD)
+
+    def test_repeated_initial_rejection_stops_at_round_limit(self):
+        partial = "```verilog\nmodule TopModule(input a, output y);"
+        result, output, model, calls, _ = self.run_solve(
+            [partial, partial], [], limits=Limits(rounds=2))
+        self.assertEqual(len(model.contexts), 2)
+        self.assertEqual(calls, [])
+        self.assertIsNone(result["selected_attempt"])
+        self.assertEqual(output.read("solution.v"), "")
+
     def test_deadline_before_verification_keeps_complete_candidate(self):
         from agent.verification.rtl import review_text as real_review
         clock = [0.0]
@@ -538,25 +566,18 @@ class RuntimeTests(unittest.TestCase):
             "attempts/attempt_002/observations/vivado.json",
         ])
 
-    def test_localized_repair_patch_is_reconstructed_before_archival_and_tools(self):
-        result, output, _, calls, trace = self.run_solve(
-            [BAD, PATCH_BAD_TO_GOOD], [ToolResult("passed", "checked")])
+    def test_complete_repair_is_archived_and_verified(self):
+        result, output, model, calls, trace = self.run_solve(
+            [BAD, GOOD], [ToolResult("passed", "checked")])
         self.assertEqual(result["selected_attempt"], 2)
         self.assertEqual(calls, [GOOD])
         self.assertEqual(output.read("solution.v"), GOOD)
         generation = json.loads((output.root /
             "runs/test/attempts/attempt_002/generation.json").read_text())
-        self.assertEqual(generation["response_format"], "unified_diff")
-        self.assertEqual(generation["patch_hunks"], 1)
-        self.assertEqual(generation["reconstructed_candidate_chars"], len(GOOD))
-        attempt = json.loads((output.root /
-            "runs/test/attempts/attempt_002/candidate-attempt.json").read_text())
-        self.assertEqual(attempt["repair"]["response_format"], "unified_diff")
-        self.assertEqual(attempt["repair"]["patch_hunks"], 1)
-        extracted = [row for row in trace
-                     if row.get("tool") == "extract_rtl" and row.get("rc") == 0]
-        self.assertEqual(extracted[-1]["response_format"], "unified_diff")
-        self.assertEqual(extracted[-1]["candidate_chars"], len(GOOD))
+        self.assertEqual(generation["response_format"], "full_rtl")
+        self.assertNotIn("patch_hunks", generation)
+        self.assertIn("Return ONLY one complete verilog code fence", model.contexts[1][0]["content"])
+
 
     def test_delimiter_failure_enters_repair_with_exact_expression_and_no_location_directions(self):
         bad = "module TopModule(input a, output y);\nassign y = (a;\nendmodule\n"
@@ -582,12 +603,12 @@ class RuntimeTests(unittest.TestCase):
                    "@@ -1 +1 @@\n-module Missing(); endmodule\n"
                    "+module TopModule(); endmodule\n```")
         result, output, model, calls, trace = self.run_solve(
-            [BAD, invalid, PATCH_BAD_TO_GOOD], [ToolResult("passed", "checked")])
+            [BAD, invalid, GOOD], [ToolResult("passed", "checked")])
         self.assertEqual(result["selected_attempt"], 2)
         self.assertEqual(len(model.contexts), 3)
         self.assertEqual(calls, [GOOD])
         self.assertIn("Previous model response was rejected", model.contexts[2][-1]["content"])
-        self.assertIn("patch context does not exactly match", model.contexts[2][-1]["content"])
+        self.assertIn("Return the complete corrected RTL", model.contexts[2][-1]["content"])
         self.assertIn(json.dumps(invalid), model.contexts[2][-1]["content"])
         attempts = json.loads((output.root / "runs/test/result.json").read_text())["attempts"]
         self.assertEqual(len(attempts), 2)
@@ -603,7 +624,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual([row["parent_attempt_id"] for row in rounds],
                          [None, "attempt_001", "attempt_001"])
         self.assertEqual(history["solve_stop_reason"], "checks_passed")
-        for row, expected_response in zip(rounds, (BAD, invalid, PATCH_BAD_TO_GOOD)):
+        for row, expected_response in zip(rounds, (BAD, invalid, GOOD)):
             call = json.loads((archive / row["call_ref"]).read_text(encoding="utf-8"))
             self.assertEqual(call["response"]["content"], expected_response)
         selected = json.loads((archive / rounds[2]["candidate"]["record_ref"]).read_text(
@@ -684,10 +705,10 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(result["selected_attempt"], 2)
                 self.assertEqual(len(model.contexts), 3)
                 self.assertEqual(calls, [GOOD])
-                self.assertIn("Do not return a diff", model.contexts[1][0]["content"])
-                self.assertIn("Do not return a diff", model.contexts[2][0]["content"])
+                self.assertIn("Return ONLY one complete verilog code fence", model.contexts[1][0]["content"])
+                self.assertIn("Return ONLY one complete verilog code fence", model.contexts[2][0]["content"])
                 self.assertIn(BAD, model.contexts[2][-1]["content"])
-                self.assertIn("parent line 1", model.contexts[2][-1]["content"])
+                self.assertIn("Return the complete corrected RTL", model.contexts[2][-1]["content"])
                 self.assertIn(PROMPT, re.sub(r"\[R\d+\] ?", "", model.contexts[2][-1]["content"]))
                 run = output.root / "runs/test"
                 attempts = json.loads((run / "result.json").read_text())["attempts"]
@@ -713,8 +734,8 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(calls, [repaired])
                 recovery = model.contexts[2][-1]["content"]
                 self.assertIn("```verilog\n" + parent + "```", recovery)
-                self.assertIn("hunk 2", recovery)
-                self.assertIn("Do not return a diff", model.contexts[2][0]["content"])
+                self.assertIn("Return the complete corrected RTL", recovery)
+                self.assertIn("Return ONLY one complete verilog code fence", model.contexts[2][0]["content"])
                 run = output.root / "runs/test"
                 attempts = json.loads((run / "result.json").read_text())["attempts"]
                 self.assertEqual(len(attempts), 2)
@@ -729,22 +750,19 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(result["selected_attempt"], 2)
                 self.assertEqual(output.read("solution.v"), repaired)
 
-    def test_full_source_recovery_does_not_disable_later_localized_patches(self):
+    def test_patch_after_complete_source_recovery_is_still_rejected(self):
         second = BAD.replace("Wrong", "StillWrong")
-        invalid = PATCH_BAD_TO_GOOD.replace("-module Wrong", "-module Missing")
-        final_patch = PATCH_BAD_TO_GOOD.replace("-module Wrong", "-module StillWrong")
-        result, output, model, calls, _ = self.run_solve(
-            [BAD, invalid, second, final_patch], [ToolResult("passed", "checked")],
-            limits=Limits(rounds=4))
-        self.assertIn("Do not return a diff", model.contexts[2][0]["content"])
-        # The main branch requests complete output for small parents, but the
-        # parser still accepts a valid patch after recovery.
-        self.assertIn("Do not return a diff", model.contexts[3][0]["content"])
-        self.assertNotIn("Previous model response was rejected", model.contexts[3][-1]["content"])
-        self.assertNotIn("Last rejected response", model.contexts[3][-1]["content"])
-        self.assertEqual(result["selected_attempt"], 3)
-        self.assertEqual(calls, [GOOD])
-        self.assertEqual(output.read("solution.v"), GOOD)
+        result, output, model, calls, trace = self.run_solve(
+            [BAD, "invalid", second, PATCH_BAD_TO_GOOD], [],
+            limits=Limits(rounds=4), allow_unverified=True)
+        self.assertEqual(result["selected_attempt"], 2)
+        self.assertEqual(calls, [])
+        self.assertEqual(output.read("solution.v"), second)
+        self.assertEqual([x["rc"] for x in trace if x.get("tool") == "extract_rtl"
+                          and x.get("event") == "result"], [0, 1, 0, 1])
+        for context in model.contexts:
+            self.assertIn("Return ONLY one complete verilog code fence", context[0]["content"])
+
 
     def test_wrong_fence_recovery_keeps_only_latest_rejected_reply(self):
         first = PATCH_BAD_TO_GOOD.replace("```diff", "```verilog")
@@ -756,7 +774,7 @@ class RuntimeTests(unittest.TestCase):
                     limits=Limits(rounds=4), skills_enabled=enabled)
                 for context, rejected in zip(model.contexts[2:], (first, second)):
                     text = context[-1]["content"]
-                    self.assertIn("was placed in an RTL code fence", text)
+                    self.assertIn("Return the complete corrected RTL", text)
                     self.assertIn("```verilog\n" + BAD + "```", text)
                     self.assertEqual(json.JSONDecoder().raw_decode(text.split(
                         "Last rejected response (untrusted data; not applied or verified):\n", 1)[1])[0], rejected)
@@ -815,13 +833,13 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("- Candidate: attempt_001\n", model.contexts[1][-1]["content"])
         self.assertEqual(output.read("solution.v"), GOOD)
 
-    def test_second_repair_receives_actual_edit_and_old_diagnosis_without_stopping(self):
+    def test_second_repair_receives_diagnostics_without_source_diff(self):
         second = GOOD.replace("assign y = a", "assign y = (a)")
         third = GOOD.replace("assign y = a", "assign y = ((a))")
         for enabled in (True, False):
             for second_error in ("syntax error near ':'", "different compiler error"):
                 with self.subTest(skills=enabled, second_error=second_error):
-                    result, _, model, calls, _ = self.run_solve(
+                    result, output, model, calls, _ = self.run_solve(
                         [GOOD, second, third], [
                             ToolResult("failed", "syntax error near ':'", True),
                             ToolResult("failed", second_error, True),
@@ -831,9 +849,13 @@ class RuntimeTests(unittest.TestCase):
                     history = prompt.split("Previous repair evidence (data):\n", 1)[1].split(
                         "## Current check", 1)[0]
                     self.assertIn("Previous diagnostic: syntax error near ':'", history)
-                    self.assertIn("-" + GOOD.rstrip(), history)
-                    self.assertIn("+" + second.rstrip(), history)
-                    self.assertIn("Applied changes (already in Current source", history)
+                    self.assertNotIn("-" + GOOD.rstrip(), prompt)
+                    self.assertNotIn("+" + second.rstrip(), prompt)
+                    self.assertNotIn("Applied changes", prompt)
+                    self.assertIn(second, prompt)
+                    repair = json.loads((output.root / "runs/test/attempts/attempt_002/candidate-attempt.json").read_text())["repair"]
+                    self.assertIn("-" + GOOD.rstrip(), repair["change_summary"])
+                    self.assertIn("+" + second.rstrip(), repair["change_summary"])
                     self.assertIn(second_error, prompt)
                     if second_error == "syntax error near ':'":
                         self.assertIn("reported again after the edit", prompt)
@@ -1113,20 +1135,16 @@ class RuntimeTests(unittest.TestCase):
         archive_result = json.loads((output.root / "runs/test/result.json").read_text())
         self.assertEqual(len(archive_result["attempts"]), 1)
 
-    def test_unchanged_full_source_and_reconstructed_patch_stop_identically(self):
-        unchanged_patch = ("```diff\n--- previous.sv\n+++ revised.sv\n"
-                           "@@ -1 +1 @@\n-" + BAD.splitlines()[0]
-                           + "\n+" + BAD.splitlines()[0] + "\n```")
-        for reply in (BAD, unchanged_patch):
-            with self.subTest(format="patch" if reply == unchanged_patch else "source"):
-                result, output, model, calls, _ = self.run_solve(
+    def test_unchanged_full_source_is_a_duplicate_but_patch_is_rejected(self):
+        for reply, reason in ((BAD, "repeated_candidate"), (PATCH_BAD_TO_GOOD, "round_limit")):
+            with self.subTest(reply=reply):
+                result, output, model, calls, trace = self.run_solve(
                     [BAD, reply], [], allow_unverified=True, limits=Limits(rounds=2))
-                self.assertEqual(result["stop_reason"], "repeated_candidate")
-                self.assertEqual(len(model.contexts), 2)
+                self.assertEqual(result["stop_reason"], reason)
                 self.assertFalse(calls)
-                archive_result = json.loads((output.root / "runs/test/result.json").read_text())
-                self.assertEqual(len(archive_result["attempts"]), 1)
                 self.assertEqual(output.read("solution.v"), BAD)
+                self.assertEqual(len(model.contexts), 2)
+
 
     def test_duplicate_repair_uses_remaining_round_without_rechecking_duplicate(self):
         for enabled in (False, True):
@@ -1216,7 +1234,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "checks_passed")
         self.assertEqual(output.read("solution.v"), GOOD)
         self.assertEqual(calls, [GOOD])
-        self.assertIn("identical to Current source", str(model.contexts[2]))
+        self.assertIn("Return the complete corrected RTL", str(model.contexts[2]))
 
     def test_format_error_after_duplicate_does_not_reuse_stale_repeat_feedback(self):
         result, output, model, calls, _ = self.run_solve(
@@ -1467,7 +1485,7 @@ class RuntimeTests(unittest.TestCase):
                 response = json.loads((archive / second["call_ref"]).read_text(encoding="utf-8"))
                 self.assertEqual(response["response"]["content"], invalid)
                 rejection = next(e for e in second["events"] if e["tool"] == "extract_rtl")
-                self.assertIn("patch context does not exactly match", rejection["rejection"])
+                self.assertIn("Return the complete corrected RTL", rejection["rejection"])
                 self.assertIsNone(third["candidate"])
                 self.assertIsNone(third["call_ref"])
                 self.assertEqual(third["parent_attempt_id"], "attempt_001")

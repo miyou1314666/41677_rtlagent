@@ -15,6 +15,31 @@ from agent.verification.rtl import review_semantics
 
 
 class StaticEvidenceTests(unittest.TestCase):
+    def test_whole_and_partial_writes_in_distinct_processes_conflict(self):
+        for declaration, publish in (("output logic [4:0] q", ""),
+                                     ("output y", "logic [4:0] q; assign y=|q;")):
+            for lhs in ("q[0]", "q[idx]", "q[3:1]"):
+                with self.subTest(declaration=declaration, lhs=lhs):
+                    source = (f"module TopModule(input [2:0] idx, input d, {declaration});\n"
+                              + publish + "\nalways @* q=0;\n"
+                              + f"always @* {lhs}=d;\nendmodule")
+                    result = check_mixed_output_drivers(source, "TopModule")
+                    self.assertEqual(result.status, "failed")
+                    self.assertIn("`q`", result.summary)
+                    self.assertEqual(result.evidence["location"]["line"], 4)
+
+    def test_partial_writes_do_not_create_spurious_process_owners(self):
+        for body in (
+            "always @* begin q=0; q[idx]=d; end",
+            "always @* q[1:0]=a; always @* q[4:2]=b;",
+            "always @* q=a; always @* other=q[idx];",
+            "always @* q=a; always @* other=(q[idx]==d);",
+        ):
+            with self.subTest(body=body):
+                source = ("module TopModule(input [4:0] a,b, input [2:0] idx,input d,"
+                          "output logic [4:0] q,other);" + body + " endmodule")
+                self.assertEqual(check_mixed_output_drivers(source, "TopModule").status, "passed")
+
     def test_helper_writes_do_not_belong_to_top_output(self):
         top = ("module TopModule(input logic clk, d, output logic q);\n"
                "always_ff @(posedge clk) q <= d;\nendmodule\n")

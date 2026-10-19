@@ -644,6 +644,46 @@ def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
     if clean is None:
         return None
     processes = tuple(_procedural_processes(clean))
+    driver_conflicts = []
+
+    def partial_assignment(name: str):
+        return re.compile(
+            r"(?m)(?:^|;|:|\bbegin\b|\belse\b|\)|\bassign\b)\s*"
+            + re.escape(name) + r"\s*\[[^\[\]]+\]\s*(?:<=|=(?!=))")
+
+    def describe_writes(name: str, writers) -> str:
+        writes = []
+        for process_start, body, body_start, _ in writers:
+            match = _assignment_pattern(name).search(body)
+            kind = "whole"
+            if match is None:
+                kind = "partial"
+                match = partial_assignment(name).search(body)
+            if match is None:
+                continue
+            target = re.search(r"\b" + re.escape(name) + r"\b", body[match.start():match.end()])
+            start = body_start + match.start() + target.start()
+            end = clean.find(';', body_start + match.end())
+            record = {"process_line": clean.count('\n', 0, process_start) + 1,
+                      "kind": kind}
+            if end >= start and end - start < 600:
+                record.update(source_span={"start": start, "end": end + 1},
+                              statement=code[start:end + 1])
+            writes.append(record)
+        driver_conflicts.append({"signal": name, "writes": writes})
+        return "\n".join(
+            f"process at line {write['process_line']} ({write['kind']} write)"
+            + (": " + write["statement"] if "statement" in write else "")
+            for write in writes)
+
+    def overlapping_writers(name: str):
+        whole = _assignment_pattern(name)
+        whole_writers = [item for item in processes if whole.search(item[1])]
+        if not whole_writers:
+            return []  # Partial writes alone may address disjoint bits.
+        partial = partial_assignment(name)
+        return [item for item in processes
+                if item in whole_writers or partial.search(item[1])]
 
     def locally_declared(name: str) -> bool:
         # An unrelated temporary does not hide an output's proven writers.
@@ -665,8 +705,7 @@ def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
             r"\bassign\s+" + re.escape(name) + r"\s*=", clean)
         assignment = _assignment_pattern(name)
         process = assignment.search(procedural)
-        process_writes = [item for item in processes
-                          if assignment.search(item[1])]
+        process_writes = overlapping_writers(name)
         if continuous is not None and process is not None:
             line = clean.count("\n", 0, process.start()) + 1
             findings.append((
@@ -678,8 +717,8 @@ def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
             line = clean.count("\n", 0, process_writes[1][0]) + 1
             findings.append((
                 name, line,
-                f"`{name}` is assigned from multiple procedural processes (another "
-                f"process starts at line {line})",
+                f"`{name}` has overlapping writes in multiple procedural processes:\n"
+                + describe_writes(name, process_writes),
             ))
         else:
             alias = re.search(
@@ -689,20 +728,18 @@ def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
                 continue
             if locally_declared(alias["alias"]):
                 continue
-            alias_assignment = _assignment_pattern(alias["alias"])
-            alias_writes = [item for item in processes
-                            if alias_assignment.search(item[1])]
+            alias_writes = overlapping_writers(alias["alias"])
             if len(alias_writes) < 2:
                 continue
             line = clean.count("\n", 0, alias_writes[1][0]) + 1
             findings.append((
                 name, line,
                 f"`{name}` is continuously driven by internal alias `{alias['alias']}`, "
-                f"which is assigned from multiple procedural processes (another starts "
-                f"at line {line})",
+                "which has overlapping writes in multiple procedural processes:\n"
+                + describe_writes(alias["alias"], alias_writes),
             ))
     # Inspect module-level declarations only. Locals may legitimately share a
-    # spelling across processes; partial writes may address disjoint bits.
+    # spelling across processes; partial-only writes may address disjoint bits.
     module_items = list(clean)
     for start, _, _, end in processes:
         module_items[start:end] = ' ' * (end - start)
@@ -716,12 +753,12 @@ def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
     for name in sorted(internal_names - set(ports)):
         if locally_declared(name):
             continue
-        writers = [item for item in processes if _assignment_pattern(name).search(item[1])]
+        writers = overlapping_writers(name)
         if len(writers) < 2:
             continue
         line = clean.count('\n', 0, writers[1][0]) + 1
         findings.append((name, line, f"internal signal `{name}` is assigned from multiple "
-                         f"procedural processes (another starts at line {line})"))
+                         "procedural processes with overlapping writes:\n" + describe_writes(name, writers)))
     if findings:
         details = "; ".join(finding[2] for finding in findings)
         retained_aliases = {}
@@ -767,10 +804,8 @@ def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
                                       for write in literal_writes):
                 retained_aliases[name] = alias["state"]
         summary = (
-            "Signals have conflicting owners: " + details + ". Remove every "
-            "listed continuous self/alias assignment or extra procedural writer in this "
-            "repair. Each retained signal must have one driver and one state owner; do "
-            "not stop after repairing only the first listed output"
+            "Signals have conflicting owners: " + details + "\nResolve the listed "
+            "write conflicts while preserving the behavior required by Original specification."
         )
         if len(retained_aliases) == len(findings):
             plan = " ".join(
@@ -788,6 +823,7 @@ def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
         return ToolResult(
             "failed", summary, True,
             {"diagnostic_code": "FODEX-STATIC-MIXED-DRIVER-001",
+             "driver_conflicts": driver_conflicts,
              "location": {"file": "candidate.sv", "line": findings[0][1]}})
     return ToolResult("passed", "No supported mixed or multiple signal driver was found")
 

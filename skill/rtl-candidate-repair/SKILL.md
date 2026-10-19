@@ -1,6 +1,6 @@
 ---
 name: rtl-candidate-repair
-description: Produce one corrected RTL candidate from the original task, previous source, compact candidate-owned observation and optional ErrorGuidance. Follow the host's complete-source or strict-patch output policy, preserve the interface and required behavior, and return a reconstructable source for fresh checks.
+description: Produce one complete corrected RTL candidate from the original task, previous source, compact candidate-owned observation and optional ErrorGuidance. Preserve the interface and required behavior, and return complete source for fresh checks.
 ---
 
 # RTL Candidate Repair
@@ -28,8 +28,8 @@ and board-configuration failures are not RTL repair evidence.
   missing, reordered and repeated tokens.
 - Arithmetic/parameter fixes: preserve widths, signs and bounds.
 
-Review the changed logic. Return one complete `verilog` fence or
-one `diff` fence with exact headers `--- previous.sv` and `+++ revised.sv`; no prose or both forms.
+Review the changed logic and users; the host rechecks it. Return the complete
+corrected DUT and all required helper modules in one `verilog` fence.
 
 ## Maintainer Reference
 
@@ -45,22 +45,16 @@ manifest separately hashes the exact core and pack projections and records
 selected pack IDs.
 
 The coordinator admits repair only for a candidate-owned, actionable, retryable
-failure with remaining time and attempt budget. It first tries two bounded host
-repairs in order: a pure declaration tool for bound candidate compilation errors
-VRFC 10-1280/10-9336, then a negative-decimal-literal tool after a source-bound
-Slang failure (or the legacy `FODEX-STATIC-NEGATIVE-LITERAL-001` gate). The
-literal tool must independently find its exact malformed token pattern before it
-can propose a change. A supported proposal consumes one
-ordinary repair attempt without a model call; the trace records host execution,
-generation records identify the model as not invoked, and no model-facing
-`skill_projection` event is emitted. Unsupported proposals continue to the
-existing model repair path.
+failure with remaining time and attempt budget. It first admits a pure declaration
+tool for bound candidate compilation errors VRFC 10-1280/10-9336. A supported
+proposal consumes one ordinary repair attempt without a model call; the trace
+records host execution, generation records identify the model as not invoked,
+and no model-facing `skill_projection` event is emitted.
+Unsupported declarations continue to the existing model repair path.
 
 For model repair it binds the compact observation and optional ErrorGuidance to
-the archived parent and calls the model once. Parents up to 8000 UTF-8 bytes, or
-retries after invalid response formatting, request complete RTL. Larger parents
-retain strict-patch preference. Both representations remain accepted with the
-same strict reconstruction checks. Repair reserves the maximum of the configured
+the archived parent and calls the model once. All requests require complete RTL;
+model patches are rejected without changing the parent. Repair reserves the maximum of the configured
 verification reserves and the previous verification duration. A configured
 stage-specific model timeout may further cap the remaining budget; zero means
 no additional cap. Initial generation keeps its existing budget.

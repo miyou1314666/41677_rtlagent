@@ -636,7 +636,7 @@ endmodule
             two_processes, "TopModule")
         self.assertIn("Signals have conflicting owners", two_process_result.summary)
         self.assertIn("`q`", two_process_result.summary)
-        self.assertIn("one driver and one state owner", two_process_result.summary)
+        self.assertIn("overlapping writes in multiple procedural processes", two_process_result.summary)
         aliased_two_processes = (
             "module TopModule(input logic clk, input logic d, output logic q);\n"
             "logic q_reg; assign q = q_reg;\n"
@@ -664,7 +664,7 @@ endmodule
         self.assertEqual(aggregate.status, "failed")
         self.assertIn("`q`", aggregate.summary)
         self.assertIn("`pulse`", aggregate.summary)
-        self.assertIn("every listed", aggregate.summary)
+        self.assertIn("Resolve the listed write conflicts", aggregate.summary)
 
     def test_sequence_match_state_must_be_assignable(self):
         prompt = (

@@ -92,7 +92,7 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 "exactly `1+R` attempts",
                 "missing, reordered and repeated tokens",
                 "Never alter constraints",
-                "one `diff` fence with exact headers",
+                "corrected DUT and all required helper modules in one `verilog` fence",
             ),
         }
         for name in MODEL_EXECUTION_SKILL_IDS:

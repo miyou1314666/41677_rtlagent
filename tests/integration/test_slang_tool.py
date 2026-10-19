@@ -19,6 +19,43 @@ from tests.unit import test_runtime as runtime_fixtures
 
 @unittest.skipUnless(os.environ.get("FODEX_TEST_STATIC_PYTHON"), "Real pyslang not configured")
 class SlangToolTests(unittest.TestCase):
+    def test_always_comb_overlapping_drivers_are_errors(self):
+        source = ("module TopModule(input [2:0] idx,input d,output logic [4:0] q);"
+                  "always_comb q=0; always_comb q[idx]=d; endmodule")
+        result = self.check(source)
+        self.assertEqual(result.status, "failed")
+        self.assertTrue(any(d["code"] == "DiagCode(MultipleAlwaysAssigns)" and d["severity"] == "error"
+                            for d in result.evidence["diagnostics"]))
+        text = self.feedback(source, result).messages[-1]["content"]
+        self.assertIn("MultipleAlwaysAssigns", text)
+        self.assertIn("note:", text)
+
+    def test_duplicate_declaration_and_part_select_are_errors(self):
+        for source, diagnostic in (
+            ("module TopModule; reg a; wire a; endmodule", "Redefinition"),
+            ("module TopModule(input [3:0] a, output [6:0] y); assign y=a[6:0]; endmodule", "RangeOOB"),
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                result = self.check(source)
+                self.assertEqual(result.status, "failed")
+                self.assertTrue(any(d["code"] == f"DiagCode({diagnostic})" and d["severity"] == "error"
+                                    for d in result.evidence["diagnostics"]))
+                self.assertIn("error:", result.evidence["repair_errors"][0]["compiler_diagnostic"])
+
+    def test_legal_scopes_ports_and_truncation_remain_accepted(self):
+        for source in (
+            "module TopModule(a,y); input a; output y; wire y; assign y=a; endmodule",
+            "module TopModule(input a, output logic y); always_comb y=a; endmodule",
+            "module TopModule; if(1) begin : x wire a; end if(1) begin : z wire a; end endmodule",
+            "module TopModule(input [7:0] a, output [3:0] y); assign y=a; endmodule",
+            "module TopModule(input [3:0] a, output logic [3:0] y); "
+            "always_comb y[1:0]=a[1:0]; always_comb y[3:2]=a[3:2]; endmodule",
+            "module TopModule(input [2:0] idx,input d,output logic [4:0] q); "
+            "always_comb begin q=0; q[idx]=d; end endmodule",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.check(source).status, "passed")
+
     def test_semantic_guards_complete_existing_runtime_repair_chain(self):
         bcd_header = 'module TopModule(input logic [7:0] bcd, output logic [7:0] result);'
         shift_header = ('module TopModule(input logic [7:0] data, input logic [2:0] amount, '
@@ -414,7 +451,8 @@ class SlangToolTests(unittest.TestCase):
             repair_response=True, observation=observation, duplicate_feedback=feedback
         ).messages[-1]["content"]
         self.assertIn("Tool: slang Verilog/SystemVerilog compiler", user)
-        self.assertEqual(user.count("cannot assign to a net within a procedural context"), 2)
+        self.assertEqual(user.count("cannot assign to a net within a procedural context"), 1)
+        self.assertIn("2 occurrences refer to the same declared net 'y'", user)
         self.assertIn("output y", user)
         self.assertIn("Output 'y' is declared as a net", user)
         self.assertEqual(user.count(source), 1)
@@ -447,12 +485,32 @@ class SlangToolTests(unittest.TestCase):
         self.assertIn("additional errors are omitted", user)
         self.assertEqual(len(result.evidence["repair_errors"]), 35)
 
-    def test_redefinition_warning_is_not_upgraded_by_feedback(self):
+    def test_redefinition_is_rejected_by_compiler_policy(self):
         source = "module TopModule(output logic y); reg y; endmodule"
         result = self.check(source)
-        self.assertEqual(result.status, "passed")
+        self.assertEqual(result.status, "failed")
         self.assertTrue(any(d["code"] == "DiagCode(Redefinition)" for d in result.evidence["diagnostics"]))
-        self.assertNotIn("repair_errors", result.evidence)
+        self.assertTrue(any(d["code"] == "DiagCode(Redefinition)" for d in result.evidence["repair_errors"]))
+
+    def test_warning_prompt_and_budget_keep_compiler_errors(self):
+        source = ("module TopModule(input [7:0] a, output [3:0] y); "
+                  "assign y=a; wire unused; always_comb unused=a[0]; endmodule")
+        result = self.check(source)
+        bundle = self.feedback(source, result, 100000)
+        text = bundle.messages[-1]["content"]
+        self.assertIn("## Compiler warnings", text)
+        self.assertIn("warning:", text)
+        self.assertIn("error:", text)
+        available = bundle.manifest["packing"]["slang_warnings_available"]
+        self.assertGreater(available, 0)
+        # A warning flood must be dropped before any compiler error or source.
+        result.evidence["diagnostics"] += [
+            {"severity": "warning", "code": "TestWarning", "message": "auxiliary " * 100,
+             "offset": n} for n in range(100)]
+        bounded = self.feedback(source, result, 8000)
+        self.assertLess(bounded.manifest["packing"]["slang_warnings_included"], available + 100)
+        self.assertIn("error:", bounded.messages[-1]["content"])
+        self.assertIn(source, bounded.messages[-1]["content"])
 
     def test_archived_missing_end_failures_and_complete_repairs(self):
         fixtures = Path(__file__).parents[1] / "fixtures/rtl_structure"

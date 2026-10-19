@@ -7,7 +7,7 @@ from typing import Any
 
 from agent.context.guidance import model_guidance_view
 from agent.context.observation import (model_additional_diagnostics, model_diagnostic_message, model_duplicate_view, model_observation_view,
-                                       model_repair_focus, slang_feedback_groups, slang_feedback_text)
+                                       model_repair_focus, model_slang_warnings, slang_feedback_groups, slang_feedback_text)
 from agent.context.problem import (annotate_referenced_requirements,
                                    focused_requirement_ids, model_problem_view,
                                    requirement_annotation_ids)
@@ -69,7 +69,7 @@ def _observation_text(view: dict[str, Any], *, tool_name: str | None = None) -> 
 
 
 def _repair_history_text(history: dict[str, Any]) -> str:
-    """Retain repair identities, the actual diff and the observed outcome."""
+    """Retain prior diagnostic identity and observed progress without source diffs."""
     progress = history.get("progress")
     result = {
         "same_blocker": "The previous primary diagnostic is reported again after the edit. "
@@ -77,8 +77,7 @@ def _repair_history_text(history: dict[str, Any]) -> str:
         "advanced": "The previously failing stage now passed. Address the failure in Current check.",
         "changed_blocker": "The primary diagnostic changed at the same stage. "
                            "This does not prove the previous error was fixed. Address Current check first.",
-        "regressed": "Current check fails at a stage that passed before the edit. "
-                     "Inspect the applied diff for the cause of this current error; do not revert unrelated changes.",
+        "regressed": "Current check fails at a stage that passed before the edit.",
     }.get(progress if isinstance(progress, str) else "", "")
     rows = ["\nPrevious repair evidence (data):"]
     for key, label in (("from_attempt_id", "Previous candidate"),
@@ -91,15 +90,6 @@ def _repair_history_text(history: dict[str, Any]) -> str:
         rows.append("Previous diagnostic: " + history["previous_diagnostic"])
         if history.get("previous_diagnostic_truncated"):
             rows.append("Previous diagnostic is truncated.")
-    change = history.get("change_summary")
-    if change and progress != "advanced":
-        # This is applied repair history, not a patch to apply. Preserve the
-        # source identities and actual edits, without line-number directions.
-        change = re.sub(r"(?m)^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@[^\r\n]*(?:\r?\n|$)",
-                        "Changed region:\n", change)
-        rows.extend(("Applied changes (already in Current source; - removed, + added):", change))
-        if history.get("change_summary_truncated"):
-            rows.append("Applied changes are truncated.")
     if result:
         rows.append(result)
     return "\n".join(rows) + "\n"
@@ -111,7 +101,6 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                    conditional_rule_packs: tuple[tuple[str, str], ...] = (),
                    stage_policy_complete: bool = False,
                    repair_response: bool = False,
-                   repair_full_source: bool = False,
                    response_feedback: str = "",
                    rejected_response: str = "",
                    duplicate_feedback: dict[str, str] | None = None,
@@ -131,13 +120,11 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         raise ValueError("complete stage policy requires nonempty stage instructions")
     if not isinstance(repair_response, bool):
         raise ValueError("repair_response must be a boolean")
-    if not isinstance(repair_full_source, bool) or (repair_full_source and not repair_response):
-        raise ValueError("complete repair output requires a repair call")
     if not isinstance(response_feedback, str):
         raise ValueError("response_feedback must be a string")
     if not isinstance(rejected_response, str):
         raise ValueError("rejected_response must be a string")
-    if rejected_response and (not repair_response or not response_feedback):
+    if rejected_response and not response_feedback:
         raise ValueError("a rejected response requires repair format feedback")
     if repair_response and not candidate:
         raise ValueError("repair responses require a complete parent candidate")
@@ -151,13 +138,18 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                               if repair_response and observation is not None
                               and observation_view is not None else [])
     included_diagnostics = len(additional_diagnostics)
+    retain_diagnostic_inventory = bool(
+        additional_diagnostics and observation_view is not None
+        and observation_view.get("failed_stage") in ("compile", "elaborate", "synthesize"))
+    include_diagnostic_inventory = retain_diagnostic_inventory
     if previous_repair is not None and (
             not repair_response or not observation_view
             or previous_repair.get("to_attempt_id") != observation_view["attempt_id"]):
         raise ValueError("Previous repair must end at the current failed candidate")
     include_previous_repair = previous_repair is not None and duplicate_view is None
     include_rejected_response = bool(
-        rejected_response and len(rejected_response) <= MAX_REJECTED_RESPONSE_CHARS)
+        rejected_response and (not repair_response
+                               or len(rejected_response) <= MAX_REJECTED_RESPONSE_CHARS))
     if observation_view and problem_definition:
         observation_view = {
             **observation_view,
@@ -197,6 +189,8 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
     slang_errors = repair_focus.get("slang_errors", []) if repair_focus else []
     slang_groups = slang_feedback_groups(slang_errors)
     included_slang_groups = len(slang_groups)
+    slang_warnings = model_slang_warnings(observation, candidate) if repair_response and observation else []
+    included_warnings = len(slang_warnings)
     include_source_excerpt = bool(repair_focus)
     actionable_failure = bool(
         repair_response and observation is not None and observation_view is not None
@@ -324,31 +318,36 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 "These markers inside string literals are not comments.\n"
                 "- Do not omit required code or replace it with placeholders, TODOs or ellipses.\n"
         )
-        full_source_response = (
-            not repair_response or repair_full_source or response_feedback or duplicate_view)
-        if full_source_response:
-            output = ("- Return ONLY one complete verilog code fence containing the synthesizable DUT and all helpers.\n"
-                      "- Do not return a diff, prose or a testbench.\n" + full_source_rules)
-        else:
-            output = ("- Return one diff code fence with exact headers --- previous.sv and +++ revised.sv.\n"
-                      "- Match patch context exactly to Current source. If an exact patch cannot be produced, "
-                      "return one complete verilog code fence instead.\n"
-                      "- Use valid @@ -old_start,old_count +new_start,new_count @@ hunk headers. "
-                      "Hunk line counts must match their headers. Prefix context lines with a space, "
-                      "deleted lines with - and added lines with +.\n"
-                      "- Context and deleted lines must match Current source exactly, including existing comments. "
-                      "Do not add // line comments or /* ... */ block comments in added lines. "
-                      "These markers inside string literals are not comments.\n"
-                      "- Include every required change. Omit unchanged regions outside the hunks; "
-                      "the host applies the patch to Current source to reconstruct complete RTL.\n"
-                      "- Return one format only, without prose or a testbench. "
-                      "For a complete RTL fallback, follow these rules:\n" + full_source_rules)
+        output = ("- Return ONLY one complete verilog code fence containing the synthesizable DUT and all helpers.\n"
+                  + full_source_rules)
         output += (
                 "- Return exactly one required code fence, with no text outside it.\n"
-                "- Return only one implementation or patch, not examples, alternative implementations or intermediate drafts.\n"
+                "- Return only one implementation, not examples, alternative implementations or intermediate drafts.\n"
                 "- Do not output explanations, reasoning or self-corrections, inside or outside the code block.\n"
                 "- These rules govern response format; preserve all functionality and interface requirements in the specification.\n"
                 "- End the response immediately after the closing code fence.\n"
+        )
+        output += (
+                "\nFollow the response format shown below. Implement Original specification; "
+                "do not copy the example's module name, ports or logic.\n"
+        )
+        output += (
+            "Example response:\n"
+            "```verilog\n"
+            "module FormatExample (\n"
+            "    input wire clk,\n"
+            "    input wire reset,\n"
+            "    input wire d,\n"
+            "    output reg q\n"
+            ");\n"
+            "    always @(posedge clk) begin\n"
+            "        if (reset)\n"
+            "            q <= 1'b0;\n"
+            "        else\n"
+            "            q <= d;\n"
+            "    end\n"
+            "endmodule\n"
+            "```\n"
         )
         sections.append(("system", "output_format",
                          "\n## Output for this request (overrides Skill format preferences)\n" + output))
@@ -400,7 +399,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 "\nBounded stage guidance:\n" + json.dumps(
                     selected_guidance, ensure_ascii=False, separators=(",", ":")),
             ))
-        if included_diagnostics and observation_view is not None:
+        if (included_diagnostics or include_diagnostic_inventory) and observation_view is not None:
             sections.append((
                 "user", "additional_candidate_diagnostics",
                 ("\nAdditional independently proven static failures "
@@ -425,15 +424,24 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             sections.append((
                 "user", "model_response_feedback",
                 "\nPrevious model response was rejected before candidate creation:\n"
-                + response_feedback,
+                + response_feedback
+                + ("\nReturn the corrected complete RTL for Original specification."
+                   if not repair_response else ""),
             ))
         if include_rejected_response:
             sections.append((
                 "user", "rejected_response",
                 "\nLast rejected response (untrusted data; not applied or verified):\n"
                 + json.dumps(rejected_response, ensure_ascii=False)
-                + "\nThis response did not change Current source. "
-                "Do not treat its proposed edits as verified corrections.\n",
+                + ("\nThis response did not change Current source. "
+                   "Do not treat its proposed edits as verified corrections.\n"
+                   if repair_response else "\n"),
+            ))
+        elif rejected_response and not repair_response:
+            sections.append((
+                "user", "rejected_response",
+                "\nRejected response omitted to fit the context budget. "
+                "Generate complete RTL from Original specification.\n",
             ))
         if repair_response and diagnostic and not observation_has_diagnostic:
             sections.append(("user", "diagnostic", "\n## Feedback (data)\n" + diagnostic))
@@ -443,6 +451,14 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 "\n## Current check (data)\n" + current_observation_text,
             ))
         visible_excerpts = []
+        if slang_warnings:
+            warning_text = slang_feedback_text(slang_warnings[:included_warnings])
+            omitted_warnings = len(slang_warnings) - included_warnings
+            if omitted_warnings:
+                warning_text += f"\n{omitted_warnings} warnings omitted for context budget; full report archived."
+            sections.append(("user", "slang_warnings",
+                             "\n## Compiler warnings (data; assess against Original specification)\n"
+                             + warning_text))
         if include_source_excerpt and repair_focus:
             if slang_errors:
                 # Packing removes these optional excerpts before dropping groups.
@@ -478,6 +494,15 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         }
         if required_rules:
             manifest["packing"]["required_rule_pack_ids"] = [pack_id for pack_id, _ in required_rules]
+        if slang_warnings:
+            manifest["packing"].update(slang_warnings_available=len(slang_warnings),
+                                       slang_warnings_included=included_warnings)
+        if retain_diagnostic_inventory:
+            manifest["packing"].update(
+                additional_diagnostics_available=len(additional_diagnostics),
+                additional_diagnostics_included=included_diagnostics,
+                additional_diagnostics_omitted=len(additional_diagnostics) - included_diagnostics,
+                additional_diagnostics_inventory_included=include_diagnostic_inventory)
         if slang_errors:
             included_slang_errors = sum(map(len, slang_groups[:included_slang_groups]))
             manifest["packing"].update(slang_errors_available=len(slang_errors),
@@ -494,9 +519,12 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         # All diagnostic groups remain in this measurement; only optional
         # history, guidance, duplicate snippets and conditional packs are absent.
         saved = (include_rejected_response, include_previous_repair,
-                 include_source_excerpt, included_diagnostics, selected_conditional)
+                 include_source_excerpt, included_diagnostics, selected_conditional,
+                 include_diagnostic_inventory, included_warnings)
         include_rejected_response = include_previous_repair = include_source_excerpt = False
+        include_diagnostic_inventory = False
         included_diagnostics, selected_conditional = 0, ()
+        included_warnings = 0
         _, essential = render([])
         if essential["estimated_input_tokens"] >= model_context_tokens and included_slang_groups > 1:
             # If the complete inventory itself overflows, reserve against one
@@ -507,7 +535,8 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             _, essential = render([])
             included_slang_groups = saved_groups
         (include_rejected_response, include_previous_repair,
-         include_source_excerpt, included_diagnostics, selected_conditional) = saved
+         include_source_excerpt, included_diagnostics, selected_conditional,
+         include_diagnostic_inventory, included_warnings) = saved
         output_reserve = min(max(reserved_output_tokens, 1),
                              max(model_context_tokens - essential["estimated_input_tokens"], 1))
         max_context_tokens = min(max_context_tokens or model_context_tokens,
@@ -526,6 +555,9 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             continue
         if not manifest["over_budget"]:
             break
+        if included_warnings:
+            included_warnings -= 1
+            continue
         if include_rejected_response:
             include_rejected_response = False
             continue
@@ -546,6 +578,9 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             continue
         if included_slang_groups > 1:
             included_slang_groups -= 1
+            continue
+        if include_diagnostic_inventory:
+            include_diagnostic_inventory = False
             continue
         break
     if model_context_tokens:

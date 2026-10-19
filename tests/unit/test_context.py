@@ -10,6 +10,7 @@ from agent.context.observation import (compare_repair_progress, model_additional
 from agent.context.problem import (annotate_requirement_lines, model_problem_view,
                                    referenced_requirement_lines)
 from agent.context.prompts import SYSTEM, build_messages, messages
+from agent.solver.candidates import extract_candidate
 from agent.run.context_metrics import (ContextBudgetExceeded, context_manifest,
                                        with_reported_usage)
 
@@ -60,10 +61,10 @@ PROBLEM = {
 
 
 class PromptContextTests(unittest.TestCase):
-    def test_full_source_contract_has_no_embedded_example_in_generation_and_recovery(self):
+    def test_full_source_example_is_extractable_in_generation_and_recovery(self):
         parent = "module Demo(input a, output y); assign y = a; endmodule\n"
         modes = [({}, ""),
-                 ({"repair_response": True, "repair_full_source": True}, parent),
+                 ({"repair_response": True}, parent),
                  ({"repair_response": True, "response_feedback": "invalid patch"}, parent)]
         for options, source in modes:
             for skill in ("", "Preserve output timing."):
@@ -71,27 +72,24 @@ class PromptContextTests(unittest.TestCase):
                     bundle = build_messages(PROMPT, "", source, "", 20000,
                                             stage_instructions=skill, **options)
                     system = bundle.messages[0]["content"]
-                    self.assertIn("Return ONLY one complete verilog code fence", system)
-                    self.assertIn("Include the complete synthesizable DUT", system)
-                    self.assertIn("not examples, alternative implementations", system)
-                    self.assertNotIn("Example response:", system)
-                    self.assertNotIn("FormatExample", system)
+                    example = system.split("Example response:\n", 1)[1]
+                    extracted = extract_candidate(example)
+                    self.assertEqual(extracted.response_format, "full_rtl")
+                    self.assertTrue(extracted.source.startswith("module FormatExample ("))
+                    self.assertTrue(extracted.source.endswith("endmodule\n"))
+                    for forbidden in ("//", "/*", "...", "```diff"):
+                        self.assertNotIn(forbidden, example)
+                    self.assertIn("do not copy the example's module name, ports or logic", system)
                     self.assertIn(PROMPT, bundle.messages[-1]["content"])
 
-    def test_diff_contract_has_no_embedded_parent_or_example(self):
-        for skill in ("", "Preserve output timing."):
-            with self.subTest(skill=bool(skill)):
-                bundle = build_messages(PROMPT, "", "module Demo; endmodule\n", "", 20000,
-                                        repair_response=True, stage_instructions=skill)
-                system = bundle.messages[0]["content"]
-                self.assertIn("Return one diff code fence with exact headers", system)
-                self.assertIn("Match patch context exactly to Current source", system)
-                self.assertIn("Use valid @@ -old_start,old_count", system)
-                self.assertIn("return one complete verilog code fence instead", system)
-                self.assertNotIn("Example Current source:", system)
-                self.assertNotIn("Example response:", system)
-                self.assertNotIn("FormatExample", system)
-                self.assertIn(PROMPT, bundle.messages[-1]["content"])
+    def test_repair_uses_the_same_complete_source_contract(self):
+        initial = build_messages(PROMPT, "", "", "", 20000)
+        repair = build_messages(PROMPT, "", "module Demo; endmodule\n", "", 20000,
+                                repair_response=True)
+        self.assertEqual(initial.messages[0], repair.messages[0])
+        self.assertNotIn("```diff", repair.messages[0]["content"])
+        self.assertNotIn("@@ -", repair.messages[0]["content"])
+
 
     def test_check_fields_preserve_multiline_and_zero_values_without_empty_fields(self):
         observation = {"attempt_id": "attempt_007", "diagnostic": {
@@ -352,7 +350,11 @@ class PromptContextTests(unittest.TestCase):
         baseline = build_messages(*args, observation=observation, repair_response=True)
         observation["issues"].append({**observation["issues"][0], "summary": "x" * 3000})
         packed = build_messages(*args, observation=observation, repair_response=True)
-        self.assertEqual(packed.messages, baseline.messages)
+        self.assertEqual(self.additional_payload(packed), {"diagnostics": [], "omitted": 1})
+        self.assertIn("module Demo; endmodule\n", packed.messages[-1]["content"])
+        self.assertEqual(packed.messages[0], baseline.messages[0])
+        self.assertNotIn("x" * 3000, packed.messages[-1]["content"])
+        self.assertFalse(packed.manifest["over_budget"])
 
     def test_additional_diagnostics_require_an_actionable_failed_candidate_repair(self):
         observation = self.repair_observation()
@@ -380,7 +382,7 @@ class PromptContextTests(unittest.TestCase):
 
     def test_rejected_reply_is_untrusted_complete_and_optional(self):
         args = (PROMPT, "", "module Demo; endmodule\n", "syntax error")
-        kwargs = dict(repair_response=True, repair_full_source=True,
+        kwargs = dict(repair_response=True,
                       response_feedback="invalid patch")
         reply = "```verilog\n--- previous.sv\n+++ revised.sv\n@@ invalid\n```"
         base = build_messages(*args, 20_000, **kwargs)
@@ -398,6 +400,16 @@ class PromptContextTests(unittest.TestCase):
         self.assertEqual(oversized.messages, base.messages)
         with self.assertRaisesRegex(ValueError, "repair format feedback"):
             build_messages(*args, 20_000, rejected_response=reply)
+
+    def test_initial_rejected_reply_is_whole_or_explicitly_omitted(self):
+        reply = "```verilog\nmodule Demo;\n" + "wire value;\n" * 400
+        kwargs = dict(response_feedback="no complete RTL", rejected_response=reply)
+        full = build_messages(PROMPT, "", "", "", 20_000, **kwargs)
+        self.assertIn(json.dumps(reply), full.messages[-1]["content"])
+        limited = build_messages(PROMPT, "", "", "", 4000, **kwargs)
+        self.assertNotIn("wire value", limited.messages[-1]["content"])
+        self.assertIn("Rejected response omitted", limited.messages[-1]["content"])
+        self.assertFalse(limited.manifest["over_budget"])
 
     @staticmethod
     def progress_observation(stage="compile", *, token="'count'", line=12,
@@ -526,8 +538,9 @@ class PromptContextTests(unittest.TestCase):
                                  repair_response=True, observation=current,
                                  previous_repair=history).messages[-1]["content"]
         self.assertIn("stage that passed before the edit", content)
-        self.assertIn("do not revert unrelated changes", content)
-        self.assertIn("Applied changes (already in Current source", content)
+        self.assertNotIn("Inspect the applied diff", content)
+        self.assertNotIn("Applied changes", content)
+        self.assertNotIn("-old\n+new", content)
 
     def test_progress_unknown_preserves_original_feedback(self):
         current = self.progress_observation()
@@ -812,7 +825,7 @@ class PromptContextTests(unittest.TestCase):
             with self.subTest(repair=repair):
                 bundle = build_messages(
                     PROMPT, "", "module Demo; endmodule" if repair else "", "", 20_000,
-                    repair_response=repair, repair_full_source=repair)
+                    repair_response=repair)
                 self.assertNotIn("Before writing the replacement", bundle.messages[0]["content"])
 
     def test_problem_view_keeps_only_unrecoverable_call_specific_fields(self):

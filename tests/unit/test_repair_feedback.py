@@ -97,7 +97,7 @@ class RepairFeedbackTests(unittest.TestCase):
             tails.append(user[user.index("## Current check"):])
         self.assertEqual(tails[0], tails[1])
 
-    def test_prob091_compiler_statement_and_actual_edit_are_visible_together(self):
+    def test_prob091_current_source_and_diagnostic_visible_without_archived_diff(self):
         source = (FIXTURES / "set5_on_prob091_after_edit.sv").read_text(encoding="utf-8")
         self.assertTrue(source.splitlines()[42].startswith("q <="))
         observation = compiler(source, 43)
@@ -108,8 +108,8 @@ class RepairFeedbackTests(unittest.TestCase):
         bundle = self.request(observation, source, previous_repair=history)
         user = bundle.messages[-1]["content"]
         self.assertIn(source, user)
-        self.assertIn("+end", user)
-        self.assertIn("Applied changes (already in Current source", user)
+        self.assertNotIn("+end", user)
+        self.assertNotIn("Applied changes (already in Current source", user)
         self.assertLess(user.index("Previous repair evidence"), user.index("## Current check"))
         current = user.split("## Current check", 1)[1]
         self.assertIn("syntax error near '<='", current)
@@ -117,7 +117,8 @@ class RepairFeedbackTests(unittest.TestCase):
         self.assertNotIn(str(Path.cwd()), current)
         self.assertNotIn("- Line:", current)
         self.assertNotIn("@@ -38", user)
-        self.assertIn("--- attempt_001", user)
+        self.assertNotIn("--- attempt_001", user)
+        self.assertIn("Repaired candidate: attempt_002", user)
         self.assertEqual(observation, before)
 
     def test_stale_or_corrupted_structural_evidence_never_gets_precise_focus(self):
@@ -238,19 +239,22 @@ class RepairFeedbackTests(unittest.TestCase):
             self.assertNotIn("solution.sv:2", user)
             self.assertIn(source, user)
 
-    def test_history_preserves_separate_changes_and_truncation(self):
+    def test_history_preserves_diagnostic_but_excludes_archived_diffs(self):
         history = {"from_attempt_id": "attempt_001", "to_attempt_id": "attempt_002",
                    "previous_diagnostic": "old error",
                    "previous_diagnostic_truncated": True, "change_summary_truncated": True,
                    "change_summary": "--- old\n+++ new\n@@ -3,1 +3,1 @@\n-a\n+b\n@@ -80,1 +80,1 @@\n-c\n+d\n"}
+        before = deepcopy(history)
         user = self.request(previous_repair=history).messages[-1]["content"]
         self.assertIn("Previous candidate: attempt_001", user)
         self.assertIn("Repaired candidate: attempt_002", user)
-        self.assertEqual(user.count("Changed region:"), 2)
-        for text in ("-a\n+b", "-c\n+d", "Previous diagnostic is truncated.", "Applied changes are truncated."):
-            self.assertIn(text, user)
+        self.assertIn("Previous diagnostic: old error", user)
+        self.assertIn("Previous diagnostic is truncated.", user)
+        for text in ("Changed region:", "-a\n+b", "-c\n+d", "Applied changes"):
+            self.assertNotIn(text, user)
         self.assertNotIn("@@ -", user)
-        self.assertLess(user.index("Applied changes"), user.index("## Current check"))
+        self.assertLess(user.index("Previous diagnostic:"), user.index("## Current check"))
+        self.assertEqual(history, before)
 
 
 if __name__ == "__main__":

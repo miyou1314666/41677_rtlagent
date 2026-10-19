@@ -41,7 +41,7 @@ class SkillSelectionTests(unittest.TestCase):
         self.assertEqual(record["reason"], "explicit_ansi_redeclaration")
         self.assertEqual(len(record["omitted_rules"]), 5)
         self.assertLess(len(selected), len(skill.model_instructions))
-        for retained in ("--- previous.sv", "+++ revised.sv", "Declaration/assignment fixes",
+        for retained in ("complete", "Declaration/assignment fixes",
                          "removing a holding", "Keep the exact top", "Preserve unrelated logic",
                          "Review the changed logic"):
             self.assertIn(retained, selected)

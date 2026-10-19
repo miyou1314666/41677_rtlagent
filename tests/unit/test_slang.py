@@ -14,6 +14,22 @@ from agent.verification.rtl import review_semantics
 
 
 class SlangTests(unittest.TestCase):
+    def test_warning_feedback_is_bound_deduplicated_and_keeps_severity(self):
+        from agent.context.observation import model_slang_warnings, slang_feedback_text
+        source = "module TopModule; endmodule"
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        warning = {"severity": "warning", "code": "WidthTruncate", "offset": 7,
+                   "message": "truncates from 9 to 8 bits"}
+        evidence = {"tool": "pyslang", "source_sha256": digest,
+                    "diagnostics": [warning, dict(warning), {**warning, "offset": 8}]}
+        for key in ("gates", "source_diagnostics"):
+            observation = {"candidate_hash": "sha256:" + digest, key: [{"evidence": evidence}]}
+            projected = model_slang_warnings(observation, source)
+            self.assertEqual(len(projected), 2)
+            self.assertIn("Warning 1", slang_feedback_text(projected))
+            self.assertNotIn("Error", slang_feedback_text(projected))
+            self.assertEqual(model_slang_warnings(observation, source + "\n"), [])
+
     def run_report(self, records, *, identity=None, returncode=0, timed_out=False):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "solution.sv"
