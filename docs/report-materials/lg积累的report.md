@@ -197,6 +197,7 @@ HTTP / CLI
 - `manifest.json` 统一声明 Qwen3.8-27B Q4_K_M、llama.cpp、模型上下文、思考和阶段预算；`serve/llamacpp.py`、`serve/start.sh`、Dockerfile 与异步 HTTP 队列处于部署边界。比赛运行时 selftest 及 `agent/tools/testbench/` 已删除，开发者仍可通过独立验证入口显式提供测试台。
 - 绑定修复现按声明工具、负数字面量工具的顺序尝试；后者要求候选源码哈希绑定的 Slang 失败（兼容旧静态诊断码），并由纯工具再次确认精确非法词法。工具命中仅产生普通子候选，并重新执行 Slang、静态门禁和 DUT-only Vivado。未命中再进入模型修复，不新增求解入口，也不把工具提案当成通过证据。
 - 2026-10-19 在 Windows Python 3.11 上执行 `python -B -m scripts.closeout run --no-runtime-experience-sync`，共运行 1154 项：10 个失败、1 个错误、95 个条件跳过。新接入的修复链、状态型门禁、Windows HTTP 夹具和候选选择回归均通过；剩余结果与主干既有记录一致：输出格式旧归档合同仍排斥当前 `FormatExample`，mod10 Skill 投影为 9624 字符而超过 8000 门禁，诊断绑定用例缺少 `location`。本轮另有 167 个模块边界/循环检查、35 篇指南链接和 11 项 coding-agent Skill 同步检查通过；没有调用真实模型、真实 Slang 或 Vivado。完整日志保存在源码树外 `Fodex-Merge-20261019/verification-20261019T102910-10c3a86a.log`，closeout 将未解决的主干回归登记为 pending，不能把本轮描述成全绿。
+- 同日后续循环修复保留了失败证据并分别处理三类根因：移除违反归档协议的输出示例、把修复核心收敛为不重复领域包的阶段差量、按既有架构让模型侧附加诊断省略已绑定到源码片段的位置。固定 mod10 生成/修复投影现为 7346/7945 字符，8000 门禁未放宽；104 项聚焦测试和 366 项受影响测试通过，最终 closeout 共运行 1154 项，0 失败、0 错误、95 项条件跳过，故障审计 resolved=1、pending=0。边界/循环、指南链接和 coding-agent Skill 同步检查仍分别为 167/35/11 项通过。没有调用真实模型、真实 Slang 或 Vivado，不能据此声称题集得分提高。绿色日志为源码树外 `Fodex-Merge-20261019/verification-20261019T104236-2a8afcfc.log`。
 
 ### 4.3 上下文管理
 
