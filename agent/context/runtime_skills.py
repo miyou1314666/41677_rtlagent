@@ -63,7 +63,7 @@ _CONDITIONAL_RULE_PACK_FEATURES = {
     "latch": frozenset({"level_sensitive_storage"}),
     "fsm_handshake": frozenset({"finite_state_machine", "handshake"}),
     "elastic_buffer": frozenset({"elastic_buffer"}),
-    "two_entry_fifo": frozenset({"two_entry_fifo", "handshake"}),
+    "two_entry_fifo": frozenset({"two_entry_fifo"}),
     "sequence_detector": frozenset({"sequence_detector"}),
     "retry_controller": frozenset({"retry_controller"}),
     "packed_bcd_increment": frozenset({"packed_bcd_increment"}),
@@ -75,6 +75,14 @@ _TRAILING_SPECIALTY_PACKS = frozenset({
     "memory_parameter", "fsm_handshake", "elastic_buffer", "two_entry_fifo",
     "sequence_detector", "retry_controller",
     "packed_bcd_increment", "serial_transmitter", "handshake_timeout",
+})
+
+# Explicit task structures take precedence over their arithmetic, counter or
+# generic handshake helpers when the existing two-pack cap requires a choice.
+_TASK_STRUCTURE_PACKS = frozenset({
+    "packed_bcd_increment", "elastic_buffer", "two_entry_fifo",
+    "sequence_detector", "retry_controller", "serial_transmitter",
+    "handshake_timeout",
 })
 
 _MODEL_INSTRUCTIONS_TITLE = "Model Instructions"
@@ -327,7 +335,8 @@ def select_conditional_rule_packs(
         if not matched_features:
             continue
         generic = normalized_id in {"combinational", "sequential"}
-        ranked.append((generic, -len(matched_features), order[normalized_id],
+        task_structure = normalized_id in _TASK_STRUCTURE_PACKS
+        ranked.append((not task_structure, generic, -len(matched_features), order[normalized_id],
                        (normalized_id, text)))
     matched = tuple(item[-1] for item in sorted(ranked))
     selected = matched[:MAX_CONDITIONAL_RULE_PACKS]
