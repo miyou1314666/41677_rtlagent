@@ -239,6 +239,18 @@ _FEATURE_PATTERNS = {
     "finite_state_machine": (r"\bfsm\b", r"\bfinite(?:\s+|-)state(?:\s+|-)machine\b",
                              r"\bstate(?:\s+|-)machine\b"),
     "sequence_detector": (
+        # Symbol patterns require an explicit temporal input relationship, not
+        # just a symbol decoder, parallel comparator or transmitted pattern.
+        r"\b(?:recognize|recognise|detect|match)\s+"
+        r"(?:(?:a|the|two|multiple|target|specified|fixed|\d+)\s+){0,3}"
+        r"symbol\s+patterns?\s+(?:on\s+accepted\s+(?:events|symbols)|"
+        r"(?:in|within)\s+(?:a\s+|the\s+)?(?:input\s+)?symbol\s+stream)\b",
+        r"\b(?:recognize|recognise|detect|match)\s+"
+        r"(?:(?:a|the|two|multiple|target|specified|fixed|\d+)\s+){0,3}"
+        r"patterns?\s+(?:in|within)\s+(?:a\s+|the\s+)?"
+        r"(?:input\s+)?(?:symbol\s+stream|stream\s+of\s+symbols)\b",
+        r"\baccepted\s+(?:input\s+)?symbols\s+match(?:es)?\s+"
+        r"(?:(?:a|the|target|specified|fixed|symbol)\s+){0,3}patterns?\b",
         r"\bdetect(?:s|ed|ing|or)?\b[^.;:!?]{0,100}\bsequence\b",
         r"\bsequence\b[^.;:!?]{0,100}\b(?:detect|match|overlap)\w*\b",
         r"\baccepted(?:\s+|-)bits?\s+sequence\b",

@@ -7,7 +7,7 @@ from typing import Any
 
 from agent.context.guidance import model_guidance_view
 from agent.context.observation import (model_additional_diagnostics, model_diagnostic_message, model_duplicate_view, model_observation_view,
-                                       model_repair_focus, slang_feedback_text)
+                                       model_repair_focus, slang_feedback_groups, slang_feedback_text)
 from agent.context.problem import (annotate_referenced_requirements,
                                    focused_requirement_ids, model_problem_view,
                                    requirement_annotation_ids)
@@ -116,12 +116,17 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                    rejected_response: str = "",
                    duplicate_feedback: dict[str, str] | None = None,
                    max_context_tokens: int | None = None,
+                   model_context_tokens: int = 0,
+                   reserved_output_tokens: int = 0,
                    problem_definition: dict[str, Any] | None = None,
                    guidance: dict[str, Any] | None = None,
                    observation: dict[str, Any] | None = None,
                    previous_repair: dict[str, Any] | None = None) -> PromptBundle:
     if not isinstance(stage_policy_complete, bool):
         raise ValueError("stage_policy_complete must be a boolean")
+    if any(type(value) is not int or value < 0
+           for value in (model_context_tokens, reserved_output_tokens)):
+        raise ValueError("Model context and output reserve must be nonnegative integers")
     if stage_policy_complete and not stage_instructions.strip():
         raise ValueError("complete stage policy requires nonempty stage instructions")
     if not isinstance(repair_response, bool):
@@ -190,7 +195,8 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
     observation_text = (_observation_text(display_view)
                         if display_view else "")
     slang_errors = repair_focus.get("slang_errors", []) if repair_focus else []
-    included_slang_errors = len(slang_errors)
+    slang_groups = slang_feedback_groups(slang_errors)
+    included_slang_groups = len(slang_groups)
     include_source_excerpt = bool(repair_focus)
     actionable_failure = bool(
         repair_response and observation is not None and observation_view is not None
@@ -275,12 +281,19 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         current_observation_text = (_observation_text(display_view, tool_name=duplicate_tool)
                                     if duplicate_tool else observation_text)
         if slang_errors:
+            included_slang_errors = sum(map(len, slang_groups[:included_slang_groups]))
             omitted = len(slang_errors) - included_slang_errors
-            message = slang_feedback_text(slang_errors[:included_slang_errors])
+            message = slang_feedback_text(slang_errors, slang_groups[:included_slang_groups])
             if omitted:
+                inventory = {}
+                for group in slang_groups[included_slang_groups:]:
+                    error = slang_errors[group[0]]
+                    key = error["code"]
+                    inventory[key] = inventory.get(key, 0) + len(group)
                 message += (f"\n\n{omitted} additional errors are omitted from this input because of "
                             "the context budget. The complete diagnostic report remains archived. "
-                            "The displayed errors are not a complete list or a priority ranking.")
+                            "The displayed errors are not a complete list or a priority ranking. "
+                            "Omitted diagnostic counts: " + json.dumps(inventory, separators=(",", ":")))
             current_observation_text = _observation_text(
                 {**display_view, "causal_message": message}, tool_name=duplicate_tool)
         sections = [("system", "system_policy", SYSTEM)]
@@ -472,18 +485,23 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 "user", "candidate_observation",
                 "\n## Current check (data)\n" + current_observation_text,
             ))
-        visible_excerpts = ([(index, excerpt)
-                             for index, excerpt in enumerate(repair_focus["excerpts"])
-                             if not duplicate_view or excerpt.strip() != candidate.strip()]
-                            if include_source_excerpt and repair_focus else [])
+        visible_excerpts = []
+        if include_source_excerpt and repair_focus:
+            if slang_errors:
+                # Packing removes these optional excerpts before dropping groups.
+                excerpts = zip(repair_focus["excerpt_errors"], repair_focus["excerpts"])
+            else:
+                excerpts = [([], text) for text in repair_focus["excerpts"]]
+            visible_excerpts = [(indices, text) for indices, text in excerpts
+                                if not duplicate_view or text.strip() != candidate.strip()]
         if visible_excerpts:
             sections.append((
                 "user", "repair_source_excerpt",
                 "\n## Source excerpts for Current check (data; exact slices of Current source)\n"
-                + "\n".join(("Errors " + ", ".join(map(str, repair_focus["excerpt_errors"][index]))
+                + "\n".join(("Errors " + ", ".join(map(str, indices))
                              + ":\n" if slang_errors else "") + "```verilog\n" + excerpt
                             + ("" if excerpt.endswith("\n") else "\n") + "```\n"
-                            for index, excerpt in visible_excerpts),
+                            for indices, excerpt in visible_excerpts),
             ))
         if task and repair_response:
             sections.append(("user", "request_task", "\n## Task\n" + task))
@@ -504,10 +522,42 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         if required_rules:
             manifest["packing"]["required_rule_pack_ids"] = [pack_id for pack_id, _ in required_rules]
         if slang_errors:
+            included_slang_errors = sum(map(len, slang_groups[:included_slang_groups]))
             manifest["packing"].update(slang_errors_available=len(slang_errors),
                                        slang_errors_included=included_slang_errors,
-                                       slang_errors_omitted=len(slang_errors) - included_slang_errors)
+                                       slang_errors_omitted=len(slang_errors) - included_slang_errors,
+                                       slang_groups_available=len(slang_groups),
+                                       slang_groups_included=included_slang_groups,
+                                       slang_group_members=[[i + 1 for i in group] for group in slang_groups])
         return sections, manifest
+
+    if model_context_tokens:
+        # Reserve output against the minimal complete current evidence, rather
+        # than blindly reserving the maximum and rejecting a repairable source.
+        # All diagnostic groups remain in this measurement; only optional
+        # history, guidance, duplicate snippets and conditional packs are absent.
+        saved = (include_rejected_response, include_previous_repair,
+                 include_source_excerpt, included_diagnostics, selected_conditional)
+        include_rejected_response = include_previous_repair = include_source_excerpt = False
+        included_diagnostics, selected_conditional = 0, ()
+        _, essential = render([])
+        if essential["estimated_input_tokens"] >= model_context_tokens and included_slang_groups > 1:
+            # If the complete inventory itself overflows, reserve against one
+            # atomic diagnostic plus the explicit omission inventory. Otherwise
+            # dropping groups only until input fits could leave one output token.
+            saved_groups = included_slang_groups
+            included_slang_groups = 1
+            _, essential = render([])
+            included_slang_groups = saved_groups
+        (include_rejected_response, include_previous_repair,
+         include_source_excerpt, included_diagnostics, selected_conditional) = saved
+        output_reserve = min(max(reserved_output_tokens, 1),
+                             max(model_context_tokens - essential["estimated_input_tokens"], 1))
+        max_context_tokens = min(max_context_tokens or model_context_tokens,
+                                 model_context_tokens - output_reserve)
+        if max_context_tokens < 1:
+            essential.update(over_budget=True, over_token_budget=True)
+            enforce_context_budget(essential, "No model context remains for mandatory input")
 
     included = len(model_guidance)
     while True:
@@ -534,13 +584,16 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         if included_diagnostics:
             included_diagnostics -= 1
             continue
-        if included_slang_errors > 1:
-            included_slang_errors -= 1
-            continue
         if selected_conditional:
             selected_conditional = selected_conditional[:-1]
             continue
+        if included_slang_groups > 1:
+            included_slang_groups -= 1
+            continue
         break
+    if model_context_tokens:
+        manifest["model_context_tokens"] = model_context_tokens
+        manifest["reserved_output_tokens"] = output_reserve
     enforce_context_budget(
         manifest,
         "Context budget exceeded after optional guidance was removed; "

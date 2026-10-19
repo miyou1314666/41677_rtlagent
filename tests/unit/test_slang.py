@@ -70,6 +70,16 @@ class SlangTests(unittest.TestCase):
             {**error, "compiler_diagnostic": "error: expected end\nnote: second context"}])
         self.assertEqual(len(result.evidence["repair_errors"]), 2)
 
+    def test_compiler_resolved_object_identity_reaches_feedback(self):
+        record = {"severity": "error", "code": "DiagCode(AssignToNet)",
+                  "message": "cannot assign to a net", "offset": 34,
+                  "declaration_offset": 24, "identifier": "y"}
+        result = self.run_report([record])
+        error = result.evidence["repair_errors"][0]
+        for key in ("identifier", "declaration_offset", "offset"):
+            self.assertEqual(error[key], record[key])
+        self.assertEqual(result.evidence["diagnostics"], [record])
+
     def test_unknown_diagnostic_keeps_native_evidence_without_inventing_edits(self):
         native = "error: new compiler diagnostic\nnote: related information"
         result = self.run_report([{"severity": "error", "code": "FutureDiagnostic",

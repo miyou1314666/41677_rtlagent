@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from typing import TypeGuard
 
 
 def _unique_strings(values) -> list[str]:
@@ -201,20 +202,94 @@ def model_duplicate_view(feedback: dict, observation: dict, source: str) -> dict
             "repeated_attempt_id": feedback["repeated_attempt_id"]}
 
 
-def slang_feedback_text(errors: list[dict]) -> str:
+def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
+    """Group proven references to one net; unknown diagnostics remain independent.
+
+    Indices refer to the complete archived repair_errors list. This is display
+    compression, not root-cause classification or evidence that an edit is safe.
+    """
+    groups, by_identity = [], {}
+    for index, error in enumerate(errors):
+        native = error.get("compiler_diagnostic", "")
+        declaration = error.get("declaration_offset")
+        name = error.get("identifier")
+        # The worker resolves AssignToNet through the compiler's lexical scope.
+        # Do not parse arbitrary native notes: any extra diagnostic stays atomic.
+        can_group = (error.get("code") == "DiagCode(AssignToNet)"
+                     and type(declaration) is int and declaration >= 0
+                     and isinstance(name, str) and bool(name)
+                     and bool(error.get("source_sha256"))
+                     and bool(native) and native.startswith("error: " + error["message"] + "\n")
+                     and not re.search(r"(?m)^\s*(?:note|warning|error|fatal error):", native.split("\n", 1)[1]))
+        key = (error.get("source_sha256"), error.get("code"), declaration, name,
+               error.get("message"), error.get("required_change")) if can_group else None
+        if key is not None and key in by_identity:
+            groups[by_identity[key]].append(index)
+        else:
+            if key is not None:
+                by_identity[key] = len(groups)
+            groups.append([index])
+    return groups
+
+
+def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = None) -> str:
     """Keep every error; share identical editing instructions without implying causality."""
     messages, edits = [], {}
-    for index, error in enumerate(errors, 1):
+    groups = slang_feedback_groups(errors) if groups is None else groups
+    share_group_note = sum(len(members) > 1 for members in groups) > 1
+    for members in groups:
+        index = members[0] + 1
+        error = errors[members[0]]
         compiler_text = error.get("compiler_diagnostic")
         if compiler_text:
             messages.append(f"Error {index} [{error['code']}], compiler output:\n{compiler_text}")
         else:
             messages.append(f"Error {index} [{error['code']}]: {error['message']}")
+        if len(members) > 1:
+            group_text = (f"{len(members)} occurrences refer to the same declared net "
+                          f"'{error['identifier']}' with this diagnostic.")
+            if not share_group_note:
+                group_text += (
+                    " One representative is shown; inspect all assignments to this net in Current source. "
+                    "This grouping does not establish a common root cause.")
+            messages.append(group_text)
         if error.get("required_change"):
             edits.setdefault(error["required_change"], []).append(index)
+    if share_group_note:
+        messages.append(
+            "For each group with an occurrence count, one representative is shown; "
+            "inspect all assignments to that group's declared net in Current source. "
+            "Grouping does not establish a common root cause.")
     for instruction, indices in edits.items():
         messages.append("Required edit for errors " + ", ".join(map(str, indices)) + ": " + instruction)
     return "\n\n".join(messages)
+
+
+def slang_feedback_excerpts(errors: list[dict], source: str,
+                            groups: list[list[int]]) -> list[tuple[list[int], str]]:
+    """Project already validated spans for displayed groups, using their error IDs."""
+    regions = []
+    for members in groups:
+        for index in members:
+            error = errors[index]
+            for span in error.get("source_spans", []):
+                declaration = error.get("declaration_offset")
+                # Native output already carries the error and note code. Only
+                # the separately resolved declaration needs an extra excerpt.
+                if error.get("compiler_diagnostic") and not (
+                        type(declaration) is int
+                        and span["start"] <= declaration < span["end"]):
+                    continue
+                regions.append((span["start"], span["end"], members[0] + 1))
+    merged = []
+    for start, end, index in sorted(set(regions)):
+        if (merged and start <= merged[-1][1]
+                and max(end, merged[-1][1]) - merged[-1][0] <= 600):
+            merged[-1][1] = max(end, merged[-1][1])
+            merged[-1][2].add(index)
+        else:
+            merged.append([start, end, {index}])
+    return [(sorted(indices), source[start:end]) for start, end, indices in merged]
 
 
 def model_repair_focus(observation: dict, view: dict, source: str) -> dict | None:
@@ -240,8 +315,7 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
                 and gate.get("summary") == view.get("causal_message")):
             errors = evidence.get("repair_errors")
             if isinstance(errors, list) and errors:
-                regions = []
-                for index, error in enumerate(errors, 1):
+                for error in errors:
                     if (not isinstance(error, dict) or error.get("source_sha256") != digest
                             or not isinstance(error.get("code"), str)
                             or not isinstance(error.get("message"), str)):
@@ -250,26 +324,9 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
                                 if error.get("source_spans") else [])
                     if excerpts is None:
                         return None
-                    # Native rendering includes error/note code. Preserve the
-                    # separately resolved declaration when the compiler omits it.
-                    for span in error.get("source_spans", []):
-                        declaration = error.get("declaration_offset")
-                        if error.get("compiler_diagnostic") and not (
-                                type(declaration) is int
-                                and span["start"] <= declaration < span["end"]):
-                            continue
-                        regions.append((span["start"], span["end"], index))
-                merged = []
-                for start, end, index in sorted(regions):
-                    if (merged and start <= merged[-1][1]
-                            and max(end, merged[-1][1]) - merged[-1][0] <= 600):
-                        merged[-1][1] = max(end, merged[-1][1])
-                        merged[-1][2].add(index)
-                    else:
-                        merged.append([start, end, {index}])
-                snippets = [source[start:end] for start, end, _ in merged]
-                excerpt_errors = [sorted(indices) for _, _, indices in merged]
-                return {"message": slang_feedback_text(errors), "excerpts": snippets,
+                snippets = slang_feedback_excerpts(errors, source, slang_feedback_groups(errors))
+                return {"message": slang_feedback_text(errors),
+                        "excerpts": [text for _, text in snippets],
                         "required_change": (
                             "Modify Current source to resolve the slang Verilog/SystemVerilog compiler errors "
                             "listed in Current check.\n"
@@ -282,7 +339,8 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
                             "- Preserve the functionality, module interface, widths, clock events, reset behavior "
                             "and output timing required by Original specification. Update references affected "
                             "by the repair and preserve unrelated code."),
-                        "slang_errors": errors, "excerpt_errors": excerpt_errors}
+                        "slang_errors": errors,
+                        "excerpt_errors": [indices for indices, _ in snippets]}
             excerpts = _detail_excerpts(evidence, source, digest)
             message, compiler_code = evidence.get("error_message"), evidence.get("compiler_code")
             if (excerpts is not None and len(excerpts) == 1
@@ -347,7 +405,7 @@ def _detail_excerpts(evidence: dict, source: str, digest: str) -> list[str] | No
     return excerpts
 
 
-def _valid_span(span, source: str) -> bool:
+def _valid_span(span: object, source: str) -> TypeGuard[dict]:
     return (isinstance(span, dict)
             and type(span.get("start")) is int and type(span.get("end")) is int
             and 0 <= span["start"] < span["end"] <= len(source))

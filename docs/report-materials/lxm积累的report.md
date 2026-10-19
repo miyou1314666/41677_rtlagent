@@ -229,6 +229,18 @@
 
 ### 4.3 上下文管理
 
+#### 2026-10-19：固定模型窗口下的重复诊断归并与输出预留
+
+后续小范围完善（`56ee986`、`6264db2`）：源码片段引用归并组的代表编号，复用已有位置校验与片段合并；多个归并组共享阅读说明，各组原生诊断、信号和次数保持独立。026/027 的 Prob008 原始静态诊断离线重放中，反馈分别由1295降至1073字符、2038降至1540字符；单组输出与原版一致，代表诊断完整保留。相关137项软件测试和155模块边界检查通过。这是离线展示验证，未运行新的模型或Vivado测试，不能作为得分提升证据。
+
+状态：已实现，单题真实 API 验证完成。基于 `4f4ed91` 的现有反馈投影修复，不增加模型总结调用或检查阶段。
+
+- `agent/tools/slang.py` 将编译器确认的标识符、声明及报错偏移传入反馈；`agent/context/observation.py` 仅对同一候选、声明和消息的 `AssignToNet` 归并，展示代表诊断和次数。未知类型、不同对象及带附注诊断保守地独立保留；完整原始诊断继续归档，不宣称已实现通用根因整理。
+- `agent/context/prompts.py` 在模型窗口内按完整题面、当前源码、常驻规则和当前反馈测量输出预留；可选内容先省略，诊断按完整组裁减并明确记录遗漏。`agent/solver/runtime.py` 传入本轮时间允许的输出额度，组装耗时计入模型截止点。仍采用 UTF-8 字节加消息开销的保守估算，不是真实 tokenizer。
+- Prob008 的原失败现场有111条过程赋值报错。离线回放归为3组，反馈段从21792降至1370字符；完整输入估算19788，32768窗口内剩余12980输出额度。真实测试见第6.5节，不能由输入缩短直接推断整体正确率提升。
+- 交接检查：106项当前聚焦测试通过；边界检查155个模块无错误，35份指南无断链。归并独立暂存版本72项测试通过。历史全量回归1057项仍有11个失败和4个错误，失败用例均在修改前HEAD复现，不改断言掩盖问题。证据保存在系统临时目录的 `fodex-context-regression-ivc2pbga/validation.json` 和 `comparison.json`。
+
+
 *工具输出（综合日志动辄上万行）如何压缩后回灌给模型。截断策略、摘要方式、多轮之间
 保留什么丢弃什么。*
 
@@ -283,6 +295,11 @@ main 的 `generate` 仍在 RTL 生成前准备测试台；`auto` 在工具可用
 ## 5. 技能包
 
 ### 5.1 技能清单
+
+#### 2026-10-19：多位符号流序列检测的肯定关系路由
+
+状态：已接入，完成软件路由检查和两题整合版 API 复测。`agent/solver/stages.py` 为明确的接收事件或符号流模式识别补充特征匹配；否定、发送及并行字比较不触发这些新增条件。`skill/rtl-candidate-generation/SKILL.md` 明确 W 位符号、`W*(L-1)` 历史长度、按接受符号计数、模式顺序与输出位映射，单比特公式只适用于 W=1。继续通过既有选包器进入生成与修复，不增加专项名额或调用轮次。整合版028/029复测中，Prob011关闭20分、开启100分，Prob018两组均100分；原全量开启组这两题均20分。复测包含路由、专项及反馈改动，结果列在第6.2节。
+
 
 | 技能名称 | 解决什么问题 | 适用条件 | 已验证有效的场景 |
 | -------- | ------------ | -------- | ---------------- |
@@ -441,6 +458,43 @@ main 的 `generate` 仍在 RTL 生成前准备测试台；`auto` 在工具可用
 
 ### 6.2 分级结果：方案与基线对比
 
+#### 2026-10-19：27B双题集全量与修复复测
+
+set1和set5各120题，均按Skill关闭组先启动、开启组延后60秒并行运行。Agent只接收题面；reference/test在Agent退出后独立评分。以下统一为本地 Rubric 分（非官方），每题0/20/70/100分。
+
+| 题集及实验 | 总分/12000 | 得分率 | 满分题/120 | 平均解题耗时 |
+| --- | ---: | ---: | ---: | ---: |
+| set1，024 Skill关 | 8930 | 74.42% | 80 | 169.3秒 |
+| set1，025 Skill开 | 9170 | 76.42% | 85 | 175.8秒 |
+| set1，队友实际离线测试的baseline | 3740 | 31.17% | 27 | 57.5秒 |
+| set5，030 Skill关 | 8850 | 73.75% | 81 | 155.8秒 |
+| set5，031 Skill开 | 9590 | 79.92% | 88 | 171.7秒 |
+
+set1开启组净增240分、2.00个百分点、5道满分题；逐题25题提高、22题降低、73题不变。set5开启组净增740分、6.17个百分点、7道满分题。平均解题耗时采用job.elapsed_s，baseline采用生成耗时，均不含独立评分。
+
+| 模型与执行项 | 两套API全量测试配置 |
+| --- | --- |
+| 模型/API | qwen3.8-27b，Qianwen兼容接口，stream=true |
+| 思考 | enable_thinking=true，reasoning_effort=medium；未发送数字thinking_budget |
+| 采样 | temperature=0、top_p=0.95、top_k=20 |
+| 输出额度 | Agent天花板20480 tokens；实际按调用时间与估算输入收缩 |
+| 上下文与时限 | 模型窗口预算32768 tokens，每题900秒，最多3个候选轮次 |
+| 阶段预算 | 首轮540秒；验证时限及预留90秒；发布预留5秒 |
+| 输出速率估算 | 28 tokens/秒，prefill预留30秒 |
+| 验证 | Agent自测off；独立Vivado 2026.1，xczu3eg-sbva484-1-e，5ns |
+
+set1共282次模型响应均单独返回reasoning_content，回答content未发现注释或think标签。实际请求max_tokens范围：关闭13029～19777，开启732～19324；返回单次最高reasoning_tokens为16384。队友set1离线baseline为Qwen3.8-27B-Q4_K_M，关闭思考，temperature=0、top_p=1、输出上限16384，与API测试的部署及思考配置不同。
+
+set1源码冻结于main `4f4ed91`。set5冻结于本地 `cd21f71`，其Agent源码、运行时Skill及manifest与本次提交前工作区逐文件哈希一致；030/031均完成120题独立评分。set5结果对应该整合版的Skill开关对照。
+
+定向修复复测：026/027的Prob008两组均100分，已能进入第二个候选并完成独立评分；新028/029的Prob011、018分别为关闭20/100、开启100/100。原set1全量成绩保留，复测单独归档。
+
+证据入口：
+
+- [024 set1关闭组](../../../Fodex_dataset_27B/test/024_set1_27b_api_all120_off_thinking-on_tb-off/01_得分情况.md)、[025 set1开启组](../../../Fodex_dataset_27B/test/025_set1_27b_api_all120_on_thinking-on_tb-off/01_得分情况.md)；[120题逐题配对](../../../Fodex_dataset_27B/test/025_set1_27b_api_all120_on_thinking-on_tb-off/data/analysis/final-comparison.json)。
+- [030 set5关闭组](../../../Fodex_dataset_27B/test/030_set5_27b_api_all120_off_thinking-on_tb-off/data/results/summary.json)、[031 set5开启组](../../../Fodex_dataset_27B/test/031_set5_27b_api_all120_on_thinking-on_tb-off/data/results/summary.json)；两组data/config保存源码清单及实际配置。
+- [026 008关闭复测](../../../Fodex_dataset_27B/test/026-prompt-too-long-off)、[027 008开启复测](../../../Fodex_dataset_27B/test/027-prompt-too-long-on)、[028两题关闭复测](../../../Fodex_dataset_27B/test/028-set1-27b-off-route-feedback-retest)、[029两题开启复测](../../../Fodex_dataset_27B/test/029-set1-27b-on-route-feedback-retest)。
+
 分级递进：`L1 可编译 → L2 仿真通过 → L3 可综合`
 
 | 级别               | 方案题数 | 基线题数 | 系数 |
@@ -497,6 +551,15 @@ main 的 `generate` 仍在 RTL 生成前准备测试台；`auto` 在工具可用
 
 ### 6.5 结果分析
 
+#### 2026-10-19：Prob008 prompt-too-long 修复正式复测
+
+- 数据集归档：`026-prompt-too-long-off`、`027-prompt-too-long-on`，均位于 dataset 的 `test/`；与前次024/025实验在冻结配置中关联。每组只完整生成并独立评分Prob008，先关闭组、60.02秒后开启组。其他全量实验并行运行，耗时不作为无资源竞争的性能结论。
+- 模型为 Qwen API `qwen3.8-27b`，流式及思考开启，temperature=0、top_p=0.95、top_k=20。时间900秒、最多3轮、输出天花板20480及上下文32768由Agent配置控制；dataset不设置独立思考长度。快照只叠加4个反馈/预算生产文件，未混入多位符号路由改动。
+- 本地 Rubric 分（非官方）：关闭组100/100，Agent耗时276.8秒、3次模型调用；开启组100/100，312.3秒、2次模型调用。两组独立验证各1309个采样、零失配并通过综合。关闭组实际触发111条诊断归为3组，修复请求成功发出。
+- 开启组内部停止原因为 `verification_unknown`，发布记录标为未验证，独立评分后确认通过；内部异常仍需按原始记录定位，不能写成内部验证全部成功。本次证明该重复诊断场景可以继续修复，不证明全题集收益或Skill因果增益。
+- 原始证据入口为各实验 `data/config/config.json`、`data/results/summary.json`、`data/results/Prob008.independent.json` 和 `data/runs/Prob008/`。凭据和完整私有题面不写入此报告。
+
+
 **增益的来源：** *方案相对裸跑多出来的分，具体是哪一环带来的？是自我验证把 L2 提到了
 更高一级，还是技能包消除了某一类固定错误？*
 
@@ -538,6 +601,19 @@ main 的 `generate` 仍在 RTL 生成前准备测试台；`auto` 在工具可用
 **本阶段实际复现入口：** 临时 `batch_run.py` 调用仓库的 `scripts.run_bridge_benchmark.evaluate_problem`，把 prompt 交给 Agent，再用题集参考文件独立评估输出；142 用临时 `run_one.py` 单独检查路由。脚本及结果位于第 12.3 节的工作树外目录。上面的标准启动命令是报告模板，不能当作本阶段已完成 Linux/容器复现的证据。
 
 ### 7.4 自测复现
+
+#### 2026-10-19：反馈与路由交接检查
+
+相关软件检查共242项：204通过、37项跳过、1项失败。失败为`tests.unit.test_runtime_skills.RuntimeSkillCatalogTests.test_mod10_fixed_sample_uses_projected_skill_context`的提示词长度断言，实测9624字符、断言8000；同一失败此前在修改前内容复查中复现。源码边界检查155模块通过，35份指南链接检查通过，11项编码Skill同步检查通过。
+
+复现命令：
+
+```sh
+python -B -m unittest tests.unit.test_feedback_packing tests.unit.test_generation_budget tests.unit.test_slang tests.unit.test_runtime_skills tests.unit.test_repair_feedback tests.unit.test_integrated_repair_context tests.unit.test_context tests.unit.test_duplicate_feedback tests.unit.test_direct_repair_feedback tests.integration.test_slang_tool tests.integration.test_assign_to_net_knowledge
+python -B -m scripts.check_boundaries
+python -B -m scripts.check_docs_links
+python -B .agents/skills/rtl-development-workflow/scripts/check_skill_sync.py
+```
 
 #### 2026-10-08：main #33 与本地优化的融合验证
 

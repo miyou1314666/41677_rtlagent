@@ -17,6 +17,60 @@ from tests.unit import test_runtime as fixture
 
 
 class GenerationBudgetTests(unittest.TestCase):
+    def test_context_assembly_time_does_not_extend_model_phase(self):
+        clock, requests = [100.0], []
+        complete = fixture.SequenceModel.complete
+
+        def assemble(*args, **kwargs):
+            bundle = build_messages(*args, **kwargs)
+            clock[0] += 10
+            return bundle
+
+        def call(model, messages, **kwargs):
+            requests.append(kwargs['timeout'])
+            return complete(model, messages, **kwargs)
+
+        runner = fixture.RuntimeTests()
+        self.addCleanup(runner.doCleanups)
+        with patch('agent.solver.runtime.time.monotonic', side_effect=lambda: clock[0]), \
+                patch('agent.solver.runtime.build_messages', side_effect=assemble), \
+                patch.object(fixture.SequenceModel, 'complete', call):
+            runner.run_solve([fixture.GOOD], [ToolResult('passed', 'checked')],
+                             limits=Limits(initial_timeout_s=100))
+        self.assertEqual(requests, [90])
+
+    def test_model_context_is_enforced_before_call_with_output_headroom(self):
+        runner = fixture.RuntimeTests()
+        self.addCleanup(runner.doCleanups)
+        requests = []
+        complete = fixture.SequenceModel.complete
+
+        def call(model, messages, **kwargs):
+            estimated_input = sum(len(m['content'].encode('utf-8')) + 128 for m in messages)
+            requests.append((estimated_input, kwargs['max_tokens']))
+            return complete(model, messages, **kwargs)
+
+        with patch.object(fixture.SequenceModel, 'complete', call):
+            result, _, _, _, _ = runner.run_solve(
+                [fixture.GOOD], [ToolResult('passed', 'checked')],
+                prompt=fixture.PROMPT + '\n' + 'Requirement context. ' * 800,
+                limits=Limits(model_context_tokens=32768))
+        self.assertEqual(result['stop_reason'], 'checks_passed')
+        self.assertEqual(len(requests), 1)
+        self.assertGreater(requests[0][1], 0)
+        self.assertLessEqual(sum(requests[0]), 32768)
+
+    def test_model_context_overflow_stops_before_api(self):
+        runner = fixture.RuntimeTests()
+        self.addCleanup(runner.doCleanups)
+        result, _, model, _, trace = runner.run_solve(
+            [], [], prompt=fixture.PROMPT + 'x' * 32768,
+            limits=Limits(model_context_tokens=32768))
+        self.assertEqual(result['stop_reason'], 'context_limit')
+        self.assertEqual(model.contexts, [])
+        self.assertTrue(any(row['tool'] == 'llm_context' and row['event'] == 'rejected'
+                            for row in trace))
+
     def test_non_mtp_profile_bounds_first_generation_repair_and_verification(self):
         clock = [100.0]
         requests = []

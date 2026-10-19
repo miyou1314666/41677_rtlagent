@@ -259,6 +259,11 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
             self.assertIn(required, packs["two_entry_fifo"])
         self.assertNotIn("buffer_valid", packs["fsm_handshake"])
         for required in (
+                "bit or a W-bit symbol",
+                "specified output bit",
+                "`W*(L-1)` history bits",
+                "Count accepted symbols, not individual bits",
+                "bit-specific formulas below apply only to W=1",
                 "last `L-1` accepted bits",
                 "{history, bit_in} == PATTERN",
                 "use an FSM or a history window",
@@ -1107,6 +1112,13 @@ class StructuredStageTests(unittest.TestCase):
         skill = RuntimeSkillCatalog().load("rtl-candidate-generation")
         interface = "module S(input logic clk, input logic din, output logic hit);"
         positives = (
+            "Recognize two symbol patterns on accepted events: A=[2, 0, 2].",
+            "Recognise fixed symbol patterns on accepted symbols.",
+            "Detect a symbol pattern within the input symbol stream.",
+            "Match target patterns in a stream of symbols.",
+            "Recognize patterns within a symbol stream.",
+            "Assert a hit when accepted input symbols match a specified pattern.",
+            "Do not transmit patterns; recognize symbol patterns on accepted events.",
             "Classify a serial stream using pattern A=000101 and B=111.",
             "Classify a serial bit stream using two bit patterns.",
             "Assert a hit when the accepted input bits match the target pattern.",
@@ -1117,6 +1129,15 @@ class StructuredStageTests(unittest.TestCase):
             "Detect the accepted-bit sequence 1011 with overlapping matches.",
         )
         negatives = (
+            "Recognize two symbol patterns in a parallel word.",
+            "Decode each symbol to its output pattern on accepted events.",
+            "Transmit two symbol patterns on accepted events.",
+            "Recognize symbol patterns. Buffer accepted events.",
+            "Do not recognize two symbol patterns on accepted events.",
+            "Never match target patterns in a stream of symbols.",
+            "Recognizing symbol patterns on accepted events is not required.",
+            "Recognize two symbol patterns on accepted events is not required.",
+            "The accepted input symbols do not match a target pattern.",
             "Shift incoming bits into a word.",
             "Transmit the supplied data pattern over a serial stream.",
             "Classify a parallel word using two bit patterns.",
