@@ -46,7 +46,7 @@ export AGENT_TMP=/var/tmp EDA_TMP=/var/tmp/eda
 覆盖模型名、端口或上下文长度时，同步更新 manifest、Agent 的端点与模型变量，
 以及部署文档。`llamacpp.sh` 的 `--context-per-slot`、`--parallel` 和 `--mtp-draft`
 可用于显式试验；正式运行须与 manifest 一致。本地新配置为每槽 32768、单槽、关闭 MTP，
-启动命令的总 `--ctx-size` 为 32768；`--reasoning-budget 8196` 对 Agent 和官方 baseline
+启动命令的总 `--ctx-size` 为 32768；`--reasoning-budget 16384` 对 Agent 和官方 baseline
 共用服务生效。单卡，flash attention 开启，f16 KV cache，batch/ubatch 均为 2048，
 16 个 CPU 线程。思考开启、medium、首轮 540 秒的预算与验收限制见[生成预算](../docs/generation-budget.md)。
 本次未改变云端服务；复用已运行服务不会使新参数自动生效。

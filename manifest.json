@@ -37,7 +37,7 @@
     "llama_cpp": {
       "parallel": 1,
       "mtp_draft": 0,
-      "reasoning_budget_tokens": 8196
+      "reasoning_budget_tokens": 16384
     }
   },
   "endpoints": {

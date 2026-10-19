@@ -82,7 +82,7 @@ sys.exit(int(os.environ.get("WORKER_EXIT", "0")))
         for option, expected in (("--alias", "Qwen3.8-27B-Q4_K_M"),
                                  ("--host", "127.0.0.1"), ("--port", "8000"),
                                  ("--ctx-size", "32768"), ("--parallel", "1"),
-                                 ("--reasoning-budget", "8196")):
+                                 ("--reasoning-budget", "16384")):
             self.assertEqual(arguments[arguments.index(option) + 1], expected)
         self.assertEqual(configuration["context_per_slot"], 32768)
         self.assertNotIn("--spec-type", arguments)

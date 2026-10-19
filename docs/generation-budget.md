@@ -1,6 +1,6 @@
 # 900 秒生成与验证预算
 
-本地默认试验采用开启思考、`reasoning_effort=medium`，服务端思考预算 **8196 tokens**，
+本地默认试验采用开启思考、`reasoning_effort=medium`，服务端思考预算 **16384 tokens**，
 首个候选阶段使用剩余工作时间，扣除验证和提交预留；完整回复提前返回就立即检查。
 原有 540 秒仅作为历史耗时对照，不再触发取消。本版不增加流式进度检测或中途延时接口。
 服务端思考预算仅作用于配置该参数的本地服务，API 请求不因此获得独立思考上限。
@@ -117,8 +117,8 @@ Qwen API 预算实验统一省略 `reasoning_effort`，避免两项同时发送�
 此字段不修改默认 manifest，不由 dataset 覆盖；正式运行校验拒绝仅 Agent 生效的
 请求级思考预算。它与下述本地服务端共用预算是两个不同的配置入口。
 
-`serving.llama_cpp.reasoning_budget_tokens=8196` 由本地启动器转换为
-`--reasoning-budget 8196`，用于结束思考并继续最终答案，区别于请求超时。
+`serving.llama_cpp.reasoning_budget_tokens=16384` 由本地启动器转换为
+`--reasoning-budget 16384`，用于结束思考并继续最终答案，区别于请求超时。
 该参数见 [llama.cpp 服务文档](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)。
 已只读确认实例已安装的共享库包含该参数和相关处理代码；尚未通过新配置的真实模型请求
 验证强制结束思考的行为和效果。后端不兼容或模板不识别的情况必须在实际验收中确认。

@@ -93,7 +93,7 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertIs(contract['model']['enable_thinking'], True)
         self.assertEqual(contract['model']['reasoning_effort'], 'medium')
         self.assertEqual(contract['model']['declared_serving']['llama_cpp'],
-                         {'parallel': 1, 'mtp_draft': 0, 'reasoning_budget_tokens': 8196})
+                         {'parallel': 1, 'mtp_draft': 0, 'reasoning_budget_tokens': 16384})
         self.assertEqual(contract['budgets']['agent_deadline_s'], 900)
         self.assertEqual(contract['budgets']['initial_timeout_s'], 0)
         self.assertEqual(contract['budgets']['max_output_tokens'], 20480)
