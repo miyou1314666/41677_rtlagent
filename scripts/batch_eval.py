@@ -760,7 +760,7 @@ def _validated_context(manifest) -> tuple[
             or (estimated_input_tokens is not None
                 and (not isinstance(estimated_input_tokens, int)
                      or isinstance(estimated_input_tokens, bool)
-                     or estimated_input_tokens < total_utf8_bytes))
+                     or estimated_input_tokens < 0))
             or not isinstance(records, list)):
         return None
     measured_sections: dict[str, int] = {}
@@ -787,11 +787,38 @@ def _validated_context(manifest) -> tuple[
     if (sum(measured_sections.values()) != total_chars
             or measured_utf8_bytes != total_utf8_bytes):
         return None
-    if (estimated_input_tokens is not None
-            and (manifest.get("token_estimator") != TOKEN_ESTIMATOR
-                 or estimated_input_tokens != total_utf8_bytes
-                 + TOKEN_ENVELOPE_ALLOWANCE_PER_MESSAGE * len(measured_roles))):
-        return None
+    if estimated_input_tokens is not None:
+        estimator = manifest.get("token_estimator")
+        if estimator == TOKEN_ESTIMATOR:
+            if estimated_input_tokens != (total_utf8_bytes
+                    + TOKEN_ENVELOPE_ALLOWANCE_PER_MESSAGE * len(measured_roles)):
+                return None
+        elif estimator == "local_chat_template_plus_margin":
+            measurement = manifest.get("token_measurement")
+            if not isinstance(measurement, dict):
+                return None
+            counted = measurement.get("input_tokens")
+            margin = measurement.get("safety_margin_tokens")
+            hashes = measurement.get("files_sha256")
+            template_hash = measurement.get("chat_template_sha256")
+            if (measurement.get("method") != "local_chat_template"
+                    or type(counted) is not int or counted < 1
+                    or type(margin) is not int or margin < 0
+                    or estimated_input_tokens != counted + margin
+                    or not isinstance(measurement.get("model"), str)
+                    or not measurement["model"]
+                    or not isinstance(measurement.get("template_kwargs"), dict)
+                    or not isinstance(hashes, dict)
+                    or not {"tokenizer.json", "tokenizer_config.json"} <= hashes.keys()
+                    or any(not isinstance(name, str) or not name
+                           or not isinstance(digest, str)
+                           or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+                           for name, digest in hashes.items())
+                    or not isinstance(template_hash, str)
+                    or re.fullmatch(r"[0-9a-f]{64}", template_hash) is None):
+                return None
+        else:
+            return None
     prefix = manifest.get("reusable_prefix")
     if prefix is not None:
         if not isinstance(prefix, dict):
