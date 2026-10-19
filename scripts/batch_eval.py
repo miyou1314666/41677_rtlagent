@@ -14,7 +14,8 @@ Honesty rules (enforced by tests/unit/test_batch_eval.py):
 - an existing task directory is never deleted or reused silently;
 - unknown token usage stays null instead of being reported as zero;
 - official_level is trusted only when the declared solution hash matches the
-  bytes actually produced, and score hints stay null without complete evidence.
+  bytes actually produced, and official-formula scores stay null without
+  complete hash-bound judge evidence;
 - strict Skill comparisons hash the task set and every frozen control before
   execution, then accept L-levels only for hash-bound initial/final candidates.
 
@@ -61,6 +62,7 @@ else:  # Keep the documented ``python scripts/batch_eval.py`` entry point.
 
 LEVEL_COEFFICIENT = {"L0": 0.0, "L1": 0.2, "L2": 0.7, "L3": 1.0}
 CAPABILITY_WEIGHT = 30.0
+JUDGE_EXCLUSIONS = {"LICENSE_ERROR", "PART_NOT_LICENSED", "FIXTURE_ERROR"}
 USAGE_STATUSES_INCOMPLETE = {"CANCELLED", "TIMEOUT", "ERROR", "UNCONFIRMED"}
 TOKEN_ESTIMATOR = "utf8_bytes_plus_128_per_rendered_message"
 TOKEN_ENVELOPE_ALLOWANCE_PER_MESSAGE = 128
@@ -546,29 +548,43 @@ def collect_attempt_metrics(out_dir: Path) -> dict:
 
 
 def load_judge_results(path: Path | None) -> dict[str, dict]:
-    """Load externally produced L-levels; hashes are checked per task later."""
+    """Load external official-style outcomes; hashes are checked per task later."""
     if path is None:
         return {}
     payload = _read_json(path)
-    if not isinstance(payload, dict) or payload.get("schema_version") != 1 \
+    if not isinstance(payload, dict) or payload.get("schema_version") not in (1, 2) \
             or not isinstance(payload.get("tasks"), list):
-        raise ValueError("judge results need schema_version=1 and a tasks list")
+        raise ValueError("judge results need schema_version=1 or 2 and a tasks list")
     rows = {}
     for item in payload["tasks"]:
         if not isinstance(item, dict) or not isinstance(item.get("task_id"), str):
             raise ValueError("judge result rows need a task_id")
         if item["task_id"] in rows:
             raise ValueError(f"duplicate judge result: {item['task_id']}")
-        for key in ("initial_level", "final_level"):
-            if item.get(key) is not None and item[key] not in LEVEL_COEFFICIENT:
-                raise ValueError(f"invalid {key} for {item['task_id']}")
+        for phase in ("initial", "final"):
+            level_key = f"{phase}_level"
+            exclusion_key = f"{phase}_exclusion"
+            level = item.get(level_key)
+            exclusion = item.get(exclusion_key)
+            if level is not None and level not in LEVEL_COEFFICIENT:
+                raise ValueError(f"invalid {level_key} for {item['task_id']}")
+            if exclusion is not None and exclusion not in JUDGE_EXCLUSIONS:
+                raise ValueError(f"invalid {exclusion_key} for {item['task_id']}")
+            if level is not None and exclusion is not None:
+                raise ValueError(
+                    f"{item['task_id']} cannot have both {level_key} and "
+                    f"{exclusion_key}")
         rows[item["task_id"]] = item
     return rows
 
 
 def apply_judge_result(record: dict, task_path: Path, judge: dict | None) -> None:
-    """Accept levels only for the exact prompt and candidate bytes being reported."""
+    """Accept outcomes only for the exact prompt and candidate bytes reported."""
     record["initial_official_level"] = None
+    record["initial_judge_exclusion"] = None
+    record["judge_exclusion"] = None
+    record.pop("judge_result_source", None)
+    record.pop("judge_result_error", None)
     if not judge:
         return
     prompt_hash = _sha256_file(task_path / "prompt.txt")
@@ -584,7 +600,9 @@ def apply_judge_result(record: dict, task_path: Path, judge: dict | None) -> Non
         record["official_level"] = None
         return
     record["initial_official_level"] = judge.get("initial_level")
+    record["initial_judge_exclusion"] = judge.get("initial_exclusion")
     record["official_level"] = judge.get("final_level")
+    record["judge_exclusion"] = judge.get("final_exclusion")
     record["judge_result_source"] = "external_hash_bound"
 
 
@@ -879,6 +897,52 @@ def _context_totals(calls: list[dict], unfinished: int) -> dict:
     }
 
 
+def _official_formula_score(records: list[dict], level_key: str,
+                            exclusion_key: str) -> dict:
+    """Apply the official level coefficients, excluding only official env failures."""
+    levels = {
+        record["task_id"]: (record.get(level_key)
+                            if record.get("judge_result_source")
+                            == "external_hash_bound" else None)
+        for record in records}
+    exclusions = {
+        record["task_id"]: (record.get(exclusion_key)
+                            if record.get("judge_result_source")
+                            == "external_hash_bound" else None)
+        for record in records}
+    outcomes_complete = bool(records) and all(
+        ((levels[record["task_id"]] in LEVEL_COEFFICIENT)
+         != (exclusions[record["task_id"]] in JUDGE_EXCLUSIONS))
+        for record in records)
+    scored_levels = {
+        task_id: level for task_id, level in levels.items()
+        if level in LEVEL_COEFFICIENT}
+    excluded = {
+        task_id: reason for task_id, reason in exclusions.items()
+        if reason in JUDGE_EXCLUSIONS}
+    coefficients = [LEVEL_COEFFICIENT[level] for level in scored_levels.values()]
+    task_set_score = (
+        round(sum(coefficients) / len(coefficients), 4)
+        if outcomes_complete and coefficients else None)
+    capability_points = (
+        round(CAPABILITY_WEIGHT * task_set_score, 2)
+        if task_set_score is not None else None)
+    return {
+        "status": ("complete" if task_set_score is not None else
+                   "no_scorable_tasks" if outcomes_complete else "incomplete"),
+        "complete": outcomes_complete,
+        "levels": levels,
+        "exclusions": exclusions,
+        "scored_tasks": len(scored_levels),
+        "excluded_tasks": len(excluded),
+        "unknown_tasks": len(records) - len(scored_levels) - len(excluded),
+        "coefficient_sum": (round(sum(coefficients), 4)
+                            if outcomes_complete and coefficients else None),
+        "task_set_score": task_set_score,
+        "capability_points": capability_points,
+    }
+
+
 def aggregate(records: list[dict], meta: dict) -> dict:
     calls = [call for record in records for call in record.get("llm_calls", [])]
     known_in = sum(call.get("tokens_in") or 0 for call in calls if call.get("tokens_in") is not None)
@@ -923,15 +987,20 @@ def aggregate(records: list[dict], meta: dict) -> dict:
         reason = record.get("stop_reason") or f"status_{str(record.get('status', '')).lower()}"
         stop_reasons[reason] = stop_reasons.get(reason, 0) + 1
 
-    levels = {record["task_id"]: record.get("official_level") for record in records}
-    initial_levels = {
-        record["task_id"]: record.get("initial_official_level") for record in records}
-    # 有明确等级才取对应分值；有题目缺少等级时，下面会把总评分标为不完整。
-    coefficients = [LEVEL_COEFFICIENT[level] for level in levels.values()
-                    if isinstance(level, str) and level in LEVEL_COEFFICIENT]
-    score_complete = (coefficients and len(coefficients) == len(records) and not usage_incomplete
-                      and all(record.get("status") == "GENERATED" for record in records))
-    capability = round(CAPABILITY_WEIGHT * sum(coefficients) / len(coefficients), 2) if score_complete else None
+    initial_score = _official_formula_score(
+        records, "initial_official_level", "initial_judge_exclusion")
+    final_score = _official_formula_score(
+        records, "official_level", "judge_exclusion")
+    for record in records:
+        trusted = record.get("judge_result_source") == "external_hash_bound"
+        record["initial_official_score"] = (
+            LEVEL_COEFFICIENT.get(record.get("initial_official_level"))
+            if trusted else None)
+        record["final_official_score"] = (
+            LEVEL_COEFFICIENT.get(record.get("official_level"))
+            if trusted else None)
+    initial_levels = initial_score["levels"]
+    levels = final_score["levels"]
     context = _context_totals(calls, unfinished)
     repair_responses = [
         call["candidate_response"] for call in calls
@@ -975,10 +1044,8 @@ def aggregate(records: list[dict], meta: dict) -> dict:
     failure_counts["api"] = sum(record.get("api_failures") or 0 for record in records)
     failure_counts["runner_or_software"] = sum(
         record.get("status") == "ERROR" for record in records)
-    initial_level_complete = bool(records) and all(
-        value in LEVEL_COEFFICIENT for value in initial_levels.values())
-    final_level_complete = bool(records) and all(
-        value in LEVEL_COEFFICIENT for value in levels.values())
+    initial_level_complete = initial_score["complete"]
+    final_level_complete = final_score["complete"]
 
     totals = {
         "tasks": len(records),
@@ -1039,6 +1106,18 @@ def aggregate(records: list[dict], meta: dict) -> dict:
                      if final_level_complete else None),
         "known_initial_l3": sum(value == "L3" for value in initial_levels.values()),
         "known_final_l3": sum(value == "L3" for value in levels.values()),
+        "initial_task_set_score": initial_score["task_set_score"],
+        "final_task_set_score": final_score["task_set_score"],
+        "initial_coefficient_sum": initial_score["coefficient_sum"],
+        "final_coefficient_sum": final_score["coefficient_sum"],
+        "initial_capability_points": initial_score["capability_points"],
+        "final_capability_points": final_score["capability_points"],
+        "initial_scored_tasks": initial_score["scored_tasks"],
+        "final_scored_tasks": final_score["scored_tasks"],
+        "initial_excluded_tasks": initial_score["excluded_tasks"],
+        "final_excluded_tasks": final_score["excluded_tasks"],
+        "initial_unknown_judge_tasks": initial_score["unknown_tasks"],
+        "final_unknown_judge_tasks": final_score["unknown_tasks"],
         "llm_elapsed_s": (round(known_llm_elapsed, 3)
                           if llm_elapsed_missing == 0 else None),
         "known_llm_elapsed_s": round(known_llm_elapsed, 3),
@@ -1084,13 +1163,23 @@ def aggregate(records: list[dict], meta: dict) -> dict:
         **meta,
         "totals": totals,
         "observed_controls": observed_controls,
-        "score_hint": {
-            "initial_levels": initial_levels,
-            "levels": levels,
-            "coefficient_mean": (round(sum(coefficients) / len(coefficients), 4)
-                                 if score_complete else None),
-            "capability_points": capability,
-            "note": "hint only; official grading requires the contest judge (L1=0.2, L2=0.7, L3=1.0)",
+        "official_scoring": {
+            "schema_version": 1,
+            "formula_source": "rtlagent2026/SCORING.md",
+            "level_coefficients": LEVEL_COEFFICIENT,
+            "capability_weight": CAPABILITY_WEIGHT,
+            "counted_sample": "pass@1",
+            "initial": initial_score,
+            "final": final_score,
+            "gain": {
+                "ratio": None,
+                "reason": (
+                    "official gain requires the unchanged competition baseline; "
+                    "Skill-off is not that baseline"),
+            },
+            "note": (
+                "Formula matches the official level conversion. It is not a formal "
+                "competition result unless levels come from the competition judge."),
         },
         "tasks": records,
     }
@@ -1116,6 +1205,8 @@ def compare_summaries(reference: dict, candidate: dict) -> dict:
     if left_tasks.keys() != right_tasks.keys():
         raise ValueError("summary task IDs differ despite the frozen contract")
     metric_names = (
+        "final_capability_points", "final_task_set_score",
+        "initial_capability_points", "initial_task_set_score",
         "initial_l3", "final_l3", "initial_compile_rate",
         "repair_triggered_tasks", "repair_success_rate",
         "invalid_candidate_response_calls", "duplicate_candidates", "empty",
@@ -1134,6 +1225,14 @@ def compare_summaries(reference: dict, candidate: dict) -> dict:
                       else None),
         }
     transitions = []
+
+    def task_score(record: dict, score_key: str, level_key: str):
+        if score_key in record:
+            return record.get(score_key)
+        if record.get("judge_result_source") == "external_hash_bound":
+            return LEVEL_COEFFICIENT.get(record.get(level_key))
+        return None
+
     for task_id in sorted(left_tasks):
         left, right = left_tasks[task_id], right_tasks[task_id]
         transitions.append({
@@ -1141,6 +1240,16 @@ def compare_summaries(reference: dict, candidate: dict) -> dict:
             "initial_level": [left.get("initial_official_level"),
                               right.get("initial_official_level")],
             "final_level": [left.get("official_level"), right.get("official_level")],
+            "initial_exclusion": [left.get("initial_judge_exclusion"),
+                                  right.get("initial_judge_exclusion")],
+            "final_exclusion": [left.get("judge_exclusion"),
+                                right.get("judge_exclusion")],
+            "initial_coefficient": [
+                task_score(left, "initial_official_score", "initial_official_level"),
+                task_score(right, "initial_official_score", "initial_official_level")],
+            "final_coefficient": [
+                task_score(left, "final_official_score", "official_level"),
+                task_score(right, "final_official_score", "official_level")],
             "initial_compile": [left.get("initial_compile_passed"),
                                 right.get("initial_compile_passed")],
             "repair_succeeded": [left.get("repair_succeeded"),
@@ -1152,6 +1261,68 @@ def compare_summaries(reference: dict, candidate: dict) -> dict:
 def fmt(value, suffix=""):
     return "-" if value is None else (f"{value}{suffix}" if not isinstance(value, float)
                                       else f"{round(value, 3)}{suffix}")
+
+
+def render_comparison_markdown(comparison: dict) -> str:
+    """Render the two-arm total and every task's official coefficient score."""
+    metrics = comparison.get("metrics") or {}
+
+    def metric_row(label: str, key: str) -> str:
+        metric = metrics.get(key) or {}
+        return (f"| {label} | {fmt(metric.get('reference'))} | "
+                f"{fmt(metric.get('candidate'))} | {fmt(metric.get('delta'))} |")
+
+    lines = [
+        "# Skill Off/On Official-Formula Score Comparison",
+        "",
+        f"- Status: `{fmt(comparison.get('status'))}`",
+        f"- Controlled change: `{fmt(comparison.get('change'))}`",
+        f"- Task count: {len(comparison.get('tasks') or [])}",
+        "",
+        "## Total scores",
+        "",
+        "| metric | Skill off | Skill on | on - off |",
+        "| --- | ---: | ---: | ---: |",
+        metric_row("Final capability score (out of 30)", "final_capability_points"),
+        metric_row("Final task-set score", "final_task_set_score"),
+        metric_row("Initial capability score (out of 30)", "initial_capability_points"),
+        metric_row("Initial task-set score", "initial_task_set_score"),
+        "",
+        "> Scores use pass@1 and the official L0/L1/L2/L3 coefficients. A dash means",
+        "> the required hash-bound judge result is missing or the outcome is excluded.",
+        "",
+        "## Per-task scores",
+        "",
+        "| task | off initial | off final | on initial | on final | final delta |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for task in comparison.get("tasks") or []:
+        initial_levels = task.get("initial_level") or [None, None]
+        final_levels = task.get("final_level") or [None, None]
+        initial_exclusions = task.get("initial_exclusion") or [None, None]
+        final_exclusions = task.get("final_exclusion") or [None, None]
+        initial_scores = task.get("initial_coefficient") or [None, None]
+        final_scores = task.get("final_coefficient") or [None, None]
+
+        def outcome(index: int, levels: list, exclusions: list, scores: list) -> str:
+            label = levels[index] or exclusions[index]
+            score = scores[index]
+            return f"{fmt(score)} ({fmt(label)})"
+
+        off_final, on_final = final_scores[0], final_scores[1]
+        delta = (round(on_final - off_final, 4)
+                 if isinstance(off_final, (int, float))
+                 and not isinstance(off_final, bool)
+                 and isinstance(on_final, (int, float))
+                 and not isinstance(on_final, bool) else None)
+        lines.append(
+            f"| {task.get('task_id')} | "
+            f"{outcome(0, initial_levels, initial_exclusions, initial_scores)} | "
+            f"{outcome(0, final_levels, final_exclusions, final_scores)} | "
+            f"{outcome(1, initial_levels, initial_exclusions, initial_scores)} | "
+            f"{outcome(1, final_levels, final_exclusions, final_scores)} | "
+            f"{fmt(delta)} |")
+    return "\n".join(lines) + "\n"
 
 
 def _call_tokens(record: dict, key: str):
@@ -1209,6 +1380,9 @@ def render_markdown(summary: dict) -> str:
         f"| cached / cache-write input tokens (null = provider omitted) | {fmt(totals['cached_tokens_in'])} / {fmt(totals['cache_write_tokens_in'])} |",
         f"| known cached input / cache-hit rate | {totals['known_cached_tokens_in']} / {fmt(totals['cache_hit_rate'])} |",
         f"| repair responses: patch / full / invalid | {totals['patch_repair_calls']} / {totals['full_rtl_repair_calls']} / {totals['invalid_repair_response_calls']} |",
+        f"| final coefficient sum / task-set score / total score (30) | {fmt(totals.get('final_coefficient_sum'))} / {fmt(totals.get('final_task_set_score'))} / {fmt(totals.get('final_capability_points'))} |",
+        f"| initial coefficient sum / task-set score / total score (30) | {fmt(totals.get('initial_coefficient_sum'))} / {fmt(totals.get('initial_task_set_score'))} / {fmt(totals.get('initial_capability_points'))} |",
+        f"| final judged / environment-excluded / unknown | {totals.get('final_scored_tasks', 0)} / {totals.get('final_excluded_tasks', 0)} / {totals.get('final_unknown_judge_tasks', 0)} |",
         f"| initial / final L3 (null = judge evidence incomplete) | {fmt(totals.get('initial_l3'))} / {fmt(totals.get('final_l3'))} |",
         f"| initial compile passed / all / known | {totals.get('initial_compile_passed', 0)} / {totals['tasks']} / {totals.get('initial_compile_known', 0)} |",
         f"| repair triggered / succeeded / known outcome | {totals.get('repair_triggered_tasks', 0)} / {totals.get('repair_succeeded_tasks', 0)} / {totals.get('repair_outcome_known_tasks', 0)} |",
@@ -1225,9 +1399,10 @@ def render_markdown(summary: dict) -> str:
         f"| llm calls | {totals['llm_calls']} |",
         f"| stop reasons | {json.dumps(totals['stop_reasons'], ensure_ascii=False)} |",
         "",
-        "> Generated means a non-empty solution was produced. It is not an",
-        "> official grade: L1/L2/L3 come only from the contest judge, and the",
-        "> capability hint stays null until every task has a trustworthy level.",
+        "> The primary score uses the official L0/L1/L2/L3 coefficients and pass@1.",
+        "> It stays null until every task has a hash-bound judge outcome; official",
+        "> environment failures are excluded from the denominator. A local equivalent",
+        "> judge does not turn this report into a formal competition result.",
         "",
         "## Context sections",
         "",
@@ -1239,14 +1414,17 @@ def render_markdown(summary: dict) -> str:
         "",
         "## Per-task results",
         "",
-        "| task | status | initial/final L | compile | repair | wall s | context chars / est. input | tokens in/out | solution B | sha256 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| task | status | initial/final outcome | initial/final individual score | compile | repair | wall s | context chars / est. input | tokens in/out | solution B | sha256 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for record in summary["tasks"]:
         sha = str(record.get("solution_sha256") or "")[:12] or "-"
         lines.append(
             f"| {record['task_id']} | {fmt(record.get('status'))} | "
-            f"{fmt(record.get('initial_official_level'))}/{fmt(record.get('official_level'))} | "
+            f"{fmt(record.get('initial_official_level') or record.get('initial_judge_exclusion'))}/"
+            f"{fmt(record.get('official_level') or record.get('judge_exclusion'))} | "
+            f"{fmt(record.get('initial_official_score'))}/"
+            f"{fmt(record.get('final_official_score'))} | "
             f"{fmt(record.get('initial_compile_passed'))} | "
             f"{fmt(record.get('repair_triggered'))}/{fmt(record.get('repair_succeeded'))} | "
             f"{fmt(record.get('wall_s'))} | {fmt(_call_context_chars(record))} / "
@@ -1492,9 +1670,16 @@ def main(argv=None) -> int:
                       json.dumps(summary, ensure_ascii=False, indent=2))
     atomic_write_text(output_dir / "report.md", render_markdown(summary))
     grading_manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
         "task_set_sha256": ((summary.get("experiment_contract") or {})
                             .get("tasks", {}).get("set_sha256")),
+        "official_scoring": {
+            "levels": LEVEL_COEFFICIENT,
+            "environment_exclusions": sorted(JUDGE_EXCLUSIONS),
+            "task_set_score": "sum(scored coefficients) / scored task count",
+            "capability_points": "30 * task_set_score",
+            "counted_sample": "pass@1",
+        },
         "tasks": [{
             "task_id": record["task_id"],
             "prompt_sha256": _optional_sha256_file(
@@ -1506,8 +1691,9 @@ def main(argv=None) -> int:
                 Path(summary["output_dir"]) / record["task_id"] / "out" / "solution.v"),
         } for record in records],
         "instructions": (
-            "Copy this file, add initial_level and final_level (L0-L3) to each task, "
-            "then pass it with --judge-results --collect-only. Do not change hashes."),
+            "Copy this file and, for each phase, add either *_level (L0-L3) or "
+            "*_exclusion (LICENSE_ERROR, PART_NOT_LICENSED, FIXTURE_ERROR). Pass it "
+            "with --judge-results --collect-only. Do not change hashes."),
     }
     atomic_write_text(output_dir / "grading-manifest.json",
                       json.dumps(grading_manifest, ensure_ascii=False, indent=2))
@@ -1515,6 +1701,9 @@ def main(argv=None) -> int:
         atomic_write_text(
             output_dir / "skill-comparison.json",
             json.dumps(summary["skill_comparison"], ensure_ascii=False, indent=2))
+        atomic_write_text(
+            output_dir / "skill-comparison.md",
+            render_comparison_markdown(summary["skill_comparison"]))
     totals = summary["totals"]
     print(f"[batch] done: generated {totals['generated']}/{totals['tasks']}, "
           f"tokens in/out={totals['tokens_in']}/{totals['tokens_out']} "

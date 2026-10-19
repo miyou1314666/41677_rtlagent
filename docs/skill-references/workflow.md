@@ -92,6 +92,6 @@
 
 接入后先用模拟模型检查阶段顺序、失败分支、次数限制和归档，再跑真实单题验证。比较 skill 效果时固定模型、工具、采样参数和修复预算，记录首轮与最终正确率、耗时和 token 消耗。
 
-比赛接口和评分以组委会 [API_CONTRACT](https://gitee.com/Vickyiii/rtlagent2026/blob/main/docs/API_CONTRACT.md) 与 [SCORING](https://gitee.com/Vickyiii/rtlagent2026/blob/main/SCORING.md) 为准。前期资料整理时这两页未能读取；本目录的实现说明依据仓库代码。
+比赛接口和评分以组委会 [API_CONTRACT](https://gitee.com/Vickyiii/rtlagent2026/blob/master/docs/API_CONTRACT.md) 与 [SCORING](https://gitee.com/Vickyiii/rtlagent2026/blob/master/SCORING.md) 为准；当前评分实现已按该官方文档核对。
 
 相关文档：[系统架构](../architecture.md)、[Skill 归属](../skills.md)、[经验策略](../runtime-experience-policy.md)。

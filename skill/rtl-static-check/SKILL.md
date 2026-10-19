@@ -99,18 +99,137 @@ unmatched literal parenthesis, bracket or brace after comments, strings and
 escaped identifiers are masked. It is a syntax precheck, not a parser; balanced
 delimiters do not establish compilability.
 
+### `invalid_procedural_syntax`
+
+This syntax precheck rejects two compiler-invalid forms with direct textual
+proof: an explicit event control after `always_comb`/`always_latch`, and a sized
+literal whose minus sign appears after its base specifier such as `8'd-128`.
+Other syntax remains for the configured compiler.
+
+### `transparent_latch_structure`
+
+When the task explicitly requires a transparent or level-sensitive latch, this
+gate rejects an `always`/`always_ff` process with a `posedge` or `negedge` event.
+An edge-triggered gate samples once and cannot implement transparency while the
+gate remains asserted. The repair must replace the whole storage process with
+`always_latch` without an event control, or an equivalent level-sensitive event
+list; reset, transparent assignment and omitted hold branch remain task-defined.
+
+### `uncommitted_next_state`
+
+For a sequential candidate that declares the conventional `state, next_state`
+pair, assigns `next_state`, and branches or cases on `state`, this gate rejects
+the proven absence of `state <= next_state`/`state = next_state`. Repair by adding
+one clocked commit after the required reset priority, or remove `next_state` and
+update `state` directly; do not leave the FSM permanently at its reset state.
+
+### `one_cycle_done_pulse_clear`
+
+When the contract explicitly clears `done_pulse` on every other edge/cycle or by
+default, this gate follows a one-level output alias. It rejects an idle/no-start
+path that retains a completed high pulse and two identical conditions where a
+later nonblocking zero overwrites the intended high assignment. Repair with one
+unconditional non-reset default clear followed by event-only high overrides.
+
+### `handshake_timeout_progress`
+
+When completion is defined by the next `elapsed` value equalling
+`timeout_limit`, this gate rejects an elapsed output that is only cleared/held,
+or a separate shadow counter that is incremented while sampled-old shadow data
+is copied to `elapsed` and compared to the limit.
+Compute one widened next-elapsed expression, register it, and compare that same
+value, while preserving limit-zero and acknowledgement priority requirements.
+It also rejects incrementing elapsed while comparing its sampled-old value alone.
+The shadow may be assigned from elapsed plus one rather than from itself; it is
+still old when read by another nonblocking assignment on the same edge.
+A zero-based shadow initialized on accepted start also lags on its first busy
+edge when copied to elapsed, regardless of textual assignment order. A lookahead
+counter initialized to one is outside this zero-based pattern.
+
+### `handshake_timeout_busy_hold`
+
+For the explicit next-elapsed timeout that ignores start while busy, this gate
+rejects an unconditional non-reset `busy <= 0` when the recognizable busy arm
+has no write that can retain busy high. Only the pulse gets an unconditional
+zero default; waiting state must hold busy until acknowledgement or timeout.
+
+### `handshake_timeout_limit_use`
+
+For an explicit next-elapsed timeout, this gate rejects the proven absence of a
+nonzero-limit path when every limit use is only a simple copy or a test against
+zero. Limits one and two must complete on different busy edges. Simple aliases
+are followed; any remaining expression using the limit defers to behavioral
+verification. Macro-dependent sources remain outside this text proof.
+
+### `serial_transmitter_progress`
+
+When the contract explicitly requires an accepted byte to present `data[0]`
+immediately and then transmit captured bits LSB-first, this gate rejects reading
+the newly captured nonblocking payload on the accepting edge and a captured-data
+bit selector whose index is never assigned. Launch directly from live `data[0]`,
+then use one initialized and incremented index/count for the remaining full-cycle
+bits before completion.
+
 ### Stateful source-hazard gates
 
 The host also records these narrow checks through `agent.verification.rtl`:
 
 - `reset_event_control` applies only when the problem explicitly identifies a
   reset as synchronous. It rejects that reset's edge in an `always` event list.
+  The bounded applicability accepts either `rst is an active-...` wording or an
+  explicit active-high/low timing phrase with exactly one simple reset-named
+  input port; ambiguous reset ports remain unknown.
+- `cleared_output_values` applies only when a sequential contract explicitly
+  says reset/clear "either clears" named public outputs. It follows a simple
+  continuous alias one level and rejects a proven nonzero literal assigned to
+  that output state in either control branch.
+- `arithmetic_right_shift_signedness` applies only to an affirmed
+  arithmetic/signedness task that explicitly requests a signed arithmetic right
+  shift. It rejects a direct `unsigned_input >>> amount`, whose left operand
+  still selects zero fill, and requests an operand cast such as `$signed(data)`.
+  A dual-mode design with an explicit `$signed(input) >>> amount` arithmetic
+  path may retain an unsigned zero-filling shift for its logical path. A
+  dual-mode design that uses unsigned `>>` but contains no signed shift, signed
+  alias, or explicit sign-bit fill is rejected as a logical-only encoding.
+- `same_edge_next_shadow` applies to a non-pipelined sequential contract that
+  explicitly associates updates with an edge. In one clocked process it rejects
+  the recognizable `next_x <= expression; x <= next_x` form for a public `x`
+  or its one-level continuous state alias: both right-hand sides sample old
+  state, so the public result is delayed. Tasks that explicitly require pipeline
+  latency are left to behavioral verification.
+- `priority_selection_encoding` applies only to explicit combinational priority
+  contracts. For a highest-numbered priority encoder it rejects independent
+  high-to-low asserted-bit assignments whose later low bit overwrites the
+  winner, plus the equivalent descending zero-test fallback chain. For a
+  cyclic round-robin contract with equal-width `request`/`grant`, it rejects a
+  binary index assigned to the whole one-hot grant vector and a pointer advanced
+  from its old start instead of the granted requester. It also rejects a fixed
+  `request[index]` scan that never derives the tested index from the current
+  pointer; the same winning cyclic index must drive grant and pointer advance.
+  For the four-requester/two-bit form it rejects a later wrap assignment guarded
+  by the sampled-old pointer after an otherwise correct selected-index advance.
+- `bcd_increment_encoding` applies only to an explicit packed two-digit BCD
+  increment contract. It rejects an invalid-digit branch that asserts carry and
+  a direct packed-byte `bcd + 1`, which makes 09 become 0A rather than 10.
+- `gray_uses_new_binary` applies only when the task explicitly requires the
+  reflected Gray encoding of the new registered binary value. Within a supported
+  branch it rejects updating binary while deriving registered gray from the
+  sampled-old binary instead of the shared new value.
 - `mixed_output_drivers` rejects supported public outputs that have both a
   direct continuous assignment and a procedural assignment, or assignments
   from two literal `always*` processes. A simple continuous output alias is
-  followed one level to reject the same multi-process ownership internally.
-  One result lists every proven conflicting public output so a repair cannot
+  followed one level; simple internal `logic`/`reg` declarations are also
+  rejected when two literal processes write the same retained signal. One
+  result lists every proven conflict so a repair cannot
   silently spend one round per redundant driver.
+- `sequence_match_reachability` applies only to affirmed sequence detectors.
+  It rejects a match pulse guarded by a history/prefix register already equaling
+  the complete literal pattern, because that omits the current accepted bit and
+  delays the pulse. It also handles a simple identifier case selector, literal
+  case labels, and exclusively known-literal assignments: if the pulse-producing
+  label is never assigned, that branch is provably unreachable. Computed,
+  symbolic, enum and next-state encodings are otherwise deferred rather than
+  guessed.
 - `memory_read_write_exclusion` applies only to affirmed memory tasks that
   explicitly require synchronous read and write-first behavior. It rejects a
   balanced write `if` whose immediate `else` contains the normal memory read,
@@ -135,19 +254,28 @@ The host also records these narrow checks through `agent.verification.rtl`:
   shadows with `current_`, `latched_` or `saved_` names tied to retry state.
 - `retry_attempt_bound` applies only when a retry task explicitly states the
   `1 + max_retries` contract. It rejects a used-attempt counter initialized to
-  one but compared strictly below the unadjusted latched retry limit, and a
-  comparison counter that is never initialized for the initial attempt. When no
-  semantic attempt/retry/used counter comparison exists, it also rejects a
-  used-attempt value initialized to one but never incremented for any retry;
-  timeout-only comparisons are not treated as attempt counters.
-- `retry_latched_limits` applies only when the prompt explicitly requires both
-  limits to be latched. It rejects either missing input-to-retained-state
-  assignment and recognized control conditions that bypass an existing latch to
-  compare a live limit input.
+  one but compared strictly below the unadjusted latched retry limit, a
+  non-strict comparison against the already adjusted `1 + limit` that permits
+  one extra attempt, and a comparison counter that is never initialized for the
+  initial attempt. It recognizes `count <= limit`, `count < limit + 1`, and
+  `count < 1 + limit` as the equivalent valid forms.
+  When no semantic attempt/retry/used counter comparison exists, it also rejects
+  a used-attempt value initialized to one but never incremented for any retry;
+  pulse outputs and timeout-only comparisons are not treated as attempt counters.
+- `retry_latched_limits` applies when the prompt explicitly requires one named
+  retry limit or both limits to be latched. It rejects each required missing
+  input-to-retained-state assignment and recognized control conditions that
+  bypass an existing latch to compare a live limit input.
 - `retry_idle_scope` applies only when the prompt explicitly says idle ignores
   response and cancel. Within a balanced synchronous-reset non-reset body it
   rejects a top-level cancel/response/timeout branch that is neither nested
   under busy nor an `else if` arm following the idle branch.
+- `retry_event_pulse_defaults` applies only when the retry contract explicitly
+  says `attempt_pulse` and `done_pulse` default low on every non-reset edge. For
+  a balanced synchronous-reset idle/start shape, it rejects a proven idle
+  no-start path that has neither a dominating non-reset zero default, an idle
+  zero default, nor an explicit no-start zero assignment. This catches a done
+  pulse retained after completion without claiming arbitrary FSM coverage.
 - `retry_timeout_path` applies only when the prompt explicitly says a failed
   response or timeout retries. It rejects a recognized timeout body that always
   clears busy and pulses done without any retry increment or attempt pulse.

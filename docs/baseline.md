@@ -1,6 +1,6 @@
 # 官方 Baseline 说明
 
-官方依据：[评分规则](https://gitee.com/Vickyiii/rtlagent2026/blob/main/SCORING.md)、[接口契约](https://gitee.com/Vickyiii/rtlagent2026/blob/main/docs/API_CONTRACT.md)。
+官方依据：[评分规则](https://gitee.com/Vickyiii/rtlagent2026/blob/master/SCORING.md)、[接口契约](https://gitee.com/Vickyiii/rtlagent2026/blob/master/docs/API_CONTRACT.md)。
 
 根据全国大学生嵌入式芯片与系统设计竞赛 FPGA 赛道（AMD RTL Track）规则，方案中的基线用于计算 **增益项（占 40 分）** 的分母：
 

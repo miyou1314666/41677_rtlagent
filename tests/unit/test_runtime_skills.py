@@ -108,7 +108,7 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 self.assertLess(len(skill.model_instructions), len(full_bytes.decode("utf-8")))
                 if name == "rtl-candidate-generation":
                     self.assertGreaterEqual(len(skill.model_instructions), 800)
-                    self.assertLessEqual(len(skill.model_instructions), 1800)
+                    self.assertLessEqual(len(skill.model_instructions), 2200)
                     self.assertEqual(
                         [pack_id for pack_id, _ in skill.conditional_rule_packs],
                         list(CONDITIONAL_RULE_PACK_IDS),
@@ -212,7 +212,14 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
 
     def test_sequential_pack_distinguishes_reset_event_controls(self):
         skill = RuntimeSkillCatalog().load("rtl-candidate-generation")
-        sequential = dict(skill.conditional_rule_packs)["sequential"]
+        packs = dict(skill.conditional_rule_packs)
+        sequential = packs["sequential"]
+
+        for required in (
+                "one clocked owner",
+                "`temp <= expr; out <= temp;` reads pre-update `temp`",
+                "same-edge\nresults"):
+            self.assertIn(required, packs["sequential_base"])
 
         for required in (
                 "synchronous reset",
@@ -223,6 +230,8 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 "`negedge` for active-low",
                 "`posedge` for active-high",
                 "Do not use both reset edges",
+                "Use exact reset values",
+                "first accepted\nsample",
                 "preserve the stated\nreset/load/enable priority"):
             self.assertIn(required, sequential)
 
@@ -259,6 +268,16 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
             self.assertIn(required, packs["two_entry_fifo"])
         self.assertNotIn("buffer_valid", packs["fsm_handshake"])
         for required in (
+                "ordered `if/else if` chain",
+                "prevent later lower-priority matches from overwriting",
+                "one-hot result",
+                "selected requester"):
+            self.assertIn(required, packs["combinational"])
+        for required in (
+                "`$signed(data) >>> amount`",
+                "unsigned `data >> amount`"):
+            self.assertIn(required, packs["arithmetic_signedness"])
+        for required in (
                 "bit or a W-bit symbol",
                 "specified output bit",
                 "`W*(L-1)` history bits",
@@ -278,14 +297,25 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
             self.assertIn(required, packs["sequence_detector"])
         for required in (
                 "exactly one clocked process",
+                "`attempts_used` be the used-attempt counter itself",
+                "first statements inside the non-reset `else begin`",
+                "attempt_pulse <= 1'b0",
+                "done_pulse    <= 1'b0",
+                "logic [1:0] max_retries_latched",
+                "max_retries_latched <= max_retries",
+                "attempts_used       <= 3'd1",
+                "attempts_used <= attempts_used + 3'd1",
                 "cancel before completed success",
                 "latches both `max_retries` and `timeout_limit`",
-                "assigns `success_out <= 0`",
                 "must test `!busy` before cancel/response/timeout",
                 "Give timeout the same retry-versus-bound decision",
                 "never compare\nthe active transaction against live limit inputs",
                 "`attempts_used <= latched_max_retries`",
                 "exactly `1+R` attempts",
+                "`attempts_used <= 1+R` permits one too many",
+                "For R=0, first failure ends at used=1",
+                "for R=1, it issues one retry at used=2",
+                "if (attempts_used <= max_retries_latched)",
                 "never\nredeclare `busy`",
                 "Do not introduce `state_t`, `current_*` shadows"):
             self.assertIn(required, packs["retry_controller"])
@@ -927,6 +957,39 @@ class StructuredStageTests(unittest.TestCase):
         self.assertIn("level_sensitive_storage", required["retrieval_features"])
         self.assertNotIn("level_sensitive_storage", forbidden["retrieval_features"])
 
+    def test_width_qualified_latch_and_level_sensitive_storage_requirements(self):
+        statements = (
+            "Implement an active-high transparent eight-bit latch with an active-low asynchronous reset.",
+            "Design a transparent 16-bit latch.",
+            "Use a 32-bit level-sensitive latch.",
+            "Implement level-sensitive storage, not an edge-triggered flip-flop.",
+            "Use level sensitive storage.",
+            "Do not design a transparent 16-bit latch. Instead implement a D latch.",
+        )
+        for statement in statements:
+            with self.subTest(statement=statement):
+                problem = decompose_problem(statement,
+                    "module TopModule(input logic gate, input logic d, output logic q);")
+                self.assertIn("level_sensitive_storage", problem["retrieval_features"])
+
+    def test_negated_qualified_latch_requirements_do_not_allow_storage(self):
+        statements = (
+            "Do not implement an active-high transparent eight-bit latch.",
+            "Do not design a transparent 16-bit latch.",
+            "Do not use a 32-bit level-sensitive latch.",
+            "Do not implement a transparent D latch.",
+            "Do not implement level-sensitive storage.",
+            "Avoid level sensitive storage.",
+            "A transparent eight-bit latch is not required.",
+            "Implement combinational logic without a transparent eight-bit latch.",
+            "Use a counter; latch is only a signal name, not a storage requirement.",
+        )
+        for statement in statements:
+            with self.subTest(statement=statement):
+                problem = decompose_problem(statement,
+                    "module TopModule(input logic gate, input logic d, output logic q);")
+                self.assertNotIn("level_sensitive_storage", problem["retrieval_features"])
+
     def test_negated_timing_reset_and_latch_terms_do_not_create_features(self):
         problem = decompose_problem(
             "Design a purely combinational module named Logic. Produce current outputs with no "
@@ -1065,7 +1128,15 @@ class StructuredStageTests(unittest.TestCase):
                 "module S(input logic clk, input logic bit_in, output logic hit);"),
             "retry_controller": ("retry_controller",
                 "Build a retry controller with max_retries after the initial attempt.",
-                "module R(input logic clk, output logic busy);")
+                "module R(input logic clk, output logic busy);"),
+            "serial_transmitter": ("serial_transmitter",
+                "While busy, present one captured bit per cycle in LSB-first order.",
+                "module S(input logic clk, start, input logic [7:0] data, "
+                "output logic tx, busy);"),
+            "handshake_timeout": ("handshake_timeout",
+                "Complete when the next elapsed value would equal timeout_limit.",
+                "module H(input logic clk, ack, input logic [7:0] timeout_limit, "
+                "output logic [7:0] elapsed);")
         }
         packs = RuntimeSkillCatalog().load(
             "rtl-candidate-generation").conditional_rule_packs
@@ -1107,6 +1178,13 @@ class StructuredStageTests(unittest.TestCase):
         self.assertNotIn("retry_controller", negated["retrieval_features"])
         self.assertNotIn("elastic_buffer", negated["retrieval_features"])
         self.assertNotIn("two_entry_fifo", negated["retrieval_features"])
+        unrelated = decompose_problem(
+            "Implement a register with no serial transmitter. "
+            "A timeout_limit input is only forwarded to elapsed.",
+            "module N(input logic clk, input logic [7:0] timeout_limit, "
+            "output logic [7:0] elapsed);")
+        self.assertNotIn("serial_transmitter", unrelated["retrieval_features"])
+        self.assertNotIn("handshake_timeout", unrelated["retrieval_features"])
 
     def test_serial_pattern_behavior_selects_sequence_guidance_in_messages(self):
         skill = RuntimeSkillCatalog().load("rtl-candidate-generation")

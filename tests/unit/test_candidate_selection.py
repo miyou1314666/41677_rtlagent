@@ -72,4 +72,3 @@ class CandidateSelectionTests(unittest.TestCase):
         self.assertFalse(retained_plan_passed(static, observation, {"success": True, "stages": stages[:-1]}, plan))
         self.assertFalse(retained_plan_passed(static, {**observation, "purpose": "interface_diagnostics"},
                                              {"success": True, "stages": stages}, plan))
-

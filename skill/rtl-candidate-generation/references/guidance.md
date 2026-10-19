@@ -55,7 +55,9 @@ not complete answers to benchmark tasks.
 | Required behavior | Implementation decision | Source review |
 | --- | --- | --- |
 | Several combinational steps depend on the previous step's result | Use distinct stage nets or ordered blocking updates in one combinational process | Continuous assigns execute concurrently; check overlapping written bits, intermediate widths and intended resolved-net behavior |
+| A priority encoder or arbiter selects one active input | Use a mutually exclusive descending/rotated search and encode the selected result in the required representation | Trace multiple simultaneous requests; a later low-priority test must not overwrite the winner, and a one-hot output must not receive a binary index |
 | Capture a count and advance it at the same edge | Derive both updates from the specified sampled value | Check whether the captured result is the old or advanced count |
+| A registered result must reflect a calculation on the current edge | Assign the result directly from sampled state/input, or calculate next state combinationally with blocking assignments | `next_x <= expression; x <= next_x;` in one clocked edge consumes the old `next_x` and adds a cycle |
 | Reset overrides load, which overrides enable | Express that priority in the updates to each affected register | Trace all three active together and reset while disabled |
 | A pulse follows an accepted terminal update | Derive it from the sampled pre-update value at the exact boundary, not from every update; for a 1-to-0 down-count pulse use the old `count == 1` predicate | Check old counts 2, 1 and 0, then the following held-zero edge |
 | Several input state bits can be active | Combine all specified contributions | Check overlapping active bits rather than only individual states |
@@ -97,6 +99,10 @@ control required by the task and supported by the intended sequential element.
 Within the clocked procedure, make the stated priority explicit for every
 affected register and output. A requirement such as reset over load over enable
 must not reset the state correctly while leaving a pulse or valid flag stale.
+Use the literal reset values from the contract. Conventional extrema used by
+some min/max implementations are not interchangeable with a required zero reset;
+when a valid flag exists, initialize both tracked values on the first valid
+sample instead of hiding initialization in reset sentinels.
 Check at least these distinctions from the specification before accepting a
 candidate:
 
@@ -130,6 +136,10 @@ different widths require the intended extension first. For N-bit signed addition
 overflow is equal operand signs with a different sign in the N-bit sum. Carry
 bit N answers a different question. A subtraction requires its own overflow
 condition; do not apply the addition rule unchanged.
+Likewise, `>>>` takes its fill behavior from the left operand's signedness. An
+unsigned-declared input needs an operand cast such as
+`$signed(data) >>> amount`; choosing the arithmetic operator alone does not make
+that operand signed.
 
 Independent four-bit review cases: `7+1` has signed overflow without unsigned
 carry; bit patterns `15+1` have unsigned carry but represent `-1+1` without
@@ -210,6 +220,18 @@ sequence; checking only that the next-state encoding equals a success value does
 not establish that its incoming transitions are valid. Mismatch, overlap, stalls,
 reset/abort and the post-match state need their specified policies.
 
+The 2026-10-13 t10 replay demonstrated the stronger failure: the generated
+detector asserted its pulse only in case label `4'b1001`, but no assignment ever
+wrote that value. The model had received the sequence pack, so this was not a
+routing miss. The pack now gives a complete enabled accepted-history module for
+the common overlapping `1011` example and an explicit four-prefix transition
+summary. It forbids widening the three-bit history or replacing the same-edge
+comparison with an enumerated chain. The host rejects both a literal-unreachable
+match state and the exact one-edge-late shape where history already equals the
+complete literal before the pulse is raised. Other computed, enum, symbolic and
+next-state encodings remain deferred; this is not a general FSM proof and does
+not replace the independent sequence oracle.
+
 Independent sequence review example: detect `A,B,A` on accepted tokens, allow
 overlapping matches, ignore unaccepted tokens, and clear history on reset/abort.
 
@@ -261,6 +283,36 @@ transaction restores its budget. These relations do not apply unchanged to a
 specification whose limit counts total attempts rather than additional retries.
 This refines the existing rule in both model stages; it does not add a catalog
 entry, require a separate reasoning response, or establish model improvement.
+
+A 2026-10-13 frozen local retry-controller run exposed a different semantic
+collision: the interface defined public `attempts_used` as attempts already
+issued, but the candidate initialized an internal mirror from `max_retries + 1`,
+the total allowance. The static gate correctly produced
+`FODEX-STATIC-RETRY-COUNT-INIT-001`; the repair response changed the expression's
+surface form without assigning one or removing the mirror. The conditional retry
+pack therefore binds accepted-start initialization, latched-limit capture, bound
+comparison and retry increment to the same public counter, with explicit R=0 and
+R=1 traces. This remains a reusable counter invariant, not a benchmark answer or
+testbench, and it does not change the host repair loop or verification contract.
+
+The first from-zero rerun after that counter fix exposed an independent event
+lifecycle error. The generated controller cleared both event pulses only inside
+the busy arm. A terminal edge asserted `done_pulse` and cleared `busy`; on the
+following idle edge with no new start, no assignment reached `done_pulse`, so it
+remained high and failed the frozen oracle. The retry pack now places both zero
+defaults literally at the top of the non-reset arm before the idle/busy split.
+The narrow static check covers the proven no-start retention shape so the existing
+repair round can recover if a model still relocates those defaults. This is the
+task's explicit single-cycle pulse invariant, not oracle-specific stimulus.
+
+A subsequent frozen rerun cleared the pulses correctly but used
+`attempts_used <= (max_retries + 1)` against the live input. With used starting at
+one, a non-strict comparison to the already adjusted total issues a second attempt
+when R=0. The valid equivalent predicates are used `<= R` or used `< 1+R`, always
+against the value retained on accepted start. The model-facing pack now includes
+the matching-width retained register declaration and lists both legal predicates;
+the source gates distinguish their operators and activate for an explicitly named
+single limit as well as a two-limit contract.
 
 The independent developer test
 `tests.integration.test_event_qualification` checks sampled level and rising-edge

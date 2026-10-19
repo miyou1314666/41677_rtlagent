@@ -724,12 +724,67 @@ def check_mixed_output_drivers(code: str, top: str) -> ToolResult | None:
                          f"procedural processes (another starts at line {line})"))
     if findings:
         details = "; ".join(finding[2] for finding in findings)
+        retained_aliases = {}
+        for name, _, _ in findings:
+            if name not in ports or ports[name].direction != "output":
+                continue
+            alias = re.search(r"\bassign\s+" + re.escape(name)
+                              + r"\s*=\s*(?P<state>" + IDENT + r")\s*;", clean)
+            if (alias is None or alias["state"] not in internal_names
+                    or alias["state"] in ports):
+                continue
+            writers = [item for item in processes
+                       if _assignment_pattern(alias["state"]).search(item[1])]
+            public_writers = [item for item in processes
+                              if _assignment_pattern(name).search(item[1])]
+            if (len(writers) != 1 or len(public_writers) != 1
+                    or writers[0][0] != public_writers[0][0]
+                    or not re.search(r"\b(?:pos|neg)edge\b",
+                                     clean[writers[0][0]:writers[0][2]])):
+                continue
+            body = writers[0][1]
+            literal_writes = list(re.finditer(
+                r"\b" + re.escape(name) + r"\s*(?:<=|=(?!=))\s*"
+                r"(?:\d+\s*'\s*[bBdDhHoO]\s*[0-9a-fA-F_]+|'[01]|\d+)\s*;", body))
+            if len(literal_writes) != len(list(_assignment_pattern(name).finditer(body))):
+                continue
+            controls = [signal for signal, port in ports.items()
+                        if port.direction == "input" and re.fullmatch(
+                            r"(?:rst|reset)(?:_n)?|clear", signal, re.I)]
+            reset_spans = [(start, start + len(branch))
+                           for _, condition, branch, start, _, _ in _if_begin_branches(body)
+                           if any(re.fullmatch(
+                               (r"\s*!\s*" + re.escape(control) + r"\s*|\s*"
+                                + re.escape(control)
+                                + r"\s*===?\s*(?:1\s*'[bB]\s*0|0)\s*")
+                               if control.lower().endswith("_n") else
+                               (r"\s*" + re.escape(control)
+                                + r"\s*(?:===?\s*(?:1\s*'[bB]\s*1|1))?\s*"),
+                               condition)
+                               for control in controls)]
+            if literal_writes and all(any(start <= write.start() < end
+                                          for start, end in reset_spans)
+                                      for write in literal_writes):
+                retained_aliases[name] = alias["state"]
         summary = (
             "Signals have conflicting owners: " + details + ". Remove every "
             "listed continuous self/alias assignment or extra procedural writer in this "
             "repair. Each retained signal must have one driver and one state owner; do "
             "not stop after repairing only the first listed output"
         )
+        if len(retained_aliases) == len(findings):
+            plan = " ".join(
+                f"Keep `assign {output} = {state};` and remove every procedural write "
+                f"to `{output}`. In reset, clear and update branches write only `{state}` "
+                "using the values required by the problem."
+                for output, state in sorted(retained_aliases.items()))
+            summary = (
+                "Signals have conflicting owners: " + details + ". The existing "
+                "internal states already have one clocked owner; use this concrete "
+                "one-owner repair for every listed output: " + plan + " Do not remove "
+                "these continuous connections or add a clocked public copy. Preserve "
+                "first-sample initialization, specified reset/clear values, control "
+                "priorities and invalid-edge holds")
         return ToolResult(
             "failed", summary, True,
             {"diagnostic_code": "FODEX-STATIC-MIXED-DRIVER-001",
@@ -1270,14 +1325,16 @@ def check_retry_attempt_bound(code: str, prompt: str,
                               {**hint.evidence, "advisory": True,
                                "reason": "The contract does not identify a total-attempt counter"})
         return hint
+    one = r"(?:\d+\s*'\s*[dD]\s*)?1"
     for keyword in re.finditer(r"\bif\b", clean):
         header = _if_header(clean, keyword.start())
         if header is None:
             continue
         comparison = re.fullmatch(
             r"\s*(?P<count>" + IDENT + r")\s*(?P<operator><=?)\s*"
-            r"(?P<opening>\()?\s*(?:(?P<leading>1)\s*\+\s*)?"
-            r"(?P<limit>" + IDENT + r")\s*(?P<trailing>\+\s*1)?\s*(?(opening)\))\s*",
+            r"(?P<opening>\()?\s*(?:(?P<leading>" + one + r")\s*\+\s*)?"
+            r"(?P<limit>" + IDENT + r")\s*(?P<trailing>\+\s*" + one
+            + r")?\s*(?(opening)\))\s*",
             header[0])
         if comparison is None or comparison["count"] not in total_counters:
             continue

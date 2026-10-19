@@ -5,8 +5,10 @@ import unittest
 
 from agent.context.prompts import build_messages
 from agent.tools.repair.declarations import repair_declarations
+from agent.tools.repair.literals import repair_negative_decimal_literals
 from agent.tools.rtl import module_ports
-from agent.verification.repair import repair_candidate_declarations
+from agent.verification.repair import (repair_candidate_declarations,
+                                       repair_candidate_literals)
 
 
 MISSING = "module Top(input clk, input [7:0] d, output [7:0] q);\n always @(posedge clk) q <= d;\nendmodule\n"
@@ -15,6 +17,42 @@ DUPLICATE = "ERROR: [VRFC 10-9336] redeclaration of ANSI port 'q' is not allowed
 
 
 class DeclarationRepairTests(unittest.TestCase):
+    def test_invalid_negative_decimal_literals_are_repaired_together(self):
+        source = ("module Top; logic signed [7:0] y;\n"
+                  "always_comb begin\n"
+                  "  if (y < 8'd-128) y = 16'sd-128;\n"
+                  "  // keep 8'd-128 in this comment\n"
+                  "end\nendmodule\n")
+        result = repair_negative_decimal_literals(source)
+        self.assertIn("if (y < -9'sd128) y = -16'sd128;", result.source)
+        self.assertIn("// keep 8'd-128 in this comment", result.source)
+        self.assertEqual(len(result.edits), 2)
+        self.assertIsNone(repair_negative_decimal_literals(result.source).source)
+
+    def test_literal_wrapper_requires_bound_source_failure_and_source_hash(self):
+        source = "module Top; logic signed [7:0] y = 8'd-128; endmodule\n"
+        observation = {
+            'status': 'failed',
+            'candidate_hash': 'sha256:' + hashlib.sha256(source.encode()).hexdigest(),
+            'cause': {'owner': 'candidate', 'actionable': True, 'retryable': True},
+            'gates': [{'name': 'slang', 'status': 'failed',
+                       'diagnostic_code': 'DiagCode(ExpectedToken)'}],
+        }
+        repaired = repair_candidate_literals(source, observation)
+        self.assertIn("-9'sd128", repaired.source)
+        legacy = {**observation, 'gates': [{
+            'name': 'legacy_source_syntax', 'status': 'failed',
+            'diagnostic_code': 'FODEX-STATIC-NEGATIVE-LITERAL-001'}]}
+        self.assertIn("-9'sd128", repair_candidate_literals(source, legacy).source)
+        for change in ({'status': 'unknown'}, {'candidate_hash': 'sha256:wrong'},
+                       {'cause': {'owner': 'tool', 'actionable': True,
+                                  'retryable': True}},
+                       {'gates': [{'name': 'interface', 'status': 'failed',
+                                   'diagnostic_code': 'OTHER'}]}):
+            with self.subTest(change=change):
+                self.assertIsNone(repair_candidate_literals(
+                    source, {**observation, **change}).source)
+
     def repair(self, source=MISSING, diagnostic=DIAGNOSTIC):
         return repair_declarations(source, diagnostic, top='Top')
 

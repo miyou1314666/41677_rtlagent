@@ -21,6 +21,44 @@ GOOD = (INTERFACE + "\nlogic [8:0] sum_wide;\n"
 
 
 class SaturatingArithmeticStaticTests(unittest.TestCase):
+    def widened_limit_mutant(self):
+        path = (Path(__file__).resolve().parents[1] /
+                "fixtures/ablation_judge_vivado/accumulator_widened_limit_mutant.sv")
+        return path.read_text(encoding="utf-8")
+
+    def test_width_feedback_keeps_the_original_numeric_limit(self):
+        result = check_saturating_add_width(BAD, "TopModule", FEATURES)
+        self.assertIn("9'd255", result.summary)
+        self.assertIn("not 9'd511", result.summary)
+
+    def test_widened_intermediate_maximum_cannot_replace_destination_limit(self):
+        result = check_saturating_add_width(self.widened_limit_mutant(), "TopModule", FEATURES)
+        self.assertEqual(result.status, "failed")
+        self.assertTrue(result.retryable)
+        self.assertEqual(result.evidence["diagnostic_code"], "FODEX-STATIC-ARITH-LIMIT-001")
+        self.assertIn("9'd255", result.summary)
+
+    def test_widening_preserves_destination_bound_and_boundary_equality(self):
+        source = self.widened_limit_mutant().replace("9'h1FF", "9'h0FF")
+        self.assertEqual(check_saturating_add_width(source, "TopModule", FEATURES).status,
+                         "passed")
+        self.assertIsNone(check_saturating_add_width(source, "TopModule", []))
+
+    def test_unproven_sum_shapes_and_correct_prior_carry_guard_are_deferred(self):
+        source = self.widened_limit_mutant()
+        variants = (
+            source.replace("acc <= acc_next", "acc <= acc"),
+            source.replace("logic [8:0] sum_wide", "logic signed [8:0] sum_wide"),
+            source.replace("{1'b0, acc} + {1'b0, operand}", "acc + operand"),
+            source.replace("if (sum_wide > 9'h1FF)",
+                           "if (sum_wide[8]) begin acc_next=8'hFF; sat_pulse_next=1; end "
+                           "else if (sum_wide > 9'h1FF)"),
+        )
+        for candidate in variants:
+            with self.subTest(candidate=candidate):
+                self.assertEqual(check_saturating_add_width(
+                    candidate, "TopModule", FEATURES).status, "passed")
+
     def test_same_width_add_against_unsigned_maximum_is_candidate_error(self):
         result = check_saturating_add_width(BAD, "TopModule", FEATURES)
         self.assertEqual(result.status, "failed")

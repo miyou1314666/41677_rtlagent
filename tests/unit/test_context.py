@@ -12,7 +12,6 @@ from agent.context.problem import (annotate_requirement_lines, model_problem_vie
 from agent.context.prompts import SYSTEM, build_messages, messages
 from agent.run.context_metrics import (ContextBudgetExceeded, context_manifest,
                                        with_reported_usage)
-from agent.solver.candidates import extract_candidate
 
 
 PROMPT = ("Implement module Demo(input logic a, output logic y). 雪\n\n"
@@ -61,7 +60,7 @@ PROBLEM = {
 
 
 class PromptContextTests(unittest.TestCase):
-    def test_full_source_example_is_extractable_in_generation_and_recovery(self):
+    def test_full_source_contract_has_no_embedded_example_in_generation_and_recovery(self):
         parent = "module Demo(input a, output y); assign y = a; endmodule\n"
         modes = [({}, ""),
                  ({"repair_response": True, "repair_full_source": True}, parent),
@@ -72,31 +71,26 @@ class PromptContextTests(unittest.TestCase):
                     bundle = build_messages(PROMPT, "", source, "", 20000,
                                             stage_instructions=skill, **options)
                     system = bundle.messages[0]["content"]
-                    example = system.split("Example response:\n", 1)[1]
-                    extracted = extract_candidate(example)
-                    self.assertEqual(extracted.response_format, "full_rtl")
-                    self.assertTrue(extracted.source.startswith("module FormatExample ("))
-                    self.assertTrue(extracted.source.endswith("endmodule\n"))
-                    for forbidden in ("//", "/*", "...", "```diff"):
-                        self.assertNotIn(forbidden, example)
-                    self.assertIn("do not copy the example's module name, ports or logic", system)
+                    self.assertIn("Return ONLY one complete verilog code fence", system)
+                    self.assertIn("Include the complete synthesizable DUT", system)
+                    self.assertIn("not examples, alternative implementations", system)
+                    self.assertNotIn("Example response:", system)
+                    self.assertNotIn("FormatExample", system)
                     self.assertIn(PROMPT, bundle.messages[-1]["content"])
 
-    def test_diff_example_applies_exactly_to_its_example_parent(self):
+    def test_diff_contract_has_no_embedded_parent_or_example(self):
         for skill in ("", "Preserve output timing."):
             with self.subTest(skill=bool(skill)):
                 bundle = build_messages(PROMPT, "", "module Demo; endmodule\n", "", 20000,
                                         repair_response=True, stage_instructions=skill)
                 system = bundle.messages[0]["content"]
-                parent = system.split("Example Current source:\n```text\n", 1)[1].split("```", 1)[0]
-                example = system.split("Example response:\n", 1)[1]
-                extracted = extract_candidate(example, parent_source=parent, allow_patch=True)
-                self.assertEqual(extracted.response_format, "unified_diff")
-                self.assertEqual(extracted.patch_hunks, 1)
-                self.assertEqual(extracted.source,
-                                 "module FormatExample(input wire a, output wire y);\n"
-                                 "    assign y = ~a;\nendmodule\n")
-                self.assertNotIn("```verilog", example)
+                self.assertIn("Return one diff code fence with exact headers", system)
+                self.assertIn("Match patch context exactly to Current source", system)
+                self.assertIn("Use valid @@ -old_start,old_count", system)
+                self.assertIn("return one complete verilog code fence instead", system)
+                self.assertNotIn("Example Current source:", system)
+                self.assertNotIn("Example response:", system)
+                self.assertNotIn("FormatExample", system)
                 self.assertIn(PROMPT, bundle.messages[-1]["content"])
 
     def test_check_fields_preserve_multiline_and_zero_values_without_empty_fields(self):
@@ -812,6 +806,14 @@ class PromptContextTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "parent candidate"):
             build_messages(PROMPT, "", "", "", 20_000, repair_response=True)
+
+    def test_reconstruction_timing_check_is_not_added_to_ordinary_calls(self):
+        for repair in (False, True):
+            with self.subTest(repair=repair):
+                bundle = build_messages(
+                    PROMPT, "", "module Demo; endmodule" if repair else "", "", 20_000,
+                    repair_response=repair, repair_full_source=repair)
+                self.assertNotIn("Before writing the replacement", bundle.messages[0]["content"])
 
     def test_problem_view_keeps_only_unrecoverable_call_specific_fields(self):
         fallback_view = model_problem_view(PROBLEM)

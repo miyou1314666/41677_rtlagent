@@ -507,6 +507,7 @@ class JobTests(unittest.TestCase):
             self.assertTrue(result.timed_out)
             self.assertEqual(result.elapsed_s, 20.0)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX process-group signal contract")
     def test_worker_recovery_and_cleanup_share_the_hard_deadline(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -566,6 +567,7 @@ class JobTests(unittest.TestCase):
         process.wait.assert_called_once_with(timeout=2.0)
         self.assertEqual(clock["now"], 104.0)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX process-group signal contract")
     def test_early_cancellation_uses_only_the_recovery_window(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

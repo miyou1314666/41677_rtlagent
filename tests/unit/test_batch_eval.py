@@ -13,7 +13,8 @@ from scripts.batch_eval import (aggregate, apply_judge_result,
                                compare_experiment_contracts, compare_summaries,
                                default_runner_timeout,
                                evaluate_task, fresh_dir, main as batch_main,
-                               parse_trace, render_markdown, tail_lines)
+                               parse_trace, render_comparison_markdown,
+                               render_markdown, tail_lines)
 
 
 class BatchEvaluationTests(unittest.TestCase):
@@ -199,10 +200,43 @@ class BatchEvaluationTests(unittest.TestCase):
 
         self.assertEqual(record["initial_official_level"], "L2")
         self.assertEqual(record["official_level"], "L3")
+        self.assertEqual(record["judge_result_source"], "external_hash_bound")
         judge["initial_candidate_sha256"] = "c" * 64
         apply_judge_result(record, task, judge)
         self.assertIsNone(record["official_level"])
+        self.assertNotIn("judge_result_source", record)
         self.assertIn("initial_candidate_sha256", record["judge_result_error"])
+
+    def test_environment_exclusion_is_hash_bound_and_not_scored_as_l0(self):
+        task = self.root / "task"
+        task.mkdir()
+        (task / "prompt.txt").write_text("exact prompt", encoding="utf-8")
+        record = {
+            "task_id": "task",
+            "initial_candidate_sha256": "a" * 64,
+            "solution_sha256": "b" * 64,
+            "status": "GENERATED",
+            "llm_calls": [],
+        }
+        apply_judge_result(
+            record,
+            task,
+            {
+                "prompt_sha256": hashlib.sha256(b"exact prompt").hexdigest(),
+                "initial_candidate_sha256": "a" * 64,
+                "final_solution_sha256": "b" * 64,
+                "initial_exclusion": "LICENSE_ERROR",
+                "final_exclusion": "FIXTURE_ERROR",
+            },
+        )
+
+        result = aggregate([record], {})
+
+        self.assertTrue(result["official_scoring"]["final"]["complete"])
+        self.assertEqual(
+            result["official_scoring"]["final"]["status"], "no_scorable_tasks")
+        self.assertEqual(result["totals"]["final_excluded_tasks"], 1)
+        self.assertIsNone(result["totals"]["final_task_set_score"])
 
     def test_skill_comparison_rejects_non_skill_drift(self):
         base = {
@@ -245,7 +279,8 @@ class BatchEvaluationTests(unittest.TestCase):
             "LLM_ENABLE_THINKING": "on", "LLM_THINKING_FORMAT": "top_level",
             "AGENT_SKILLS": "off", "AGENT_SELFTEST": "off",
             "AGENT_MAX_ROUNDS": "3", "AGENT_DEADLINE_S": "360",
-            "AGENT_RESERVE_S": "5", "AGENT_MAX_TOKENS": "8192",
+            "AGENT_RESERVE_S": "5", "AGENT_VERIFICATION_RESERVE_S": "30",
+            "AGENT_MAX_TOKENS": "8192",
             "AGENT_CONTEXT_CHARS": "60000", "AGENT_CONTEXT_TOKENS": "60000",
             "AGENT_GUIDANCE_CHARS": "4000", "FODEX_VIVADO_BACKEND": "native",
             "FODEX_VIVADO_ROOT": "/vivado/2026.1",
@@ -261,6 +296,7 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertIs(contract["model"]["enable_thinking"], True)
         self.assertEqual(contract["model"]["thinking_format"], "top_level")
         self.assertEqual(contract["budgets"]["max_rounds"], 3)
+        self.assertEqual(contract["budgets"]["verification_reserve_s"], 30.0)
         self.assertEqual(contract["vivado"]["part"], "part-one")
         self.assertEqual(contract["skill"]["mode"], "off")
         self.assertEqual(contract["runtime"]["allow_unverified"], "on")
@@ -288,7 +324,8 @@ class BatchEvaluationTests(unittest.TestCase):
             "LLM_ENABLE_THINKING": "on", "LLM_THINKING_FORMAT": "top_level",
             "AGENT_SKILLS": "off", "AGENT_SELFTEST": "off",
             "AGENT_MAX_ROUNDS": "3", "AGENT_DEADLINE_S": "360",
-            "AGENT_RESERVE_S": "5", "AGENT_MAX_TOKENS": "8192",
+            "AGENT_RESERVE_S": "5", "AGENT_VERIFICATION_RESERVE_S": "30",
+            "AGENT_MAX_TOKENS": "8192",
             "AGENT_CONTEXT_CHARS": "60000", "AGENT_CONTEXT_TOKENS": "60000",
             "AGENT_GUIDANCE_CHARS": "4000", "FODEX_VIVADO_BACKEND": "native",
             "FODEX_VIVADO_ROOT": "/vivado/2026.1",
@@ -320,7 +357,7 @@ class BatchEvaluationTests(unittest.TestCase):
         summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
         self.assertEqual(contract, summary["experiment_contract"])
 
-    def test_summary_comparison_keeps_initial_and_final_l3_separate(self):
+    def test_summary_comparison_keeps_official_formula_scores_separate(self):
         contract = {
             "schema_version": 1, "tasks": {"set_sha256": "tasks"},
             "model": {"name": "m"}, "budgets": {}, "selftest": "off",
@@ -332,11 +369,19 @@ class BatchEvaluationTests(unittest.TestCase):
         other_contract["skill"]["mode"] = "on"
         other_contract["contract_sha256"] = "right"
         left = {"experiment_contract": contract,
-                "totals": {"initial_l3": 1, "final_l3": 2},
+                "totals": {"initial_l3": 1, "final_l3": 2,
+                           "initial_task_set_score": 0.7,
+                           "final_task_set_score": 0.7,
+                           "initial_capability_points": 21.0,
+                           "final_capability_points": 21.0},
                 "tasks": [{"task_id": "one", "initial_official_level": "L2",
                            "official_level": "L3"}]}
         right = {"experiment_contract": other_contract,
-                 "totals": {"initial_l3": 2, "final_l3": 2},
+                 "totals": {"initial_l3": 2, "final_l3": 2,
+                            "initial_task_set_score": 1.0,
+                            "final_task_set_score": 1.0,
+                            "initial_capability_points": 30.0,
+                            "final_capability_points": 30.0},
                  "tasks": [{"task_id": "one", "initial_official_level": "L3",
                             "official_level": "L3"}]}
 
@@ -344,6 +389,8 @@ class BatchEvaluationTests(unittest.TestCase):
 
         self.assertEqual(comparison["metrics"]["initial_l3"]["delta"], 1)
         self.assertEqual(comparison["metrics"]["final_l3"]["delta"], 0)
+        self.assertEqual(
+            comparison["metrics"]["final_capability_points"]["delta"], 9.0)
 
     def test_context_manifests_aggregate_by_exact_section(self):
         manifest = {
@@ -474,9 +521,10 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertIsNone(result['totals']['cached_tokens_in'])
         self.assertEqual(result['totals']['cancelled'], 1)
 
-    def test_unknown_usage_and_official_score_are_not_fabricated(self):
+    def test_unknown_usage_does_not_suppress_hash_bound_official_formula_score(self):
         record = {'task_id': 'one', 'status': 'GENERATED', 'wall_s': 2,
-                  'official_level': 'L3', 'llm_calls': [
+                  'official_level': 'L3',
+                  'judge_result_source': 'external_hash_bound', 'llm_calls': [
                       {'tokens_in': 3, 'tokens_out': 4},
                       {'tokens_in': None, 'tokens_out': None}]}
         result = aggregate([record], {'generated_at': 'test', 'runner': 'test',
@@ -485,8 +533,49 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertEqual(result['totals']['known_tokens_out'], 4)
         self.assertEqual(result['totals']['usage_missing_calls'], 1)
         self.assertIsNone(result['totals']['initial_compile_rate'])
-        self.assertIsNone(result['score_hint']['capability_points'])
-        self.assertNotIn('Pass@1', render_markdown(result))
+        self.assertEqual(result['official_scoring']['final']['capability_points'], 30.0)
+        self.assertEqual(result['totals']['final_capability_points'], 30.0)
+        self.assertEqual(result['tasks'][0]['final_official_score'], 1.0)
+        self.assertIn('pass@1', render_markdown(result))
+
+    def test_comparison_markdown_displays_total_and_each_task_score(self):
+        comparison = {
+            'status': 'comparable',
+            'change': 'skill_toggle',
+            'metrics': {
+                'final_capability_points': {
+                    'reference': 21.0, 'candidate': 30.0, 'delta': 9.0},
+                'final_task_set_score': {
+                    'reference': 0.7, 'candidate': 1.0, 'delta': 0.3},
+                'initial_capability_points': {
+                    'reference': 6.0, 'candidate': 21.0, 'delta': 15.0},
+                'initial_task_set_score': {
+                    'reference': 0.2, 'candidate': 0.7, 'delta': 0.5},
+            },
+            'tasks': [{
+                'task_id': 'one',
+                'initial_level': ['L1', 'L2'],
+                'final_level': ['L2', 'L3'],
+                'initial_exclusion': [None, None],
+                'final_exclusion': [None, None],
+                'initial_coefficient': [0.2, 0.7],
+                'final_coefficient': [0.7, 1.0],
+            }],
+        }
+
+        report = render_comparison_markdown(comparison)
+
+        self.assertIn('Final capability score (out of 30) | 21.0 | 30.0 | 9.0', report)
+        self.assertIn('| one | 0.2 (L1) | 0.7 (L2) | 0.7 (L2) | 1.0 (L3) | 0.3 |', report)
+
+    def test_missing_hash_bound_judge_keeps_official_formula_score_unknown(self):
+        record = {'task_id': 'one', 'status': 'GENERATED', 'wall_s': 2,
+                  'official_level': 'L3', 'llm_calls': []}
+
+        result = aggregate([record], {})
+
+        self.assertFalse(result['official_scoring']['final']['complete'])
+        self.assertIsNone(result['totals']['final_capability_points'])
 
     def test_collection_handles_invalid_result_and_hashes_actual_output(self):
         out = self.root / 'task/out'

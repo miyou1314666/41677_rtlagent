@@ -17,6 +17,9 @@ from agent.verification.base import ToolResult
 SOURCE = ("module TopModule(input clk, input [7:0] d, output [7:0] q);\n"
           " always @(posedge clk) q <= d;\nendmodule\n")
 CORRECT = SOURCE.replace('output ', 'output reg ')
+BAD_LITERAL = SOURCE.replace(
+    'q <= d;', "if (d[7]) q <= 8'd-128; else q <= d;")
+CORRECT_LITERAL = BAD_LITERAL.replace("8'd-128", "-9'sd128")
 PROMPT = 'Implement TopModule. At each rising edge of clk, q receives the 8-bit input d.'
 INTERFACE = 'module TopModule(input clk, input [7:0] d, output [7:0] q);'
 MISSING = 'ERROR: [VRFC 10-1280] procedural assignment to a non-register q is not permitted'
@@ -38,7 +41,8 @@ class RecordingModel:
 
 class RepairRuntimeTests(unittest.TestCase):
     def solve(self, replies, outcomes, *, rounds=3, skills_enabled=False,
-              deadline_s=360, allow_unverified=False, limits=None):
+              deadline_s=360, allow_unverified=False, limits=None,
+              source_checker=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -74,7 +78,8 @@ class RepairRuntimeTests(unittest.TestCase):
 
         runtime = Runtime(model, verify, limits or Limits(rounds=rounds, deadline_s=deadline_s),
                           skills_enabled=skills_enabled,
-                          allow_unverified=allow_unverified)
+                          allow_unverified=allow_unverified,
+                          source_checker=source_checker)
         result = runtime.solve(prompt=PROMPT, interface=INTERFACE, output=output,
                                events=events, archive=archive)
         trace = [json.loads(line) for line in (root / 'trace.jsonl').read_text().splitlines()]
@@ -122,6 +127,39 @@ class RepairRuntimeTests(unittest.TestCase):
                 self.assertEqual(len(projections), 1 if skills_enabled else 0)
                 self.assertFalse(any(event['stage'] == 'candidate_repair'
                                      for event in projections))
+
+    def test_negative_literal_tool_repairs_all_static_evidence_before_model_retry(self):
+        def source_checker(path, **_kwargs):
+            source = path.read_text(encoding='utf-8')
+            digest = hashlib.sha256(source.encode()).hexdigest()
+            if source == BAD_LITERAL:
+                return ToolResult(
+                    'failed', 'slang rejected a malformed decimal literal', True,
+                    {'source_sha256': digest,
+                     'diagnostic_code': 'DiagCode(ExpectedToken)'})
+            return ToolResult('passed', 'slang accepted the repaired source',
+                              evidence={'source_sha256': digest})
+
+        result, output, archive, model, calls, trace = self.solve(
+            [BAD_LITERAL], [(None, 'checked')], source_checker=source_checker)
+
+        self.assertEqual(output.read('solution.v'), CORRECT_LITERAL)
+        self.assertEqual(result['selected_attempt'], 2)
+        self.assertEqual(calls, [CORRECT_LITERAL])
+        self.assertEqual(len(model.calls), 1)
+        generation = json.loads((archive.path /
+            'attempts/attempt_002/generation.json').read_text())
+        self.assertEqual(generation['method'], 'negative_literal_tool')
+        child = json.loads((archive.path /
+            'attempts/attempt_002/candidate-attempt.json').read_text())
+        self.assertEqual(child['repair']['method'], 'negative_literal_tool')
+        probe = json.loads((archive.path /
+            'repairs/002-negative-literals.json').read_text())
+        self.assertEqual(probe['status'], 'proposed')
+        self.assertEqual(len(probe['edits']), 1)
+        self.assertTrue(any(event.get('phase') == 'candidate_repair'
+                            and event.get('execution') == 'host'
+                            for event in trace))
 
     def test_duplicate_ansi_declaration_is_repaired_and_reverified(self):
         # A declaration after the process reaches the compiler: the static

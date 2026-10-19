@@ -288,8 +288,8 @@ HTTP、WSL 到 Windows 桥接适配器、批量评估和部署属于后续批次
 证明官方 L2/L3 成绩。
 
 已读取官方仓库提交 `afd135e7ba5f6ec4c6d77e7c927c894327537801` 中的
-[接口契约](https://gitee.com/Vickyiii/rtlagent2026/blob/main/docs/API_CONTRACT.md)
-和[评分规则](https://gitee.com/Vickyiii/rtlagent2026/blob/main/SCORING.md)。
+[接口契约](https://gitee.com/Vickyiii/rtlagent2026/blob/master/docs/API_CONTRACT.md)
+和[评分规则](https://gitee.com/Vickyiii/rtlagent2026/blob/master/SCORING.md)。
 本批不新增任何评分声明。`baseline.py` 和 `run_baseline.sh` 均与官方文件逐字节
 一致，其 SHA-256 分别为
 `537783e39db22079c33c19af475dbdb760a29ff1656a48c481d434131f84fb51`

@@ -339,8 +339,8 @@ Skill 版本，`skill_projection` 事件与调用记录保留策略、理由、�
 | `agent/verification/` | 组织 DUT 候选验证与显式开发完整流程 | 模型接口、核心工具和运行状态；不得包含求解决策 |
 | `agent/tools/types.py` | 共享工具观测值（`ToolResult`、`Status`） | 仅标准库；不得依赖具体实现 |
 | `agent/tools/rtl.py`、`vivado/` | RTL 文本检查、工具发现、阶段执行、DRC 与结果判定 | 核心执行边界；不得依赖模型、服务或开发审计 |
-| `agent/tools/repair/declarations.py` | 根据明确编译诊断提出局部声明修改；纯源码计算，不判定验证通过 | 共享 RTL 文本读取；不依赖模型、文件、验证编排或求解决策 |
-| `agent/verification/repair.py` | 核对编译阶段、候选归因与源码哈希后调用声明工具 | 核心修复工具；不拥有轮次、调用预算或候选选择 |
+| `agent/tools/repair/` | 根据明确诊断提出局部声明或负数字面量修改；纯源码计算，不判定验证通过 | 共享 RTL 文本读取；不依赖模型、文件、验证编排或求解决策 |
+| `agent/verification/repair.py` | 核对失败阶段、候选归因、静态证据与源码哈希后调用对应修复工具 | 核心修复工具；不拥有轮次、调用预算或候选选择 |
 | `agent/tools/execution/` | 结果与接口类型、原生子进程清理 | 操作系统与进程原语；不得依赖模型、服务或修复策略 |
 | `agent/run/` | 工作区、只追加事件、证据完整性与结果选择 | 文件系统和值类型；不得启动工具或执行开发审计 |
 | `adapter/windows/` | WSL 传输、可移植证据包、Windows worker 与 Job Object | 核心工具执行接口和传输类型；不得包含求解策略 |
@@ -543,11 +543,13 @@ BCD 包要求组合分类与肯定的 BCD 加一动作，单独的十进制范�
 静态功能拒绝规则，也不自动晋升经验。独立维护示例见
 [生成指导](../skill/rtl-candidate-generation/references/guidance.md)。
 
-初次生成仍要求完整 RTL。修复由 Runtime 沿用既有轮次预算，先通过验证接口尝试
-声明工具；工具只处理明确的 VRFC 10-1280/10-9336，其他情况继续模型修复。
+初次生成仍要求完整 RTL。修复由 Runtime 沿用既有轮次预算，先通过验证接口依次尝试
+声明工具与负数字面量工具；前者只处理明确的 VRFC 10-1280/10-9336，后者只在与
+候选源码哈希绑定的 Slang 失败（或旧静态诊断码）后扫描精确的非法负数字面量模式，
+其他情况继续模型修复。
 工具成功只表示有修改提案，子候选必须重新静态检查与验证；没有模型调用时，
 归档如实记录 `not-invoked`。路由表的 repair 执行类型仍表示默认模型路径，实际
-阶段事件在声明工具命中时记录 `execution=host`，不新增状态机阶段。
+阶段事件在任一工具命中时记录 `execution=host`，不新增状态机阶段。
 小文件（≤8000 UTF-8 字节）及格式错误后的模型重试优先返回完整 RTL，其他局部
 修复可优先返回具有固定文件头的单文件 unified diff；
 `agent.solver.candidates` 只在内存中把它应用到与 observation 绑定的已归档父候选，严格
@@ -824,7 +826,7 @@ skill/rtl-candidate-generation/          # 已接入的完整候选生成阶段
 skill/rtl-static-check/                  # 已接入的 Vivado 前静态门禁
 skill/rtl-vivado-verification/           # 已接入的证据保留验证阶段
 skill/rtl-error-memory-retrieval/        # 已接入的 promoted-only 错误检索
-skill/rtl-candidate-repair/              # 已接入的声明工具与完整源码/严格补丁修复
+skill/rtl-candidate-repair/              # 已接入的有界宿主工具与完整源码/严格补丁修复
 skill/rtl-candidate-selection/           # 已接入的证据选择与发布
 skill/rtl-experience-extraction/         # 已接入的运行内提取处置
 skill/rtl-experience-promotion/          # 仅解题外授权流程，不自动加载

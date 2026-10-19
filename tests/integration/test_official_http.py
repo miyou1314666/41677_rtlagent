@@ -35,8 +35,10 @@ class OfficialHTTPTests(unittest.TestCase):
             self.calls.append(kwargs)
             entered.set()
             release.wait(5)
-            kwargs["out_dir"].joinpath("solution.v").write_text(SOLUTION)
-            kwargs["out_dir"].joinpath("trace.jsonl").write_text(TRACE)
+            kwargs["out_dir"].joinpath("solution.v").write_text(
+                SOLUTION, encoding="utf-8", newline="\n")
+            kwargs["out_dir"].joinpath("trace.jsonl").write_text(
+                TRACE, encoding="utf-8", newline="\n")
             return JobResult(0, False, 0)
         self.service.runner = run
         return entered, release

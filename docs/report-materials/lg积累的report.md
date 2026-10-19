@@ -67,7 +67,7 @@ HTTP / CLI
 - **状态：已接入，效果待真实题集验证。** 扫描基线为 Git `9715b0d22729c704ad2ee621a335b8f588a70a3f`；扫描时未提交改动只涉及 coding-agent Skill 和协作文档，比赛运行时代码以该提交为依据。
 - `agent.main` 是单题入口，读取 `prompt.txt` 和可选 `interface.txt`，在输出目录创建独立运行归档，然后调用 `bootstrap.build_runtime()`。`bootstrap` 只在组合边界选择 OpenAI 兼容模型、原生 Vivado 或 WSL→Windows 后端；求解器不依赖具体客户端或适配器。
 - `agent.solver.routing.ROUTES` 集中声明阶段、运行方式、结果字段与跳转；`Runtime.solve()` 负责截止时间、尝试次数、候选身份、阶段执行和发布。只有候选生成与修复把当前运行时 Skill 正文加入模型提示词，其余阶段由宿主确定性执行并记录 Skill 身份。
-- 2026-10-04 同步后的公共运行时增加独立 `AGENT_SKILLS=on/off` 开关，并在启动时冻结选择：关闭时不读取 Skill 文件、经验目录，也不执行设计/错误经验检索和经验提取，但继续使用相同的生成、静态/Vivado 检查、工具反馈修复和发布门禁。该开关与自测模式正交，可用于同一 Agent 内的 Skill 消融对照，不等同于官方 baseline。
+- 2026-10-04 同步后的公共运行时增加独立 `AGENT_SKILLS=on/off` 开关，并在启动时冻结选择：关闭时不读取 Skill 文件、经验目录，也不执行设计/错误经验检索和经验提取，但继续使用相同的生成、静态/Vivado 检查、工具反馈修复和发布门禁。该开关可用于同一 Agent 内的 Skill 消融对照，不等同于官方 baseline。2026-10-17 主干已移除比赛运行时 selftest，旧消融记录中的“自测关闭”仅是当时冻结合同。
 - `agent.run.RunArtifacts` 保存候选、父子关系、源码哈希、静态/Vivado 观测、最终选择与经验提取处置；选择前重新校验候选和验证证据，避免篡改或跨轮次错配。
 - `serve/` 负责鉴权、请求校验、单并发准入、nonce 防重放、独立工作区与进程组监管。Agent 和官方基线共用冻结的模型配置，但基线绕过 Agent、工具与 Skill。
 - 原生 Vivado 能力归 `agent/tools/`；`adapter/windows/` 只负责 WSL/Windows 传输、证据包校验和 Windows Job Object 生命周期，不复制求解策略或 Vivado 判定逻辑。
@@ -77,8 +77,8 @@ HTTP / CLI
 - 默认采用“宿主控制阶段、模型只负责生成/修复”的方案，原因是阶段顺序、候选身份、截止时间和发布条件需要确定性约束；模型原生工具调用尚未证明更可靠。
 - 默认只发布完成匹配验证计划的候选。只有显式设置 `AGENT_ALLOW_UNVERIFIED=1`，才允许静态门禁通过且验证未失败的候选以 `unverified` 发布；验证失败的候选不能借该开关发布。
 - 解题期间知识只读：初始化时一次冻结设计/错误经验目录及组合哈希，提取结果只写入本次运行；经验晋升在活动求解外完成，避免当前任务修改自身判断依据。
-- Skill 与自测分别由 `AGENT_SKILLS` 和 `AGENT_SELFTEST` 控制；两者都在组合边界解析并传入单次运行，修复过程中不重新读取环境变量。默认 Skill 开启、自测使用 `generate`，便于正常方案保留运行时知识和模型测试台；对照实验必须显式记录两个开关。
-- 官方参考测试台不可见，因此仓库区分“自生成测试通过”“DUT 编译/综合通过”和“官方 L2/L3”。`official_level` 当前保持 `null`，不从本地工具结果推断官方得分。
+- 当前只保留 `AGENT_SKILLS` 作为运行时知识开关，并在组合边界冻结。比赛求解路径不再生成、配置或执行自测台；静态检查和 DUT-only Vivado 只证明记录范围内的编译、展开与综合，不证明功能正确。
+- 官方参考测试台不可见，因此仓库严格区分“DUT 编译/综合通过”、独立开发判题结果和“官方 L2/L3”。`official_level` 在没有哈希绑定的官方证据时保持 `null`，不从本地工具结果推断官方得分。
 - 个人相关实现证据见下表。其他仓库能力按项目公共事实描述，不主张由本人独立完成。
 
 | 提交 | 本人贡献素材 | 当前状态或位置 |
@@ -95,17 +95,17 @@ HTTP / CLI
 
 ### 3.1 最终选用的模型
 
-**待完成：** 当前 `model/MODEL.md` 为空，仓库没有可核查的最终模型、量化方式、显存占用或上下文长度结论。运行时只提供可替换的 OpenAI 兼容客户端和离线 `MockModel`，不能把前期单题使用过的 Qwen3.8-27B 写成最终选型。
+当前打包方案已选定并在 `model/MODEL.md`、`manifest.json` 中冻结如下配置；权重身份和现有云实例参数已经只读核对，但目标容器、Fodex 全链路与完整题集峰值仍待验收，因此不能把“已声明”写成“比赛部署已完成”。
 
 | 项                | 内容                         |
 | ----------------- | ---------------------------- |
-| 模型              | [仓库 ID]                    |
-| 来源与版本        | [链接与 commit / 校验和]     |
-| 量化方式          | [none / AWQ / GPTQ / FP8 …] |
-| 实测显存占用      | [GB]                         |
-| `max_model_len` | [token]                      |
-| 单次输出上限      | [token]                      |
-| RoPE 外推         | [无 / 方式]                  |
+| 模型              | `Qwen3.8-27B-Q4_K_M` |
+| 来源与版本        | `Qwen/Qwen3.8-27B`；GGUF revision `7120fc91645ec34a0a308f43bf270f78774545e0`，权重 SHA-256 `880a52af...1cc673` |
+| 量化方式          | GGUF `Q4_K_M` |
+| 实测显存占用      | 22.479245312 GB 快照；不是题集峰值 |
+| `max_model_len` | 每槽 32768 token |
+| 单次输出上限      | 配置天花板 20480 token；实际按时间与上下文预算收缩 |
+| RoPE 外推         | 无 |
 
 *本表须与 `model/MODEL.md` 一致。*
 
@@ -128,13 +128,14 @@ HTTP / CLI
 
 ### 3.4 推理栈
 
-当前已实现但尚未形成最终部署方案的部分：
+当前已实现、仍待目标平台端到端验收的部分：
 
 - `agent.models.base.Model` 定义模型边界，`ChatClient` 调用 OpenAI 兼容 `/chat/completions`；端点、模型名和凭据由环境变量注入。
 - 请求固定 `temperature=0.0`、`top_p=1.0`，默认单次输出上限 8192 token；客户端不做隐式重试，也不把凭据随重定向发送到其他端点。
 - 普通生成可在启动时冻结 `LLM_ENABLE_THINKING`；兼容客户端按配置把开关放入 `chat_template_kwargs` 或顶层 `enable_thinking`，并仅在明确启用思考时接受正整数 `LLM_THINKING_BUDGET`。服务返回的 `reasoning_tokens` 作为可选用量证据归档，缺失或格式错误保持未知，不据此丢弃已返回的 RTL。
 - 模型响应限制为 2 MiB，网络/协议错误转换为可安全写入轨迹的 `ModelError`，不保留响应正文或凭据。
 - 服务健康检查要求本机无鉴权模型端点实际响应，并同时取得 30 秒内、与模型名匹配的外部 GPU 显存测量；仅配置环境变量不算 ready。
+- `serve/llamacpp.py` 与 `serve/start.sh` 从 manifest 读取权重、上下文、并发与思考设置，串行启动/复用 llama.cpp；HTTP 服务使用异步投题和任务查询，nonce 映射到唯一任务。
 
 #### 2026-10-11 开发评测供应方迁移到硅基流动
 
@@ -144,10 +145,10 @@ HTTP / CLI
 
 | 项           | 内容                 |
 | ------------ | -------------------- |
-| 推理后端     | [vLLM  / llama.cpp] |
-| 版本         | [版本号]             |
-| 关键启动参数 | [参数]               |
-| 并发策略     | [策略]               |
+| 推理后端     | llama.cpp ROCm |
+| 版本         | `0.4.0-dev f114f91` |
+| 关键启动参数 | 单卡、flash attention、f16 KV、每槽 32768、reasoning budget 8196、MTP 关闭 |
+| 并发策略     | 单模型槽；服务端投题排队串行执行 |
 
 *说明为什么选这个后端。若在 ROCm 上遇到过与 CUDA 不一致的行为（算子不支持、量化内核
 不可用、FP8 被静默反量化等）请填写于此，此类信息对其他队伍与赛事方均有参考价值。*
@@ -160,7 +161,7 @@ HTTP / CLI
 
 *一次解题的完整流程。哪一步调模型、哪一步调工具、循环的退出条件是什么。*
 
-当前显式状态机为：初始化 → 题目拆解 → 设计经验检索 → 候选生成 → 静态门禁 → Vivado 验证；候选自有、可行动且可重试的失败进入错误经验检索和候选修复，修复后的完整新候选重新经过静态门禁。通过、预算耗尽、候选重复、不可行动失败、环境/许可证/测试台问题或模型异常都转入候选选择。发布完成后可以生成运行内经验候选，但经验晋升不会在解题期间执行。
+当前显式状态机为：初始化 → 题目拆解 → 设计经验检索 → 候选生成 → Slang/静态门禁 → DUT-only Vivado 验证；候选自有、可行动且可重试的失败进入错误经验检索和候选修复，修复后的完整新候选重新经过全部门禁。通过、预算耗尽、候选重复、不可行动失败、环境/许可证问题或模型异常都转入确定性候选选择。发布完成后可以生成运行内经验候选，但经验晋升不会在解题期间执行。
 
 初次生成产出完整 RTL；修复可返回严格单文件补丁或完整源码回退，宿主只对绑定的父候选在内存中重建完整 RTL。完整重建源码以 SHA-256 作为候选身份，修复记录父候选、失败观测、响应格式和源码差异；错误指导必须与同一父候选及观测引用匹配，否则运行时拒绝继续。
 
@@ -172,7 +173,7 @@ HTTP / CLI
 墙钟预算怎么分配到各次重试？*
 
 - 默认 `AGENT_MAX_ROUNDS=3`，即一次初始生成和最多两次修复；代码允许配置 1～4 次总候选尝试。
-- 只有 `owner=candidate`、`actionable=true`、`retryable=true`，且剩余轮次和工作时间均为正时才能修复。环境、许可证、取消、测试台、配置和内部错误不允许通过改 RTL 重试。
+- 只有 `owner=candidate`、`actionable=true`、`retryable=true`，且剩余轮次和工作时间均为正时才能修复。环境、许可证、取消和内部错误不允许通过改 RTL 重试。
 - 模型返回不完整、无完整 module、重复候选或上下文超限时停止或在剩余额度内重新生成；不会把残缺代码归档成可选候选。
 - 单调硬截止时间在入口启动准备前建立，工作截止时间预留默认 5 秒用于选择、原子发布和清理。后续模型/工具调用的 timeout 不能超过剩余预算。
 - 默认无合格候选时发布空 `solution.v`。若答案已安全发布，后续经验提取异常不会擦除已发布答案；入口会核对选择记录和输出哈希后保留结果。
@@ -185,9 +186,18 @@ HTTP / CLI
 
 #### 2026-10-11 主干拉取补漏：模型预算与中断证据索引
 
-- **状态：项目公共能力已接入并有离线合同测试，真实限时题集收益待验证。** `AGENT_VERIFICATION_RESERVE_S` 允许在总工作预算内为候选验证预留时间；模型测试台和 RTL 调用共享扣除后的预算，余额不足时以 `verification_budget_reserved` 停止而不再启动模型。该配置默认仍为 0，是否设置正值以及最优额度需要按最终模型和工具耗时实测。
+- **状态：项目公共能力已接入并有离线合同测试，真实限时题集收益待验证。** `AGENT_VERIFICATION_RESERVE_S` 允许在总工作预算内为 DUT 验证预留时间；余额不足时以 `verification_budget_reserved` 停止而不再启动模型。当前 manifest 默认预留 90 秒，并另设 90 秒单次验证上限；最优额度仍需按最终模型和工具耗时实测。
 - 模型开始/结果事件保留调用上限与单调时钟实测 `elapsed_s`，成功响应的 `reasoning_tokens` 在供应方提供且字段合法时进入轨迹和 `calls/*.json`；缺失或非法值保持未知，不能由此推断服务端真实思考时长。验证事件另存实际耗时，便于区分模型等待与工具执行，但这些计时字段不改变判分。
 - 正常收尾生成 `final/solve-history.json`，按调用轮次关联响应、候选哈希、父子关系、静态/Vivado observation 和原始日志；异常或取消则尽力生成独立的 `final/interrupted-history.json`，保留已开始但未返回的调用、最后持久化阶段和至多八个不含源码/局部变量的栈位置。后发布故障不能覆盖已完成历史或已安全发布 RTL；强制终止及二次归档失败仍是明确边界。证据位置为 `agent/solver/runtime.py`、`agent/run/artifacts.py`、`agent/main.py`、`tests/unit/test_generation_budget.py` 和 `tests/unit/test_runtime.py`；这些测试使用模拟模型/工具，未调用付费模型或真实 Vivado。
+
+#### 2026-10-19 主干同步：编译器诊断、选择发布与部署边界
+
+- **状态：代码与架构文档已合并，软件回归结果见本次 Git 交接；真实容器、模型和 Vivado 未在本次同步中启动。** Slang 通过 `agent/tools/slang.py`、`slang_worker.py` 与 `rtl_structure.py` 进入候选静态阶段，保留源码绑定的位置和结构证据；它补充而不是替代已有保守语义门禁。
+- 候选排序集中在 `agent/solver/selection.py`，答案完成性检查集中在 `agent/run/publication.py`。正常耗尽、模型失败和受控 deadline 复用同一选择入口；取消恢复只复用已归档候选及证据，不再调用模型、工具或 Skill。严格模式仍要求冻结验证计划通过，显式保底也不会把失败伪装为已验证。
+- `manifest.json` 统一声明 Qwen3.8-27B Q4_K_M、llama.cpp、模型上下文、思考和阶段预算；`serve/llamacpp.py`、`serve/start.sh`、Dockerfile 与异步 HTTP 队列处于部署边界。比赛运行时 selftest 及 `agent/tools/testbench/` 已删除，开发者仍可通过独立验证入口显式提供测试台。
+- 绑定修复现按声明工具、负数字面量工具的顺序尝试；后者要求候选源码哈希绑定的 Slang 失败（兼容旧静态诊断码），并由纯工具再次确认精确非法词法。工具命中仅产生普通子候选，并重新执行 Slang、静态门禁和 DUT-only Vivado。未命中再进入模型修复，不新增求解入口，也不把工具提案当成通过证据。
+- 2026-10-19 在 Windows Python 3.11 上执行 `python -B -m scripts.closeout run --no-runtime-experience-sync`，共运行 1154 项：10 个失败、1 个错误、95 个条件跳过。新接入的修复链、状态型门禁、Windows HTTP 夹具和候选选择回归均通过；剩余结果与主干既有记录一致：输出格式旧归档合同仍排斥当前 `FormatExample`，mod10 Skill 投影为 9624 字符而超过 8000 门禁，诊断绑定用例缺少 `location`。本轮另有 167 个模块边界/循环检查、35 篇指南链接和 11 项 coding-agent Skill 同步检查通过；没有调用真实模型、真实 Slang 或 Vivado。完整日志保存在源码树外 `Fodex-Merge-20261019/verification-20261019T102910-10c3a86a.log`，closeout 将未解决的主干回归登记为 pending，不能把本轮描述成全绿。
+- 同日后续循环修复保留了失败证据并分别处理三类根因：移除违反归档协议的输出示例、把修复核心收敛为不重复领域包的阶段差量、按既有架构让模型侧附加诊断省略已绑定到源码片段的位置。固定 mod10 生成/修复投影现为 7346/7945 字符，8000 门禁未放宽；104 项聚焦测试和 366 项受影响测试通过，最终 closeout 共运行 1154 项，0 失败、0 错误、95 项条件跳过，故障审计 resolved=1、pending=0。边界/循环、指南链接和 coding-agent Skill 同步检查仍分别为 167/35/11 项通过。没有调用真实模型、真实 Slang 或 Vivado，不能据此声称题集得分提高。绿色日志为源码树外 `Fodex-Merge-20261019/verification-20261019T104236-2a8afcfc.log`。
 
 ### 4.3 上下文管理
 
@@ -198,6 +208,8 @@ HTTP / CLI
 - 提示词按当前阶段加入一个运行时 Skill 的 `Model Instructions` 核心。完整 Skill 用于身份散列和归档，维护说明与 `skill/*/references/` 不会自动进入提示词。生成阶段使用题目定义和设计指导；修复阶段另外加入上一候选、当前失败观测和错误指导。
 - 工具诊断作为不可信数据处理；修复轮只投影当前因果字段，结构化 observation 已含诊断时不再复制自由文本 feedback。检索指导最多两条，并受独立的精简视图总字符预算约束，避免历史审计字段和长经验挤占需求上下文。
 - `Events` 对凭据字段、Bearer token 和常见密钥表达式做脱敏，并对诊断字段按 UTF-8 字节限制；调用用量未知时保留 `null`，不按 0 计算。
+
+说明：以下 2026-10-04 的自测调用与 2026-10-07/09 的配置式测试台内容是当时实现及测量的历史证据。相关比赛运行时代码已在 2026-10-17 删除；保留这些段落用于说明设计演变，不代表当前入口仍支持 `AGENT_SELFTEST`。
 
 #### 2026-10-10 精确需求片段绑定与上下文失败证据
 
@@ -316,9 +328,8 @@ HTTP / CLI
 
 *参考测试台不予下发，参赛智能体通过何种方式判断生成结果的正确性？自行编写测试台、时序断言、行为级参考模型对拍，还是只靠详细描述与综合通过与否？这个选择的代价是什么？L1 到 L2 的系数差是 0.5，全表最大的一跳，这一节的答案基本决定了成绩。*
 
-- 自测模式为 `off / auto / generate / config`，当前默认是 `generate`。`generate` 在候选生成前从题目创建测试台；`auto` 只在模拟后端可用且候选通过静态门禁后按需创建；`config` 在静态门禁后请求结构化配置，由宿主校验、求值并确定性生成测试台。测试台一旦生成即冻结，同一修复链不得为了让候选通过而静默改变预期。
-- 静态门禁检查完整 module、支持的依赖形态、顶层和公开接口。通过后，配置了冻结测试台时执行预检、编译、展开、仿真和综合；没有测试台时只做 DUT 编译/展开/综合，明确标记功能未验证。
-- 仿真必须退出码正常、没有 ERROR/FATAL/CRITICAL WARNING、存在 WDB/VCD，并且测试台最终输出精确的 `FODEX_TB_PASS`。综合还拒绝空设计、黑盒和未经题目明确允许的锁存器。
+- 当前比赛流程不生成或执行自测台。Slang 与宿主静态门禁检查完整 module、支持的依赖形态、顶层、公开接口以及受支持的窄语义反模式；通过后只做 DUT 编译、展开和综合，并明确标记功能未验证。
+- Vivado 成功要求配置阶段完整执行、退出码为零、无阻断错误、源码/候选身份一致且必要产物存在；综合还拒绝空设计、黑盒和未经题目明确允许的锁存器。上述证据不能证明行为符合题意，独立开发 testbench 的结果必须与比赛运行时证据分开记录。
 - `NSTD-1`、`UCIO-1`、`CFGBVS-1` 在缺少板级约束的示例中保留为延期检查；其他严重 DRC 会阻止成功。流程不执行布局布线、位流生成或上板验证，时序只标记为 `not_verified`。
 
 #### 2026-10-10 饱和加法与倒计数终值脉冲静态门禁
@@ -334,7 +345,7 @@ HTTP / CLI
 - `agent.tools.rtl` 与 `agent.verification.rtl` 在既有静态 observation 边界内增加复位事件、时序/组合混合驱动、存储器同周期读写互斥、弹性缓冲、两项 FIFO 和重试控制等窄模式门禁。每条检查只有在题面明确包含对应合同且源码形态可可靠识别时才适用；同一候选的多项失败会聚合并沿既有修复路线回流，未命中不构成功能正确证明，也不替代解析器、形式验证或 Vivado。
 - 这轮扩展没有新增第二套验证入口：静态能力仍归属 `agent/tools/`，编排与 observation 仍归属 `agent/verification/`，solver 只负责阶段路由和模型投影，竞赛运行时知识仍位于 `skill/`。聚焦回归 186 项通过、3 项条件跳过；加载锁定依赖后完整 closeout 为 1032 项通过、27 项条件跳过，140 个模块边界/循环检查、30 份指南链接和 11 项 coding-agent Skill 同步检查均无错。本轮软件 closeout 未调用真实 Vivado。
 
-#### 2026-10-07 主干同步：配置式测试台工具
+#### 历史记录（已于 2026-10-17 从比赛运行时移除）：配置式测试台工具
 
 - **状态：项目公共能力已接入，历史真实 Vivado 证据已归档，真实模型与官方题集收益待验证。** `AGENT_SELFTEST=config` 允许模型返回结构化 assembly request，由主机端展开、校验、参考评估并生成 SystemVerilog 测试台。候选 RTL 不参与参考值计算，不能把 DUT 当作 oracle。
 - 职责分布在 `agent/tools/testbench/assembly.py`、`validate.py`、`evaluate.py`、`build.py` 及 schema，`agent/verification/selftest_config.py` 负责一次生成、冻结身份与验证交接。Runtime 只在静态门禁后请求配置，使用 20 s、1024 token 上限并为验证保留 60 s；同一修复链复用冻结的配置和测试台。配置失败不归因为候选错误，而是降级继续仅 DUT 验证；`off / auto / generate` 语义保持不变。
@@ -342,7 +353,7 @@ HTTP / CLI
 - `docs/testbench-tool.md` 记录了 Windows Vivado/XSim 2026.1 的历史验收：40 个独立验收用例中 22 个正常用例通过、18 个坏配置被拒绝，并且有正确链和单错误→修复链通过生产 `config` 路径的真实工具验证。这40个是验收用例而非40道题，不代表官方 L2/L3、真实模型收益或竞赛得分。
 - 2026-10-07 在 Linux、Python 3.10.12 上按 `requirements.txt` 的锁定依赖执行合并后全量软件回归：823 项通过、10 项条件跳过；120 个模块的边界/循环检查和 29 份指南的本地链接检查均无错。此轮未调用真实模型或 Vivado；系统预装的 `jsonschema 3.2.0` 不符合锁定的 `4.26.0`，因嵌套 schema 错误路径差异会使 6 个归因用例失败，本结果使用隔离的锁定依赖目录复核。
 
-#### 2026-10-09 主干拉取补漏：当题填空式配置接口
+#### 历史记录（已于 2026-10-17 从比赛运行时移除）：当题填空式配置接口
 
 - **状态：确定性接口和软件回归已验证，真实 14B 模型质量与官方题集收益待验证。** `agent/tools/testbench/form.py` 在不读取候选 RTL 的前提下，按题面接口方向、数量与标量约束筛出兼容的七类组装模板，并预填题面明确的角色、时钟/复位和字面参数。模型只填写仍未知的字段；唯一模板可省略 `type`，无法完整表达题意时返回 `unsupported`。
 - 填空回复先恢复为原有 assembly request，再经过既有展开、完整 schema/85 条语义门禁、独立参考求值、确定性测试台生成和冻结流程。宿主固定字段不能被模型覆盖，缺字段和未知字段会被拒绝；信号名不能代替复位语义，两路算术输入也始终显式填写，避免把端口名 `a/b` 或声明顺序误当作减法方向。旧组装请求与完整配置入口继续兼容。
@@ -371,6 +382,14 @@ HTTP / CLI
 | `rtl-experience-promotion` | 审核并发布后续运行使用的不可变知识快照 | 活动解题之外、显式授权 | 已提供严格校验、同目录对发布锁、父快照保护、原子写入、失败回滚和前后快照归档；全量 closeout 可把仓库中分别登记、预先审查的 design/error seeds 作为一次可回滚事务同步，普通候选的审核与保留题评价仍由外部流程完成 |
 
 ### 5.2 提炼过程
+
+#### 2026-10-17 全仓核对：专项指导与共享修复边界
+
+- **状态：接线与本地固定题集验证完成，正式比赛与泛化效果待验证。** 本次扫描以 `ccc56d6` 加当前工作树为快照，覆盖 `agent/`、全部 12 项运行时 Skill 及引用、服务/平台入口和既有测试证据。初始化、拆题、经验检索、选择发布、提取与解题外晋升已由现有章节覆盖；新增材料主要是下述专项指导、共享检查及 30 题真实工具对照。公共能力按项目事实记录，不据此认定个人独立贡献。
+- `rtl-candidate-generation` 新增 `packed_bcd_increment`、`serial_transmitter`、`handshake_timeout` 条件包；`stages.py` 只从原题肯定行为提取特征，`runtime_skills.py` 在生成和同链修复间共用最多两个包，不按题号读取判题器。已有序列、重试、弹性缓冲和 FIFO 包补强同拍公开输出、计数边界、脉冲默认与数据移动；生成/修复始终以原题接口和时序为准。
+- `rtl-static-check` 的新窄模式通过 `agent.verification.rtl.review_semantics` 接入原静态失败路线，覆盖符号右移、BCD、优先选择、Gray、新旧值影子、超时进度和串行首位等直接矛盾。未命中不是功能证明；复杂控制、宏、别名及未知数据流仍由后续工具与独立仿真判定。
+- `rtl-candidate-repair` 使用所有当前失败静态门禁的有界摘要。共享宿主可在绑定诊断与源码哈希后确定性修复非法十进制负数字面量；重复模型修复只允许在原轮次/时间内再重构一次，保留父身份和原题，不再投影失败实现，且不接受针对未投影父源码的 patch。它们同时作用于 off/on，不能把共享代码修复的收益全部归给 Skill 文本。
+- DUT-only 与完整流程共用核心 `latch_guard`：默认拒绝意外锁存器，仅原题明确要求电平敏感存储时允许；带位宽/极性修饰和否定作用域由共同特征识别处理。Windows bridge/worker 仅透传策略，不定义求解或判定政策。依据为相关单元/合同测试及 `tests/integration/test_candidate_latch_policy_vivado.py`；完整流程范围不扩展到时序收敛或硬件。
 
 *每条技能是从哪些失败样本中总结出来的。给出具体的失败现象（错误码、日志片段）比
 描述结论更有说服力。*
@@ -516,13 +535,22 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 
 **稳定性：** *pass@5 与 pass@1 的差值说明了什么？*
 
+#### 2026-10-17 补录：2026-10-16 冻结 30 题真实 Vivado 对照 r7
+
+- **状态：本地等价判题完成，非赛事官方成绩。** `Fodex-Fullscore-Comparison-20261016-v2-r7` 的 `completion.json` 与 `verification-summary.json` 均为 complete。30 道自拟/整理题在两臂前冻结，参考与测试台全部先达到 L3；固定 SiliconFlow `Qwen/Qwen3-14B`、非流式/非思考、temperature=0、top_p=1、最多 4 轮、4096 输出 token、720 秒单题预算、自测关闭，原生 Vivado 2026.1、器件 `xczu3eg-sbva484-1-e`。两臂合同仅 Skill mode 与合同自身哈希不同。
+- 按 L0/L1/L2/L3 的 0/0.2/0.7/1.0 系数折算：off 为 **21.6/30**（均值 0.72；20 L3、8 L1、2 L0），on 为 **30/30**（均值 1；30 L3），差值 **8.4 分**；两臂各 30 题，无排除、无未知。每题每臂一次有界 solve，内部修复仍计为同一 pass@1；没有 pass@5 样本。未运行原样官方 baseline，官方增益仍为空，第 6.2 节方案/官方基线表不据此填写。
+- 60 个 arm/task 对共保留 62 份实际工具执行记录；静态失败而未进入运行时 Vivado 的候选由维护入口补验原归档源码，不重新调用模型、不替换空发布结果或提升分数。独立裁判检查 120 个首版/最终阶段身份和 574 个产物引用，L3 仿真至少 2050 个检查点；逐题结果见第 12.2 节。
+- 真实模型调用 off/on 为 53/43 次，输入 token 40382/74908、输出 15744/11893，缺失用量均为 0；批次墙钟 1904.5/3090.25 秒，不含后续独立判题。调用减少但输入及墙钟增加，不能称为普遍成本下降；实际账单未知。
+- 历史真实工具 closeout：`python -B -m scripts.closeout run --require-vivado --no-runtime-experience-sync`，1166 项中 1145 通过、21 跳过。2026-10-17 提交前另运行关闭实时 Vivado 的 `python -B -m scripts.closeout run --no-runtime-experience-sync`，1166 项中 1121 通过、45 条条件跳过，故障审计 resolved=10、expected_fault_injection=73、pending=0；155 模块边界、30 指南链接及 11 coding Skill 同步检查通过。后一轮只证明软件回归，不能当成新模型或新 Vivado 实验。
+- 本题集曾用于分析失分并修订指导，不是未见保留集；其中序列包含明确 `1011` 合同的完整教学模板。30/30 只对这套冻结题集与配置成立，不证明对未见任务、其他模型或最终离线部署的泛化。
+
 [填写]
 
 ---
 
 ## 7. 复现说明
 
-当前仓库复现边界：`run.sh` 已连接 `agent.main`，`run_baseline.sh` 原样调用官方 `baseline.py`；但 `Dockerfile` 和 `model/MODEL.md` 仍为空，最终离线镜像、模型权重和推理服务启动方式尚未完成，不能声称交付包已可复现。
+当前仓库复现边界：`run.sh` 已连接 `agent.main`，`run_baseline.sh` 原样调用官方 `baseline.py`；`Dockerfile`、`manifest.json`、`model/MODEL.md` 与 `serve/` 已声明并接通锁定的 GGUF/llama.cpp ROCm 部署和异步 HTTP 服务。2026-10-19 本次同步只验证了软件合同，没有实际构建容器、下载/校验模型权重或启动 GPU 推理服务，因此仍不能把当前机器上的合并回归写成完整部署复现。
 
 ### 7.1 构建
 
@@ -543,27 +571,27 @@ python -X utf8 -B -m unittest tests.unit.test_context tests.unit.test_experience
 ./run_baseline.sh <input_dir> <output_dir>   # 基线，同一推理服务
 ```
 
-Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_URL`；真实验证还需选择 `FODEX_VIVADO_BACKEND=native|windows` 及相应 Vivado 路径。`AGENT_SKILLS=on/off` 控制运行时 Skill 与经验，`AGENT_SELFTEST=off/auto/generate/config` 独立控制测试台；其中 `config` 只让模型返回配置，测试台源码由宿主生成。两个开关均需重启运行后生效。`AGENT_CONTEXT_CHARS` 和 `AGENT_CONTEXT_TOKENS` 分别配置精确字符上限与保守输入 token 估计上限，默认均为 60000；`AGENT_GUIDANCE_CHARS` 可调整精简经验视图的总字符预算，默认 4000 且不能超过 `AGENT_CONTEXT_CHARS`。只检查无网络合同可设置 `LLM_BACKEND=mock`，但该模式故意不生成 RTL。
+Agent 可直接使用 manifest 的本地 llama.cpp 默认值，或显式配置 `MODEL_NAME/LLM_MODEL` 与可达的 `LLM_BASE_URL`；真实验证还需选择 `FODEX_VIVADO_BACKEND=native|windows` 及相应 Vivado 路径。`AGENT_SKILLS=on/off` 控制运行时 Skill 与经验，并需重新启动一次运行才改变冻结快照；旧 `AGENT_SELFTEST` 已无效。`AGENT_CONTEXT_CHARS`、`AGENT_CONTEXT_TOKENS` 与 `AGENT_MODEL_CONTEXT_TOKENS` 分别约束字符、保守输入估计和实际模型窗口，输出额度还按阶段 deadline、28 tokens/s 保守速率与输入余量收缩。只检查无网络合同可设置 `LLM_BACKEND=mock`，但该模式故意不生成 RTL。
 
-### 7.4 自测复现
+### 7.4 验证复现
 
 - 环境自检通过：[ ] 是 [ ] 否
 - 参考实现判到满级（`--reference`）：[ ] 是 [ ] 否
 - 报告中的分级结果可复现：[ ] 是 [ ] 否
 
-当前确认上述历史 159 项定向回归及本次 287 项完整软件回归可复现；官方分级结果尚不存在，因此后两项不能勾选为“是”。
+历史软件回归与第 6 节外部实验保留各自命令和哈希；当前比赛入口本身不运行自测台。官方分级结果尚不存在，因此不能把 DUT-only 或独立本地裁判结果勾选为官方“可复现”。
 
 ### 7.5 已知的环境依赖
 
 *断网沙箱中运行所需的一切都必须打进镜像。列出容易遗漏的项：权重路径、缓存目录、
 临时目录（注意工程文件不要落在网络存储上）、需要显式关闭的算子库等。*
 
-- 模型服务：`LLM_BASE_URL`、`MODEL_NAME/LLM_MODEL`；当前最终模型、权重和缓存位置未确定。
+- 模型服务：默认从 manifest 读取 Qwen3.8-27B Q4_K_M、权重身份、本地路径和 llama.cpp 参数；迁移机器后必须重新校验 17 GB 权重 SHA-256，并通过 `LLM_BASE_URL`、`MODEL_NAME/LLM_MODEL` 或显式 manifest 覆盖保持 Agent/基线一致。
 - 服务鉴权与健康：`FPGACHINA_TOKEN`，以及部署监控写入的新鲜 GPU 遥测文件；token 不传给 worker 环境。
 - Vivado 原生后端：`FODEX_VIVADO_ROOT` 或同一安装的 `vivado/xvlog/xelab/xsim` 在 `PATH`，目标器件和版本由 `FODEX_TARGET_PART`、`FODEX_REQUIRED_VIVADO_VERSION` 冻结。
 - WSL→Windows 后端：`FODEX_VIVADO_BACKEND=windows`、`FODEX_WINDOWS_PYTHON`、`FODEX_WINDOWS_VIVADO_ROOT`，并要求 WSL 互操作和 Windows Job Object 可用。
 - EDA 工作目录使用本地磁盘，通过 `EDA_TMP` 或请求私有临时目录提供；Vivado 产物和运行归档不得写入源码目录。
-- 当前 `Dockerfile` 为空，尚未验证断网环境中的模型权重、Python 运行时、Vivado 调用边界和缓存是否齐全。
+- 当前 Dockerfile 已固定基础镜像 digest、二进制 Python 依赖和运行文件白名单，权重以只读挂载提供；本地隔离打包检查已通过，但真实镜像构建、GPU 容器与 Vivado 容器验收仍未完成。
 
 ---
 
@@ -576,7 +604,7 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 | 题目类型 | 卡在哪一级 | 原因判断 |
 | -------- | ---------- | -------- |
 | 模型无法生成完整 module 或输出被截断 | L0 | 提取器拒绝残缺代码；当前只在额度内重新生成，最终可能发布空结果 |
-| 自生成或配置式测试台错误地否定正确 RTL | 可能停在 L1/L2 前 | 测试台在修复链中被冻结，能防止迎合 DUT；`config` 的期望值由不读取候选 RTL 的宿主参考求值生成，但模型提议的配置未经人工审核，配置对题意建模错误仍可导致误判 |
+| 候选能编译综合但行为不符合题意 | L1，无法据 DUT-only 结果证明 L2/L3 | 当前比赛路径不运行参考 testbench；Slang、静态窄门禁与综合只能发现部分结构/工具错误，复杂功能缺陷仍可能漏过 |
 | 依赖 include、外部存储初始化、IP 或自定义库的设计 | L0/L1 | 当前验证 API 只接受独立 `.v/.sv` 与 `.xdc`，缺少依赖清单机制 |
 | 需要真实板级约束、实现后时序或硬件行为确认 | L3 之后不可判定 | 当前只到行为仿真和综合，不执行实现、位流和上板 |
 
@@ -588,11 +616,17 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 | ---------- | -------- | -------- | ---------- |
 | 单纯增加模型输出 token（历史基线 Prob057） | 避免输出为空 | 8192 与 16000 token 都以 `finish_reason=length`、`content=None` 结束 | 模型把预算继续用于思考，问题不是简单的 token 上限不足；证据在官方 `baseline.py` 注释 |
 | 直接让旧 `verified` 经验进入新检索流程 | 立即复用 8 条历史经验 | 旧目录阶段全部被信任门禁排除，随后已从运行时目录删除 | 旧记录没有完成新策略要求的 `promoted` 审核；放宽状态会绕过证据、适用性与冲突检查 |
-| 工具/环境失败后继续修改 RTL | 希望靠下一轮恢复 | 设计上被修复门禁阻止 | 许可证、环境、取消和测试台问题不属于候选代码，继续改 RTL 会浪费 deadline 并污染失败归因 |
+| 工具/环境失败后继续修改 RTL | 希望靠下一轮恢复 | 设计上被修复门禁阻止 | 许可证、环境和取消问题不属于候选代码，继续改 RTL 会浪费 deadline 并污染失败归因 |
 
 *这一栏对后来者的价值高于成功案例。已知无效的路径能让别人少走弯路。*
 
 ### 8.3 方案的边界
+
+#### 2026-10-17 补录：零限值进度与工具异常恢复
+
+- **状态：已保留失败并验证有界修复/恢复。** t30 曾在运行中的 live limit 变为零时把 elapsed 清零，违反完成后保留进度。核心检查仅拒绝明确 busy/零限值终止分支中可证明的清零；反馈区分 ack/零限值保持与非零完成沿发布 elapsed+1。重复候选重构还须重新核对原题同步/异步复位、优先级和终止更新，不能修掉影子状态却引入复位边沿错误。正反例在 `tests/unit/test_rtl_zero_timeout_retention.py` 和独立真实工具控制中保留。
+- r7 第一次判题的 on/t14 仿真已通过 2050 检查，但综合进程以 `0xC0000005` 退出，on 当时为 29.7/30。原失败日志与七份首轮汇总原样归档；对两臂统一执行一次 `--retry-non-l3`，不修改候选、参考、测试台、器件、版本或评分，也不重采样模型，只有 on/t14 最终从 L2 变为 L3。恢复后的 30/30 有新全流程证据，原失败没有被覆盖为成功；工具崩溃的内在根因仍未确认。
+- 题集开发中曾发现随机生成器在每个输入调用都重新传 seed，导致输入不变；当前只初始化一次随机流，并穷举小输入空间，使用恒零 XOR 与二进制 BCD 等错误变体检验裁判拒绝能力。旧刺激版本的结果不能与 v2 混为同一受控实验；本轮 r7 前已经重新冻结并验证全部 30 个 fixture。
 
 *在什么条件下这套方案会失效？换一个题目分布、换一个模型、换一个显存预算，哪一部分
 最先崩掉？*
@@ -606,8 +640,8 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 
 - 当前题目拆解主要依靠确定性文本提取，复杂波形/表格语义的完整解析能力仍有限。
 - 设计正式经验库当前有两条经审核晋升的条目；错误正式经验库有三条，分别限定于 Vivado 2026.1 的 `VRFC 10-4982` 声明/语句语法、ANSI 端口重复声明（Vivado `VRFC 10-9336` 或 Fodex 静态门禁）及 `VRFC 10-1280` 过程赋值目标类型错误。软件回归与审查记录证明目录能被加载、硬条件匹配和门禁发布，但尚未建立这些经验在正式题集上的独立增益结论。
-- 自测接口尚未把题目 XDC/时钟约束完整传入候选验证；底层完整 Vivado 流程支持 XDC，但运行时接线仍需补齐。
-- 已用远端 Qwen3-14B 完成早期 DashScope 四题复位消融，并用硅基流动 `Qwen/Qwen3-14B` 完成四题多类型 Skill 消融及独立 Vivado 裁判；两者都只是小样本本地实验，最终模型、量化、本地离线推理服务、完整题集和官方评分仍未完成，也不能代表最终 GPU/镜像环境。
+- 当前比赛运行时只有 DUT-only 验证；底层开发完整流程可显式接收 testbench/XDC，但不能据此宣称比赛求解具备功能或时序验证。
+- 已用远端 Qwen3-14B 完成早期小样本 Skill 消融及独立 Vivado 裁判；当前打包方案改为 Qwen3.8-27B Q4_K_M 与 llama.cpp，模型/权重配置虽已冻结并只读核对，目标容器、完整题集和官方评分仍未完成，早期结果不能代表最终 GPU/镜像环境。
 - 后续十二题和全新九题消融扩大了状态型任务覆盖，但主要裁判仍是冻结的本地源码 rubric；十二题中的一题还因 Icarus Verilog 11.0 不支持合法 `inside` 语法而排除。新增静态门禁只识别受测试覆盖的窄源码形态，复杂别名、嵌套控制、参数化存储结构和等价但不同写法仍可能漏检；这些实验不能替代真实 Vivado、参考 testbench 或官方评分。
 - Windows 桥接依赖 WSL 互操作、Windows Python 和本地 Vivado；原生 Linux Vivado 仅做过选择逻辑测试，未有实机记录。
 - 经验晋升已有独立存储发布入口；全量 closeout 能把源码库中分别登记、预先审查的受限 design/error seeds 作为一次可回滚事务同步，但尚无自动设计质量/因果审核、普通 candidate 晋升或重复经验语义合并。运行内候选仍不能自动改变后续知识库；跨目录事务也不宣称进程强制终止时具备文件系统级原子性。
@@ -633,15 +667,15 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 
 - 已完成：单题 CLI、HTTP 服务、可替换模型边界、阶段化求解、可独立关闭的运行时 Skill/经验路径、候选修复、Vivado 验证、证据归档、严格/显式未验证发布、运行内经验提取以及原生/Windows 后端组合。
 - 已验证到的范围：离线控制流与合同回归；项目历史记录中的 Windows Vivado 2026.1 完整流程和 WSL→Windows 桥接。
-- 未完成：最终模型与离线镜像、完整题集 Agent/基线对照、官方等级/增益、普通经验候选的审核与保留题评价自动化、更广泛且有题集收益证据的精选经验、自测约束传递和硬件级验证。
+- 未完成：目标平台离线镜像与全链路验收、完整题集 Agent/基线对照、官方等级/增益、普通经验候选的审核与保留题评价自动化、更广泛且有题集收益证据的精选经验、独立功能 oracle 和硬件级验证。
 
 ### 10.2 后续改进方向
 
 *如果再给一个月，先做哪一件？依据是什么？*
 
-1. 固定最终模型、量化和推理服务，补齐 `model/MODEL.md` 与 Docker 离线依赖，并用健康检查验证实际模型和显存。
-2. 在同一模型/题集/参数和自测模式下分别运行 `AGENT_SKILLS=on`、`AGENT_SKILLS=off` 与原样 baseline，统计 L0～L3、pass@1/pass@5、墙钟、模型调用次数和修复收益。
-3. 优先处理自生成测试台误判：为关键题型增加独立参考模型或性质检查，并把测试台来源和覆盖范围带入选择证据。
+1. 在目标平台构建并运行当前 Docker/llama.cpp 方案，用健康检查、权重哈希和题集峰值验证模型、显存、Vivado 与临时目录边界。
+2. 在同一模型、题集和参数下分别运行 `AGENT_SKILLS=on`、`AGENT_SKILLS=off` 与原样 baseline，统计 L0～L3、pass@1/pass@5、墙钟、模型调用次数和修复收益。
+3. 在比赛运行时之外建立独立参考模型或性质检查作为评价 oracle，严格与 DUT-only 发布证据分离，避免把本地功能判题冒充官方等级。
 4. 接通题目约束到运行时验证计划，明确时钟、器件和 XDC 的来源，避免固定 5 ns 或开发示例器件污染比赛结论。
 5. 在现有解题外存储发布器之上补齐经验审核、重复项合并和 held-out 评价；只从可追溯的新证据重新整理条目，再比较无经验、仅错误经验和错误+设计经验。
 
@@ -670,16 +704,13 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 - `agent/context/observation.py`：完整失败 observation 到修复模型因果字段的投影。
 - `agent/context/runtime_skills.py`：12 项运行时 Skill 固定白名单、完整文件身份和生成/修复模型段投影。
 - `agent/context/prompts.py`：原始需求、阶段 Skill、候选、观测和有界指导的提示词组装。
-- `agent/tools/rtl.py`、`agent/verification/rtl.py`：保守源码/接口门禁，以及按明确题目特征启用的饱和加法宽度和倒计数终值脉冲反模式检查。
+- `agent/tools/slang.py`、`slang_worker.py`、`rtl_structure.py`：隔离的 Slang 编译/诊断入口、源码结构与位置绑定；`agent/tools/rtl.py`、`agent/verification/rtl.py`：保守源码/接口及窄语义门禁。
 - `agent/run/context_metrics.py`：实际提示词分段的字符、UTF-8 字节、哈希及服务端 token 用量清单。
-- `agent/run/artifacts.py`：不可变候选及验证证据、哈希复核和最终选择。
+- `agent/run/artifacts.py`：不可变候选及验证证据和哈希复核；`agent/solver/selection.py`、`agent/run/publication.py`：确定性选择、发布完整性检查与取消恢复。
 - `agent/run/experience_review.py`：所有比赛 Agent 入口共用的 post-solve 候选复核、跨运行去重、版本化审查目录和失败回滚。
-- `agent/tools/testbench/`：配置式测试台的 assembly 展开、结构/语义校验、独立参考评估和 SystemVerilog 生成。
-- `agent/tools/testbench/form.py`：按当题接口裁剪模板、冻结明确事实并把模型填空恢复为既有 assembly request。
-- `agent/tools/repair/declarations.py`、`agent/verification/repair.py`：绑定编译证据的确定性声明修复提案及候选准入边界。
-- `agent/verification/selftest_config.py`：有界的单次配置生成、冻结身份与修复链复用交接。
-- `agent/tools/vivado/flow.py`：预检、编译、展开、仿真、综合和 DRC 判定。
-- `serve/service.py`、`serve/job.py`：请求隔离、基线/Agent 分发、deadline 和进程组清理。
+- `agent/tools/repair/declarations.py`、`literals.py`、`agent/verification/repair.py`：绑定编译/静态证据的确定性声明与负数字面量修复，以及候选准入边界。
+- `agent/tools/vivado/flow.py`：比赛 DUT-only 的预检、编译、展开、综合和 DRC 判定，并保留显式开发验证能力。
+- `serve/service.py`、`serve/job.py`：请求隔离、异步任务队列、基线/Agent 分发、deadline 和进程组清理；`serve/llamacpp.py`、`start.sh`：manifest 驱动的本地模型启动、复用与显存监管。
 - `adapter/windows/bridge.py`、`worker.py`：WSL→Windows 传输、证据校验、心跳租约和 Job Object。
 - `scripts/experience_catalog.py`：解题外审核结果的并发保护、原子发布、仓库审查 design/error seeds 的联合预检与可回滚同步，以及前后快照归档。
 - `scripts/experience_candidates.py`：人工重收集和检查统一候选审查库的薄命令入口。
@@ -691,7 +722,27 @@ Agent 运行前至少需要配置 `MODEL_NAME/LLM_MODEL` 和可达的 `LLM_BASE_
 
 *逐题的级别表，或指向方案包中结果文件的路径。*
 
+2026-10-16 r7 的最终系数分（非正式比赛成绩；题号对应冻结报告的完整 task ID）：
+
+| 题号 | off | on | 题号 | off | on | 题号 | off | on |
+| --- | ---: | ---: | --- | ---: | ---: | --- | ---: | ---: |
+| t01 | 1 | 1 | t11 | 0.2 | 1 | t21 | 0 | 1 |
+| t02 | 1 | 1 | t12 | 1 | 1 | t22 | 1 | 1 |
+| t03 | 1 | 1 | t13 | 1 | 1 | t23 | 1 | 1 |
+| t04 | 1 | 1 | t14 | 1 | 1 | t24 | 1 | 1 |
+| t05 | 0.2 | 1 | t15 | 0.2 | 1 | t25 | 0.2 | 1 |
+| t06 | 1 | 1 | t16 | 1 | 1 | t26 | 0 | 1 |
+| t07 | 1 | 1 | t17 | 1 | 1 | t27 | 1 | 1 |
+| t08 | 1 | 1 | t18 | 1 | 1 | t28 | 1 | 1 |
+| t09 | 0.2 | 1 | t19 | 1 | 1 | t29 | 1 | 1 |
+| t10 | 0.2 | 1 | t20 | 0.2 | 1 | t30 | 0.2 | 1 |
+
+总分 off **21.6/30**，on **30/30**。首版/最终等级、完整 task ID 与逐阶段证据索引保存在外部实验根的 `skill-on/skill-comparison.md`、两臂 `grading-manifest.json` 和 `independent-judge/*-judge-results.json`。
+
 ### 12.3 关键的运行记录
+
+- 30 题 r7 证据根标识：`Fodex-Fullscore-Comparison-20261016-v2-r7`；输入根标识：`Fodex-JudgeV2-Frozen30-20261015-r1`。题集哈希 `28a8884e351f0c4cc64f7056c4043548f46ed0ffb4590de32b0a10aec0ff4d8d`；102 文件源码冻结清单哈希 `b00b3fd31ad7a867fd52c2d3782d27e3d69be5f0f4ed44c307aa9c7da972ed31`；最终证据审计摘要 `21f8b340d544d52166c26d93e2674d928ee313abed07cb7ffbf64093b36989a8`。生成题包、参考、日志和工具产物不复制进源码目录；本机临时目录不是持久备份，移机复现须另行保管原归档。
+- 同输入工具恢复与首轮保全记录位于外部事故根的 `r7-t14-identical-input-replay-proof.json`、`r7-first-judge-pass/` 和 `r7-final-evidence-audit.json`；原 t14 异常报告哈希 `bf3dc8db02a1d8a38d58c080d8c0c9265e624a9545388e350b083a127a57ed9d`。安全会话已关闭，状态记录 `key_retained=false`，不保留或提交凭据。
 
 *最能说明问题的几段 `trace.jsonl` 摘录：一次成功的修复循环、一次失败的震荡。
 这些记录同时是工程质量项与作弊复核的依据。*

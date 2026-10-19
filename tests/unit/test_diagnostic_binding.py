@@ -71,7 +71,9 @@ class DiagnosticBindingTests(unittest.TestCase):
         self.assertNotIn("other.sv", content)
         payload = json.JSONDecoder().raw_decode(content.split(
             "(data; may include consequences of the primary error):\n", 1)[1])[0]
-        self.assertEqual([item["location"]["line"] for item in payload["diagnostics"]], [19, 23])
+        self.assertTrue(all("location" not in item for item in payload["diagnostics"]))
+        self.assertNotIn("solution.sv:19", content)
+        self.assertNotIn("solution.sv:23", content)
         self.assertEqual(payload["diagnostics"][1]["expected"], "4")
         self.assertEqual(payload["diagnostics"][1]["actual"], "9")
         lessons = [{"id": f"lesson-{number}", "kind": "error_lesson", "trust_state": "promoted",

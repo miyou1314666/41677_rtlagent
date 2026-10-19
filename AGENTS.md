@@ -30,8 +30,8 @@ exception and its consequences rather than hiding it behind another abstraction.
 
 - Team repository: https://github.com/miyou1314666/Fodex
 - Official competition repository: https://gitee.com/Vickyiii/rtlagent2026
-- Official interface: https://gitee.com/Vickyiii/rtlagent2026/blob/main/docs/API_CONTRACT.md
-- Official scoring: https://gitee.com/Vickyiii/rtlagent2026/blob/main/SCORING.md
+- Official interface: https://gitee.com/Vickyiii/rtlagent2026/blob/master/docs/API_CONTRACT.md
+- Official scoring: https://gitee.com/Vickyiii/rtlagent2026/blob/master/SCORING.md
 - Project navigation: [README.md](README.md).
 - System design: [architecture](docs/architecture.md).
 - Integration work: [migration plan](docs/migration-plan.md).
@@ -123,11 +123,18 @@ the repository, logs, reports or chat. Reuse the maintained test entry point.
 
 When the user asks to invoke the local or competition agent for a test without
 specifying an arm or protocol, default to a controlled `AGENT_SKILLS=off` then
-`AGENT_SKILLS=on` comparison. Freeze all other inputs and controls, and report
-`本地 Rubric 分（非官方）` as the primary score; official levels or strict-gate
-metrics are supplementary only when supported by their required evidence. Use
-the repository's `competition-agent-ablation` coding skill for the detailed
-procedure. An explicit user-selected protocol overrides this default.
+`AGENT_SKILLS=on` comparison over exactly 30 distinct tasks generated or curated
+and frozen before either arm. Freeze all other inputs and controls, and use the
+official RTL level conversion as the only score: L0=0, L1=0.2, L2=0.7, L3=1.0;
+the task-set score is the mean coefficient over scored tasks and capability is
+`30 * task-set score`. Count pass@1 only; list pass@5 separately when sampled.
+Exclude only official environment/fixture failures from the denominator, and
+leave scores null when hash-bound judge evidence is incomplete. Do not treat the
+Skill-off arm as the official baseline: official gain requires the unchanged
+competition `baseline.py`. Use the repository's `competition-agent-ablation`
+coding skill for the detailed procedure. Reports must show the total score out
+of 30 and every task's separate coefficient score. An explicit user-selected protocol
+overrides this default.
 
 Propose a rule change only for a demonstrated contradiction, obsolete assumption,
 or concrete correctness/maintenance problem. Cite the exact rule and evidence,

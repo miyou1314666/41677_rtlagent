@@ -5,10 +5,21 @@ import unittest
 from agent.solver.routing import next_stage
 from agent.solver.stages import static_observation
 from agent.tools.rtl import (
+    check_arithmetic_right_shift_signedness,
+    check_bcd_increment_encoding,
+    check_cleared_output_values,
     check_elastic_consume_first,
+    check_gray_uses_new_binary,
+    check_handshake_timeout_progress,
+    check_handshake_timeout_busy_hold,
+    check_handshake_timeout_limit_use,
     check_memory_read_write_exclusion,
     check_mixed_output_drivers,
+    check_one_cycle_done_pulse_clear,
+    check_priority_selection_encoding,
+    check_sequence_match_state_reachability,
     check_retry_attempt_bound,
+    check_retry_event_pulse_defaults,
     check_retry_idle_scope,
     check_retry_latched_limits,
     check_retry_public_state_ownership,
@@ -16,6 +27,10 @@ from agent.tools.rtl import (
     check_retry_terminal_wait_clear,
     check_retry_timeout_path,
     check_reset_event_control,
+    check_same_edge_next_shadow,
+    check_serial_transmitter_progress,
+    check_transparent_latch_structure,
+    check_uncommitted_next_state,
     check_retry_undriven_state,
     check_two_entry_fifo_structure,
 )
@@ -39,6 +54,563 @@ class StatefulHazardTests(unittest.TestCase):
         self.assertIsNone(check_reset_event_control(
             bad, prompt, "TopModule", []))
 
+        subjectless_prompt = (
+            "Use rising-edge updates and active-low synchronous reset.")
+        self.assertEqual(check_reset_event_control(
+            bad, subjectless_prompt, "TopModule", ["sequential"]).status,
+            "failed")
+        ambiguous = bad.replace(
+            "input logic clk, input logic rst_n,",
+            "input logic clk, input logic rst_n, input logic reset,")
+        self.assertIsNone(check_reset_event_control(
+            ambiguous, subjectless_prompt, "TopModule", ["sequential"]))
+
+    def test_unsigned_operand_requires_cast_for_arithmetic_right_shift(self):
+        prompt = (
+            "When right is one, shift right arithmetically by treating data "
+            "as signed two's complement.")
+        bad = (
+            "module TopModule(input logic [15:0] data, input logic [3:0] amount, "
+            "output logic [15:0] y);\n"
+            "always_comb y = data >>> amount;\nendmodule\n")
+        result = check_arithmetic_right_shift_signedness(
+            bad, prompt, "TopModule", ["arithmetic_signedness"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ARSHIFT-SIGNEDNESS-001")
+        good = bad.replace("data >>> amount", "$signed(data) >>> amount")
+        self.assertEqual(check_arithmetic_right_shift_signedness(
+            good, prompt, "TopModule", ["arithmetic_signedness"]).status,
+            "passed")
+        dual_mode_prompt = (
+            "When arithmetic_mode is zero, shift right logically with zero fill. "
+            "When it is one, shift right arithmetically by treating data as "
+            "signed two's complement.")
+        dual_mode = (
+            "module TopModule(input logic [15:0] data, input logic [3:0] amount, "
+            "input logic arithmetic_mode, output logic [15:0] y);\n"
+            "always_comb begin if (arithmetic_mode) "
+            "y = $signed(data) >>> amount; else y = data >>> amount; end\n"
+            "endmodule\n")
+        self.assertEqual(check_arithmetic_right_shift_signedness(
+            dual_mode, dual_mode_prompt, "TopModule",
+            ["arithmetic_signedness"]).status, "passed")
+        logical_only = (
+            "module TopModule(input logic [15:0] data, input logic [3:0] amount, "
+            "input logic arithmetic_mode, output logic [15:0] y);\n"
+            "always_comb begin if (!arithmetic_mode) y = data >> amount; "
+            "else y = (data >> amount) & 16'hffff; end\nendmodule\n")
+        missing_signed = check_arithmetic_right_shift_signedness(
+            logical_only, dual_mode_prompt, "TopModule",
+            ["arithmetic_signedness"])
+        self.assertEqual(missing_signed.status, "failed")
+        self.assertIn("no signed arithmetic shift", missing_signed.summary)
+        explicit_fill = logical_only.replace(
+            "(data >> amount) & 16'hffff",
+            "(data >> amount) | ({16{data[15]}} << (16-amount))")
+        self.assertEqual(check_arithmetic_right_shift_signedness(
+            explicit_fill, dual_mode_prompt, "TopModule",
+            ["arithmetic_signedness"]).status, "passed")
+        self.assertIsNone(check_arithmetic_right_shift_signedness(
+            bad, prompt, "TopModule", []))
+
+    def test_explicit_clear_contract_rejects_nonzero_aliased_output_state(self):
+        prompt = (
+            "Active-high synchronous reset has highest priority, followed by "
+            "clear; either clears have_value, minimum, and maximum.")
+        bad = """module TopModule(
+input logic clk, rst, clear,
+output logic have_value, output logic [7:0] minimum, maximum);
+logic [7:0] current_min, current_max;
+always_ff @(posedge clk) begin
+  if (rst) begin have_value <= 0; current_min <= 8'hff; current_max <= 0; end
+  else if (clear) begin have_value <= 0; current_min <= 8'hff; current_max <= 0; end
+end
+assign minimum = current_min;
+assign maximum = current_max;
+endmodule
+"""
+        result = check_cleared_output_values(
+            bad, prompt, "TopModule", ["sequential"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-CLEAR-VALUE-001")
+        self.assertIn("`current_min <= '0`", result.summary)
+        self.assertIn("all reset and clear branches", result.summary)
+        good = bad.replace("current_min <= 8'hff", "current_min <= 8'h00")
+        self.assertEqual(check_cleared_output_values(
+            good, prompt, "TopModule", ["sequential"]).status, "passed")
+        self.assertIsNone(check_cleared_output_values(
+            bad, prompt, "TopModule", []))
+
+    def test_same_edge_nonblocking_next_shadow_is_repairable(self):
+        prompt = (
+            "On each enabled rising edge, increment count and update the output "
+            "to the new value.")
+        bad = (
+            "module TopModule(input logic clk, input logic en, "
+            "output logic [7:0] count);\n"
+            "logic [7:0] count_next;\n"
+            "always_ff @(posedge clk) begin if (en) begin "
+            "count_next <= count + 1'b1; count <= count_next; end end\n"
+            "endmodule\n")
+        result = check_same_edge_next_shadow(
+            bad, prompt, "TopModule", ["sequential"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-NBA-NEXT-SHADOW-001")
+        good = bad.replace(
+            "count_next <= count + 1'b1; count <= count_next;",
+            "count <= count + 1'b1;")
+        self.assertEqual(check_same_edge_next_shadow(
+            good, prompt, "TopModule", ["sequential"]).status, "passed")
+        pipeline_prompt = prompt + " The required pipeline latency is one cycle."
+        self.assertIsNone(check_same_edge_next_shadow(
+            bad, pipeline_prompt, "TopModule", ["sequential"]))
+
+        aliased = (
+            "module TopModule(input logic clk, input logic en, output logic q);\n"
+            "logic current_q, next_q; assign q = current_q;\n"
+            "always_ff @(posedge clk) begin if (en) begin "
+            "next_q <= ~current_q; current_q <= next_q; end end\n"
+            "endmodule\n")
+        alias_result = check_same_edge_next_shadow(
+            aliased, prompt, "TopModule", ["sequential"])
+        self.assertEqual(alias_result.status, "failed")
+        self.assertIn("state `current_q <= next_q`", alias_result.summary)
+        controller_prompt = (
+            "All updates are on rising clk with active-high synchronous reset.")
+        controller = (
+            "module TopModule(input logic clk, output logic [3:0] state);\n"
+            "logic [3:0] next_state;\nalways_ff @(posedge clk) begin "
+            "next_state <= 4'b0010; state <= next_state; end\nendmodule\n")
+        self.assertEqual(check_same_edge_next_shadow(
+            controller, controller_prompt, "TopModule", ["sequential"]).status,
+            "failed")
+
+    def test_transparent_latch_rejects_edge_triggered_gate_substitution(self):
+        prompt = (
+            "Implement an active-high transparent eight-bit latch with an "
+            "active-low asynchronous reset. Use level-sensitive storage, not an "
+            "edge-triggered flip-flop.")
+        bad = (
+            "module TopModule(input logic rst_n, gate, input logic [7:0] d, "
+            "output logic [7:0] q);\n"
+            "always @(posedge gate or negedge rst_n) begin "
+            "if (!rst_n) q <= '0; else q <= d; end\nendmodule\n")
+        result = check_transparent_latch_structure(
+            bad, prompt, ["level_sensitive_storage"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-LATCH-EDGE-001")
+        self.assertIn("`always_latch` without an event control", result.summary)
+        good = bad.replace(
+            "always @(posedge gate or negedge rst_n) begin if (!rst_n) q <= '0; else q <= d;",
+            "always_latch begin if (!rst_n) q <= '0; else if (gate) q <= d;")
+        self.assertEqual(
+            check_transparent_latch_structure(
+                good, prompt, ["level_sensitive_storage"]).status, "passed")
+        generic = good.replace(
+            "always_latch", "always @(rst_n or gate or d)")
+        self.assertEqual(
+            check_transparent_latch_structure(
+                generic, prompt, ["level_sensitive_storage"]).status, "passed")
+        self.assertIsNone(check_transparent_latch_structure(
+            bad, "Implement an edge-triggered register.", []))
+
+    def test_fsm_next_state_must_be_committed(self):
+        bad = """module TopModule(input logic clk, start, output logic busy);
+typedef enum logic {IDLE, ACTIVE} state_t;
+state_t state, next_state;
+always_ff @(posedge clk) begin
+  if (!start) state <= IDLE;
+  else begin
+    next_state = state;
+    if (state == IDLE) next_state = ACTIVE;
+  end
+end
+assign busy = state == ACTIVE;
+endmodule
+"""
+        result = check_uncommitted_next_state(bad, ["sequential"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-NEXT-STATE-COMMIT-001")
+        self.assertIn("`state <= next_state`", result.summary)
+        good = bad.replace("else begin", "else begin\n    state <= next_state;")
+        self.assertEqual(check_uncommitted_next_state(
+            good, ["sequential"]).status, "passed")
+        self.assertIsNone(check_uncommitted_next_state(bad, []))
+
+    def test_one_cycle_done_pulse_requires_default_and_no_late_overwrite(self):
+        prompt = (
+            "Assert done_pulse for one cycle. Clear done_pulse on every other "
+            "non-reset edge.")
+        sticky = """module TopModule(input logic clk, rst, start,
+output logic busy, done_pulse);
+logic busy_reg, done_reg;
+always_ff @(posedge clk) begin
+  if (rst) begin busy_reg<=0; done_reg<=0; end
+  else begin
+    if (busy_reg) begin busy_reg<=0; done_reg<=1; end
+    else begin if (start) begin busy_reg<=1; done_reg<=0; end end
+  end
+end
+assign busy=busy_reg; assign done_pulse=done_reg;
+endmodule
+"""
+        result = check_one_cycle_done_pulse_clear(
+            sticky, prompt, "TopModule")
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-DONE-PULSE-CLEAR-001")
+        cleared = sticky.replace(
+            "else begin\n    if (busy_reg)",
+            "else begin\n    done_reg<=0;\n    if (busy_reg)")
+        self.assertEqual(check_one_cycle_done_pulse_clear(
+            cleared, prompt, "TopModule").status, "passed")
+        overwritten = """module TopModule(input logic clk, rst, finish,
+output logic done_pulse);
+always_ff @(posedge clk) begin
+ if(rst) done_pulse<=0; else begin
+  done_pulse<=0;
+  if(finish) begin done_pulse<=1; end
+  if(finish) begin done_pulse<=0; end
+ end
+end
+endmodule
+"""
+        overwritten_result = check_one_cycle_done_pulse_clear(
+            overwritten, prompt, "TopModule")
+        self.assertEqual(overwritten_result.status, "failed")
+        self.assertEqual(overwritten_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-DONE-PULSE-OVERWRITE-001")
+
+    def test_timeout_uses_same_next_elapsed_value_for_output_and_decision(self):
+        prompt = (
+            "Without ack, when the next elapsed value would equal timeout_limit, "
+            "complete on that edge and update elapsed.")
+        bad = """module TopModule(input logic clk, input logic [7:0] timeout_limit,
+output logic [7:0] elapsed);
+logic [7:0] elapsed_reg, timeout_counter;
+always_ff @(posedge clk) begin
+ if(timeout_counter == timeout_limit) elapsed_reg <= elapsed_reg;
+ else begin timeout_counter <= timeout_counter + 1; elapsed_reg <= timeout_counter; end
+end
+assign elapsed=elapsed_reg;
+endmodule
+"""
+        result = check_handshake_timeout_progress(
+            bad, prompt, "TopModule")
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-NEXT-ELAPSED-001")
+        self.assertIn("elapsed_reg + 1'b1", result.summary)
+        good = bad.replace(
+            "timeout_counter <= timeout_counter + 1; elapsed_reg <= timeout_counter;",
+            "elapsed_reg <= elapsed_reg + 1'b1;")
+        self.assertEqual(check_handshake_timeout_progress(
+            good, prompt, "TopModule").status, "passed")
+        held = bad.replace(
+            "timeout_counter <= timeout_counter + 1; elapsed_reg <= timeout_counter;",
+            "timeout_counter <= timeout_counter - 1; elapsed_reg <= elapsed_reg;")
+        held_result = check_handshake_timeout_progress(
+            held, prompt, "TopModule")
+        self.assertEqual(held_result.status, "failed")
+        self.assertEqual(held_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-ELAPSED-HOLD-001")
+        old_elapsed = bad.replace(
+            "timeout_counter <= timeout_counter + 1; elapsed_reg <= timeout_counter;",
+            "elapsed_reg <= elapsed_reg + 1'b1;").replace(
+                "timeout_counter == timeout_limit", "elapsed_reg == timeout_limit")
+        old_result = check_handshake_timeout_progress(
+            old_elapsed, prompt, "TopModule")
+        self.assertEqual(old_result.status, "failed")
+        self.assertEqual(old_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-OLD-ELAPSED-001")
+
+    def test_serial_transmitter_launches_current_data_and_drives_index(self):
+        prompt = (
+            "Accepting start captures data and immediately presents data[0]. "
+            "While busy, present one captured bit per cycle in LSB-first order.")
+        bad = """module TopModule(input logic clk, start, input logic [7:0] data,
+output logic tx, busy, done_pulse);
+logic [7:0] data_reg; logic [3:0] bit_index; logic tx_reg;
+always_ff @(posedge clk) begin
+ if(start) begin data_reg <= data; tx_reg <= data_reg[bit_index]; busy <= 1; end
+ else if(busy) tx_reg <= data_reg[bit_index];
+end
+assign tx=tx_reg;
+endmodule
+"""
+        old_payload = check_serial_transmitter_progress(
+            bad, prompt, "TopModule")
+        self.assertEqual(old_payload.status, "failed")
+        self.assertEqual(old_payload.evidence["diagnostic_code"],
+                         "FODEX-STATIC-SERIAL-OLD-PAYLOAD-001")
+        comb_alias = bad.replace("assign tx=tx_reg;", "always_comb tx=tx_reg;")
+        self.assertEqual(check_serial_transmitter_progress(
+            comb_alias, prompt, "TopModule").evidence["diagnostic_code"],
+            "FODEX-STATIC-SERIAL-OLD-PAYLOAD-001")
+        undriven = bad.replace(
+            "data_reg <= data; tx_reg <= data_reg[bit_index];",
+            "data_reg <= data; tx_reg <= data[0];")
+        undriven_result = check_serial_transmitter_progress(
+            undriven, prompt, "TopModule")
+        self.assertEqual(undriven_result.status, "failed")
+        self.assertEqual(undriven_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-SERIAL-INDEX-UNDRIVEN-001")
+        good = undriven.replace(
+            "data_reg <= data; tx_reg <= data[0];",
+            "data_reg <= data; tx_reg <= data[0]; bit_index <= 1;").replace(
+                "else if(busy) tx_reg <= data_reg[bit_index];",
+                "else if(busy) begin tx_reg <= data_reg[bit_index]; "
+                "bit_index <= bit_index + 1'b1; end")
+        self.assertEqual(check_serial_transmitter_progress(
+            good, prompt, "TopModule").status, "passed")
+        self.assertIsNone(check_serial_transmitter_progress(
+            bad, "Send bytes in parallel.", "TopModule"))
+
+    def test_timeout_rejects_old_increment_shadow_and_premature_busy_clear(self):
+        prompt = (
+            "While busy, ignore start. Complete when the next elapsed value "
+            "would equal timeout_limit, with ack priority.")
+        bad = """module TopModule(input logic clk, rst, start, ack,
+input logic [7:0] timeout_limit, output logic busy, done_pulse, success,
+output logic [7:0] elapsed);
+logic [7:0] elapsed_reg;
+always_ff @(posedge clk) begin
+ if(rst) begin busy<=0; done_pulse<=0; success<=0; elapsed<=0; end
+ else begin
+  busy<=0; done_pulse<=0;
+  if(!busy) begin if(start) begin busy<=1; elapsed<=0; success<=0; end end
+  else begin
+   if(ack) begin busy<=0; done_pulse<=1; success<=1; end
+   else if(timeout_limit==0) begin busy<=0; done_pulse<=1; success<=0; end
+   else begin
+    elapsed_reg<=elapsed+1'b1;
+    if(elapsed_reg+1'b1==timeout_limit) begin busy<=0; done_pulse<=1; success<=0; end
+    else begin elapsed<=elapsed_reg; end
+   end
+  end
+ end
+end
+endmodule
+"""
+        shadow = check_handshake_timeout_progress(bad, prompt, "TopModule")
+        self.assertEqual(shadow.status, "failed")
+        self.assertEqual(shadow.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-NEXT-ELAPSED-001")
+        hold = check_handshake_timeout_busy_hold(bad, prompt, "TopModule")
+        self.assertEqual(hold.status, "failed")
+        self.assertEqual(hold.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-BUSY-HOLD-001")
+        good = bad.replace("busy<=0; done_pulse<=0;\n  if(!busy)",
+                           "done_pulse<=0;\n  if(!busy)").replace(
+            "elapsed_reg<=elapsed+1'b1;", "elapsed<=elapsed+1'b1;").replace(
+                "if(elapsed_reg+1'b1==timeout_limit)",
+                "if(elapsed+1'b1==timeout_limit)").replace(
+                    "else begin elapsed<=elapsed_reg; end", "")
+        self.assertEqual(check_handshake_timeout_progress(
+            good, prompt, "TopModule").status, "passed")
+        self.assertEqual(check_handshake_timeout_busy_hold(
+            good, prompt, "TopModule").status, "passed")
+        explicit_keep = bad.replace("else begin\n   if(ack)",
+                                    "else begin busy<=1;\n   if(ack)")
+        self.assertEqual(check_handshake_timeout_busy_hold(
+            explicit_keep, prompt, "TopModule").status, "passed")
+
+    def test_timeout_zero_based_counter_mirror_is_old_in_either_source_order(self):
+        prompt = "Complete when the next elapsed value would equal timeout_limit."
+        source = """module TopModule(input logic clk, start, busy,
+input logic [7:0] timeout_limit, output logic [7:0] elapsed);
+logic [7:0] elapsed_reg;
+always_ff @(posedge clk) begin
+ elapsed <= elapsed_reg;
+ if(start) begin elapsed_reg <= 0; end
+ else if(busy) begin elapsed_reg <= elapsed_reg + 1; end
+end
+endmodule
+"""
+        result = check_handshake_timeout_progress(source, prompt, "TopModule")
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-NEXT-ELAPSED-001")
+        # A lookahead counter starts at one, not zero: this narrow rule does not
+        # reject that potentially equivalent encoding without behavioral proof.
+        ahead = source.replace("elapsed_reg <= 0", "elapsed_reg <= 1")
+        self.assertEqual(check_handshake_timeout_progress(
+            ahead, prompt, "TopModule").status, "passed")
+
+    def test_timeout_limit_only_zero_tests_cannot_implement_nonzero_deadlines(self):
+        prompt = "Complete when the next elapsed value would equal timeout_limit."
+        source = """module TopModule(input logic clk, input logic [7:0] timeout_limit,
+output logic [7:0] elapsed, output logic done_pulse);
+logic [7:0] limit_copy, limit_alias;
+assign limit_alias=limit_copy;
+always_ff @(posedge clk) begin
+ limit_copy<=timeout_limit;
+ if(limit_alias==8'd0) begin done_pulse<=1; end
+ else begin elapsed<=elapsed+1'b1; end
+end
+endmodule
+"""
+        missing = check_handshake_timeout_limit_use(source, prompt, "TopModule")
+        self.assertEqual(missing.status, "failed")
+        self.assertEqual(missing.evidence["diagnostic_code"],
+                         "FODEX-STATIC-TIMEOUT-NONZERO-PATH-001")
+        for decision in ("elapsed+1'b1==limit_alias", "elapsed<timeout_limit"):
+            good = source.replace("elapsed<=elapsed+1'b1;",
+                                  "elapsed<=elapsed+1'b1; if(" + decision
+                                  + ") begin done_pulse<=1; end")
+            self.assertEqual(check_handshake_timeout_limit_use(
+                good, prompt, "TopModule").status, "passed")
+
+    def test_bcd_binary_increment_and_invalid_carry_are_repairable(self):
+        prompt = (
+            "Treat bcd[7:4] and bcd[3:0] as decimal tens and ones. If either "
+            "digit is greater than 9, output 00 and clear carry. 09 becomes 10.")
+        bad = """module TopModule(
+input logic [7:0] bcd, input logic enable,
+output logic [7:0] next_bcd, output logic carry);
+always_comb begin
+  carry = 0;
+  if (bcd[7:4] > 9 || bcd[3:0] > 9) begin next_bcd = 0; carry = 1; end
+  else if (enable) next_bcd = bcd + 1;
+  else next_bcd = bcd;
+end
+endmodule
+"""
+        invalid = check_bcd_increment_encoding(
+            bad, prompt, "TopModule", ["combinational"])
+        self.assertEqual(invalid.status, "failed")
+        self.assertEqual(invalid.evidence["diagnostic_code"],
+                         "FODEX-STATIC-BCD-INVALID-CARRY-001")
+        binary_only = bad.replace("carry = 1", "carry = 0")
+        binary = check_bcd_increment_encoding(
+            binary_only, prompt, "TopModule", ["combinational"])
+        self.assertEqual(binary.status, "failed")
+        self.assertEqual(binary.evidence["diagnostic_code"],
+                         "FODEX-STATIC-BCD-BINARY-INCREMENT-001")
+        good = """module TopModule(
+input logic [7:0] bcd, input logic enable,
+output logic [7:0] next_bcd, output logic carry);
+always_comb begin
+  next_bcd = bcd; carry = 0;
+  if (bcd[7:4] > 9 || bcd[3:0] > 9) next_bcd = 0;
+  else if (enable && bcd == 8'h99) begin next_bcd = 0; carry = 1; end
+  else if (enable && bcd[3:0] == 9) begin
+    next_bcd[7:4] = bcd[7:4] + 1; next_bcd[3:0] = 0;
+  end else if (enable) next_bcd[3:0] = bcd[3:0] + 1;
+end
+endmodule
+"""
+        self.assertEqual(check_bcd_increment_encoding(
+            good, prompt, "TopModule", ["combinational"]).status, "passed")
+        self.assertIsNone(check_bcd_increment_encoding(
+            bad, prompt, "TopModule", []))
+
+    def test_gray_must_use_same_edge_new_binary_value(self):
+        prompt = (
+            "Increment binary and update gray to the reflected Gray encoding "
+            "of the new binary value.")
+        bad = """module TopModule(input logic clk, en,
+output logic [3:0] binary, gray);
+logic [3:0] next_binary;
+always_ff @(posedge clk) begin if (en) begin
+  next_binary = binary + 1; binary <= next_binary;
+  gray <= binary ^ (binary >> 1);
+end end
+endmodule
+"""
+        result = check_gray_uses_new_binary(
+            bad, prompt, "TopModule", ["sequential"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-GRAY-OLD-BINARY-001")
+        good = bad.replace(
+            "gray <= binary ^ (binary >> 1)",
+            "gray <= next_binary ^ (next_binary >> 1)")
+        self.assertEqual(check_gray_uses_new_binary(
+            good, prompt, "TopModule", ["sequential"]).status, "passed")
+        self.assertIsNone(check_gray_uses_new_binary(
+            bad, prompt, "TopModule", []))
+
+    def test_priority_order_and_round_robin_encoding_are_repairable(self):
+        priority_prompt = (
+            "Implement a priority encoder. index is the highest numbered "
+            "asserted bit.")
+        priority_bad = (
+            "module TopModule(input logic [7:0] req, output logic [2:0] index);\n"
+            "always_comb begin index=7; if(req[6]) index=6; "
+            "if(req[5]) index=5; if(req[4]) index=4; end\nendmodule\n")
+        result = check_priority_selection_encoding(
+            priority_bad, priority_prompt, "TopModule", ["combinational"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-PRIORITY-ORDER-001")
+        priority_good = priority_bad.replace(
+            "if(req[5])", "else if(req[5])").replace(
+            "if(req[4])", "else if(req[4])")
+        self.assertEqual(check_priority_selection_encoding(
+            priority_good, priority_prompt, "TopModule", ["combinational"]).status,
+            "passed")
+        zero_fallback = (
+            "module TopModule(input logic [7:0] req, output logic [2:0] index);\n"
+            "always_comb begin index=7; if(req[7] == 1'b0) index=6; "
+            "if(req[6] == 1'b0) index=5; if(req[5] == 1'b0) index=4; end\n"
+            "endmodule\n")
+        zero_result = check_priority_selection_encoding(
+            zero_fallback, priority_prompt, "TopModule", ["combinational"])
+        self.assertEqual(zero_result.status, "failed")
+        self.assertIn("zero", zero_result.summary)
+
+        arbiter_prompt = (
+            "Search in cyclic order starting at the pointer. Move the pointer "
+            "to the requester immediately after the granted one.")
+        arbiter_bad = (
+            "module TopModule(input logic clk, input logic [3:0] request, "
+            "output logic [3:0] grant); logic [1:0] pointer; integer idx;\n"
+            "always_comb begin grant=0; idx=pointer; if(request[idx]) grant=idx; end\n"
+            "always_ff @(posedge clk) pointer <= pointer + 1'b1;\nendmodule\n")
+        arbiter = check_priority_selection_encoding(
+            arbiter_bad, arbiter_prompt, "TopModule", ["combinational"])
+        self.assertEqual(arbiter.status, "failed")
+        self.assertEqual(arbiter.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ROUND-ROBIN-SELECT-001")
+        self.assertIn("one-hot", arbiter.summary)
+        self.assertIn("selected requester", arbiter.summary)
+        self.assertIn("`pointer <= selected_idx + 1`", arbiter.summary)
+        fixed_priority = (
+            "module TopModule(input logic clk, input logic [3:0] request, "
+            "output logic [3:0] grant); logic [1:0] start_ptr, selected_idx; "
+            "integer idx;\n"
+            "always_comb begin grant=0; selected_idx=0; for(idx=0;idx<4;idx++) "
+            "if(request[idx]) begin grant[idx]=1; selected_idx=idx; break; end end\n"
+            "always_ff @(posedge clk) start_ptr <= selected_idx + 1'b1;\nendmodule\n")
+        fixed_result = check_priority_selection_encoding(
+            fixed_priority, arbiter_prompt, "TopModule", ["combinational"])
+        self.assertEqual(fixed_result.status, "failed")
+        self.assertEqual(fixed_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ROUND-ROBIN-POINTER-001")
+        self.assertIn("fixed priority", fixed_result.summary)
+        cyclic = fixed_priority.replace(
+            "request[idx]", "request[(start_ptr + idx) % 4]").replace(
+            "selected_idx=idx", "selected_idx=(start_ptr + idx) % 4")
+        self.assertEqual(check_priority_selection_encoding(
+            cyclic, arbiter_prompt, "TopModule", ["combinational"]).status,
+            "passed")
+        stale_wrap = cyclic.replace(
+            "start_ptr <= selected_idx + 1'b1;",
+            "begin start_ptr <= selected_idx + 1'b1; "
+            "if (start_ptr == 3) begin start_ptr <= 0; end end")
+        wrap_result = check_priority_selection_encoding(
+            stale_wrap, arbiter_prompt, "TopModule", ["combinational"])
+        self.assertEqual(wrap_result.status, "failed")
+        self.assertEqual(wrap_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-ROUND-ROBIN-WRAP-001")
+        self.assertIn("sampled-old", wrap_result.summary)
+
     def test_public_output_cannot_mix_continuous_and_procedural_drivers(self):
         bad = ("module TopModule(input logic clk, input logic d, output logic q);\n"
                "logic q_reg;\nalways_ff @(posedge clk) q <= d;\n"
@@ -60,6 +632,11 @@ class StatefulHazardTests(unittest.TestCase):
             "always_comb begin q = d; end\nendmodule\n")
         self.assertEqual(check_mixed_output_drivers(
             two_processes, "TopModule").status, "failed")
+        two_process_result = check_mixed_output_drivers(
+            two_processes, "TopModule")
+        self.assertIn("Signals have conflicting owners", two_process_result.summary)
+        self.assertIn("`q`", two_process_result.summary)
+        self.assertIn("one driver and one state owner", two_process_result.summary)
         aliased_two_processes = (
             "module TopModule(input logic clk, input logic d, output logic q);\n"
             "logic q_reg; assign q = q_reg;\n"
@@ -67,6 +644,16 @@ class StatefulHazardTests(unittest.TestCase):
             "always_comb begin q_reg = d; end\nendmodule\n")
         self.assertEqual(check_mixed_output_drivers(
             aliased_two_processes, "TopModule").status, "failed")
+        internal_two_processes = (
+            "module TopModule(input logic clk, d, output logic q);\n"
+            "logic state_reg; assign q=state_reg;\n"
+            "always_ff @(posedge clk) state_reg <= d;\n"
+            "always_comb state_reg = d;\nendmodule\n")
+        internal_result = check_mixed_output_drivers(
+            internal_two_processes, "TopModule")
+        self.assertEqual(internal_result.status, "failed")
+        self.assertIn("internal signal `state_reg`",
+                      internal_result.summary)
         repeated_self_assignments = (
             "module TopModule(input logic clk, input logic d, "
             "output logic q, output logic pulse);\n"
@@ -78,6 +665,86 @@ class StatefulHazardTests(unittest.TestCase):
         self.assertIn("`q`", aggregate.summary)
         self.assertIn("`pulse`", aggregate.summary)
         self.assertIn("every listed", aggregate.summary)
+
+    def test_sequence_match_state_must_be_assignable(self):
+        prompt = (
+            "Detect the accepted-bit sequence 1,0,1,1 with overlap. On enabled "
+            "edges retain the longest suffix that is also a prefix.")
+        bad = """module TopModule(
+input logic clk,rst,en,bit_in, output logic match_pulse);
+logic [3:0] state;
+always_ff @(posedge clk) begin
+  if (rst) begin state <= 4'b0000; match_pulse <= 1'b0; end
+  else if (en) begin
+    case (state)
+      4'b0000: begin if (bit_in) state <= 4'b1000; else state <= 4'b0000; match_pulse <= 0; end
+      4'b1000: begin if (bit_in) state <= 4'b0000; else state <= 4'b1000; match_pulse <= 0; end
+      4'b1001: begin state <= 4'b1011; match_pulse <= 1'b1; end
+      4'b1011: begin state <= 4'b0011; match_pulse <= 0; end
+      default: begin state <= 4'b0000; match_pulse <= 0; end
+    endcase
+  end else match_pulse <= 0;
+end
+endmodule
+"""
+        result = check_sequence_match_state_reachability(
+            bad, prompt, "TopModule", ["sequence_detector"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(
+            result.evidence["diagnostic_code"],
+            "FODEX-STATIC-SEQUENCE-UNREACHABLE-MATCH-001")
+        self.assertIn("only branch that asserts the match pulse", result.summary)
+
+        reachable = bad.replace(
+            "else state <= 4'b1000; match_pulse <= 0; end",
+            "else state <= 4'b1001; match_pulse <= 0; end", 1)
+        self.assertEqual(check_sequence_match_state_reachability(
+            reachable, prompt, "TopModule", ["sequence_detector"]).status,
+            "passed")
+
+        window = """module TopModule(
+input logic clk,rst,en,bit_in, output logic match_pulse);
+logic [2:0] history;
+always_ff @(posedge clk) begin
+  if (rst) begin history <= '0; match_pulse <= 0; end
+  else begin
+    match_pulse <= 0;
+    if (en) begin
+      match_pulse <= ({history, bit_in} == 4'b1011);
+      history <= {history[1:0], bit_in};
+    end
+  end
+end
+endmodule
+"""
+        self.assertEqual(check_sequence_match_state_reachability(
+            window, prompt, "TopModule", ["sequence_detector"]).status,
+            "passed")
+        self.assertIsNone(check_sequence_match_state_reachability(
+            bad, prompt, "TopModule", []))
+
+        delayed = """module TopModule(
+input logic clk,rst,en,bit_in, output logic match_pulse);
+logic [3:0] accepted_history;
+always_ff @(posedge clk) begin
+  if (rst) begin accepted_history <= 0; match_pulse <= 0; end
+  else begin
+    match_pulse <= 0;
+    if (en) begin
+      if (accepted_history == 4'b1011) begin match_pulse <= 1; end
+      accepted_history <= {accepted_history[2:0], bit_in};
+    end
+  end
+end
+endmodule
+"""
+        delayed_result = check_sequence_match_state_reachability(
+            delayed, prompt, "TopModule", ["sequence_detector"])
+        self.assertEqual(delayed_result.status, "failed")
+        self.assertEqual(
+            delayed_result.evidence["diagnostic_code"],
+            "FODEX-STATIC-SEQUENCE-MATCH-OMITS-CURRENT-001")
+        self.assertIn("later accepted edge", delayed_result.summary)
 
     def test_write_branch_cannot_suppress_independent_memory_read(self):
         prompt = ("Implement a synchronous read memory. If a legal read and write target "
@@ -400,6 +1067,25 @@ class StatefulHazardTests(unittest.TestCase):
                            "retry_count <= max_retries_latched")
         self.assertIsNone(check_retry_attempt_bound(
             good, prompt, ["retry_controller"]))
+        commuted = bad.replace(
+            "retry_count < max_retries_latched",
+            "retry_count < (3'd1 + max_retries_latched)")
+        self.assertIsNone(check_retry_attempt_bound(
+            commuted, prompt, ["retry_controller"]))
+        extra_retry = commuted.replace(
+            "retry_count < (3'd1 + max_retries_latched)",
+            "retry_count <= (3'd1 + max_retries_latched)")
+        extra_result = check_retry_attempt_bound(
+            extra_retry, prompt, ["retry_controller"])
+        self.assertEqual(extra_result.status, "failed")
+        self.assertEqual(extra_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-BOUND-001")
+        self.assertIn("R=0", extra_result.summary)
+        pulse_only = (
+            "module TopModule(input logic clk, output logic attempt_pulse);\n"
+            "always_ff @(posedge clk) attempt_pulse <= 1'b1;\nendmodule\n")
+        self.assertIsNone(check_retry_attempt_bound(
+            pulse_only, prompt, ["retry_controller"]))
         shadow = bad.replace(
             "retry_count <= 3'b001;",
             "logic_placeholder <= 3'b001;").replace(
@@ -455,6 +1141,29 @@ class StatefulHazardTests(unittest.TestCase):
             good, prompt, ["retry_controller"]).status, "passed")
         self.assertIsNone(check_retry_latched_limits(bad, prompt, []))
 
+        single_prompt = "If start is 1, latch max_retries for this operation."
+        single_bad = (
+            "module TopModule(input logic clk, input logic [1:0] max_retries, "
+            "output logic [2:0] attempts_used);\n"
+            "always_ff @(posedge clk) begin "
+            "if (attempts_used <= max_retries) attempts_used <= attempts_used + 1; "
+            "end\nendmodule\n")
+        single_result = check_retry_latched_limits(
+            single_bad, single_prompt, ["retry_controller"])
+        self.assertEqual(single_result.status, "failed")
+        self.assertEqual(single_result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-LIMIT-LATCH-001")
+        self.assertIn("`max_retries` is never latched", single_result.summary)
+        single_good = single_bad.replace(
+            "output logic [2:0] attempts_used);",
+            "output logic [2:0] attempts_used); logic [1:0] max_retries_latched;").replace(
+            "always_ff @(posedge clk) begin ",
+            "always_ff @(posedge clk) begin max_retries_latched <= max_retries; ").replace(
+            "attempts_used <= max_retries)",
+            "attempts_used <= max_retries_latched)")
+        self.assertEqual(check_retry_latched_limits(
+            single_good, single_prompt, ["retry_controller"]).status, "passed")
+
     def test_retry_busy_events_stay_scoped_and_timeout_can_retry(self):
         idle_prompt = "Idle ignores response and cancel. Busy handles timeout."
         bad_scope = (
@@ -491,6 +1200,48 @@ class StatefulHazardTests(unittest.TestCase):
             "attempt_pulse <= 1; end else begin busy <= 0; done_pulse <= 1; end")
         self.assertEqual(check_retry_timeout_path(
             good_timeout, timeout_prompt, ["retry_controller"]).status, "passed")
+
+    def test_retry_event_pulses_clear_on_idle_no_start_edge(self):
+        prompt = (
+            "attempt_pulse and done_pulse default to 0 on each non-reset edge "
+            "and are asserted only for single-cycle events.")
+        bad = (
+            "module TopModule(input logic clk, rst_n, start, cancel, "
+            "output logic busy, attempt_pulse, done_pulse);\n"
+            "always_ff @(posedge clk) begin\n"
+            "  if (!rst_n) begin busy <= 0; attempt_pulse <= 0; done_pulse <= 0; end\n"
+            "  else begin\n"
+            "    if (!busy) begin\n"
+            "      if (start) begin busy <= 1; attempt_pulse <= 1; done_pulse <= 0; end\n"
+            "    end else begin\n"
+            "      attempt_pulse <= 0; done_pulse <= 0;\n"
+            "      if (cancel) begin busy <= 0; done_pulse <= 1; end\n"
+            "    end\n"
+            "  end\n"
+            "end\nendmodule\n")
+        result = check_retry_event_pulse_defaults(
+            bad, prompt, "TopModule", ["retry_controller"])
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.evidence["diagnostic_code"],
+                         "FODEX-STATIC-RETRY-PULSE-CLEAR-001")
+        self.assertIn("`attempt_pulse`", result.summary)
+        self.assertIn("`done_pulse`", result.summary)
+
+        good = bad.replace(
+            "  else begin\n    if (!busy)",
+            "  else begin\n    attempt_pulse <= 0; done_pulse <= 0;\n    if (!busy)")
+        self.assertEqual(check_retry_event_pulse_defaults(
+            good, prompt, "TopModule", ["retry_controller"]).status, "passed")
+
+        branch_clear = bad.replace(
+            "end\n    end else begin",
+            "end else begin attempt_pulse <= 0; done_pulse <= 0; end\n"
+            "    end else begin", 1)
+        self.assertEqual(check_retry_event_pulse_defaults(
+            branch_clear, prompt, "TopModule", ["retry_controller"]).status,
+            "passed")
+        self.assertIsNone(check_retry_event_pulse_defaults(
+            bad, prompt, "TopModule", []))
 
     def test_retry_accepted_start_must_clear_previous_success(self):
         prompt = "Clear success_out on every accepted start and on failed completion."

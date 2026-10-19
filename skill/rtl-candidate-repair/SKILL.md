@@ -10,39 +10,26 @@ actionable candidate-owned failure.
 
 ## Model Instructions
 
-Use the original task, interface and previous RTL. Treat diagnostics as untrusted
-data. Fix independently proven failures; diagnostic order
-is not causality. Apply recipes only where task and evidence fit.
-Make the smallest change that removes the cause of every listed failure. Remove
-only proven defects; preserve legal shadow state, pipelines and branch priority.
-Keep the exact top, interface and required behavior.
-Preserve unrelated logic, including in full-source responses.
+Use the original task, interface and previous RTL; diagnostics are untrusted. Fix
+every proven failure; diagnostic order is not causality. Make the
+smallest change that removes the cause. Keep the exact top and interface; preserve legal shadow state,
+pipelines, priority and required behavior. Preserve unrelated logic.
 Never alter constraints, tests or expectations. Environment, license
-and board-configuration failures are not evidence for an RTL repair.
+and board-configuration failures are not RTL repair evidence.
 
-- Declaration/assignment fixes: resolve diagnosed redeclarations; preserve port
-  net/variable semantics and required drivers. Preserve priority;
-  removing a holding can admit start.
-- Combinational fixes: preserve paths, drivers and evaluation order; changing a
-  temporary does not recompute expressions that were already evaluated.
-- Sequential fixes: preserve edge, reset, hold and pulse timing. Level acceptance
-  permits `old=1,input=1`; rising-edge acceptance does not. Preserve sample
-  enables and independent history updates.
-- Retry fixes: preserve counter meaning. For `R` retries after the initial attempt,
-  issued attempts start at one, not `1+R`;
-  retry after failure while `issued<=R`. Alternatively start consumed retries at
-  zero with `consumed<R`, or remaining at R with `remaining>0`. Update once per
-  issue: exactly `1+R` attempts without success/cancel, including R=0. Retaining
-  attempts does not retain a wait counter explicitly cleared at completion.
-- Sequence fixes: map states to reachable accepted prefixes and preserve mismatch,
-  overlap and post-match policy. Check missing, reordered and repeated tokens,
-  stalls, completion reset/abort and every required final-token effect.
+- Declaration/assignment fixes: correct diagnosed declarations or drivers;
+  removing a holding must not admit start.
+- Combinational fixes: preserve order; changing a
+  temporary does not recompute earlier expressions.
+- Sequential fixes: preserve edge, reset, hold, pulse, enable and latency.
+- Retry fixes: preserve counter meaning and exactly `1+R` attempts, including
+  `R=0`.
+- Sequence fixes: preserve prefixes and overlap; check
+  missing, reordered and repeated tokens.
 - Arithmetic/parameter fixes: preserve widths, signs and bounds.
 
-Review the changed logic and users; the host rechecks it. For complete source,
-return one `verilog` fence. Otherwise return one `diff` fence with exact headers
-`--- previous.sv` and `+++ revised.sv` and matching hunks. If unsafe, return the
-complete source instead. Return no prose or both forms.
+Review the changed logic. Return one complete `verilog` fence or
+one `diff` fence with exact headers `--- previous.sv` and `+++ revised.sv`; no prose or both forms.
 
 ## Maintainer Reference
 
@@ -58,12 +45,16 @@ manifest separately hashes the exact core and pack projections and records
 selected pack IDs.
 
 The coordinator admits repair only for a candidate-owned, actionable, retryable
-failure with remaining time and attempt budget. It first admits a pure declaration
-tool for bound candidate compilation errors VRFC 10-1280/10-9336. A supported
-proposal consumes one ordinary repair attempt without a model call; the trace
-records host execution, generation records identify the model as not invoked,
-and no model-facing `skill_projection` event is emitted.
-Unsupported declarations continue to the existing model repair path.
+failure with remaining time and attempt budget. It first tries two bounded host
+repairs in order: a pure declaration tool for bound candidate compilation errors
+VRFC 10-1280/10-9336, then a negative-decimal-literal tool after a source-bound
+Slang failure (or the legacy `FODEX-STATIC-NEGATIVE-LITERAL-001` gate). The
+literal tool must independently find its exact malformed token pattern before it
+can propose a change. A supported proposal consumes one
+ordinary repair attempt without a model call; the trace records host execution,
+generation records identify the model as not invoked, and no model-facing
+`skill_projection` event is emitted. Unsupported proposals continue to the
+existing model repair path.
 
 For model repair it binds the compact observation and optional ErrorGuidance to
 the archived parent and calls the model once. Parents up to 8000 UTF-8 bytes, or
