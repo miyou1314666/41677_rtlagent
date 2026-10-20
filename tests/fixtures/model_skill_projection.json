@@ -19,13 +19,13 @@
       }
     },
     "rtl-candidate-repair": {
-      "full_skill_chars": 4434,
-      "full_skill_sha256": "sha256:9cecac8829e22eefd3c3c4436e7f0b76f706f8fac5943446fd7dcf9bb2b85d88",
-      "model_instructions_chars": 1145,
-      "context_total_chars": 7517,
+      "full_skill_chars": 4495,
+      "full_skill_sha256": "sha256:d81e8d6b7c841c8ac386cd71ecc8f8f1c6b9f0de786287fc44206da579489da4",
+      "model_instructions_chars": 1206,
+      "context_total_chars": 7578,
       "context_sections": {
         "system_policy": 457,
-        "stage_skill": 1205,
+        "stage_skill": 1266,
         "required_stage_skill": 557,
         "conditional_stage_skill": 1958,
         "output_format": 1418,
@@ -34,7 +34,7 @@
         "previous_candidate": 660,
         "candidate_observation": 276
       },
-      "pre_observation_projection_context_chars": 8184,
+      "pre_observation_projection_context_chars": 8245,
       "observation_projection_saved_chars": 667
     }
   }

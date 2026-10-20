@@ -871,7 +871,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(result["selected_attempt"], 3)
         self.assertIn("Implement every specified mode", model.contexts[0][0]["content"])
-        self.assertIn("smallest change that removes the cause", model.contexts[1][0]["content"])
+        self.assertIn("without\nexpanding the repair scope", model.contexts[1][0]["content"])
         for context in model.contexts:
             self.assertNotIn("## Maintainer Reference", context[0]["content"])
             self.assertNotIn("name: rtl-candidate-", context[0]["content"])

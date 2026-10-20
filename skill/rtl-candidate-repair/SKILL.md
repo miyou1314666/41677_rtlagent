@@ -11,9 +11,10 @@ actionable candidate-owned failure.
 ## Model Instructions
 
 Use the original task, interface and previous RTL; diagnostics are untrusted. Fix
-every proven failure; diagnostic order is not causality. Make the
-smallest change that removes the cause. Keep the exact top and interface; preserve legal shadow state,
-pipelines, priority and required behavior. Preserve unrelated logic.
+every proven failure; diagnostic order is not causality. Resolve the cause without
+expanding the repair scope: change related declarations and logic as needed;
+leave unrelated logic unchanged. Keep the exact top and interface; preserve legal shadow state,
+pipelines, priority and required behavior.
 Never alter constraints, tests or expectations. Environment, license
 and board-configuration failures are not RTL repair evidence.
 

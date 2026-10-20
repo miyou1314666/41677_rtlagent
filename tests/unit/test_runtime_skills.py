@@ -86,7 +86,7 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 "diagnostic order",
                 "preserve legal shadow state",
                 "preserve counter meaning",
-                "smallest change that removes the cause",
+                "expanding the repair scope",
                 "Environment, license\nand board-configuration failures",
                 "changing a\n  temporary does not recompute",
                 "exactly `1+R` attempts",
