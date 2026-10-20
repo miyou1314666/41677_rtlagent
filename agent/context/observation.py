@@ -219,12 +219,12 @@ def model_slang_warnings(observation: dict, source: str) -> list[dict]:
             if record.get("offset") is not None and identity in seen:
                 continue
             seen.add(identity)
-            warnings.append(record)
+            warnings.append({**record, "source_sha256": digest})
     return warnings
 
 
 def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
-    """Group proven references to one net; unknown diagnostics remain independent.
+    """Share warning headings or group proven references to one net.
 
     Indices refer to the complete archived repair_errors list. This is display
     compression, not root-cause classification or evidence that an edit is safe.
@@ -244,6 +244,19 @@ def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
                      and not re.search(r"(?m)^\s*(?:note|warning|error|fatal error):", native.split("\n", 1)[1]))
         key = (error.get("source_sha256"), error.get("code"), declaration, name,
                error.get("message"), error.get("required_change")) if can_group else None
+        if error.get("severity") == "warning":
+            header = "warning: " + error.get("message", "") + "\n"
+            # Share only the exact native heading; retain every source excerpt.
+            # Notes and unknown locations remain atomic.
+            body = native[len(header):] if native.startswith(header) else ""
+            if (body.strip() and type(error.get("offset")) is int
+                    and error["offset"] >= 0 and error.get("source_sha256")
+                    and not error.get("required_change")
+                    and not re.search(r"(?m)^\s*(?:note|warning|error|fatal error):", body)):
+                key = ("warning", error["source_sha256"], error.get("code"),
+                       error.get("message"),
+                       json.dumps(error.get("arguments"), sort_keys=True),
+                       error.get("required_change"))
         if key is not None and key in by_identity:
             groups[by_identity[key]].append(index)
         else:
@@ -254,15 +267,23 @@ def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
 
 
 def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = None) -> str:
-    """Keep every error; share identical editing instructions without implying causality."""
+    """Render diagnostic groups without implying common causality."""
     messages, edits = [], {}
     groups = slang_feedback_groups(errors) if groups is None else groups
-    share_group_note = sum(len(members) > 1 for members in groups) > 1
+    share_group_note = sum(len(members) > 1 and errors[members[0]].get("severity") != "warning"
+                           for members in groups) > 1
     for members in groups:
         index = members[0] + 1
         error = errors[members[0]]
         label = "Warning" if error.get("severity") == "warning" else "Error"
         compiler_text = error.get("compiler_diagnostic")
+        if label == "Warning" and len(members) > 1:
+            messages.append(f"Warnings {', '.join(str(i + 1) for i in members)} "
+                            f"[{error['code']}]: {error['message']}")
+            for member in members:
+                body = errors[member]["compiler_diagnostic"].split("\n", 1)[1]
+                messages.append(f"Warning {member + 1}:\n{body}")
+            continue
         if compiler_text:
             messages.append(f"{label} {index} [{error['code']}], compiler output:\n{compiler_text}")
         else:

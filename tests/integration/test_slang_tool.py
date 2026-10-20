@@ -19,6 +19,21 @@ from tests.unit import test_runtime as runtime_fixtures
 
 @unittest.skipUnless(os.environ.get("FODEX_TEST_STATIC_PYTHON"), "Real pyslang not configured")
 class SlangToolTests(unittest.TestCase):
+    def test_repeated_overflow_warnings_share_message_with_both_sites(self):
+        source = ("module TopModule(input [1:0] p, q, output a, b);\n"
+                  "assign a = p == 2'd4;\nassign b = q == 2'd4;\nendmodule\n")
+        result = self.check(source)
+        self.assertEqual(result.status, "passed")
+        records = [d for d in result.evidence["diagnostics"]
+                   if d["code"] == "DiagCode(VectorLiteralOverflow)"]
+        self.assertEqual(len(records), 2)
+        bundle = self.feedback(source, result, 100000)
+        text = bundle.messages[-1]["content"].split("## Compiler warnings", 1)[1]
+        self.assertEqual(text.count(records[0]["message"]), 1)
+        for record in records:
+            self.assertIn(record["compiler_diagnostic"].split("\n", 1)[1], text)
+        self.assertEqual(bundle.manifest["packing"]["slang_warnings_included"], 2)
+
     def test_always_comb_overlapping_drivers_are_errors(self):
         source = ("module TopModule(input [2:0] idx,input d,output logic [4:0] q);"
                   "always_comb q=0; always_comb q[idx]=d; endmodule")
