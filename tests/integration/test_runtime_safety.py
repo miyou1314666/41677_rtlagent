@@ -31,7 +31,8 @@ ROOT = Path(__file__).resolve().parents[2]
 class ToolFailureRepairTests(unittest.TestCase):
     """Run the real verifier and solver with recorded-style process outcomes."""
 
-    def run_solve(self, *, diagnostic, returncode, skills_enabled=True, failed_stage="synthesize"):
+    def run_solve(self, *, diagnostic, returncode, skills_enabled=True, failed_stage="synthesize",
+                  persistent_failure=False, retry_diagnostic=None, limits=None):
         from tests.unit.test_runtime import GOOD, INTERFACE, PROMPT, SequenceModel
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -42,12 +43,13 @@ class ToolFailureRepairTests(unittest.TestCase):
 
         def fake_execute(argv, *, cwd, log, timeout):
             stage = log.name.split(".")[0]
-            first_verification = not verification_results
+            first_verification = (persistent_failure or not verification_results
+                                  or (retry_diagnostic is not None and len(verification_results) == 1))
             failed = stage == failed_stage and first_verification
             content = {"preflight": "FODEX_PREFLIGHT_PASS\n",
                        "synthesize": "FODEX_SYNTH_PASS\n"}.get(stage, "")
             if failed:
-                content = diagnostic
+                content = retry_diagnostic if len(verification_results) == 1 and retry_diagnostic else diagnostic
             log.write_text(content, encoding="utf-8", newline="")
             if stage == "synthesize" and not failed:
                 for name in ("synthesized.dcp", "utilization.rpt"):
@@ -65,7 +67,7 @@ class ToolFailureRepairTests(unittest.TestCase):
         tools = {name: name for name in ("vivado", "xvlog", "xelab", "xsim")}
         with patch("agent.tools.vivado.candidate.discover_tools", return_value=tools), \
                 patch("agent.tools.vivado.candidate.native.execute", side_effect=fake_execute):
-            result = Runtime(model, verify, Limits(), skills_enabled=skills_enabled).solve(
+            result = Runtime(model, verify, limits or Limits(), skills_enabled=skills_enabled).solve(
                 prompt=PROMPT, interface=INTERFACE, output=Workspace(root), events=events,
                 archive=RunArtifacts(root / "runs", "fixture", {"problem": PROMPT}))
         trace = [json.loads(line) for line in (root / "trace.jsonl").read_text(
@@ -140,14 +142,50 @@ class ToolFailureRepairTests(unittest.TestCase):
                 result, root, model, outcomes, _, _ = self.run_solve(
                     diagnostic=diagnostic, returncode=0, skills_enabled=enabled)
                 self.assertEqual(len(model.contexts), 1)
-                self.assertEqual(len(outcomes), 1)
-                self.assertEqual(result["stop_reason"], "verification_unavailable")
+                self.assertEqual(len(outcomes), 2)
+                self.assertEqual(result["stop_reason"], "checks_passed")
                 self.assertEqual(result["selected_attempt"], 1)
-                self.assertTrue(result["unverified_publication"])
+                self.assertFalse(result["unverified_publication"])
                 self.assertEqual((root / "solution.v").read_text(), GOOD)
                 observation = verification_observation("attempt_001", "a" * 64, outcomes[0])
                 self.assertEqual(observation["cause"]["owner"], "environment")
                 self.assertFalse(observation["cause"]["actionable"])
+
+    def test_persistent_environment_failure_retries_once_then_publishes(self):
+        for enabled in (True, False):
+            with self.subTest(skills_enabled=enabled):
+                result, root, model, outcomes, _, _ = self.run_solve(
+                    diagnostic='ERROR: could not create directory: permission denied',
+                    returncode=1, skills_enabled=enabled, persistent_failure=True)
+                self.assertEqual(len(outcomes), 2)
+                self.assertEqual(len(model.contexts), 1)
+                self.assertEqual(result['stop_reason'], 'verification_unavailable')
+                self.assertTrue(result['unverified_publication'])
+                self.assertEqual((root / 'solution.v').read_text(), GOOD)
+                self.assertEqual(len(list((root / 'runs').rglob(
+                    'verification-before-retry/vivado-result.json'))), 1)
+
+    def test_environment_retry_finding_rtl_error_enters_model_repair(self):
+        for enabled in (True, False):
+            with self.subTest(skills_enabled=enabled):
+                result, root, model, outcomes, _, repaired = self.run_solve(
+                    diagnostic='ERROR: could not create directory: permission denied',
+                    retry_diagnostic='ERROR: [Synth 8-403] loop limit exceeded [solution.sv:1]',
+                    returncode=1, skills_enabled=enabled)
+                self.assertEqual(len(outcomes), 3)
+                self.assertEqual(len(model.contexts), 2)
+                self.assertEqual([item.status for item in outcomes],
+                                 ['unavailable', 'failed', 'passed'])
+                self.assertEqual(result['selected_attempt'], 2)
+                self.assertEqual((root / 'solution.v').read_text(), repaired)
+
+    def test_environment_retry_is_skipped_without_time_allowance(self):
+        result, _, model, outcomes, _, _ = self.run_solve(
+            diagnostic='ERROR: could not create directory: permission denied',
+            returncode=1, limits=Limits(verification_timeout_s=1, reserve_s=5))
+        self.assertEqual(len(outcomes), 1)
+        self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(result['stop_reason'], 'verification_unavailable')
 
     def test_generic_failure_stops_without_rtl_repair_across_stages(self):
         for enabled in (True, False):
@@ -172,6 +210,28 @@ class ToolFailureRepairTests(unittest.TestCase):
                                                 round_number=1, round_limit=3, remaining_s=300),
                                      "candidate_selection")
                     self.assertFalse(outcomes[0].evidence["report"]["success"])
+
+    def test_mixed_filesystem_and_rtl_error_enters_existing_repair(self):
+        rtl = "ERROR: [Synth 8-403] loop limit (65536) exceeded [solution.sv:1]"
+        for enabled in (True, False):
+            for environment in (
+                    "ERROR: [Common 17-1257] Failed to create directory 'C'.",
+                    'ERROR: couldn\'t open "utilization.rpt": permission denied'):
+                with self.subTest(skills_enabled=enabled, environment=environment):
+                    result, root, model, outcomes, _, repaired = self.run_solve(
+                        diagnostic=environment + "\n" + rtl + "\n", returncode=1,
+                        skills_enabled=enabled)
+                    self.assertEqual(len(model.contexts), 2)
+                    self.assertEqual(outcomes[0].status, "failed")
+                    report = outcomes[0].evidence["report"]
+                    self.assertFalse(report["success"])
+                    self.assertEqual(report["diagnostic"]["primary"]["summary"], rtl)
+                    self.assertTrue(any(issue["owner"] == "environment" for issue in
+                                        report["diagnostic"]["classification"]["issues"]))
+                    self.assertIn(environment, outcomes[0].summary)
+                    self.assertIn("loop limit", str(model.contexts[1]))
+                    self.assertEqual(result["selected_attempt"], 2)
+                    self.assertEqual((root / "solution.v").read_text(), repaired)
 
     def test_tcl_cause_classification_controls_repair_and_preserves_diagnostic(self):
         for enabled in (True, False):

@@ -314,13 +314,13 @@ class RuntimeTests(unittest.TestCase):
                 unavailable = ToolResult("unavailable", "execution interrupted", evidence={
                     "diagnostic": {"classification": {"category": "execution", "issues": issues}}})
                 result, output, model, calls, _ = self.run_solve(
-                    [GOOD, repaired], [ToolResult("failed", "synthesis rejected", True), unavailable],
+                    [GOOD, repaired], [ToolResult("failed", "synthesis rejected", True), unavailable, unavailable],
                     limits=Limits(rounds=2), allow_unverified=True)
                 self.assertEqual(result["selected_attempt"], expected)
                 self.assertEqual(output.read("solution.v"), repaired if expected == 2 else GOOD)
                 self.assertTrue(result["unverified_publication"])
                 self.assertEqual(len(model.contexts), 2)
-                self.assertEqual(calls, [GOOD, repaired])
+                self.assertEqual(calls, [GOOD, repaired, repaired] if not issues else [GOOD, repaired])
 
     def test_model_failure_or_rejected_response_keeps_complete_parent(self):
         for reply in (ModelError("request timed out"), Completion("partial", "test", "length"),
@@ -424,13 +424,13 @@ class RuntimeTests(unittest.TestCase):
 
     def test_missing_tool_stays_empty_when_best_effort_is_disabled(self):
         result, output, model, calls, trace = self.run_solve(
-            [GOOD], [ToolResult("unavailable", "no native toolchain")])
+            [GOOD], [ToolResult("unavailable", "no native toolchain")] * 2)
         self.assertEqual(output.read("solution.v"), "")
         self.assertEqual(result["verification"], "unavailable")
         self.assertFalse(result["unverified_publication"])
         self.assertIsNone(result["official_level"])
         self.assertEqual(len(model.contexts), 1)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
         self.assertEqual([row["seq"] for row in trace], list(range(1, len(trace) + 1)))
 
     def test_documentation_string_does_not_spend_a_repair_attempt(self):
@@ -587,7 +587,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_missing_tool_publishes_when_best_effort_is_enabled(self):
         result, output, _, _, _ = self.run_solve(
-            [GOOD], [ToolResult("unavailable", "no native toolchain")],
+            [GOOD], [ToolResult("unavailable", "no native toolchain")] * 2,
             allow_unverified=True)
         self.assertEqual(output.read("solution.v"), GOOD)
         self.assertTrue(result["unverified_publication"])
@@ -2115,7 +2115,8 @@ class RuntimeTests(unittest.TestCase):
                         archive=RunArtifacts(root / "runs", "policy", {"problem": prompt}))
                 finally:
                     events.close()
-                self.assertEqual(len(calls), 1)
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[0].keys(), calls[1].keys())
                 if allowed:
                     self.assertIs(calls[0].get("allow_latches"), True)
                 else:

@@ -578,7 +578,9 @@ exit 0
             execution_state = ("timed_out" if result.timed_out else
                                "cleanup_failed" if result.cleanup_error else
                                "terminated" if process_failure else "completed")
-            category = ("execution" if execution_issues else
+            repairable = bool(rtl_issues) and not (
+                name == "preflight" or result.timed_out or result.cleanup_error or process_failure)
+            category = ("rtl" if repairable else "execution" if execution_issues else
                         "rtl" if rtl_issues else "unknown")
             details["classification"] = {
                 "category": category, "execution_state": execution_state,
@@ -586,18 +588,18 @@ exit 0
             if not environment and not rtl_issues:
                 details["failure_kind"] = "unexplained_command_failure"
                 return finish("unknown", diagnostic, details=details)
-            if rtl_issues and not environment:
+            if repairable:
                 # Select the supported cause even when unrelated tool prose
                 # preceded it. Mixed evidence remains in classification/issues.
                 details["primary"] = {
                     key: value for key, value in rtl_issues[0].items()
                     if key not in ("owner", "kind")}
-            if (verification_scope == "compile_elaborate" and not environment
+            if (verification_scope == "compile_elaborate" and repairable
                     and not _candidate_compile_diagnostic(details, work / "solution.sv")):
                 return finish(
                     "unknown", diagnostic, details=details)
-            return finish("unavailable" if environment else "failed", diagnostic,
-                          not environment, details)
+            return finish("failed" if repairable else "unavailable" if environment else "failed",
+                          diagnostic, repairable, details)
         if name == "preflight":
             # The preflight Tcl exits successfully only after exact-version validation.
             report["vivado_version"] = required_version

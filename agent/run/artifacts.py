@@ -427,7 +427,7 @@ class RunArtifacts:
                     (self.path / verification["path"]).read_text(encoding="utf-8"))
         return values
 
-    def add_vivado_result(self, number, result, *, diagnostic_only=False):
+    def add_vivado_result(self, number, result, *, diagnostic_only=False, before_retry=False):
         """Retain stage logs and artifacts; reject a result for different source files."""
         attempt = self._attempt(number)
         self._check_snapshot(attempt)
@@ -449,7 +449,8 @@ class RunArtifacts:
         observed_inputs = self._input_signature(observed)
         if observed and observed_inputs != expected_inputs:
             raise ValueError("Vivado result inputs do not match the archived candidate")
-        folder = self.path / attempt["directory"] / "verification"
+        folder = self.path / attempt["directory"] / (
+            "verification-before-retry" if before_retry else "verification")
         if folder.exists():
             raise ValueError("Verification directory already exists")
         to_retain = []
@@ -490,16 +491,17 @@ class RunArtifacts:
         _write_json(folder / "files.json", files)
         result_path = folder / "vivado-result.json"
         files_path = folder / "files.json"
-        attempt["verification"] = {"path": result_path.relative_to(self.path).as_posix(),
+        record = {"path": result_path.relative_to(self.path).as_posix(),
                                    "sha256": _sha256(result_path),
                                    "success": bool(result.get("success")),
                                    "source_match": bool(observed),
                                    "files": files_path.relative_to(self.path).as_posix(),
                                    "files_sha256": _sha256(files_path)}
         if diagnostic_only:
-            attempt["verification"]["diagnostic_only"] = True
+            record["diagnostic_only"] = True
+        attempt["verification_before_retry" if before_retry else "verification"] = record
         _write_json(self.path / "result.json", self.summary)
-        return attempt["verification"]["path"]
+        return record["path"]
 
     def validate_final_selection(self, number, *, verified):
         """Validate a completed export before restoring its external output."""

@@ -1132,6 +1132,36 @@ class Runtime:
                 # Preserve custom verifiers' default call shape for non-latch tasks.
                 policy = {"allow_latches": True} if allow_latches else {}
                 result = self.verifier(archived_source, top=top, timeout=tool_timeout, **policy)
+                retry_cause = (verification_observation(
+                    attempt_record["attempt_id"], digest, result, source=archived_code)
+                    if result.status == "unavailable" else None)
+                retry_timeout = min(remaining(), verification_deadline - time.monotonic())
+                if (result.status == "unavailable"
+                        and retry_cause["cause"]["owner"] in ("environment", "license")
+                        and not any(issue.get("owner") == "candidate"
+                                    for issue in retry_cause.get("issues", []))
+                        and not any(issue.get("kind") in ("cleanup", "process_termination")
+                                    for issue in retry_cause.get("issues", []))
+                        and not any(stage.get("cleanup_error") for stage in
+                                    result.evidence.get("report", {}).get("stages", []))
+                        and retry_timeout > self.limits.reserve_s):
+                    # One retry of the same source, inside the original verification
+                    # deadline. It neither generates a candidate nor consumes a round.
+                    report_before_retry = result.evidence.get("report")
+                    if report_before_retry:
+                        archive.add_vivado_result(attempt, report_before_retry, before_retry=True)
+                    archive.write_record(
+                        f"attempts/attempt_{attempt:03d}/verification-retry.json",
+                        {"status": result.status, "summary": result.summary,
+                         "cause": retry_cause["cause"]})
+                    events.result("verify_candidate", result, round=round_number,
+                                  environment_retry_pending=True)
+                    retry_timeout = min(remaining(), verification_deadline - time.monotonic())
+                    if retry_timeout > self.limits.reserve_s:
+                        events.emit("verify_candidate", "started", round=round_number,
+                                    environment_retry=1)
+                        result = self.verifier(
+                            archived_source, top=top, timeout=retry_timeout, **policy)
             result, report, verification_ref = self._retain_verification_result(
                 result, verification_plan=verification_plan, attempt=attempt,
                 attempt_record=attempt_record, archive=archive)

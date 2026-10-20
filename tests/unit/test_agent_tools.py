@@ -155,16 +155,16 @@ class CandidateFlowTests(unittest.TestCase):
         from agent.solver.stages import verification_observation
         concrete = "ERROR: [Synth 8-6859] multi-driven net new_signal [solution.sv:3]"
         for extra, timed_out, owner in (
-                ("ERROR: cannot write checkpoint: no space left on device", False, "environment"),
+                ("ERROR: cannot write checkpoint: no space left on device", False, "candidate"),
                 ("", True, "cancellation")):
             with self.subTest(timed_out=timed_out):
                 result, _ = self.run_flow(bad_stage="synthesize", bad_returncode=1,
                                           diagnostic=concrete + "\n" + extra, timed_out=timed_out)
-                self.assertEqual(result.status, "unavailable")
-                self.assertFalse(result.retryable)
+                self.assertEqual(result.status, "unavailable" if timed_out else "failed")
+                self.assertEqual(result.retryable, not timed_out)
                 observation = verification_observation("attempt_001", "a" * 64, result)
                 self.assertEqual(observation["cause"]["owner"], owner)
-                self.assertFalse(observation["cause"]["actionable"])
+                self.assertEqual(observation["cause"]["actionable"], not timed_out)
                 self.assertTrue(any(item["owner"] == "candidate" for item in observation["issues"]))
                 if timed_out:
                     self.assertEqual(observation["execution_state"], "timed_out")
@@ -343,7 +343,7 @@ class CandidateFlowTests(unittest.TestCase):
                 self.assertEqual(primary["log_lines"], [2])
                 self.assertEqual(calls[-1][0], stage)
 
-    def test_compile_elaborate_environment_failures_take_precedence(self):
+    def test_compile_elaborate_mixed_diagnostics_and_execution_failures(self):
         located = "ERROR: [VRFC 10-4982] invalid declaration [solution.sv:1]"
         cases = [
             {"bad_stage": "preflight", "diagnostic": located},
@@ -356,8 +356,9 @@ class CandidateFlowTests(unittest.TestCase):
         for case in cases:
             with self.subTest(case=case):
                 result, calls = self.run_flow(verification_scope="compile_elaborate", **case)
-                self.assertEqual(result.status, "unavailable")
-                self.assertFalse(result.retryable)
+                repair = case["diagnostic"].startswith("License checkout failed")
+                self.assertEqual(result.status, "failed" if repair else "unavailable")
+                self.assertEqual(result.retryable, repair)
                 self.assertFalse(result.evidence["report"]["compile_elaborate_passed"])
                 self.assertNotIn("synthesize", [item[0] for item in calls])
 
