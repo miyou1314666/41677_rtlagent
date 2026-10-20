@@ -19,6 +19,35 @@ from tests.unit import test_runtime as runtime_fixtures
 
 @unittest.skipUnless(os.environ.get("FODEX_TEST_STATIC_PYTHON"), "Real pyslang not configured")
 class SlangToolTests(unittest.TestCase):
+    def test_literal_overflow_warning_reaches_runtime_review_after_verification(self):
+        for literal, corrected in (("3'd8", "4'd8"), ("14'h8000", "14'h2000")):
+            source = ("module TopModule(input a, output y);\n"
+                      f"localparam VALUE = {literal};\n"
+                      "assign y = a; endmodule\n")
+            checked = self.check(source)
+            self.assertEqual(checked.status, "passed", checked.summary)
+            overflow = [d for d in checked.evidence["diagnostics"]
+                        if d["code"] == "DiagCode(VectorLiteralOverflow)"]
+            self.assertEqual(len(overflow), 1)
+            self.assertEqual(overflow[0]["severity"], "warning")
+            changed = source.replace(literal, corrected)
+            for skills in (False, True):
+                with self.subTest(literal=literal, skills=skills):
+                    harness = runtime_fixtures.RuntimeTests(methodName="runTest")
+                    self.addCleanup(harness.doCleanups)
+                    result, _, model, verified, _ = harness.run_solve(
+                        [source, changed],
+                        [ToolResult("passed", "DUT checks passed"),
+                         ToolResult("passed", "DUT checks passed")],
+                        skills_enabled=skills,
+                        source_checker=partial(
+                            check_source, python=os.environ["FODEX_TEST_STATIC_PYTHON"]))
+                    self.assertEqual(result["selected_attempt"], 2)
+                    self.assertEqual(verified, [source, changed])
+                    self.assertEqual(len(model.contexts), 2)
+                    self.assertIn("VectorLiteralOverflow", model.contexts[1][-1]["content"])
+                    self.assertIn("return Current source unchanged", model.contexts[1][-1]["content"])
+
     def test_repeated_overflow_warnings_share_message_with_both_sites(self):
         source = ("module TopModule(input [1:0] p, q, output a, b);\n"
                   "assign a = p == 2'd4;\nassign b = q == 2'd4;\nendmodule\n")

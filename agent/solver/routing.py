@@ -9,11 +9,10 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Mapping
 
+from agent.context.observation import WARNING_REVIEW_GUIDANCE
 
-WARNING_REVIEW_CODES = frozenset({
-    "DiagCode(ConstantConversion)", "DiagCode(BitwiseOpParentheses)",
-    "DiagCode(CaseDup)", "DiagCode(UnassignedVariable)", "DiagCode(UndrivenPort)",
-})
+
+WARNING_REVIEW_CODES = frozenset(WARNING_REVIEW_GUIDANCE)
 
 
 @dataclass(frozen=True)
