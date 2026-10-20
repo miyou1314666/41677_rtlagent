@@ -6,9 +6,9 @@
       "full_skill_chars": 30267,
       "full_skill_sha256": "sha256:aad7d98f92349566cb3ce522bbcf52d0b99dbd468ccb09aaada89a586a6b5db7",
       "model_instructions_chars": 1794,
-      "context_total_chars": 7682,
+      "context_total_chars": 7840,
       "context_sections": {
-        "system_policy": 457,
+        "system_policy": 615,
         "stage_skill": 1854,
         "required_stage_skill": 557,
         "conditional_stage_skill": 1958,
@@ -22,9 +22,9 @@
       "full_skill_chars": 4495,
       "full_skill_sha256": "sha256:d81e8d6b7c841c8ac386cd71ecc8f8f1c6b9f0de786287fc44206da579489da4",
       "model_instructions_chars": 1206,
-      "context_total_chars": 7578,
+      "context_total_chars": 7736,
       "context_sections": {
-        "system_policy": 457,
+        "system_policy": 615,
         "stage_skill": 1266,
         "required_stage_skill": 557,
         "conditional_stage_skill": 1958,
@@ -34,7 +34,7 @@
         "previous_candidate": 660,
         "candidate_observation": 276
       },
-      "pre_observation_projection_context_chars": 8245,
+      "pre_observation_projection_context_chars": 8403,
       "observation_projection_saved_chars": 667
     }
   }
