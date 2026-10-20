@@ -10,6 +10,12 @@ from types import MappingProxyType
 from typing import Mapping
 
 
+WARNING_REVIEW_CODES = frozenset({
+    "DiagCode(ConstantConversion)", "DiagCode(BitwiseOpParentheses)",
+    "DiagCode(CaseDup)", "DiagCode(UnassignedVariable)", "DiagCode(UndrivenPort)",
+})
+
+
 @dataclass(frozen=True)
 class StageRoute:
     skill: str
@@ -66,6 +72,9 @@ def can_repair(observation: dict, *, round_number: int, round_limit: int,
                remaining_s: float) -> bool:
     """Apply the existing code-error, attempt and time gates together."""
     cause = observation.get("cause", {})
+    if (observation.get("outcome") == "passed"
+            and observation.get("warning_review_codes")):
+        return round_number < round_limit and remaining_s > 0
     return bool(observation.get("outcome", observation.get("status")) == "failed"
                 and cause.get("owner") == "candidate"
                 and cause.get("actionable") and cause.get("retryable")
@@ -81,6 +90,10 @@ def next_stage(stage: str, result: dict | None = None, *, round_number: int = 0,
     result = result if result is not None else {}
     value = result.get(route.result_field) if route.result_field else None
     target = route.transitions.get(value, route.fallback)
+    if (stage == "vivado_verification" and value == "passed"
+            and result.get("warning_review_codes")
+            and round_number < round_limit and remaining_s > 0):
+        target = "candidate_repair"
     if (stage == "static_check" and value == "unknown"
             and result.get("eligible_for_diagnostics") is True):
         target = "vivado_verification"

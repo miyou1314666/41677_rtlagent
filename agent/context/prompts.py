@@ -191,6 +191,10 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
     slang_groups = slang_feedback_groups(slang_errors)
     included_slang_groups = len(slang_groups)
     slang_warnings = model_slang_warnings(observation, candidate) if repair_response and observation else []
+    warning_review = bool(observation and observation.get("warning_review_codes"))
+    if warning_review:
+        slang_warnings = [d for d in slang_warnings
+                          if d.get("code") in observation["warning_review_codes"]]
     included_warnings = len(slang_warnings)
     include_source_excerpt = bool(repair_focus)
     actionable_failure = bool(
@@ -239,6 +243,9 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                     "Current source and change them to satisfy Original specification. "
                     "Keep required ports, operating modes, reset conditions and output timing; "
                     "do not remove required behavior to make the check pass.\n")
+    if warning_review:
+        task = ("- Check whether the listed compiler warnings affect Original specification. "
+                "Correct affected behavior; otherwise preserve the implementation. Return complete RTL.\n")
     if actionable_failure and not duplicate_view:
         task = (
             "- Fix the reported errors in Current source. "
@@ -526,7 +533,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         include_rejected_response = include_previous_repair = include_source_excerpt = False
         include_diagnostic_inventory = False
         included_diagnostics, selected_conditional = 0, ()
-        included_warnings = 0
+        included_warnings = included_warnings if warning_review else 0
         _, essential = render([])
         if essential["estimated_input_tokens"] >= model_context_tokens and included_slang_groups > 1:
             # If the complete inventory itself overflows, reserve against one
@@ -557,7 +564,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             continue
         if not manifest["over_budget"]:
             break
-        if included_warnings:
+        if included_warnings and not warning_review:
             included_warnings -= 1
             continue
         if include_rejected_response:

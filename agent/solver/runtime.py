@@ -13,7 +13,7 @@ from typing import Callable
 from agent.context.experience import DEFAULT_CATALOGS, catalog_snapshot
 from agent.context.guidance import DEFAULT_GUIDANCE_CONTEXT_CHARS
 from agent.context.prompts import build_messages
-from agent.context.observation import model_observation_view, model_previous_repair_view
+from agent.context.observation import model_observation_view, model_previous_repair_view, model_slang_warnings
 from agent.context.runtime_skills import RuntimeSkillCatalog, select_model_instructions
 from agent.models.base import Model, ModelError
 from agent.run.artifacts import RunArtifacts
@@ -537,6 +537,7 @@ class Runtime:
         parent_attempt = None
         current_guidance: dict = {}
         repair_observation = None
+        warning_review_used = False
         domain_rule_packs: tuple[tuple[str, str], ...] = ()
         context_failure = None
 
@@ -663,7 +664,7 @@ class Runtime:
                     break
                 else:
                     code_stage = "candidate_repair"
-                if self.skills_enabled:
+                if self.skills_enabled and not repair_observation.get("warning_review_codes"):
                     if not current_guidance:
                         stop = "error_guidance_unavailable"
                         break
@@ -675,7 +676,7 @@ class Runtime:
                 parent_record = archive.summary["attempts"][parent_attempt - 1]
                 if (repair_observation.get("attempt_id") != parent_record["attempt_id"]
                         or repair_observation.get("candidate_hash") != "sha256:" + parent_record["candidate_hash"]
-                        or (self.skills_enabled and (
+                        or (self.skills_enabled and not repair_observation.get("warning_review_codes") and (
                             current_guidance.get("attempt_id") != parent_record["attempt_id"]
                             or current_guidance.get("observation_ref") != repair_observation.get("archive_ref")))):
                     raise ValueError("Repair handoff does not identify the failed candidate")
@@ -924,7 +925,8 @@ class Runtime:
                 repeated_record = next(item for item in archive.summary["attempts"]
                                        if item["candidate_hash"] == digest)
                 retry_duplicate = (duplicate_count == 1 and parent_attempt is not None
-                                   and round_number < self.limits.rounds)
+                                   and round_number < self.limits.rounds
+                                   and not (repair_observation or {}).get("warning_review_codes"))
                 events.emit("candidate_duplicate", "result", round=round_number,
                             sha256=digest, duplicate_count=duplicate_count,
                             repeated_attempt_id=repeated_record["attempt_id"],
@@ -1151,6 +1153,17 @@ class Runtime:
                     "public_interface", "synthesis", "functional_behavior",
                     "timing_closure", "bitstream", "hardware"]
             bind_observation_requirements(vivado_observation, problem)
+            if (result.status == "passed" and observation.get("status") == "passed"
+                    and not warning_review_used and round_number < self.limits.rounds
+                    and remaining() > max(self.limits.verification_reserve_s,
+                                          self.limits.repair_verification_reserve_s,
+                                          verification_elapsed)):
+                codes = sorted({d["code"] for d in model_slang_warnings(vivado_observation, candidate)
+                                if d.get("code") in routing.WARNING_REVIEW_CODES})
+                if codes:
+                    vivado_observation["warning_review_codes"] = codes
+                    warning_review_used = True
+                    events.emit("warning_review", "requested", round=round_number, codes=codes)
             vivado_observation["artifact_manifest_ref"] = verification_ref
             vivado_observation["archive_ref"] = archive.add_verification_observation(
                 attempt, vivado_observation)
@@ -1179,7 +1192,11 @@ class Runtime:
                     verification = result.status
                 break
             if verification_next == "candidate_repair":
-                feedback = result.summary
+                if vivado_observation.get("warning_review_codes"):
+                    feedback = ""
+                    current_guidance = {}
+                else:
+                    feedback = result.summary
                 parent_attempt = attempt
                 repair_observation = vivado_observation
                 continue

@@ -62,6 +62,51 @@ class SequenceModel:
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_warning_review_once_retains_passed_parent_and_ordinary_warnings_do_not_trigger(self):
+        def checker(code):
+            def check(path, **kwargs):
+                source = path.read_text(encoding="utf-8")
+                return ToolResult("passed", "compiler passed", False, {
+                    "tool": "pyslang", "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
+                    "diagnostics": [{"severity": "warning", "code": code, "offset": 0,
+                                     "message": "review this expression",
+                                     "compiler_diagnostic": "warning: review this expression\nassign y = a;"}]})
+            return check
+
+        changed = GOOD.replace("assign y = a", "assign y = (a)")
+        for skills in (False, True):
+            with self.subTest(skills=skills):
+                result, _, model, calls, _ = self.run_solve(
+                    [GOOD, changed], [ToolResult("passed", "passed"), ToolResult("passed", "passed")],
+                    skills_enabled=skills, source_checker=checker("DiagCode(ConstantConversion)"))
+                self.assertEqual(len(model.contexts), 2)
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertIn("review this expression", model.contexts[1][-1]["content"])
+                self.assertIn("otherwise preserve", model.contexts[1][-1]["content"])
+        for second in (GOOD, ModelError("offline")):
+            result, _, model, calls, _ = self.run_solve(
+                [GOOD, second], [ToolResult("passed", "passed")],
+                source_checker=checker("DiagCode(ConstantConversion)"))
+            self.assertEqual(result["selected_attempt"], 1)
+            self.assertEqual(len(model.contexts), 2)
+            self.assertEqual(len(calls), 1)
+        for code, limits in (("DiagCode(WidthTruncate)", None),
+                             ("DiagCode(ConstantConversion)", Limits(rounds=1)),
+                             ("DiagCode(ConstantConversion)",
+                              Limits(deadline_s=360, repair_verification_reserve_s=360))):
+            result, _, model, calls, _ = self.run_solve(
+                [GOOD], [ToolResult("passed", "passed")], limits=limits,
+                source_checker=checker(code))
+            self.assertEqual(len(model.contexts), 1)
+            self.assertEqual(result["selected_attempt"], 1)
+        result, _, model, calls, _ = self.run_solve(
+            [GOOD, changed], [ToolResult("passed", "passed"),
+                              ToolResult("failed", "candidate compile error", True)],
+            limits=Limits(rounds=2), source_checker=checker("DiagCode(ConstantConversion)"))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result["selected_attempt"], 1)
+
     def run_solve(self, replies, outcomes, *, limits=None, allow_unverified=False,
                   hard_deadline=None, through_entry=False, skills_enabled=True,
                   prompt=PROMPT, interface=INTERFACE, diagnostic_outcomes=None,
