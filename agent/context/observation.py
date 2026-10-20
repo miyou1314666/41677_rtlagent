@@ -406,6 +406,38 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
             or not location.get("file")):
         return None
     message = model_diagnostic_message(view)
+    # Existing slang evidence already travels with this Vivado observation.
+    # Only compiler-bound declarations and a uniquely located header are shown.
+    line_start = sum(len(item) for item in lines[:line - 1])
+    loop_matches = []
+    for gate in observation.get("source_diagnostics", []):
+        evidence = gate.get("evidence", {}) if isinstance(gate, dict) else {}
+        if (evidence.get("tool") != "pyslang" or evidence.get("source_sha256") != digest
+                or gate.get("status") != "passed"):
+            continue
+        contexts = evidence.get("loop_contexts", [])
+        for context in contexts if isinstance(contexts, list) else []:
+            if not isinstance(context, dict):
+                continue
+            header, declaration = context.get("header_span"), context.get("declaration_span")
+            if (not _valid_span(header, source) or not _valid_span(declaration, source)
+                    or any(span["end"] - span["start"] > 600 for span in (header, declaration))
+                    or not header["start"] < line_start + len(lines[line - 1])
+                    or not header["end"] > line_start):
+                continue
+            if context not in loop_matches:
+                loop_matches.append(context)
+    if len(loop_matches) == 1:
+        context = loop_matches[0]
+        instruction = context.get("termination_instruction")
+        action = None
+        if (re.search(r"\bloop limit\b.*\bexceeded\b", message, re.I)
+                and isinstance(instruction, str) and 0 < len(instruction) <= 600):
+            action = instruction
+        return {"message": message,
+                "excerpts": [source[span["start"]:span["end"]] for span in
+                             (context["declaration_span"], context["header_span"])],
+                "required_change": action}
     detail = diagnostic.get("repair_detail")
     if isinstance(detail, dict) and detail.get("kind") == "module_scope_assignment":
         excerpts = _detail_excerpts(detail, source, digest)

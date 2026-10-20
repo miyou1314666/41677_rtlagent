@@ -56,6 +56,7 @@ def check_source(source: Path, *, top: str, timeout: float, python: str) -> Tool
                           evidence=evidence)
     evidence.update(version=report["version"], diagnostics=records,
                     fatal_errors=report.get("fatal_errors", False))
+    evidence["loop_contexts"] = report.get("loop_contexts", [])
     errors = [d for d in records if d["severity"] == "error"]
     if not errors:
         return ToolResult("passed", "pyslang compilation and analysis completed; "

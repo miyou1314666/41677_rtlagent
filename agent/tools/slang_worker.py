@@ -96,10 +96,114 @@ def analyze(source: str, top: str) -> dict:
                                 and port.direction == ast.ArgumentDirection.Out):
                             record["output_net"] = True
         records.append(record)
+    loop_contexts = []
+
+    def implicit_operand(expression):
+        while isinstance(expression, ast.ConversionExpression) and expression.isImplicit:
+            expression = expression.operand
+        return expression
+
+    def loop_condition_detail(node, symbol):
+        """Prove a constant comparison over the control variable's full range.
+
+        Do not claim the body cannot exit (break/return may do so). Mixed
+        signedness, explicit casts and narrowed comparisons need separate
+        analysis and are deliberately left as ordinary source excerpts.
+        """
+        condition = node.stopExpr
+        variable_type = symbol.type
+        if (not isinstance(condition, ast.BinaryExpression)
+                or not variable_type.isIntegral or not 0 < variable_type.bitWidth <= 64):
+            return None
+        left = implicit_operand(condition.left)
+        bound = condition.right.constant
+        if (not isinstance(left, ast.NamedValueExpression) or left.symbol != symbol
+                or bound is None or bound.hasUnknown()
+                or not condition.left.type.isIntegral or not condition.right.type.isIntegral
+                or condition.left.type.isSigned != variable_type.isSigned
+                or condition.right.type.isSigned != variable_type.isSigned
+                or condition.left.type.bitWidth < variable_type.bitWidth):
+            return None
+        width = variable_type.bitWidth
+        low = -(1 << (width - 1)) if variable_type.isSigned else 0
+        high = (1 << (width - (1 if variable_type.isSigned else 0))) - 1
+        limit = int(bound.value)
+        comparisons = {
+            ast.BinaryOperator.LessThan: high < limit,
+            ast.BinaryOperator.LessThanEqual: high <= limit,
+            ast.BinaryOperator.GreaterThan: low > limit,
+            ast.BinaryOperator.GreaterThanEqual: low >= limit,
+        }
+        if not comparisons.get(condition.op, False):
+            return None
+        body_exits = []
+        node.body.visit(lambda item: body_exits.append(item)
+                        if str(getattr(item, "kind", "")) in (
+                            "StatementKind.Break", "StatementKind.Return",
+                            "StatementKind.Disable") else None)
+        if body_exits:
+            return None
+        instruction = (f"Correct `{symbol.name}`'s declaration or loop exit condition so the condition "
+                       f"can become false, accounting for its {width}-bit "
+                       f"{'signed' if variable_type.isSigned else 'unsigned'} range {low}..{high}.")
+        if len(node.steps) == 1:
+            step = node.steps[0]
+            if (isinstance(step, ast.AssignmentExpression) and step.op is None
+                    and isinstance(step.left, ast.NamedValueExpression)
+                    and step.left.symbol == symbol):
+                value = implicit_operand(step.right)
+                if isinstance(value, ast.BinaryExpression):
+                    operand = implicit_operand(value.left)
+                    amount = value.right.constant
+                    if (isinstance(operand, ast.NamedValueExpression) and operand.symbol == symbol
+                            and amount is not None and not amount.hasUnknown()
+                            and int(amount.value) == 1):
+                        if value.op == ast.BinaryOperator.Add:
+                            instruction += f" Prevent the increment from wrapping {high} to {low} before exit."
+                        elif value.op == ast.BinaryOperator.Subtract:
+                            instruction += f" Prevent the decrement from wrapping {low} to {high} before exit."
+        return instruction + " Preserve the required computation and iteration coverage; do not expand the repair scope."
+
+    def collect_loop(node):
+        # Reuse compiler binding; a same-name declaration in another scope is
+        # not evidence. Inline loop declarations are already in the header.
+        if (not isinstance(node, ast.ForLoopStatement) or node.bad
+                or node.syntax is None or len(node.initializers) != 1):
+            return
+        initializer = node.initializers[0]
+        if (not isinstance(initializer, ast.AssignmentExpression)
+                or not isinstance(initializer.left, ast.NamedValueExpression)):
+            return
+        declaration = initializer.left.symbol.syntax
+        if declaration is None or declaration.parent is None:
+            return
+        declaration = declaration.parent
+        if declaration.kind != syntax.SyntaxKind.DataDeclaration:
+            return
+        ranges = (node.syntax.forKeyword.range, node.syntax.closeParen.range,
+                  declaration.sourceRange)
+        offsets = [(source_offset(region.start), source_offset(region.end)) for region in ranges]
+        if any(start is None or end is None for start, end in offsets):
+            return
+        header = {"start": offsets[0][0], "end": offsets[1][1]}
+        declared = {"start": offsets[2][0], "end": offsets[2][1]}
+        if any(not 0 <= span["start"] < span["end"] <= len(source)
+               or span["end"] - span["start"] > 600 for span in (header, declared)):
+            return
+        record = {"header_span": header, "declaration_span": declared}
+        detail = loop_condition_detail(node, initializer.left.symbol)
+        if detail is not None:
+            record["termination_instruction"] = detail
+        if record not in loop_contexts:
+            loop_contexts.append(record)
+
+    if not compilation.hasIssuedErrors:
+        compilation.getRoot().visit(collect_loop)
     return {"schema_version": 1, "tool": "pyslang", "version": slang.__version__,
             "warning_options": ["error=" + option for option in error_options],
             "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
-            "top": top, "fatal_errors": compilation.hasFatalErrors, "diagnostics": records}
+            "top": top, "fatal_errors": compilation.hasFatalErrors, "diagnostics": records,
+            "loop_contexts": loop_contexts}
 
 
 def main():
