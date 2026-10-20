@@ -14,6 +14,65 @@ from agent.verification.rtl import review_semantics
 
 
 class SlangTests(unittest.TestCase):
+    def test_warning_group_shares_heading_and_keeps_each_native_excerpt(self):
+        from agent.context.observation import model_slang_warnings, slang_feedback_text
+        source = "wire a = p == 2'd4;\nwire b = q == 2'd4;\n"
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        message = "vector literal too large for the given number of bits (3 bits needed)"
+        records = [
+            {"severity": "warning", "code": "DiagCode(VectorLiteralOverflow)",
+             "message": message, "arguments": ["3"], "offset": offset,
+             "compiler_diagnostic": f"warning: {message}\n{line}\n              ^~~~\n"}
+            for offset, line in zip((14, 34), source.splitlines())
+        ]
+        observation = {"candidate_hash": "sha256:" + digest, "gates": [
+            {"evidence": {"tool": "pyslang", "source_sha256": digest,
+                          "diagnostics": [*records, dict(records[0])]}}]}
+        projected = model_slang_warnings(observation, source)
+        self.assertEqual(len(projected), 2)
+        text = slang_feedback_text(projected)
+        self.assertEqual(text.count(message), 1)
+        for record in records:
+            self.assertIn(record["compiler_diagnostic"].split("\n", 1)[1], text)
+        self.assertNotIn("source_sha256", records[0])
+        self.assertNotIn("same declared net", text)
+        self.assertLess(len(text), sum(len(r["compiler_diagnostic"]) for r in records))
+
+    def test_warning_group_preserves_different_arguments_notes_and_unknown_locations(self):
+        from agent.context.observation import slang_feedback_groups, slang_feedback_text
+        base = {"severity": "warning", "code": "Width", "message": "width mismatch",
+                "arguments": ["9", "8"], "offset": 10, "source_sha256": "source",
+                "compiler_diagnostic": "warning: width mismatch\nassign x = y;\n       ^\n"}
+        variants = [
+            {"arguments": ["17", "16"]},
+            {"message": "signedness mismatch"},
+            {"offset": None},
+            {"source_sha256": "other"},
+            {"required_change": "Retain the declared interface."},
+            {"compiler_diagnostic": base["compiler_diagnostic"] + "note: declared here\nlogic y;\n"},
+        ]
+        for change in variants:
+            with self.subTest(change=change):
+                records = [base, {**base, **change}]
+                self.assertEqual(slang_feedback_groups(records), [[0], [1]])
+                self.assertIn(records[1]["compiler_diagnostic"], slang_feedback_text(records))
+
+    def test_warning_feedback_is_bound_deduplicated_and_keeps_severity(self):
+        from agent.context.observation import model_slang_warnings, slang_feedback_text
+        source = "module TopModule; endmodule"
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        warning = {"severity": "warning", "code": "WidthTruncate", "offset": 7,
+                   "message": "truncates from 9 to 8 bits"}
+        evidence = {"tool": "pyslang", "source_sha256": digest,
+                    "diagnostics": [warning, dict(warning), {**warning, "offset": 8}]}
+        for key in ("gates", "source_diagnostics"):
+            observation = {"candidate_hash": "sha256:" + digest, key: [{"evidence": evidence}]}
+            projected = model_slang_warnings(observation, source)
+            self.assertEqual(len(projected), 2)
+            self.assertIn("Warning 1", slang_feedback_text(projected))
+            self.assertNotIn("Error", slang_feedback_text(projected))
+            self.assertEqual(model_slang_warnings(observation, source + "\n"), [])
+
     def run_report(self, records, *, identity=None, returncode=0, timed_out=False):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "solution.sv"

@@ -11,6 +11,28 @@ from agent.tools.types import ToolResult
 
 
 class IntegratedRepairContextTests(unittest.TestCase):
+    def test_overlapping_writes_reach_prompt_as_exact_evidence(self):
+        source = ("module TopModule(input [2:0] idx,input d,output y);\n"
+                  "logic [4:0] pending; assign y=|pending;\n"
+                  "always @* pending=0;\n"
+                  "always @* pending[idx]=d;\nendmodule")
+        result = check_mixed_output_drivers(source, 'TopModule')
+        conflict = next(item for item in result.evidence['driver_conflicts']
+                        if item['signal'] == 'pending')
+        self.assertEqual([w['kind'] for w in conflict['writes']], ['whole', 'partial'])
+        self.assertEqual([w['process_line'] for w in conflict['writes']], [3, 4])
+        for write in conflict['writes']:
+            span = write['source_span']
+            self.assertEqual(source[span['start']:span['end']], write['statement'])
+        for _, content in self.bundles(source, 'Implement the specified transform.', [('mixed', result)]):
+            self.assertIn('pending=0;', content)
+            self.assertIn('pending[idx]=d;', content)
+            self.assertIn('process (whole write): pending=0;', content)
+            self.assertIn('process (partial write): pending[idx]=d;', content)
+            self.assertIn('preserving the behavior required by Original specification', content)
+            self.assertNotIn('Remove every', content)
+            self.assertNotIn('one driver and one state owner', content)
+
     def bundles(self, source, prompt, results):
         observation = static_observation(
             'attempt_001', hashlib.sha256(source.encode()).hexdigest(),
@@ -23,7 +45,7 @@ class IntegratedRepairContextTests(unittest.TestCase):
                 bundle = build_messages(
                     prompt, '', source, '', 12000,
                     stage_instructions=instructions, observation=observation,
-                    repair_response=True, repair_full_source=True)
+                    repair_response=True)
                 content = '\n'.join(message['content'] for message in bundle.messages)
                 self.assertIn(source, content)
                 self.assertIn(prompt, content)

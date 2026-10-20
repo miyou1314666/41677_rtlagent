@@ -5,10 +5,8 @@ import unittest
 
 from agent.context.prompts import build_messages
 from agent.tools.repair.declarations import repair_declarations
-from agent.tools.repair.literals import repair_negative_decimal_literals
 from agent.tools.rtl import module_ports
-from agent.verification.repair import (repair_candidate_declarations,
-                                       repair_candidate_literals)
+from agent.verification.repair import repair_candidate_declarations
 
 
 MISSING = "module Top(input clk, input [7:0] d, output [7:0] q);\n always @(posedge clk) q <= d;\nendmodule\n"
@@ -17,42 +15,6 @@ DUPLICATE = "ERROR: [VRFC 10-9336] redeclaration of ANSI port 'q' is not allowed
 
 
 class DeclarationRepairTests(unittest.TestCase):
-    def test_invalid_negative_decimal_literals_are_repaired_together(self):
-        source = ("module Top; logic signed [7:0] y;\n"
-                  "always_comb begin\n"
-                  "  if (y < 8'd-128) y = 16'sd-128;\n"
-                  "  // keep 8'd-128 in this comment\n"
-                  "end\nendmodule\n")
-        result = repair_negative_decimal_literals(source)
-        self.assertIn("if (y < -9'sd128) y = -16'sd128;", result.source)
-        self.assertIn("// keep 8'd-128 in this comment", result.source)
-        self.assertEqual(len(result.edits), 2)
-        self.assertIsNone(repair_negative_decimal_literals(result.source).source)
-
-    def test_literal_wrapper_requires_bound_source_failure_and_source_hash(self):
-        source = "module Top; logic signed [7:0] y = 8'd-128; endmodule\n"
-        observation = {
-            'status': 'failed',
-            'candidate_hash': 'sha256:' + hashlib.sha256(source.encode()).hexdigest(),
-            'cause': {'owner': 'candidate', 'actionable': True, 'retryable': True},
-            'gates': [{'name': 'slang', 'status': 'failed',
-                       'diagnostic_code': 'DiagCode(ExpectedToken)'}],
-        }
-        repaired = repair_candidate_literals(source, observation)
-        self.assertIn("-9'sd128", repaired.source)
-        legacy = {**observation, 'gates': [{
-            'name': 'legacy_source_syntax', 'status': 'failed',
-            'diagnostic_code': 'FODEX-STATIC-NEGATIVE-LITERAL-001'}]}
-        self.assertIn("-9'sd128", repair_candidate_literals(source, legacy).source)
-        for change in ({'status': 'unknown'}, {'candidate_hash': 'sha256:wrong'},
-                       {'cause': {'owner': 'tool', 'actionable': True,
-                                  'retryable': True}},
-                       {'gates': [{'name': 'interface', 'status': 'failed',
-                                   'diagnostic_code': 'OTHER'}]}):
-            with self.subTest(change=change):
-                self.assertIsNone(repair_candidate_literals(
-                    source, {**observation, **change}).source)
-
     def repair(self, source=MISSING, diagnostic=DIAGNOSTIC):
         return repair_declarations(source, diagnostic, top='Top')
 
@@ -147,14 +109,34 @@ class DeclarationRepairTests(unittest.TestCase):
                 self.assertIsNone(repair_candidate_declarations(
                     MISSING, {**observation, **change}, top='Top').source)
 
+    def test_wrapper_uses_only_source_bound_candidate_supplementary_errors(self):
+        source = MISSING.replace('output [7:0] q', 'output [7:0] q, output r').replace(
+            'q <= d;', 'begin q <= d; r <= d[0]; end')
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        issue = {'owner': 'candidate', 'kind': 'rtl_diagnostic',
+                 'source_sha256': digest, 'summary': DIAGNOSTIC.replace(' q ', ' r ')}
+        observation = {'outcome': 'failed', 'candidate_hash': 'sha256:' + digest,
+                       'cause': {'owner': 'candidate', 'actionable': True, 'retryable': True},
+                       'stages': [{'name': 'compile', 'outcome': 'failed'}],
+                       'diagnostic': {'summary': DIAGNOSTIC}, 'issues': [issue, issue]}
+        repaired = repair_candidate_declarations(source, observation, top='Top').source
+        self.assertEqual(repaired, source.replace('output ', 'output reg '))
+        self.assertEqual(module_ports(source, 'Top'), module_ports(repaired, 'Top'))
+        for change in ({'source_sha256': 'wrong'}, {'source_sha256': None},
+                       {'owner': 'tool'}, {'kind': 'unknown'}):
+            with self.subTest(change=change):
+                result = repair_candidate_declarations(
+                    source, {**observation, 'issues': [{**issue, **change}]}, top='Top')
+                self.assertEqual(result.source, source.replace('output [7:0]', 'output reg [7:0]'))
+
     def test_small_source_output_policy_is_measured_and_keeps_the_full_parent(self):
         bundle = build_messages('clocked register', '', MISSING, '', 20000,
-                                repair_response=True, repair_full_source=True)
+                                repair_response=True)
         self.assertIn('ONLY one complete verilog code fence', bundle.messages[0]['content'])
         self.assertIn(MISSING, bundle.messages[1]['content'])
         self.assertIn('output_format', [s['name'] for s in bundle.manifest['sections']])
-        self.assertIn('Do not return a diff, prose or a testbench.',
+        self.assertIn('Return ONLY one complete verilog code fence',
                       bundle.messages[0]['content'])
         self.assertEqual(bundle.messages[1]['content'].count(MISSING), 1)
         with self.assertRaises(ValueError):
-            build_messages('register', '', '', '', 20000, repair_full_source=True)
+            build_messages('register', '', '', '', 20000, repair_response=True)

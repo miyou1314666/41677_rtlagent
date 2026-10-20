@@ -32,85 +32,36 @@ class RtlTests(unittest.TestCase):
         self.assertEqual(extract_rtl("module TopModule();"), "")
         self.assertEqual(extract_rtl("Here is code: module TopModule(); endmodule"), "")
 
-    def test_strict_repair_patch_reconstructs_complete_rtl(self):
-        parent = ("module TopModule(input a, output y);\n"
-                  "  assign y = 1'b0;\n"
-                  "endmodule\n")
-        response = ("```diff\n--- previous.sv\n+++ revised.sv\n"
-                    "@@ -1,3 +1,3 @@\n"
-                    " module TopModule(input a, output y);\n"
-                    "-  assign y = 1'b0;\n"
-                    "+  assign y = a;\n"
-                    " endmodule\n```")
-        extracted = extract_candidate(
-            response, parent_source=parent, allow_patch=True)
-        self.assertEqual(extracted.source, parent.replace("1'b0", "a"))
-        self.assertEqual(extracted.response_format, "unified_diff")
-        self.assertEqual(extracted.patch_hunks, 1)
+    def test_complete_block_does_not_hide_unfinished_or_unknown_blocks(self):
+        complete = "```verilog\nmodule TopModule; endmodule\n```"
+        incomplete = "```verilog\nmodule Helper;"
+        for response in (complete + "\n" + incomplete, incomplete + "\n" + complete,
+                         complete + "\n```diff\n", complete + "\n```python\nx = 1\n```"):
+            with self.subTest(response=response):
+                self.assertEqual(extract_rtl(response), "")
+                with self.assertRaises(CandidateResponseError):
+                    extract_candidate(response)
 
-    def test_repair_can_fall_back_to_complete_rtl(self):
+    def test_complete_helper_blocks_remain_supported(self):
+        response = ("```verilog\nmodule TopModule; Helper h(); endmodule\n```\n"
+                    "```systemverilog\nmodule Helper; endmodule\n```")
+        self.assertEqual(extract_candidate(response).source,
+                         "module TopModule; Helper h(); endmodule\n\n\nmodule Helper; endmodule\n")
+
+    def test_complete_rtl_is_accepted(self):
         code = "module TopModule(input a, output y); assign y = a; endmodule"
-        extracted = extract_candidate(
-            f"```verilog\n{code}\n```", parent_source="unused", allow_patch=True)
+        extracted = extract_candidate(f"```verilog\n{code}\n```")
         self.assertEqual(extracted.source, code + "\n")
         self.assertEqual(extracted.response_format, "full_rtl")
-        self.assertEqual(extracted.patch_hunks, 0)
 
-    def test_repair_patch_rejects_unsafe_or_mismatched_input(self):
-        parent = "module TopModule();\nendmodule\n"
-        invalid = [
-            ("--- a/solution.sv\n+++ b/solution.sv\n"
-             "@@ -1,2 +1,2 @@\n-module TopModule();\n+module Other();\n endmodule"),
-            ("--- previous.sv\n+++ revised.sv\n"
-             "@@ -1,2 +1,2 @@\n-module Wrong();\n+module Other();\n endmodule"),
-            ("--- previous.sv\n+++ revised.sv\n"
-             "@@ -1,2 +1,2 @@\n module TopModule();\n endmodule"),
-        ]
-        for patch_text in invalid:
-            with self.subTest(patch=patch_text), self.assertRaises(CandidateResponseError):
-                extract_candidate(
-                    f"```diff\n{patch_text}\n```",
-                    parent_source=parent, allow_patch=True)
-
-    def test_initial_generation_cannot_apply_a_patch(self):
-        response = ("```diff\n--- previous.sv\n+++ revised.sv\n"
-                    "@@ -0,0 +1 @@\n+module TopModule(); endmodule\n```")
-        with self.assertRaises(CandidateResponseError):
-            extract_candidate(response)
-
-    def test_mislabeled_or_unfenced_diff_is_explained_but_not_applied(self):
-        parent = "module TopModule();\nendmodule\n"
-        diff = ("--- previous.sv\n+++ revised.sv\n@@ -1,2 +1,2 @@\n"
-                "-module TopModule();\n+module Other();\n endmodule\n")
-        for reply, reason in (("```verilog\n" + diff + "```", "placed in an RTL code fence"),
-                              (diff, "without a diff code fence")):
-            with self.subTest(reply=reply), self.assertRaisesRegex(CandidateResponseError, reason):
-                extract_candidate(reply, parent_source=parent, allow_patch=True)
-        accepted = extract_candidate("```diff\n" + diff + "```",
-                                     parent_source=parent, allow_patch=True)
-        self.assertEqual(accepted.source, parent.replace("TopModule", "Other"))
-
-    def test_patch_mismatch_reports_parent_and_patch_coordinates(self):
-        parent = "module TopModule();\nendmodule\n"
-        response = ("```diff\n--- previous.sv\n+++ revised.sv\n"
-                    "@@ -2 +2 @@\n-module Wrong();\n+endmodule\n```")
-        with self.assertRaises(CandidateResponseError) as error:
-            extract_candidate(response, parent_source=parent, allow_patch=True)
-        message = str(error.exception)
-        self.assertIn("hunk 1, patch line 4, parent line 2", message)
-        self.assertIn("parent excerpt: 'endmodule'", message)
-        self.assertIn("patch excerpt: 'module Wrong();'", message)
-
-    def test_patch_mismatch_feedback_is_bounded_and_handles_end_of_parent(self):
-        parent = "module TopModule();\nendmodule\n"
-        for start, text, expected in ((2, "x" * 10_000, "parent excerpt: 'endmodule'"),
-                                      (3, "missing", "<end of parent>")):
-            response = ("```diff\n--- previous.sv\n+++ revised.sv\n"
-                        f"@@ -{start} +{start} @@\n-{text}\n+endmodule\n```")
-            with self.subTest(start=start), self.assertRaises(CandidateResponseError) as error:
-                extract_candidate(response, parent_source=parent, allow_patch=True)
-            self.assertIn(expected, str(error.exception))
-            self.assertLess(len(str(error.exception)), 600)
+    def test_all_patch_forms_are_rejected_even_with_complete_rtl(self):
+        diff = "--- previous.sv\n+++ revised.sv\n@@ -1 +1 @@\n-old\n+new\n"
+        good = "```verilog\nmodule TopModule; endmodule\n```"
+        for response in (diff, "```diff\n" + diff + "```",
+                         "```verilog\n" + diff + "```", good + "\n```diff\n" + diff + "```"):
+            with self.subTest(response=response), self.assertRaisesRegex(
+                    CandidateResponseError, "Return the complete corrected RTL"):
+                extract_candidate(response)
 
     def test_inherited_width_and_reordered_ports(self):
         result = check_interface("module TopModule(output [7:0] z, input [7:0] a,b); endmodule", "",
@@ -204,16 +155,16 @@ class CandidateFlowTests(unittest.TestCase):
         from agent.solver.stages import verification_observation
         concrete = "ERROR: [Synth 8-6859] multi-driven net new_signal [solution.sv:3]"
         for extra, timed_out, owner in (
-                ("ERROR: cannot write checkpoint: no space left on device", False, "environment"),
+                ("ERROR: cannot write checkpoint: no space left on device", False, "candidate"),
                 ("", True, "cancellation")):
             with self.subTest(timed_out=timed_out):
                 result, _ = self.run_flow(bad_stage="synthesize", bad_returncode=1,
                                           diagnostic=concrete + "\n" + extra, timed_out=timed_out)
-                self.assertEqual(result.status, "unavailable")
-                self.assertFalse(result.retryable)
+                self.assertEqual(result.status, "unavailable" if timed_out else "failed")
+                self.assertEqual(result.retryable, not timed_out)
                 observation = verification_observation("attempt_001", "a" * 64, result)
                 self.assertEqual(observation["cause"]["owner"], owner)
-                self.assertFalse(observation["cause"]["actionable"])
+                self.assertEqual(observation["cause"]["actionable"], not timed_out)
                 self.assertTrue(any(item["owner"] == "candidate" for item in observation["issues"]))
                 if timed_out:
                     self.assertEqual(observation["execution_state"], "timed_out")
@@ -392,7 +343,7 @@ class CandidateFlowTests(unittest.TestCase):
                 self.assertEqual(primary["log_lines"], [2])
                 self.assertEqual(calls[-1][0], stage)
 
-    def test_compile_elaborate_environment_failures_take_precedence(self):
+    def test_compile_elaborate_mixed_diagnostics_and_execution_failures(self):
         located = "ERROR: [VRFC 10-4982] invalid declaration [solution.sv:1]"
         cases = [
             {"bad_stage": "preflight", "diagnostic": located},
@@ -405,8 +356,9 @@ class CandidateFlowTests(unittest.TestCase):
         for case in cases:
             with self.subTest(case=case):
                 result, calls = self.run_flow(verification_scope="compile_elaborate", **case)
-                self.assertEqual(result.status, "unavailable")
-                self.assertFalse(result.retryable)
+                repair = case["diagnostic"].startswith("License checkout failed")
+                self.assertEqual(result.status, "failed" if repair else "unavailable")
+                self.assertEqual(result.retryable, repair)
                 self.assertFalse(result.evidence["report"]["compile_elaborate_passed"])
                 self.assertNotIn("synthesize", [item[0] for item in calls])
 

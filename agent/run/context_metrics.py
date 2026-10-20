@@ -20,15 +20,15 @@ class ContextBudgetExceeded(ValueError):
 
 def context_manifest(sections: list[tuple[str, str, str]], *, max_chars: int,
                      max_estimated_tokens: int | None = None,
-                     reusable_prefix_sections: int = 0) -> dict:
+                     reusable_prefix_sections: int = 0, token_counter=None) -> dict:
     """Measure exact transmitted text without retaining prompt content.
 
     ``sections`` entries are ``(role, stable_name, rendered_text)``. Their text
     must be the exact strings concatenated into the outgoing messages, including
     labels and separators, so section totals remain directly comparable across
-    prompt revisions. The token estimate is intentionally not a tokenizer result:
-    UTF-8 bytes provide a conservative content proxy and a fixed allowance covers
-    each rendered message envelope. ``reusable_prefix_sections`` identifies an
+    prompt revisions. An injected local counter measures the complete chat template;
+    otherwise UTF-8 bytes plus message allowances remain a conservative fallback.
+    ``reusable_prefix_sections`` identifies an
     exact leading section prefix; its content-free fingerprint measures structural
     reuse potential but never claims a provider cache hit.
     """
@@ -93,10 +93,22 @@ def context_manifest(sections: list[tuple[str, str, str]], *, max_chars: int,
             "estimated_input_tokens": (
                 prefix_utf8_bytes
                 + TOKEN_ENVELOPE_ALLOWANCE_PER_MESSAGE * len(prefix_messages)),
+            "token_estimator": TOKEN_ESTIMATOR,
             "sha256": "sha256:" + hashlib.sha256(encoded_prefix).hexdigest(),
         }
     estimated_input_tokens = (total_utf8_bytes
                               + TOKEN_ENVELOPE_ALLOWANCE_PER_MESSAGE * len(role_totals))
+    token_measurement = None
+    if token_counter is not None:
+        rendered_messages = [
+            {"role": role, "content": "".join(
+                text for section_role, _, text in sections if section_role == role)}
+            for role in role_totals]
+        counted = token_counter.count(rendered_messages)
+        if type(counted) is not int or counted < 1:
+            raise ValueError("Tokenizer must return a positive integer")
+        token_measurement = {**token_counter.metadata, "input_tokens": counted}
+        estimated_input_tokens = counted + token_measurement["safety_margin_tokens"]
     over_char_budget = total_chars > max_chars
     over_token_budget = (max_estimated_tokens is not None
                          and estimated_input_tokens > max_estimated_tokens)
@@ -108,7 +120,9 @@ def context_manifest(sections: list[tuple[str, str, str]], *, max_chars: int,
         "max_chars": max_chars,
         "remaining_chars": max(max_chars - total_chars, 0),
         "estimated_input_tokens": estimated_input_tokens,
-        "token_estimator": TOKEN_ESTIMATOR,
+        "token_estimator": (TOKEN_ESTIMATOR if token_counter is None
+                            else "local_chat_template_plus_margin"),
+        "token_measurement": token_measurement,
         "max_estimated_input_tokens": max_estimated_tokens,
         "remaining_estimated_input_tokens": (
             None if max_estimated_tokens is None else

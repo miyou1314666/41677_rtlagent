@@ -634,9 +634,9 @@ endmodule
             two_processes, "TopModule").status, "failed")
         two_process_result = check_mixed_output_drivers(
             two_processes, "TopModule")
-        self.assertIn("one driver and one state owner", two_process_result.summary)
-        self.assertIn("extra procedural writer",
-                      two_process_result.summary)
+        self.assertIn("q <= d;", two_process_result.summary)
+        self.assertIn("q = d;", two_process_result.summary)
+        self.assertNotIn("one driver and one state owner", two_process_result.summary)
         self.assertNotIn("one-cycle pulse", two_process_result.summary)
         aliased_two_processes = (
             "module TopModule(input logic clk, input logic d, output logic q);\n"
@@ -665,7 +665,7 @@ endmodule
         self.assertEqual(aggregate.status, "failed")
         self.assertIn("`q`", aggregate.summary)
         self.assertIn("`pulse`", aggregate.summary)
-        self.assertIn("every listed", aggregate.summary)
+        self.assertIn("Resolve the listed write conflicts", aggregate.summary)
 
     def test_sequence_match_state_must_be_assignable(self):
         prompt = (

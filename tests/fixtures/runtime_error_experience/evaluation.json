@@ -26,6 +26,16 @@
     ],
     "limits": "Offline tests establish catalog loading, filtering and prompt delivery only; no new model-quality or live-tool improvement claim."
   },
+  "source_hash_maintenance": {
+    "date": "2026-10-20",
+    "scope": "Align declaration-syntax evidence with the LF fixture bytes already enforced by .gitattributes.",
+    "basis": "The previous hashes exactly match CRLF copies of the same two fixtures. Current LF bytes match the Git HEAD blobs; no RTL content, applicability or actions changed.",
+    "previous_crlf_hashes": [
+      "sha256:29e129b187b8b51b307f904b5db9d22bd33b8faa2ca63e7b650ced3d93c9bc58",
+      "sha256:894c1d11515dcdaf36d58e8b52562f3336ac621d299c1b6a78ecea2644173946"
+    ],
+    "checks": ["tests/unit/test_runtime_error_knowledge.py"]
+  },
   "additional_reviews": [
     "tests/fixtures/runtime_error_experience/ansi_review.json"
   ]

@@ -202,8 +202,29 @@ def model_duplicate_view(feedback: dict, observation: dict, source: str) -> dict
             "repeated_attempt_id": feedback["repeated_attempt_id"]}
 
 
+def model_slang_warnings(observation: dict, source: str) -> list[dict]:
+    """Project source-bound advisory diagnostics without changing repair routing."""
+    digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+    if observation.get("candidate_hash") != "sha256:" + digest:
+        return []
+    warnings, seen = [], set()
+    for gate in observation.get("gates", observation.get("source_diagnostics", [])):
+        evidence = gate.get("evidence") or {}
+        if evidence.get("tool") != "pyslang" or evidence.get("source_sha256") != digest:
+            continue
+        for record in evidence.get("diagnostics", []):
+            if record.get("severity") != "warning":
+                continue
+            identity = json.dumps(record, sort_keys=True)
+            if record.get("offset") is not None and identity in seen:
+                continue
+            seen.add(identity)
+            warnings.append({**record, "source_sha256": digest})
+    return warnings
+
+
 def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
-    """Group proven references to one net; unknown diagnostics remain independent.
+    """Share warning headings or group proven references to one net.
 
     Indices refer to the complete archived repair_errors list. This is display
     compression, not root-cause classification or evidence that an edit is safe.
@@ -223,6 +244,19 @@ def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
                      and not re.search(r"(?m)^\s*(?:note|warning|error|fatal error):", native.split("\n", 1)[1]))
         key = (error.get("source_sha256"), error.get("code"), declaration, name,
                error.get("message"), error.get("required_change")) if can_group else None
+        if error.get("severity") == "warning":
+            header = "warning: " + error.get("message", "") + "\n"
+            # Share only the exact native heading; retain every source excerpt.
+            # Notes and unknown locations remain atomic.
+            body = native[len(header):] if native.startswith(header) else ""
+            if (body.strip() and type(error.get("offset")) is int
+                    and error["offset"] >= 0 and error.get("source_sha256")
+                    and not error.get("required_change")
+                    and not re.search(r"(?m)^\s*(?:note|warning|error|fatal error):", body)):
+                key = ("warning", error["source_sha256"], error.get("code"),
+                       error.get("message"),
+                       json.dumps(error.get("arguments"), sort_keys=True),
+                       error.get("required_change"))
         if key is not None and key in by_identity:
             groups[by_identity[key]].append(index)
         else:
@@ -233,18 +267,27 @@ def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
 
 
 def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = None) -> str:
-    """Keep every error; share identical editing instructions without implying causality."""
+    """Render diagnostic groups without implying common causality."""
     messages, edits = [], {}
     groups = slang_feedback_groups(errors) if groups is None else groups
-    share_group_note = sum(len(members) > 1 for members in groups) > 1
+    share_group_note = sum(len(members) > 1 and errors[members[0]].get("severity") != "warning"
+                           for members in groups) > 1
     for members in groups:
         index = members[0] + 1
         error = errors[members[0]]
+        label = "Warning" if error.get("severity") == "warning" else "Error"
         compiler_text = error.get("compiler_diagnostic")
+        if label == "Warning" and len(members) > 1:
+            messages.append(f"Warnings {', '.join(str(i + 1) for i in members)} "
+                            f"[{error['code']}]: {error['message']}")
+            for member in members:
+                body = errors[member]["compiler_diagnostic"].split("\n", 1)[1]
+                messages.append(f"Warning {member + 1}:\n{body}")
+            continue
         if compiler_text:
-            messages.append(f"Error {index} [{error['code']}], compiler output:\n{compiler_text}")
+            messages.append(f"{label} {index} [{error['code']}], compiler output:\n{compiler_text}")
         else:
-            messages.append(f"Error {index} [{error['code']}]: {error['message']}")
+            messages.append(f"{label} {index} [{error['code']}]: {error['message']}")
         if len(members) > 1:
             group_text = (f"{len(members)} occurrences refer to the same declared net "
                           f"'{error['identifier']}' with this diagnostic.")
@@ -363,6 +406,38 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
             or not location.get("file")):
         return None
     message = model_diagnostic_message(view)
+    # Existing slang evidence already travels with this Vivado observation.
+    # Only compiler-bound declarations and a uniquely located header are shown.
+    line_start = sum(len(item) for item in lines[:line - 1])
+    loop_matches = []
+    for gate in observation.get("source_diagnostics", []):
+        evidence = gate.get("evidence", {}) if isinstance(gate, dict) else {}
+        if (evidence.get("tool") != "pyslang" or evidence.get("source_sha256") != digest
+                or gate.get("status") != "passed"):
+            continue
+        contexts = evidence.get("loop_contexts", [])
+        for context in contexts if isinstance(contexts, list) else []:
+            if not isinstance(context, dict):
+                continue
+            header, declaration = context.get("header_span"), context.get("declaration_span")
+            if (not _valid_span(header, source) or not _valid_span(declaration, source)
+                    or any(span["end"] - span["start"] > 600 for span in (header, declaration))
+                    or not header["start"] < line_start + len(lines[line - 1])
+                    or not header["end"] > line_start):
+                continue
+            if context not in loop_matches:
+                loop_matches.append(context)
+    if len(loop_matches) == 1:
+        context = loop_matches[0]
+        instruction = context.get("termination_instruction")
+        action = None
+        if (re.search(r"\bloop limit\b.*\bexceeded\b", message, re.I)
+                and isinstance(instruction, str) and 0 < len(instruction) <= 600):
+            action = instruction
+        return {"message": message,
+                "excerpts": [source[span["start"]:span["end"]] for span in
+                             (context["declaration_span"], context["header_span"])],
+                "required_change": action}
     detail = diagnostic.get("repair_detail")
     if isinstance(detail, dict) and detail.get("kind") == "module_scope_assignment":
         excerpts = _detail_excerpts(detail, source, digest)

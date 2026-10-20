@@ -13,7 +13,7 @@ from typing import Callable
 from agent.context.experience import DEFAULT_CATALOGS, catalog_snapshot
 from agent.context.guidance import DEFAULT_GUIDANCE_CONTEXT_CHARS
 from agent.context.prompts import build_messages
-from agent.context.observation import model_observation_view, model_previous_repair_view
+from agent.context.observation import model_observation_view, model_previous_repair_view, model_slang_warnings
 from agent.context.runtime_skills import RuntimeSkillCatalog, select_model_instructions
 from agent.models.base import Model, ModelError
 from agent.run.artifacts import RunArtifacts
@@ -31,13 +31,9 @@ from agent.solver.stages import (affected_requirement_ids, decompose_problem,
                                  static_observation, verification_observation)
 from agent.verification.base import ToolResult
 from agent.verification.rtl import review_semantics, review_text
-from agent.verification.repair import (DECLARATION_REPAIR_VERSION,
-                                       LITERAL_REPAIR_VERSION,
-                                       repair_candidate_declarations,
-                                       repair_candidate_literals)
+from agent.verification.repair import DECLARATION_REPAIR_VERSION, repair_candidate_declarations
 
 # Runtime policy, separate from the pure source-repair tool.
-REPAIR_SMALL_SOURCE_BYTES = 8000
 REPAIR_COMPILE_TIMEOUT_CAP_S = 45.0
 
 
@@ -104,6 +100,7 @@ class Runtime:
 
     def __init__(self, model: Model, verifier: Callable[..., ToolResult], limits: Limits,
                  *, skills_enabled: bool = True,
+                 token_counter=None,
                  availability=None, skill_catalog: RuntimeSkillCatalog | None = None,
                  knowledge_catalog: Path | tuple[Path, ...] = DEFAULT_CATALOGS,
                  allow_unverified: bool = True,
@@ -111,6 +108,7 @@ class Runtime:
                  interface_diagnoser: Callable[..., ToolResult] | None = None,
                  source_checker: Callable[..., ToolResult] | None = None):
         self.model, self.verifier, self.limits = model, verifier, limits
+        self.token_counter = token_counter
         if not isinstance(skills_enabled, bool):
             raise ValueError("skills_enabled must be a boolean")
         self.skills_enabled = skills_enabled
@@ -539,6 +537,7 @@ class Runtime:
         parent_attempt = None
         current_guidance: dict = {}
         repair_observation = None
+        warning_review_used = False
         domain_rule_packs: tuple[tuple[str, str], ...] = ()
         context_failure = None
 
@@ -665,7 +664,7 @@ class Runtime:
                     break
                 else:
                     code_stage = "candidate_repair"
-                if self.skills_enabled:
+                if self.skills_enabled and not repair_observation.get("warning_review_codes"):
                     if not current_guidance:
                         stop = "error_guidance_unavailable"
                         break
@@ -677,7 +676,7 @@ class Runtime:
                 parent_record = archive.summary["attempts"][parent_attempt - 1]
                 if (repair_observation.get("attempt_id") != parent_record["attempt_id"]
                         or repair_observation.get("candidate_hash") != "sha256:" + parent_record["candidate_hash"]
-                        or (self.skills_enabled and (
+                        or (self.skills_enabled and not repair_observation.get("warning_review_codes") and (
                             current_guidance.get("attempt_id") != parent_record["attempt_id"]
                             or current_guidance.get("observation_ref") != repair_observation.get("archive_ref")))):
                     raise ValueError("Repair handoff does not identify the failed candidate")
@@ -685,37 +684,19 @@ class Runtime:
                                                 require_verification=parent_attempt in observations)
                 candidate = archive.attempt_path(parent_attempt).read_bytes().decode("utf-8")
             tool_repair = None
-            tool_method = None
-            repair_probe = None
-            probe_ref = None
             if parent_attempt is not None:
-                repairers = (
-                    ("declaration_tool", "declarations", DECLARATION_REPAIR_VERSION,
-                     repair_candidate_declarations(
-                         candidate, repair_observation, top=top)),
-                    ("negative_literal_tool", "negative-literals", LITERAL_REPAIR_VERSION,
-                     repair_candidate_literals(candidate, repair_observation)),
-                )
-                for method, filename, version, proposal in repairers:
-                    probe = {
-                        "method": method, "version": version,
-                        "parent_attempt_id": repair_observation["attempt_id"],
-                        "parent_hash": repair_observation["candidate_hash"],
-                        "observation_ref": repair_observation["archive_ref"],
-                        "status": ("proposed" if proposal.source is not None
-                                   else "unsupported"),
-                        "reason": proposal.reason, "edits": list(proposal.edits)}
-                    candidate_probe_ref = f"repairs/{round_number:03d}-{filename}.json"
-                    archive.write_record(candidate_probe_ref, probe)
-                    events.emit("repair_" + filename.replace("-", "_"), "result",
-                                round=round_number, execution="host",
-                                status=probe["status"], evidence_ref=candidate_probe_ref)
-                    if proposal.source is not None:
-                        tool_repair = proposal
-                        tool_method = method
-                        repair_probe = probe
-                        probe_ref = candidate_probe_ref
-                        break
+                tool_repair = repair_candidate_declarations(candidate, repair_observation, top=top)
+                repair_probe = {
+                    "method": "declaration_tool", "version": DECLARATION_REPAIR_VERSION,
+                    "parent_attempt_id": repair_observation["attempt_id"],
+                    "parent_hash": repair_observation["candidate_hash"],
+                    "observation_ref": repair_observation["archive_ref"],
+                    "status": "proposed" if tool_repair.source is not None else "unsupported",
+                    "reason": tool_repair.reason, "edits": list(tool_repair.edits)}
+                probe_ref = f"repairs/{round_number:03d}-declarations.json"
+                archive.write_record(probe_ref, repair_probe)
+                events.emit("repair_declarations", "result", round=round_number,
+                            execution="host", status=repair_probe["status"], evidence_ref=probe_ref)
             tool_used = tool_repair is not None and tool_repair.source is not None
             stage_skill = use_stage(code_stage, execution="host" if tool_used else None)
             stage_name = stage_skill.name if stage_skill else code_stage
@@ -736,7 +717,7 @@ class Runtime:
                 guidance_ids = []
                 generation_record = {
                     "model_name": "not-invoked", "model_version": "not-invoked",
-                    "parameters": {}, "method": tool_method,
+                    "parameters": {}, "method": "declaration_tool",
                     "tool_version": repair_probe["version"], "response_chars": 0,
                     "prompt_ref": repair_observation["archive_ref"],
                     "repair_evidence_ref": probe_ref}
@@ -796,14 +777,13 @@ class Runtime:
                                                 if stage_skill is not None else ()),
                         stage_policy_complete=stage_skill is not None,
                         repair_response=parent_attempt is not None,
-                        repair_full_source=(parent_attempt is not None and (
-                            len(candidate.encode()) <= REPAIR_SMALL_SOURCE_BYTES or bool(response_feedback))),
                         response_feedback=response_feedback,
                         rejected_response=rejected_response,
                         duplicate_feedback=duplicate_feedback,
                         max_context_tokens=self.limits.context_tokens,
                         model_context_tokens=self.limits.model_context_tokens,
                         reserved_output_tokens=self.limits.output_tokens_for(call_timeout, 0),
+                        token_counter=self.token_counter,
                         problem_definition=problem if self.skills_enabled else None,
                         guidance=active_guidance if self.skills_enabled else None,
                         observation=repair_observation,
@@ -903,20 +883,17 @@ class Runtime:
                     stop = "incomplete_generation"
                     break
                 repair_call = parent_attempt is not None
-                parent_source = candidate if repair_call else None
                 try:
-                    extracted = extract_candidate(
-                        reply.content, parent_source=parent_source,
-                        allow_patch=repair_call)
+                    extracted = extract_candidate(reply.content)
                 except CandidateResponseError as exc:
                     duplicate_feedback = None
                     response_feedback = str(exc)
-                    rejected_response = reply.content if repair_call else ""
+                    rejected_response = reply.content
                     events.emit(
                         "extract_rtl", "result", round=round_number, rc=1,
                         stage=stage_name, repair=repair_call,
                         response_format="invalid", response_chars=len(reply.content),
-                        candidate_chars=None, patch_hunks=None,
+                        candidate_chars=None,
                         rejection=response_feedback)
                     if self.model.name == "mock-contract-only":
                         stop = "mock_contract_only"
@@ -941,15 +918,15 @@ class Runtime:
                 "extract_rtl", "result", round=round_number, rc=0,
                 stage=stage_name, repair=repair_call,
                 response_format=extracted.response_format,
-                response_chars=response_chars, candidate_chars=len(candidate),
-                patch_hunks=extracted.patch_hunks)
+                response_chars=response_chars, candidate_chars=len(candidate))
             digest = hashlib.sha256(candidate.encode()).hexdigest()
             if digest in observed:
                 duplicate_count += 1
                 repeated_record = next(item for item in archive.summary["attempts"]
                                        if item["candidate_hash"] == digest)
                 retry_duplicate = (duplicate_count == 1 and parent_attempt is not None
-                                   and round_number < self.limits.rounds)
+                                   and round_number < self.limits.rounds
+                                   and not (repair_observation or {}).get("warning_review_codes"))
                 events.emit("candidate_duplicate", "result", round=round_number,
                             sha256=digest, duplicate_count=duplicate_count,
                             repeated_attempt_id=repeated_record["attempt_id"],
@@ -989,9 +966,8 @@ class Runtime:
                     "observation_ref": (observations.get(parent_attempt) or
                                         static_observations.get(parent_attempt, {})).get("archive_ref"),
                     "repair_index": round_number - 1,
-                    "method": tool_method if tool_used else "model",
+                    "method": "declaration_tool" if tool_used else "model",
                     "response_format": extracted.response_format,
-                    "patch_hunks": extracted.patch_hunks,
                     "affected_requirement_ids": affected_requirement_ids(
                         repair_observation, problem),
                     "change_summary": source_diff[:8000],
@@ -1004,8 +980,7 @@ class Runtime:
                 repair=repair_record,
                 generation={**generation_record,
                             "response_format": extracted.response_format,
-                            "reconstructed_candidate_chars": len(candidate),
-                            "patch_hunks": extracted.patch_hunks})
+                            "reconstructed_candidate_chars": len(candidate)})
             attempt_record = archive.summary["attempts"][attempt - 1]
             if attempt_record["candidate_hash"] != digest:
                 raise ValueError("Archived candidate hash differs from generated RTL")
@@ -1157,6 +1132,36 @@ class Runtime:
                 # Preserve custom verifiers' default call shape for non-latch tasks.
                 policy = {"allow_latches": True} if allow_latches else {}
                 result = self.verifier(archived_source, top=top, timeout=tool_timeout, **policy)
+                retry_cause = (verification_observation(
+                    attempt_record["attempt_id"], digest, result, source=archived_code)
+                    if result.status == "unavailable" else None)
+                retry_timeout = min(remaining(), verification_deadline - time.monotonic())
+                if (result.status == "unavailable"
+                        and retry_cause["cause"]["owner"] in ("environment", "license")
+                        and not any(issue.get("owner") == "candidate"
+                                    for issue in retry_cause.get("issues", []))
+                        and not any(issue.get("kind") in ("cleanup", "process_termination")
+                                    for issue in retry_cause.get("issues", []))
+                        and not any(stage.get("cleanup_error") for stage in
+                                    result.evidence.get("report", {}).get("stages", []))
+                        and retry_timeout > self.limits.reserve_s):
+                    # One retry of the same source, inside the original verification
+                    # deadline. It neither generates a candidate nor consumes a round.
+                    report_before_retry = result.evidence.get("report")
+                    if report_before_retry:
+                        archive.add_vivado_result(attempt, report_before_retry, before_retry=True)
+                    archive.write_record(
+                        f"attempts/attempt_{attempt:03d}/verification-retry.json",
+                        {"status": result.status, "summary": result.summary,
+                         "cause": retry_cause["cause"]})
+                    events.result("verify_candidate", result, round=round_number,
+                                  environment_retry_pending=True)
+                    retry_timeout = min(remaining(), verification_deadline - time.monotonic())
+                    if retry_timeout > self.limits.reserve_s:
+                        events.emit("verify_candidate", "started", round=round_number,
+                                    environment_retry=1)
+                        result = self.verifier(
+                            archived_source, top=top, timeout=retry_timeout, **policy)
             result, report, verification_ref = self._retain_verification_result(
                 result, verification_plan=verification_plan, attempt=attempt,
                 attempt_record=attempt_record, archive=archive)
@@ -1166,6 +1171,8 @@ class Runtime:
                                                           digest, result,
                                                           plan_id=verification_plan["plan_id"],
                                                           source=archived_code)
+            vivado_observation["source_diagnostics"] = [
+                gate for gate in observation["gates"] if gate["name"] == "slang"]
             if diagnostic_only:
                 vivado_observation["purpose"] = "interface_diagnostics"
                 if result.status == "unknown":
@@ -1176,6 +1183,17 @@ class Runtime:
                     "public_interface", "synthesis", "functional_behavior",
                     "timing_closure", "bitstream", "hardware"]
             bind_observation_requirements(vivado_observation, problem)
+            if (result.status == "passed" and observation.get("status") == "passed"
+                    and not warning_review_used and round_number < self.limits.rounds
+                    and remaining() > max(self.limits.verification_reserve_s,
+                                          self.limits.repair_verification_reserve_s,
+                                          verification_elapsed)):
+                codes = sorted({d["code"] for d in model_slang_warnings(vivado_observation, candidate)
+                                if d.get("code") in routing.WARNING_REVIEW_CODES})
+                if codes:
+                    vivado_observation["warning_review_codes"] = codes
+                    warning_review_used = True
+                    events.emit("warning_review", "requested", round=round_number, codes=codes)
             vivado_observation["artifact_manifest_ref"] = verification_ref
             vivado_observation["archive_ref"] = archive.add_verification_observation(
                 attempt, vivado_observation)
@@ -1204,7 +1222,11 @@ class Runtime:
                     verification = result.status
                 break
             if verification_next == "candidate_repair":
-                feedback = result.summary
+                if vivado_observation.get("warning_review_codes"):
+                    feedback = ""
+                    current_guidance = {}
+                else:
+                    feedback = result.summary
                 parent_attempt = attempt
                 repair_observation = vivado_observation
                 continue

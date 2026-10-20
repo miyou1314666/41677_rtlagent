@@ -225,7 +225,9 @@ class ChatClient:
                    if "LLM_ENABLE_THINKING" in environment else declared_thinking)
         effort = generation.get("reasoning_effort")
         effort = effort if isinstance(effort, str) and effort else None
-        budget = environment.get("LLM_THINKING_BUDGET")
+        budget = environment.get("LLM_THINKING_BUDGET", generation.get("thinking_budget"))
+        if isinstance(budget, bool):
+            raise ValueError("thinking_budget must be a positive integer")
         return cls(environment.get("LLM_BASE_URL", "http://127.0.0.1:8000/v1"),
                    environment.get("MODEL_NAME") or environment.get("LLM_MODEL", ""),
                    environment.get("LLM_API_KEY")

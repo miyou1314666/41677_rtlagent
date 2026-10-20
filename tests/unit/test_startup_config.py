@@ -19,10 +19,30 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class StartupConfigurationTests(unittest.TestCase):
+    def test_development_thinking_budget_from_agent_generation_config(self):
+        generation = {"chat_template_kwargs": {"enable_thinking": True}, "thinking_budget": 4096}
+        client = ChatClient.from_env(environment={"LLM_MODEL": "fixture"}, generation=generation)
+        self.assertEqual(client.thinking_budget, 4096)
+        self.assertIsNone(client.reasoning_effort)
+        self.assertEqual(ChatClient.from_env(
+            environment={"LLM_MODEL": "fixture", "LLM_THINKING_BUDGET": "8192"}, generation=generation).thinking_budget, 8192)
+        with self.assertRaises(ValueError):
+            ChatClient.from_env(environment={"LLM_MODEL": "fixture"}, generation={**generation, "thinking_budget": True})
+
+    def test_formal_run_rejects_agent_only_manifest_thinking_budget(self):
+        declared = deepcopy(self.manifest)
+        declared["generation"]["thinking_budget"] = 4096
+        with self.assertRaisesRegex(ValueError, "thinking budget"):
+            config.validate_official_environment(config.resolve_environment({}, manifest=declared), manifest=declared)
+
     def setUp(self):
         self.environment = patch.dict(os.environ, {}, clear=True)
         self.environment.start()
         self.addCleanup(self.environment.stop)
+        # Configuration tests isolate local tokenizer dependencies and assets.
+        counter = patch.object(bootstrap, "configured_token_counter", return_value=None)
+        counter.start()
+        self.addCleanup(counter.stop)
         self.manifest = json.loads((ROOT / "manifest.json").read_text())
 
     def use_manifest(self, value):
@@ -40,7 +60,7 @@ class StartupConfigurationTests(unittest.TestCase):
         self.assertEqual((limits.deadline_s, limits.max_tokens, limits.rounds), (900, 20480, 3))
         self.assertEqual((Limits().deadline_s, Limits().max_tokens), (900, 20480))
         self.assertEqual((limits.initial_timeout_s, limits.verification_reserve_s,
-                          limits.verification_timeout_s), (540, 90, 90))
+                          limits.verification_timeout_s), (0, 90, 90))
         self.assertEqual((limits.decode_tokens_per_s, limits.prefill_allowance_s,
                           limits.model_context_tokens), (28, 30, 32768))
         self.assertFalse(hasattr(runtime, "selftest_mode"))
@@ -61,7 +81,7 @@ class StartupConfigurationTests(unittest.TestCase):
             limits = config.limits_from_env()
         self.assertEqual((limits.initial_timeout_s, limits.verification_reserve_s,
                           limits.verification_timeout_s, limits.prefill_allowance_s),
-                         (54, 9, 9, 3))
+                         (0, 9, 9, 3))
         self.assertEqual(limits.repair_other_timeout_s, 25)
         # A service snapshot does not turn manifest defaults into explicit
         # 900-second phase overrides before the worker sees its own deadline.

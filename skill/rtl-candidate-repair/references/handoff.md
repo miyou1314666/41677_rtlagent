@@ -1,12 +1,10 @@
 # Current Repair Attempt Handoff
 
 A successful repair is archived as another `CandidateAttempt` whose status is
-`repaired`. The host may first use a bounded declaration repair or source-bound
-negative-decimal-literal repair; otherwise it calls the model and accepts one
-complete RTL fence or one strict unified diff that reconstructs a complete source
-in memory.
+`repaired`. The host may use the bounded declaration repair tool first; otherwise
+it calls the model and accepts one complete RTL fence. Model patches are rejected.
 
-Invalid/no-op patches, incomplete source, repeated source, model failure or
+Patch responses, incomplete source, repeated source, model failure or
 budget exhaustion create no repaired CandidateAttempt. Their available event,
 call or host-repair probe evidence remains separate; the current runtime does
 not serialize the larger typed no-repair result vocabulary from earlier designs.
@@ -40,9 +38,8 @@ verification plan.
   "repair": {
     "observation_ref": "run-relative observation reference",
     "repair_index": 1,
-    "method": "model | declaration_tool | negative_literal_tool",
-    "response_format": "full_rtl | unified_diff | tool_repair",
-    "patch_hunks": 0,
+    "method": "model | declaration_tool",
+    "response_format": "full_rtl | tool_repair",
     "affected_requirement_ids": [],
     "change_summary": "bounded unified diff text",
     "change_summary_truncated": false

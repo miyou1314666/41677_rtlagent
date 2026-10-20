@@ -39,6 +39,28 @@ class GenerationBudgetTests(unittest.TestCase):
                              limits=Limits(initial_timeout_s=100))
         self.assertEqual(requests, [90])
 
+    def test_default_first_generation_can_finish_after_540_without_restarting(self):
+        clock, requests = [100.0], []
+        complete = fixture.SequenceModel.complete
+
+        def call(model, messages, **kwargs):
+            requests.append(kwargs)
+            clock[0] += 600
+            return complete(model, messages, **kwargs)
+
+        runner = fixture.RuntimeTests()
+        self.addCleanup(runner.doCleanups)
+        with patch.dict(os.environ, {}, clear=True), \
+                patch('agent.solver.runtime.time.monotonic', side_effect=lambda: clock[0]), \
+                patch.object(fixture.SequenceModel, 'complete', call):
+            result, _, _, checks, _ = runner.run_solve(
+                [fixture.GOOD], [ToolResult('passed', 'checked')], limits=limits_from_env())
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0]['timeout'], 805)
+        self.assertEqual(requests[0]['max_tokens'], 20480)
+        self.assertEqual(checks, [fixture.GOOD])
+        self.assertEqual(result['stop_reason'], 'checks_passed')
+
     def test_model_context_is_enforced_before_call_with_output_headroom(self):
         runner = fixture.RuntimeTests()
         self.addCleanup(runner.doCleanups)
@@ -90,15 +112,15 @@ class GenerationBudgetTests(unittest.TestCase):
             result, root, _, _, trace = runner.run_solve(
                 [fixture.BAD, fixture.GOOD], [ToolResult('passed', 'checked')], limits=limits)
         self.assertEqual([(r['timeout'], r['max_tokens']) for r in requests],
-                         [(540, 14280), (305, 7700)])
+                         [(805, 20480), (305, 7700)])
         self.assertEqual(result['stop_reason'], 'checks_passed')
         first = json.loads((Path(result['archive']) / 'calls/001.json').read_text())
-        self.assertEqual(first['max_tokens'], 14280)
+        self.assertEqual(first['max_tokens'], 20480)
         plan = json.loads((Path(result['archive']) /
                            'attempts/attempt_002/verification-plan.json').read_text())
         self.assertEqual(plan['total_timeout'], 90)
         self.assertEqual(next(row['max_tokens'] for row in trace
-                              if row['tool'] == 'llm' and row['event'] == 'result'), 14280)
+                              if row['tool'] == 'llm' and row['event'] == 'result'), 20480)
 
     def test_initial_format_retries_share_the_same_phase_deadline(self):
         clock = [100.0]
@@ -119,7 +141,7 @@ class GenerationBudgetTests(unittest.TestCase):
                 ['not a candidate', fixture.GOOD], [ToolResult('passed', 'checked')],
                 limits=limits_from_env())
         self.assertEqual([(r['timeout'], r['max_tokens']) for r in requests],
-                         [(540, 14280), (40, 280)])
+                         [(805, 20480), (305, 7700)])
         self.assertEqual(result['stop_reason'], 'checks_passed')
 
     def test_verification_cap_and_measured_cost_preserve_a_repair_window(self):

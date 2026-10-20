@@ -5,7 +5,10 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from copy import deepcopy
+from types import SimpleNamespace
 from unittest.mock import patch
+from agent.run.context_metrics import context_manifest
 
 from scripts.batch_eval import (aggregate, apply_judge_result,
                                build_experiment_contract, classify,
@@ -18,6 +21,60 @@ from scripts.batch_eval import (aggregate, apply_judge_result,
 
 
 class BatchEvaluationTests(unittest.TestCase):
+    def tokenizer_manifest(self):
+        counter = SimpleNamespace(count=lambda messages: 25, metadata={
+            'method': 'local_chat_template', 'model': 'offline-fixture',
+            'files_sha256': {'tokenizer.json': 'a' * 64,
+                             'tokenizer_config.json': 'b' * 64},
+            'chat_template_sha256': 'c' * 64, 'template_kwargs': {},
+            'safety_margin_tokens': 128})
+        return context_manifest([('system', 'policy', 'x' * 300)],
+                                max_chars=1000, reusable_prefix_sections=1,
+                                token_counter=counter)
+
+    def test_local_tokenizer_and_legacy_contexts_aggregate_together(self):
+        local = self.tokenizer_manifest()
+        legacy = context_manifest([('system', 'policy', 'x' * 300)],
+                                  max_chars=1000, reusable_prefix_sections=1)
+        record = {'task_id': 'one', 'status': 'GENERATED', 'wall_s': 1,
+                  'llm_calls': [{'context_manifest': m, 'model': 'offline-fixture', 'tokens_in': 25,
+                                 'tokens_out': 1} for m in (local, legacy)],
+                  'llm_unfinished': 0}
+        totals = aggregate([record], {})['totals']
+        self.assertEqual(totals['context_chars'], 600)
+        self.assertEqual(totals['context_utf8_bytes'], 600)
+        self.assertEqual(totals['estimated_input_tokens'], 153 + 428)
+        self.assertEqual(totals['context_measurement_missing_calls'], 0)
+        self.assertEqual(totals['estimated_input_missing_calls'], 0)
+        self.assertEqual(totals['reusable_prefix_calls'], 2)
+        self.assertEqual(totals['structurally_repeated_prefix_calls'], 1)
+
+    def test_invalid_tokenizer_measurements_remain_unknown(self):
+        def assert_unknown(manifest):
+            record = {'task_id': 'one', 'status': 'GENERATED', 'wall_s': 1,
+                      'llm_calls': [{'context_manifest': manifest}], 'llm_unfinished': 0}
+            totals = aggregate([record], {})['totals']
+            self.assertIsNone(totals['context_chars'])
+            self.assertIsNone(totals['estimated_input_tokens'])
+            self.assertEqual(totals['context_measurement_missing_calls'], 1)
+
+        valid = self.tokenizer_manifest()
+        for key, value in [('input_tokens', True), ('input_tokens', -1),
+                           ('input_tokens', 26), ('safety_margin_tokens', -1),
+                           ('safety_margin_tokens', True), ('method', 'unknown'),
+                           ('files_sha256', {}), ('chat_template_sha256', 'bad'),
+                           ('model', None), ('template_kwargs', None)]:
+            with self.subTest(key=key, value=value):
+                manifest = deepcopy(valid)
+                manifest['token_measurement'][key] = value
+                assert_unknown(manifest)
+        for key, value in [('token_measurement', None),
+                           ('token_estimator', 'unknown'),
+                           ('estimated_input_tokens', True)]:
+            manifest = deepcopy(valid)
+            manifest[key] = value
+            assert_unknown(manifest)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -36,9 +93,9 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertIs(contract['model']['enable_thinking'], True)
         self.assertEqual(contract['model']['reasoning_effort'], 'medium')
         self.assertEqual(contract['model']['declared_serving']['llama_cpp'],
-                         {'parallel': 1, 'mtp_draft': 0, 'reasoning_budget_tokens': 8196})
+                         {'parallel': 1, 'mtp_draft': 0, 'reasoning_budget_tokens': 16384})
         self.assertEqual(contract['budgets']['agent_deadline_s'], 900)
-        self.assertEqual(contract['budgets']['initial_timeout_s'], 540)
+        self.assertEqual(contract['budgets']['initial_timeout_s'], 0)
         self.assertEqual(contract['budgets']['max_output_tokens'], 20480)
         self.assertEqual(contract['budgets']['verification_timeout_s'], 90)
         self.assertEqual(contract['selftest'], 'removed')

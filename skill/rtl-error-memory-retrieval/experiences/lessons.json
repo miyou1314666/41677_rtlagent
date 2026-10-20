@@ -34,9 +34,9 @@
       "actions": [
         "Start with the first causal VRFC diagnostic and its retained candidate source location.",
         "When a syntax diagnostic points at a case-item colon, inspect the preceding case item in the actual parent source: comments are not statements. If that item has no statement, provide the behavior required by the task. Only if it must perform no operation, use an explicit null statement (;) or an empty begin/end block. Do not assume every colon error has this cause, and do not change valid case items or intended cycle latency.",
-        "Correct the smallest incomplete declaration or statement and its affected uses, preferably with a localized patch; preserve the exact public interface.",
+        "Correct the smallest incomplete declaration or statement and its affected uses; preserve the exact public interface and return the complete corrected RTL.",
         "For sequential RTL, compare affected state branches with the original task and parent. Preserve specified reset, cancellation, start, hold and completion priority; a branch that holds state can still block a lower-priority action. Do not preserve parent behavior that contradicts the task.",
-        "If returning full source, retain unrelated parent branches and check simultaneous controls in affected states; a declaration diagnostic does not justify redesigning the controller.",
+        "Retain unrelated parent branches and check simultaneous controls in affected states; a declaration diagnostic does not justify redesigning the controller.",
         "Rerun the complete frozen verification plan on the reconstructed candidate."
       ],
       "counterindications": [
@@ -53,8 +53,8 @@
       ],
       "evidence": {
         "source_hashes": [
-          "sha256:29e129b187b8b51b307f904b5db9d22bd33b8faa2ca63e7b650ced3d93c9bc58",
-          "sha256:894c1d11515dcdaf36d58e8b52562f3336ac621d299c1b6a78ecea2644173946"
+          "sha256:8f07e548c53e73fcf2ee384ea23792dfb14ca355c75c28b930e57c23f6dc329c",
+          "sha256:641bed7e4601653ae4605d13072d90d8309ee71cfa0a72a05244327365e788c1"
         ],
         "evidence_refs": [
           "tests/fixtures/runtime_error_experience/evaluation.json",
