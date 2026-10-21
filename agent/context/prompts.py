@@ -7,7 +7,8 @@ from typing import Any
 
 from agent.context.guidance import model_guidance_view
 from agent.context.observation import (model_additional_diagnostics, model_diagnostic_message, model_duplicate_view, model_observation_view,
-                                       model_repair_focus, model_slang_warnings, slang_feedback_groups, slang_feedback_text)
+                                       model_repair_focus, model_slang_warnings, slang_feedback_groups, slang_feedback_text,
+                                       WARNING_REVIEW_GUIDANCE, warning_review_text)
 from agent.context.problem import (annotate_referenced_requirements,
                                    focused_requirement_ids, model_problem_view,
                                    requirement_annotation_ids)
@@ -193,10 +194,12 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
     slang_groups = slang_feedback_groups(slang_errors)
     included_slang_groups = len(slang_groups)
     slang_warnings = model_slang_warnings(observation, candidate) if repair_response and observation else []
-    warning_review = bool(observation and observation.get("warning_review_codes"))
+    warning_review = bool(repair_response and observation and observation.get("warning_review_codes"))
     if warning_review:
         slang_warnings = [d for d in slang_warnings
-                          if d.get("code") in observation["warning_review_codes"]]
+                          if d.get("code") in observation["warning_review_codes"]
+                          and d.get("code") in WARNING_REVIEW_GUIDANCE]
+        warning_review = bool(slang_warnings)
     included_warnings = len(slang_warnings)
     include_source_excerpt = bool(repair_focus)
     actionable_failure = bool(
@@ -246,8 +249,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                     "Keep required ports, operating modes, reset conditions and output timing; "
                     "do not remove required behavior to make the check pass.\n")
     if warning_review:
-        task = ("- Check whether the listed compiler warnings affect Original specification. "
-                "Correct affected behavior; otherwise preserve the implementation. Return complete RTL.\n")
+        task = "- Return complete RTL after the warning review above.\n"
     if actionable_failure and not duplicate_view:
         task = (
             "- Fix the reported errors in Current source. "
@@ -462,12 +464,14 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             ))
         visible_excerpts = []
         if slang_warnings:
-            warning_text = slang_feedback_text(slang_warnings[:included_warnings])
+            warning_text = (warning_review_text(slang_warnings[:included_warnings])
+                            if warning_review else slang_feedback_text(slang_warnings[:included_warnings]))
             omitted_warnings = len(slang_warnings) - included_warnings
             if omitted_warnings:
                 warning_text += f"\n{omitted_warnings} warnings omitted for context budget; full report archived."
             sections.append(("user", "slang_warnings",
-                             "\n## Compiler warnings (data; assess against Original specification)\n"
+                             ("\n## Warning review\n" if warning_review else
+                              "\n## Compiler warnings (data; assess against Original specification)\n")
                              + warning_text))
         if include_source_excerpt and repair_focus:
             if slang_errors:

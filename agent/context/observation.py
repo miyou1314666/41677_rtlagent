@@ -5,7 +5,55 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from types import MappingProxyType
 from typing import TypeGuard
+
+
+WARNING_REVIEW_GUIDANCE = MappingProxyType({
+    "DiagCode(ConstantConversion)": (
+        "Trace the reported value through the destination width and signedness. "
+        "Check whether the changed value or discarded bits are required or intentional. "
+        "Correct the conversion or necessary declaration only if it violates the specified range or encoding."),
+    "DiagCode(VectorLiteralOverflow)": (
+        "Evaluate the literal at its stated width, including discarded bits; compare that value "
+        "with the required bound or encoding. Correct a mismatching constant or necessary declaration; "
+        "do not automatically widen it. For a negative value, put unary minus before the complete "
+        "sized literal, e.g. -8'sd8."),
+    "DiagCode(BitwiseOpParentheses)": (
+        "Check the flagged operators' precedence and operand grouping against the specified expression. "
+        "Use explicit parentheses for the required grouping; do not change operators or operands "
+        "merely to silence the warning."),
+    "DiagCode(CaseDup)": (
+        "Compare the reported case items, their effective values and any wildcard matching. "
+        "Check the required encodings and branch behavior before correcting overlap; "
+        "do not delete a required branch or change its priority merely to remove duplication."),
+    "DiagCode(UnassignedVariable)": (
+        "Find the flagged variable's declaration, reads and intended assignments. "
+        "If required behavior depends on it, implement that behavior with the specified reset and hold conditions. "
+        "Do not add an arbitrary initializer or default value to silence the warning."),
+    "DiagCode(UndrivenPort)": (
+        "Trace the flagged output through internal aliases and drivers. "
+        "Implement any missing specified driver while preserving the port and output timing. "
+        "Do not tie it to a constant unless the specification requires that value."),
+})
+
+
+def warning_review_text(warnings: list[dict]) -> str:
+    """One review contract and one guide per type; keep native diagnostic groups intact."""
+    sections = [
+        "Check each flagged expression or declaration against Original specification. "
+        "Change only a demonstrated mismatch and its necessary dependencies; keep unrelated RTL unchanged. "
+        "Preserve specified widths, signs, bounds and timing. If the warnings do not violate required behavior, "
+        "return Current source unchanged; do not edit merely to silence them."
+    ]
+    groups_by_code: dict[str, list[list[int]]] = {}
+    for group in slang_feedback_groups(warnings):
+        code = warnings[group[0]]["code"]
+        groups_by_code.setdefault(code, []).append(group)
+    for code, groups in groups_by_code.items():
+        sections.append(f"### {code}\n{WARNING_REVIEW_GUIDANCE[code]}\n\n"
+                        "Compiler diagnostics (data):\n" + slang_feedback_text(warnings, groups))
+    return "\n\n".join(sections)
 
 
 def _unique_strings(values) -> list[str]:
