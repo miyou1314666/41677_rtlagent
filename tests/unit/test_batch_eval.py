@@ -97,7 +97,12 @@ class BatchEvaluationTests(unittest.TestCase):
         self.assertEqual(contract['budgets']['agent_deadline_s'], 900)
         self.assertEqual(contract['budgets']['initial_timeout_s'], 0)
         self.assertEqual(contract['budgets']['max_output_tokens'], 20480)
-        self.assertEqual(contract['budgets']['verification_timeout_s'], 90)
+        self.assertEqual(contract['budgets']['verification_timeout_s'], 0)
+        self.assertTrue(contract['budgets']['dynamic_budget'])
+        self.assertEqual(contract['budgets']['initial_output_tokens'], 8192)
+        self.assertEqual(contract['budgets']['repair_output_growth'], 1.25)
+        self.assertEqual(contract['budgets']['repair_output_margin'], 512)
+        self.assertEqual(contract['model']['thinking_budget_field'], 'reasoning_budget_tokens')
         self.assertEqual(contract['selftest'], 'removed')
 
     def test_sampling_and_phase_changes_are_frozen_for_comparison(self):

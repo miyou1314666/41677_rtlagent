@@ -60,9 +60,13 @@ class StartupConfigurationTests(unittest.TestCase):
         self.assertEqual((limits.deadline_s, limits.max_tokens, limits.rounds), (900, 20480, 3))
         self.assertEqual((Limits().deadline_s, Limits().max_tokens), (900, 20480))
         self.assertEqual((limits.initial_timeout_s, limits.verification_reserve_s,
-                          limits.verification_timeout_s), (0, 90, 90))
+                          limits.verification_timeout_s), (0, 71, 0))
         self.assertEqual((limits.decode_tokens_per_s, limits.prefill_allowance_s,
-                          limits.model_context_tokens), (28, 30, 32768))
+                          limits.model_context_tokens), (35, 0, 32768))
+        self.assertTrue(limits.dynamic_budget)
+        self.assertEqual((limits.initial_output_tokens, limits.repair_output_growth,
+                          limits.repair_output_margin), (8192, 1.25, 512))
+        self.assertEqual(runtime.model.thinking_budget_field, 'reasoning_budget_tokens')
         self.assertFalse(hasattr(runtime, "selftest_mode"))
         self.assertEqual(runtime.model.name, "Qwen3.8-27B-Q4_K_M")
         self.assertIs(runtime.model.enable_thinking, True)
@@ -75,20 +79,20 @@ class StartupConfigurationTests(unittest.TestCase):
         self.assertNotIn("AGENT_SELFTEST", service.environment)
         self.assertEqual(service.environment["AGENT_MAX_TOKENS"], "20480")
 
-    def test_shorter_request_scales_manifest_phase_defaults_only(self):
+    def test_shorter_dynamic_request_keeps_full_check_reserve(self):
         with patch.dict(os.environ, {'AGENT_DEADLINE_S': '90',
                                      'AGENT_REPAIR_OTHER_TIMEOUT_S': '25'}):
             limits = config.limits_from_env()
         self.assertEqual((limits.initial_timeout_s, limits.verification_reserve_s,
                           limits.verification_timeout_s, limits.prefill_allowance_s),
-                         (0, 9, 9, 3))
+                         (0, 71, 0, 0))
         self.assertEqual(limits.repair_other_timeout_s, 25)
         # A service snapshot does not turn manifest defaults into explicit
         # 900-second phase overrides before the worker sees its own deadline.
         snapshot = config.resolve_environment({})
         self.assertNotIn('AGENT_INITIAL_TIMEOUT_S', snapshot)
         with patch.dict(os.environ, {**snapshot, 'AGENT_DEADLINE_S': '90'}, clear=True):
-            self.assertEqual(config.limits_from_env().verification_reserve_s, 9)
+            self.assertEqual(config.limits_from_env().verification_reserve_s, 71)
 
     def test_changed_manifest_defaults_reach_cli_and_request_parser(self):
         declared = deepcopy(self.manifest)

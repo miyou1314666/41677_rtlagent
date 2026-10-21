@@ -41,6 +41,10 @@ class LocalTokenCounter:
             return_dict=False, truncation=False, **self._kwargs)
         return len(ids)
 
+    def count_text(self, text: str) -> int:
+        """Count candidate code without chat-template or special-token overhead."""
+        return len(self._tokenizer.encode(text, add_special_tokens=False))
+
 
 def configured_token_counter(model, settings, *, root):
     """Load the Agent's declared local assets at its composition boundary."""

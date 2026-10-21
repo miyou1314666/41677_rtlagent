@@ -27,7 +27,8 @@
     "chat_template_kwargs": {
       "enable_thinking": true
     },
-    "reasoning_effort": "medium"
+    "reasoning_effort": "medium",
+    "thinking_budget_field": "reasoning_budget_tokens"
   },
   "serving": {
     "backend": "llama.cpp ROCm",
@@ -49,14 +50,18 @@
     "max_rounds": 3,
     "deadline_s": 900,
     "budget": {
+      "dynamic_budget": true,
+      "initial_output_tokens": 8192,
+      "repair_output_growth": 1.25,
+      "repair_output_margin": 512,
       "initial_timeout_s": 0,
-      "verification_reserve_s": 90,
-      "verification_timeout_s": 90,
+      "verification_reserve_s": 71,
+      "verification_timeout_s": 0,
       "repair_compile_timeout_s": 0,
       "repair_other_timeout_s": 0,
-      "repair_verification_reserve_s": 90,
-      "decode_tokens_per_s": 28,
-      "prefill_allowance_s": 30
+      "repair_verification_reserve_s": 71,
+      "decode_tokens_per_s": 35,
+      "prefill_allowance_s": 0
     },
     "tools": [
       "slang",
