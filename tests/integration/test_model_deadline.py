@@ -223,6 +223,17 @@ class ModelDeadlineTests(unittest.TestCase):
         self.assertEqual([r['max_tokens'] for r in self.requests], [20192, 8192])
         self.assertTrue(all('thinking_budget' not in r for r in self.requests))
 
+    def test_thinking_off_request_omits_budget_and_preserves_limits(self):
+        self.client.enable_thinking = False
+        self.client.thinking_budget_field = 'reasoning_budget_tokens'
+        reply = self.client.complete([], timeout=2, max_tokens=8192)
+        request = self.requests[0]
+        self.assertIs(request['chat_template_kwargs']['enable_thinking'], False)
+        self.assertNotIn('reasoning_budget_tokens', request)
+        self.assertNotIn('thinking_budget', request)
+        self.assertEqual(request['max_tokens'], 8192)
+        self.assertEqual(reply.finish_reason, 'stop')
+
     def test_waiting_for_data_is_bounded(self):
         self.mode = 'silent'
         started = time.monotonic()

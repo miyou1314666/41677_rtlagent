@@ -880,9 +880,12 @@ class Runtime:
                                 prefill_allowance_s=self.limits.prefill_allowance_s,
                                 model_context_tokens=self.limits.model_context_tokens)
                     break
-                thinking_budget = (max(estimated_tokens - output_reserve, 0) if self.limits.dynamic_budget else
-                                   self.limits.initial_thinking_budget if parent_attempt is None else
-                                   self.limits.repair_thinking_budget)
+                if self.limits.dynamic_budget:
+                    thinking_budget = (None if getattr(self.model, 'enable_thinking', None) is False
+                                       else max(estimated_tokens - output_reserve, 0))
+                else:
+                    thinking_budget = (self.limits.initial_thinking_budget if parent_attempt is None
+                                       else self.limits.repair_thinking_budget)
                 if self.limits.dynamic_budget:
                     prompt_manifest['generation_budget'] = {
                         'output_reserved_tokens': output_reserve,

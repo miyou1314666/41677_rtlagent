@@ -14,7 +14,7 @@ from tests.unit import test_runtime as fixture
 
 class DynamicBudgetTests(unittest.TestCase):
     def solve(self, replies, outcomes, *, input_tokens=1000, code_tokens=2000,
-              spent=0, usage=None, verify_spent=0, **limit_overrides):
+              spent=0, usage=None, verify_spent=0, enable_thinking=True, **limit_overrides):
         clock, requests = [100.0], []
         counter = SimpleNamespace(count=Mock(return_value=input_tokens),
                                   count_text=Mock(return_value=code_tokens),
@@ -22,6 +22,7 @@ class DynamicBudgetTests(unittest.TestCase):
         runtime, complete = fixture.Runtime, fixture.SequenceModel.complete
 
         def build(model, verifier, limits, **kwargs):
+            model.enable_thinking = enable_thinking
             def verify(*vargs, **vkwargs):
                 self.assertGreaterEqual(vkwargs['timeout'], verify_spent)
                 self.assertLessEqual(vkwargs['timeout'], 995 - clock[0])
@@ -64,6 +65,24 @@ class DynamicBudgetTests(unittest.TestCase):
             [fixture.GOOD], [ToolResult('passed', 'checked')], input_tokens=24448)
         self.assertEqual(requests[0]['max_tokens'], 8192)
         self.assertEqual(requests[0]['thinking_budget'], 0)
+
+    def test_thinking_off_omits_budget_in_initial_and_repair_calls(self):
+        result, _, requests, _, _ = self.solve(
+            [fixture.BAD, fixture.GOOD], [ToolResult('passed', 'checked')],
+            enable_thinking=False, spent=500)
+        self.assertEqual(requests, [dict(timeout=895, max_tokens=31640),
+                                    dict(timeout=395, max_tokens=31640)])
+        self.assertEqual(result['stop_reason'], 'checks_passed')
+        for number in (1, 2):
+            record = json.loads((Path(result['archive']) / f'calls/{number:03d}.json').read_text())
+            self.assertIsNone(record['context_manifest']['generation_budget']['thinking_budget'])
+
+    def test_thinking_off_keeps_low_time_call_and_context_limit(self):
+        result, _, requests, _, _ = self.solve(
+            [fixture.GOOD], [ToolResult('passed', 'checked')],
+            enable_thinking=False, input_tokens=30000, deadline_s=60)
+        self.assertEqual(requests, [dict(timeout=55, max_tokens=2640)])
+        self.assertEqual(result['stop_reason'], 'checks_passed')
 
     def test_context_below_answer_estimate_still_calls_without_thinking(self):
         result, _, requests, _, _ = self.solve(
