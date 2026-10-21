@@ -46,9 +46,10 @@ export AGENT_TMP=/var/tmp EDA_TMP=/var/tmp/eda
 覆盖模型名、端口或上下文长度时，同步更新 manifest、Agent 的端点与模型变量，
 以及部署文档。`llamacpp.sh` 的 `--context-per-slot`、`--parallel` 和 `--mtp-draft`
 可用于显式试验；正式运行须与 manifest 一致。本地新配置为每槽 32768、单槽、关闭 MTP，
-启动命令的总 `--ctx-size` 为 32768；`--reasoning-budget 16384` 对 Agent 和官方 baseline
-共用服务生效。单卡，flash attention 开启，f16 KV cache，batch/ubatch 均为 2048，
-16 个 CPU 线程。思考开启、medium、首轮 540 秒的预算与验收限制见[生成预算](../docs/generation-budget.md)。
+启动命令的总 `--ctx-size` 为 32768；`--reasoning-budget 16384` 是Agent和官方baseline
+共用服务的默认值，Agent每次请求可通过`reasoning_budget_tokens`分配本轮额度。
+单卡，flash attention开启，f16 KV cache，batch/ubatch均为2048，16个CPU线程。
+思考开启、medium；动态预算与验收范围见[模型调用资源分配](../docs/模型调用资源分配算法.md)。
 本次未改变云端服务；复用已运行服务不会使新参数自动生效。
 
 监管器沿用现有部署的 30,000,000,000 字节停止阈值，每 50 ms 采样分配卡的总显存，
@@ -62,8 +63,10 @@ export AGENT_TMP=/var/tmp EDA_TMP=/var/tmp/eda
 最终题集峰值仍待验收。其他机器上须重新核对安装路径、运行库和硬件。
 
 `start.sh` 不能修改调用它的终端环境。Agent 与 HTTP 服务的默认配置由启动层从
-manifest 读取，无需逐项导出；需要覆盖的环境变量在调用前显式导出。默认输出上限
-20480（按实际时间收缩）、默认时限 900 秒，自测台功能已移除。官方 baseline 仍固定 16384。
+manifest读取，无需逐项导出；需要覆盖的环境变量在调用前显式导出。默认开启动态预算，
+总生成上限使用剩余上下文容量；思考额度按剩余时间与正文预留计算，初始速度35 token/秒，
+后续按本题实测更新。默认时限900秒，提交预留5秒，自测台功能已移除。
+旧20480上限仅用于关闭动态预算的模式；官方baseline仍固定16384。
 HTTP 服务额外支持 `FODEX_MAX_DEADLINE_S`
 和命令行 `--max-deadline-s` 设置接收上限，后者优先；显式请求时限不能超过上限。
 `run_baseline.sh` 与 `baseline.py` 必须保持官方原样，不能靠修改基线补启动逻辑。
