@@ -213,6 +213,16 @@ class ModelDeadlineTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 0.8)
         self.assertTrue(self.disconnected.wait(0.6))
 
+    def test_llamacpp_request_budget_and_zero_thinking_keep_answer_allowance(self):
+        self.client.enable_thinking = True
+        self.client.thinking_budget_field = 'reasoning_budget_tokens'
+        for budget in (12000, 0):
+            self.client.complete([], timeout=2, max_tokens=budget + 8192,
+                                 thinking_budget=budget)
+        self.assertEqual([r['reasoning_budget_tokens'] for r in self.requests], [12000, 0])
+        self.assertEqual([r['max_tokens'] for r in self.requests], [20192, 8192])
+        self.assertTrue(all('thinking_budget' not in r for r in self.requests))
+
     def test_waiting_for_data_is_bounded(self):
         self.mode = 'silent'
         started = time.monotonic()
