@@ -2206,7 +2206,7 @@ class EntryTests(unittest.TestCase):
             root = Path(folder)
             (root / "task").mkdir()
             (root / "task/prompt.txt").write_text(PROMPT)
-            env = {**os.environ, "LLM_BACKEND": "mock", "AGENT_SELFTEST": "off",
+            env = {**os.environ, "LLM_BACKEND": "mock",
                    "FODEX_EXPERIENCE_REVIEW_ROOT": str(root / "experience-review")}
             for _ in range(2):
                 run = subprocess.run(["bash", str(ROOT / "run.sh"), "task", "out"],

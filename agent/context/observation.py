@@ -38,7 +38,7 @@ WARNING_REVIEW_GUIDANCE = MappingProxyType({
 })
 
 
-def warning_review_text(warnings: list[dict]) -> str:
+def warning_review_text(warnings: list[dict], *, source: str = "", regions: list | None = None) -> str:
     """One review contract and one guide per type; keep native diagnostic groups intact."""
     sections = [
         "Check each flagged expression or declaration against Original specification. "
@@ -47,12 +47,13 @@ def warning_review_text(warnings: list[dict]) -> str:
         "return Current source unchanged; do not edit merely to silence them."
     ]
     groups_by_code: dict[str, list[list[int]]] = {}
-    for group in slang_feedback_groups(warnings):
+    for group in slang_feedback_groups(warnings, source=source):
         code = warnings[group[0]]["code"]
         groups_by_code.setdefault(code, []).append(group)
     for code, groups in groups_by_code.items():
         sections.append(f"### {code}\n{WARNING_REVIEW_GUIDANCE[code]}\n\n"
-                        "Compiler diagnostics (data):\n" + slang_feedback_text(warnings, groups))
+                        "Compiler diagnostics (data):\n" + slang_feedback_text(
+                            warnings, groups, source=source, regions=regions))
     return "\n\n".join(sections)
 
 
@@ -271,8 +272,45 @@ def model_slang_warnings(observation: dict, source: str) -> list[dict]:
     return warnings
 
 
-def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
-    """Share warning headings or group proven references to one net.
+def _slang_source_spans(record: dict, source: str) -> list[tuple[int, int]]:
+    """Locate plain native output bound to this source; keep its code and pointers."""
+    native = record.get("compiler_diagnostic", "")
+    header = record.get("severity", "error") + ": " + record.get("message", "") + "\n"
+    offset = record.get("offset")
+    if (not source
+            or record.get("source_sha256") != hashlib.sha256(source.encode()).hexdigest()
+            or type(offset) is not int or not 0 <= offset < len(source)
+            or not native.startswith(header)):
+        return []
+    body = native[len(header):].splitlines()
+    # Notes, fix-its and unfamiliar output stay atomic, including their code.
+    source_lines = set(source.splitlines())
+    if (not body or not any("^" in line for line in body)
+            or re.search(r"(?m)^\s*(?:note|warning|error|fatal error):", native[len(header):])
+            or any(
+            line.strip() and line not in source_lines and not re.fullmatch(r"[ \t~^]+", line)
+            for line in body)):
+        return []
+    spans = []
+    # Precomputed excerpts include surrounding context, not just diagnostic code.
+    # Share only the compiler's locations; declarations are supplemented separately.
+    positions = [(offset, offset + 1)] + [
+        (span["start"], span["end"]) for span in record.get("ranges", [])
+        if type(span.get("start")) is int and type(span.get("end")) is int
+        and 0 <= span["start"] < span["end"] <= len(source)]
+    for start, end in positions:
+        start = source.rfind("\n", 0, start) + 1
+        following = source.find("\n", end - 1)
+        spans.append((start, len(source) if following < 0 else following))
+    covered_lines = {line for start, end in spans for line in source[start:end].splitlines()}
+    if any(line.strip() and not re.fullmatch(r"[ \t~^]+", line) and line not in covered_lines
+           for line in body):
+        return []
+    return sorted(set(spans))
+
+
+def slang_feedback_groups(errors: list[dict], *, source: str = "") -> list[list[int]]:
+    """Share exact messages with source coverage or proven references to one net.
 
     Indices refer to the complete archived repair_errors list. This is display
     compression, not root-cause classification or evidence that an edit is safe.
@@ -291,7 +329,8 @@ def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
                      and bool(native) and native.startswith("error: " + error["message"] + "\n")
                      and not re.search(r"(?m)^\s*(?:note|warning|error|fatal error):", native.split("\n", 1)[1]))
         key = (error.get("source_sha256"), error.get("code"), declaration, name,
-               error.get("message"), error.get("required_change")) if can_group else None
+               error.get("message"), json.dumps(error.get("arguments"), sort_keys=True),
+               error.get("required_change")) if can_group else None
         if error.get("severity") == "warning":
             header = "warning: " + error.get("message", "") + "\n"
             # Share only the exact native heading; retain every source excerpt.
@@ -305,6 +344,10 @@ def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
                        error.get("message"),
                        json.dumps(error.get("arguments"), sort_keys=True),
                        error.get("required_change"))
+        if key is None and _slang_source_spans(error, source):
+            key = ("message", error["source_sha256"], error.get("severity", "error"),
+                   error.get("code"), error.get("message"),
+                   json.dumps(error.get("arguments"), sort_keys=True), error.get("required_change"))
         if key is not None and key in by_identity:
             groups[by_identity[key]].append(index)
         else:
@@ -314,50 +357,71 @@ def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
     return groups
 
 
-def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = None) -> str:
+def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = None, *,
+                        source: str = "", regions: list | None = None) -> str:
     """Render diagnostic groups without implying common causality."""
+    own_regions = bool(source) and regions is None
+    if own_regions:
+        regions = []
     messages, edits = [], {}
-    groups = slang_feedback_groups(errors) if groups is None else groups
-    share_group_note = sum(len(members) > 1 and errors[members[0]].get("severity") != "warning"
-                           for members in groups) > 1
+    groups = slang_feedback_groups(errors, source=source) if groups is None else groups
     for members in groups:
         index = members[0] + 1
         error = errors[members[0]]
         label = "Warning" if error.get("severity") == "warning" else "Error"
         compiler_text = error.get("compiler_diagnostic")
-        if label == "Warning" and len(members) > 1:
-            messages.append(f"Warnings {', '.join(str(i + 1) for i in members)} "
+        same_net = (error.get("code") == "DiagCode(AssignToNet)" and error.get("identifier")
+                    and type(error.get("declaration_offset")) is int
+                    and all(errors[m].get("declaration_offset") == error["declaration_offset"]
+                            and errors[m].get("identifier") == error["identifier"] for m in members))
+        spans = [_slang_source_spans(errors[member], source) for member in members]
+        if regions is not None and all(spans):
+            labels = [f"{label} {member + 1}" for member in members]
+            messages.append(f"{', '.join(labels)} [{error['code']}]: {error['message']}")
+            for member, member_label, member_spans in zip(members, labels, spans):
+                body = errors[member]["compiler_diagnostic"].split("\n", 1)[1]
+                regions.append((min(start for start, _ in member_spans),
+                                max(end for _, end in member_spans), member_label, body))
+            if same_net:
+                messages.append(f"{len(members)} occurrences refer to the same declared net "
+                                f"'{error['identifier']}'." if len(members) > 1 else
+                                f"Declared net: {error['identifier']}.")
+            if error.get("required_change"):
+                edits.setdefault(error["required_change"], []).extend(member + 1 for member in members)
+            continue
+        if len(members) > 1 and ((label == "Error" and not same_net)
+                                or (label == "Warning" and error.get("required_change"))):
+            messages.extend(slang_feedback_text(errors, [[member]]) for member in members)
+            continue
+        if len(members) > 1:
+            messages.append(f"{label}s {', '.join(str(i + 1) for i in members)} "
                             f"[{error['code']}]: {error['message']}")
             for member in members:
                 body = errors[member]["compiler_diagnostic"].split("\n", 1)[1]
-                messages.append(f"Warning {member + 1}:\n{body}")
+                messages.append(f"{label} {member + 1}:\n{body}")
+            if same_net:
+                messages.append(f"{len(members)} occurrences refer to the same declared net "
+                                f"'{error['identifier']}'.")
+            if error.get("required_change"):
+                edits.setdefault(error["required_change"], []).extend(member + 1 for member in members)
             continue
         if compiler_text:
             messages.append(f"{label} {index} [{error['code']}], compiler output:\n{compiler_text}")
         else:
             messages.append(f"{label} {index} [{error['code']}]: {error['message']}")
-        if len(members) > 1:
-            group_text = (f"{len(members)} occurrences refer to the same declared net "
-                          f"'{error['identifier']}' with this diagnostic.")
-            if not share_group_note:
-                group_text += (
-                    " One representative is shown; inspect all assignments to this net in Current source. "
-                    "This grouping does not establish a common root cause.")
-            messages.append(group_text)
         if error.get("required_change"):
             edits.setdefault(error["required_change"], []).append(index)
-    if share_group_note:
-        messages.append(
-            "For each group with an occurrence count, one representative is shown; "
-            "inspect all assignments to that group's declared net in Current source. "
-            "Grouping does not establish a common root cause.")
     for instruction, indices in edits.items():
         messages.append("Required edit for errors " + ", ".join(map(str, indices)) + ": " + instruction)
-    return "\n\n".join(messages)
+    text = "\n\n".join(messages)
+    if own_regions and regions:
+        text += "\n\nShared compiler source excerpts:\n" + slang_shared_excerpts(regions, source)
+    return text
 
 
 def slang_feedback_excerpts(errors: list[dict], source: str,
-                            groups: list[list[int]]) -> list[tuple[list[int], str]]:
+                            groups: list[list[int]], *, shared_regions: list | None = None
+                            ) -> list[tuple[list[int], str]]:
     """Project already validated spans for displayed groups, using their error IDs."""
     regions = []
     for members in groups:
@@ -372,15 +436,43 @@ def slang_feedback_excerpts(errors: list[dict], source: str,
                         and span["start"] <= declaration < span["end"]):
                     continue
                 regions.append((span["start"], span["end"], members[0] + 1))
+    if shared_regions is not None:
+        shared_regions.extend((start, end, f"Error {index}", "") for start, end, index in regions)
+        return []
+    return _merge_source_regions(regions, source)
+
+
+def _merge_source_regions(regions: list, source: str) -> list:
+    """Merge source intervals, keeping all diagnostic references attached."""
     merged = []
     for start, end, index in sorted(set(regions)):
-        if (merged and start <= merged[-1][1]
-                and max(end, merged[-1][1]) - merged[-1][0] <= 600):
+        if (merged and (start < merged[-1][1]
+                        or (start <= merged[-1][1] + 1
+                            and source[merged[-1][1]:start] in ("", "\n")
+                            and max(end, merged[-1][1]) - merged[-1][0] <= 600))):
             merged[-1][1] = max(end, merged[-1][1])
             merged[-1][2].add(index)
         else:
             merged.append([start, end, {index}])
     return [(sorted(indices), source[start:end]) for start, end, indices in merged]
+
+
+def slang_shared_excerpts(regions: list, source: str) -> str:
+    # Keep compiler code and pointers together. Share only identical native blocks
+    # at the same source interval; declarations still use ordinary span merging.
+    native, declarations = {}, []
+    for start, end, label, body in regions:
+        if body:
+            native.setdefault((start, end, body), []).append(label)
+        else:
+            declarations.append((start, end, label))
+    blocks = [", ".join(dict.fromkeys(labels)) + ":\n```text\n" + body + "\n```\n"
+              for (_, _, body), labels in native.items()]
+    blocks.extend(
+        ", ".join(labels) + (": see Current source.\n" if text.strip() == source.strip() else
+        ":\n```verilog\n" + text + ("" if text.endswith("\n") else "\n") + "```\n")
+        for labels, text in _merge_source_regions(declarations, source))
+    return "\n".join(blocks)
 
 
 def model_repair_focus(observation: dict, view: dict, source: str) -> dict | None:
@@ -415,21 +507,24 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
                                 if error.get("source_spans") else [])
                     if excerpts is None:
                         return None
+                # Older repair records omit arguments/ranges; recover them from
+                # the same archived native diagnostic without mutating evidence.
+                native_records = {
+                    (d.get("code"), d.get("offset"), d.get("message"), d.get("compiler_diagnostic")): d
+                    for d in evidence.get("diagnostics", []) if isinstance(d, dict)}
+                errors = [{**native_records.get((e.get("code"), e.get("offset"), e.get("message"),
+                                                e.get("compiler_diagnostic")), {}), **e} for e in errors]
                 snippets = slang_feedback_excerpts(errors, source, slang_feedback_groups(errors))
                 return {"message": slang_feedback_text(errors),
                         "excerpts": [text for _, text in snippets],
                         "required_change": (
-                            "Modify Current source to resolve the slang Verilog/SystemVerilog compiler errors "
-                            "listed in Current check.\n"
-                            "- Use each error message, its source code and attached compiler notes to locate "
-                            "the expression, declaration or statement to modify. Read each note with its parent error.\n"
-                            "- Read the complete Current source to check related declarations and references; "
-                            "the displayed snippets may not include every affected statement.\n"
-                            "- Resolve all listed errors. When multiple errors involve the same code, "
-                            "coordinate the edits to that code.\n"
+                            "Resolve every listed slang compiler error in Current source.\n"
+                            "- Use each error message, source excerpt, attached notes and Required edit, when provided, "
+                            "to locate and correct the reported declaration, expression or statement.\n"
+                            "- Check related declarations and references in Current source; update those "
+                            "affected by the repair.\n"
                             "- Preserve the functionality, module interface, widths, clock events, reset behavior "
-                            "and output timing required by Original specification. Update references affected "
-                            "by the repair and preserve unrelated code."),
+                            "and output timing required by Original specification; leave unrelated code unchanged."),
                         "slang_errors": errors,
                         "excerpt_errors": [indices for indices, _ in snippets]}
             excerpts = _detail_excerpts(evidence, source, digest)
@@ -586,9 +681,7 @@ def compare_repair_progress(previous: dict, current: dict) -> str:
     producer = previous.get("producer") or {}
     if (not producer.get("tool") or not producer.get("version")
             or producer.get("version") == "unknown" or producer != current.get("producer")
-            or previous.get("purpose") != current.get("purpose")
-            or (previous.get("scope") or {}).get("testbench_origin")
-            != (current.get("scope") or {}).get("testbench_origin")):
+            or previous.get("purpose") != current.get("purpose")):
         return "indeterminate"
     old, new = model_observation_view(previous), model_observation_view(current)
     old_stage, new_stage = old["failed_stage"], new["failed_stage"]

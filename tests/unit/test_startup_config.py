@@ -69,7 +69,6 @@ class StartupConfigurationTests(unittest.TestCase):
         self.assertEqual((limits.initial_output_tokens, limits.repair_output_growth,
                           limits.repair_output_margin), (8192, 1.25, 512))
         self.assertEqual(client.thinking_budget_field, 'reasoning_budget_tokens')
-        self.assertFalse(hasattr(runtime, "selftest_mode"))
         self.assertEqual(client.name, "Qwen3.8-27B-Q4_K_M")
         self.assertIs(client.enable_thinking, True)
         self.assertIs(client.stream, True)
@@ -79,7 +78,6 @@ class StartupConfigurationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             service = ServiceConfig(Path(folder), client.name, "test-token", {})
         self.assertEqual((service.max_deadline_s, service.default_deadline_s), (900, 900))
-        self.assertNotIn("AGENT_SELFTEST", service.environment)
         self.assertEqual(service.environment["AGENT_MAX_TOKENS"], "20480")
 
     def test_minimum_thinking_budget_configuration(self):
@@ -194,14 +192,6 @@ class StartupConfigurationTests(unittest.TestCase):
         self.use_manifest(["invalid"])
         with self.assertRaisesRegex(ValueError, "manifest must be an object"):
             config.resolve_environment()
-
-    def test_removed_selftest_modes_are_rejected_and_legacy_off_is_discarded(self):
-        for mode in ("generate", "auto", "config", "on"):
-            with self.subTest(mode=mode), patch.dict(os.environ, {"AGENT_SELFTEST": mode}):
-                with self.assertRaisesRegex(ValueError, "AGENT_SELFTEST has been removed"):
-                    bootstrap.build_runtime(Limits())
-        self.assertNotIn("AGENT_SELFTEST", config.resolve_environment({"AGENT_SELFTEST": "off"}))
-
 
 if __name__ == "__main__":
     unittest.main()

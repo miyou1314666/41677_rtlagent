@@ -65,9 +65,7 @@ python -m pip install -r requirements.txt
 
 CLI、HTTP worker 和容器共用 `agent/config.py` 的启动解析：**显式环境变量优先，
 其余从 `manifest.json` 读取**。模型客户端只接收启动层传入的配置，不自行读仓库文件。
-自测台生成与执行功能已移除，Skill 默认开启。Agent 执行 slang、接口检查和
-DUT 的 Vivado 编译、展开、综合，不额外生成测试台或调用模型填写自测配置。
-旧 `AGENT_SELFTEST=generate/auto/config` 配置会报错；旧值 `off` 仅作启动兼容并被丢弃。
+Skill 默认开启。Agent 执行 slang、接口检查和 DUT 的 Vivado 编译、展开、综合。
 
 动态预算顺序执行，不提前给后续轮次划时间。完整候选保存后检查，需要修复时重新计算；
 已耗时间由截止时钟扣除，不再重复扣初始化预留。思考额度每轮动态计算，最多16384 token，

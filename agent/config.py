@@ -28,10 +28,6 @@ def resolve_environment(environment=None, *, manifest: dict | None = None) -> di
     """Explicit environment > checked-in manifest. Do not mutate either input."""
     declared = load_manifest() if manifest is None else manifest
     supplied = dict(os.environ if environment is None else environment)
-    # Accept a legacy off value from old launchers, but never silently run a
-    # different workflow when an old configuration requests the removed feature.
-    if supplied.pop("AGENT_SELFTEST", "off") != "off":
-        raise ValueError("AGENT_SELFTEST has been removed; remove the self-test setting")
     try:
         defaults = {
             "MODEL_NAME": declared["model"]["name"],

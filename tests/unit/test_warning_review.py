@@ -19,7 +19,7 @@ def warning(code, offset=1, message="literal truncated", arguments=None, note=""
             "compiler_diagnostic": f"warning: {message}\nsite_{offset}\n  ^\n" + note}
 
 
-def bundle(records, codes, *, source=SOURCE, max_chars=100000):
+def bundle(records, codes, *, source=SOURCE, max_chars=100000, **kwargs):
     digest = hashlib.sha256(SOURCE.encode()).hexdigest()
     observation = {
         "candidate_hash": "sha256:" + digest, "outcome": "passed",
@@ -29,7 +29,7 @@ def bundle(records, codes, *, source=SOURCE, max_chars=100000):
     if codes is not None:
         observation["warning_review_codes"] = codes
     return build_messages(PROMPT, "", source, "", max_chars,
-                          repair_response=True, observation=observation)
+                          repair_response=True, observation=observation, **kwargs)
 
 
 class WarningReviewPromptTests(unittest.TestCase):
@@ -95,9 +95,58 @@ class WarningReviewPromptTests(unittest.TestCase):
         self.assertNotIn("do not automatically widen", text)
         self.assertNotIn("site_1", text)
 
-    def test_review_evidence_cannot_be_silently_removed_to_fit_budget(self):
-        with self.assertRaises(ContextBudgetExceeded):
-            bundle([warning(OVERFLOW)], [OVERFLOW], max_chars=200)
+    def test_large_review_keeps_complete_occurrences_and_only_retained_type_guidance(self):
+        records = [warning(OVERFLOW if i < 12 else CONVERSION, i + 1,
+            note=f"note: declaration is here\nlogic [511:0] declaration_{i}; // "
+                 + "bound evidence " * 20 + "\n") for i in range(24)]
+        codes = [OVERFLOW, CONVERSION]
+        small = bundle(records[:4], codes)
+        reserve = 2048
+        model_context = small.manifest["estimated_input_tokens"] + reserve + 200
+        self.assertGreater(bundle(records, codes).manifest["estimated_input_tokens"], model_context)
+        cases = {
+            "characters": {"max_chars": small.manifest["total_chars"] + 200},
+            "tokens": {"model_context_tokens": model_context, "reserved_output_tokens": reserve},
+        }
+        for name, limits in cases.items():
+            with self.subTest(limit=name):
+                result = bundle(records, codes, **limits)
+                text = result.messages[-1]["content"]
+                packing = result.manifest["packing"]
+                kept = packing["slang_warnings_included"]
+                self.assertGreater(kept, 0)
+                self.assertLess(kept, 12)
+                self.assertEqual(packing["slang_warnings_available"], len(records))
+                self.assertIn(f"{len(records) - kept} warnings omitted", text)
+                self.assertIn("## Warning review", text)
+                self.assertIn("return Current source unchanged", text)
+                self.assertEqual(text.count("### " + OVERFLOW), 1)
+                self.assertIn("do not automatically widen", text)
+                self.assertNotIn("### " + CONVERSION, text)
+                self.assertNotIn("destination width and signedness", text)
+                for index, record in enumerate(records):
+                    if index < kept:
+                        self.assertIn(record["compiler_diagnostic"], text)
+                    else:
+                        self.assertNotIn(f"site_{index + 1}\n", text)
+                        self.assertNotIn(f"declaration_{index};", text)
+                self.assertIn(SOURCE, text)
+                self.assertFalse(result.manifest["over_budget"])
+                if name == "tokens":
+                    self.assertEqual(result.manifest["reserved_output_tokens"], reserve)
+                    self.assertLessEqual(result.manifest["estimated_input_tokens"] + reserve, model_context)
+
+    def test_one_review_occurrence_cannot_be_silently_removed_to_fit_budget(self):
+        empty = bundle([], [OVERFLOW])
+        record = warning(OVERFLOW, note="note: declaration\n" + "large declaration " * 400)
+        cases = (
+            {"max_chars": empty.manifest["total_chars"] + 500},
+            {"model_context_tokens": empty.manifest["estimated_input_tokens"] + 500,
+             "reserved_output_tokens": 256},
+        )
+        for limits in cases:
+            with self.subTest(limits=limits), self.assertRaises(ContextBudgetExceeded):
+                bundle([record], [OVERFLOW], **limits)
 
 
 if __name__ == "__main__":

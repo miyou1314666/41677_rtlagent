@@ -489,11 +489,9 @@ class StructuredStageTests(unittest.TestCase):
                 self.assertEqual(observation["cause"]["owner"], "cancellation")
                 self.assertFalse(observation["cause"]["actionable"])
 
-    def test_environment_and_testbench_failures_remain_nonrepairable(self):
+    def test_environment_failures_remain_nonrepairable(self):
         cases = [(ToolResult("unavailable", "License checkout failed"), "license"),
-                 (ToolResult("unavailable", "No complete native Vivado installation"), "environment"),
-                 (ToolResult("unknown", "Frozen testbench needs review; RTL repair stopped. "
-                             "ERROR: [VRFC 10-4982] syntax error"), "testbench")]
+                 (ToolResult("unavailable", "No complete native Vivado installation"), "environment")]
         for result, owner in cases:
             with self.subTest(owner=owner):
                 observation = verification_observation("attempt_001", "a" * 64, result)

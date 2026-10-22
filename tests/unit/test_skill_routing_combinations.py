@@ -67,6 +67,55 @@ class CombinedSkillRoutingTests(unittest.TestCase):
         self.assertNotIn("two_entry_fifo", bundle.conditional_rule_pack_ids)
         self.assertIn("fsm_handshake", bundle.conditional_rule_pack_ids)
 
+    def test_unsigned_port_default_does_not_load_arithmetic_guidance(self):
+        for declaration in (
+            "All ports are unsigned bit vectors unless explicitly stated otherwise.",
+            "All input and output ports are unsigned unless otherwise specified.",
+            "Ports are unsigned by default.",
+            "Ports default to unsigned.\r\n",
+        ):
+            prompt = (
+                "Implement a serial transmitter. On rising edge of clk, "
+                "accept start while idle regardless of pause. While busy, "
+                "pause holds the captured word and bit index.\n" + declaration
+            )
+            for repairing in (False, True):
+                with self.subTest(declaration=declaration, repairing=repairing):
+                    bundle = self.bundle(prompt, repairing=repairing)
+                    self.assertIn("serial_transmitter", bundle.conditional_rule_pack_ids)
+                    self.assertNotIn("arithmetic_signedness", bundle.conditional_rule_pack_ids)
+                    self.assertNotIn("[arithmetic_signedness]", bundle.messages[0]["content"])
+                    self.assertIn(prompt, bundle.messages[-1]["content"])
+
+    def test_explicit_arithmetic_still_routes_with_unsigned_port_default(self):
+        for requirement in (
+            "Compare the unsigned operands and output the greater value.",
+            "Add the unsigned operands and report overflow.",
+            "Shift signed data right arithmetically.",
+            "Zero-extend each operand before addition.",
+            "Truncate the result to the specified operand width.",
+            "Increment the epoch modulo 16.",
+        ):
+            prompt = (
+                "On rising edge of clk, " + requirement + "\n"
+                "All ports are unsigned bit vectors unless explicitly stated otherwise."
+            )
+            for repairing in (False, True):
+                with self.subTest(requirement=requirement, repairing=repairing):
+                    bundle = self.bundle(prompt, repairing=repairing)
+                    self.assertIn("arithmetic_signedness", bundle.conditional_rule_pack_ids)
+                    self.assertIn("[arithmetic_signedness]", bundle.messages[0]["content"])
+
+    def test_unsigned_behavior_in_same_sentence_is_not_discarded(self):
+        prompt = (
+            "All ports are unsigned bit vectors unless explicitly stated otherwise; "
+            "compare the operands on each clock edge."
+        )
+        for repairing in (False, True):
+            with self.subTest(repairing=repairing):
+                bundle = self.bundle(prompt, repairing=repairing)
+                self.assertIn("arithmetic_signedness", bundle.conditional_rule_pack_ids)
+
     def test_explicit_fifo_still_receives_fifo_guidance(self):
         bundle = self.bundle(
             "On rising edge of clk, implement a two-entry ready/valid FIFO. "

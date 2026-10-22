@@ -82,8 +82,7 @@ Dockerfile 不再重复写模型名、推理端口、思考设置和 Agent 预�
 完整算法见[模型调用资源分配](模型调用资源分配算法.md)。
 模型上下文、并发槽和 MTP 也由
 manifest 声明，本地默认每槽 32768、单槽、MTP 关闭。Skill 默认开启，
-可通过 `docker run -e AGENT_SKILLS=...` 覆盖。自测台功能已从当前版本移除，
-manifest 不再声明 `agent.selftest`，部署时不要配置旧的自测模式。
+可通过 `docker run -e AGENT_SKILLS=...` 覆盖。部署配置以当前 manifest 和启动参数为准。
 
 临时工作写入 `/var/tmp`，解题输出写入挂载的 `/outputs`。容器内的经验候选审查区
 默认在 `/var/tmp/fodex/experience-review`，不修改打包源码；需要持久保存时可通过

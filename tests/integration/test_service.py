@@ -792,19 +792,16 @@ class ManagedServiceEndToEndTests(unittest.TestCase):
             self.assertEqual(baseline_result["task_id"], "e2e-baseline")
 
             agent_events = [json.loads(line) for line in agent_result["trace"].splitlines() if line]
-            self.assertFalse(any(event.get("tool", "").startswith("selftest")
-                                 for event in agent_events))
             agent_finish = next(event for event in reversed(agent_events)
                                 if event.get("tool") == "agent" and event.get("event") == "finished")
             self.assertEqual(agent_finish["verification"], "unavailable")
-            self.assertNotIn("selftest", agent_finish)
             self.assertTrue(agent_finish["unverified_publication"])
             self.assertIsNone(agent_finish["official_level"])
 
             baseline_events = [json.loads(line) for line in baseline_result["trace"].splitlines() if line]
             self.assertEqual([event.get("tool") for event in baseline_events], ["baseline_meta", "llm"])
             self.assertEqual(sum(event.get("tool") == "llm" for event in baseline_events), 1)
-            self.assertFalse(any(event.get("tool") in {"selftest", "verify_candidate", "check_interface"}
+            self.assertFalse(any(event.get("tool") in {"verify_candidate", "check_interface"}
                                  for event in baseline_events))
 
             workspaces = sorted(path for path in (root / "work").iterdir()
@@ -818,9 +815,7 @@ class ManagedServiceEndToEndTests(unittest.TestCase):
             solve_summary = json.loads((agent_workspace / "output/solve-result.json").read_text())
             archive_dirs = list((agent_workspace / "output/runs").iterdir())
             self.assertEqual(len(archive_dirs), 1)
-            self.assertFalse((archive_dirs[0] / "selftest").exists())
             self.assertEqual(solve_summary["verification"], "unavailable")
-            self.assertNotIn("selftest", solve_summary)
             self.assertEqual(
                 solve_summary["experience_candidate_collection"]["status"], "updated")
             review_catalog = json.loads(

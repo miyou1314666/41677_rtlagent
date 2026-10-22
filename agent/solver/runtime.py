@@ -481,13 +481,12 @@ class Runtime:
             "candidate_hash": "sha256:" + digest, "verifier": self.verifier_identity,
             "top": top,
             "stages": ["preflight", "compile", "elaborate", "synthesize"],
-            "testbench": None,
             "allow_latches": allow_latches,
             "total_timeout": max(remaining_s, 0),
         }
         if diagnostic_only:
             plan.update(purpose="interface_diagnostics", stages=["preflight", "compile", "elaborate"],
-                        testbench=None, allow_latches=False)
+                        allow_latches=False)
         plan_digest = hashlib.sha256(json.dumps(
             plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         plan["plan_id"] = "sha256:" + plan_digest[:16]

@@ -106,7 +106,7 @@ preflight, compilation, elaboration and synthesis. The competition runtime does
 not generate a testbench, request a testbench configuration or run self-test simulation.
 Generation and repair produce DUT source.
 
-The current attempt plan records stage names, DUT top, a null testbench field,
+The current attempt plan records stage names, DUT top,
 latch policy and timeout, but not target, Vivado version, clocks or XDC. Those
 settings must be read from retained verifier evidence. DUT-only checks do not
 establish functional correctness.

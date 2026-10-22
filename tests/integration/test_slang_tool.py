@@ -19,6 +19,31 @@ from tests.unit import test_runtime as runtime_fixtures
 
 @unittest.skipUnless(os.environ.get("FODEX_TEST_STATIC_PYTHON"), "Real pyslang not configured")
 class SlangToolTests(unittest.TestCase):
+    def test_single_error_on_multi_statement_line_retains_native_pointer(self):
+        source = ("module TopModule(input [7:0] a, input [8:0] b, output p, q);\n"
+                  "assign p = a[8]; assign q = b[8];\nendmodule\n")
+        result = self.check(source)
+        self.assertEqual(result.status, "failed")
+        record = next(d for d in result.evidence["diagnostics"] if d["code"] == "DiagCode(IndexOOB)")
+        text = self.feedback(source, result).messages[-1]["content"]
+        self.assertIn(record["message"], text)
+        self.assertIn(record["compiler_diagnostic"].split("\n", 1)[1], text)
+
+    def test_long_native_block_is_shared_with_original_pointers(self):
+        line = "assign y =" + " " * 600 + "a;"
+        source = "module TopModule(input signed [8:0] a, output [3:0] y);\n" + line + "\nendmodule\n"
+        result = self.check(source)
+        self.assertEqual(result.status, "passed")
+        records = result.evidence["diagnostics"]
+        self.assertEqual({d["code"] for d in records},
+                         {"DiagCode(SignConversion)", "DiagCode(WidthTruncate)"})
+        text = self.feedback(source, result).messages[-1]["content"].split("## Compiler warnings", 1)[1]
+        self.assertEqual(text.count(line), 1)
+        for record in records:
+            self.assertIn(record["message"], text)
+            self.assertIn(record["compiler_diagnostic"].split("\n", 1)[1], text)
+        self.assertIn("Warning 1, Warning 2:", text)
+
     def test_literal_overflow_warning_reaches_runtime_review_after_verification(self):
         for literal, corrected in (("3'd8", "4'd8"), ("14'h8000", "14'h2000")):
             source = ("module TopModule(input a, output y);\n"
@@ -59,8 +84,12 @@ class SlangToolTests(unittest.TestCase):
         bundle = self.feedback(source, result, 100000)
         text = bundle.messages[-1]["content"].split("## Compiler warnings", 1)[1]
         self.assertEqual(text.count(records[0]["message"]), 1)
-        for record in records:
-            self.assertIn(record["compiler_diagnostic"].split("\n", 1)[1], text)
+        for index, record in enumerate(records, 1):
+            code_line = record["compiler_diagnostic"].splitlines()[1]
+            self.assertEqual(text.count(code_line), 1)
+            self.assertIn(f"Warning {index}", text)
+        for index, record in enumerate(records, 1):
+            self.assertIn(f"Warning {index}:\n```text\n" + record["compiler_diagnostic"].split("\n", 1)[1], text)
         self.assertEqual(bundle.manifest["packing"]["slang_warnings_included"], 2)
 
     def test_always_comb_overlapping_drivers_are_errors(self):
@@ -454,8 +483,8 @@ class SlangToolTests(unittest.TestCase):
         user = self.feedback(source, result).messages[-1]["content"]
         for i in range(35):
             self.assertIn(f"undeclared identifier 'missing_{i}'", user)
-        self.assertIn("Resolve all listed errors", user)
-        self.assertIn("slang Verilog/SystemVerilog compiler", user)
+        self.assertIn("Resolve every listed slang compiler error", user)
+        self.assertIn("slang compiler", user)
         self.assertNotIn("resolve the primary error", user)
 
     def test_output_net_guidance_has_compiler_bound_declaration(self):
@@ -472,7 +501,8 @@ class SlangToolTests(unittest.TestCase):
         self.assertNotIn("If retaining procedural assignment", user)
         self.assertNotIn("declaration to a variable", user)
         self.assertNotIn("Change the existing declaration of output 'y'", user)
-        self.assertIn("## Source excerpts", user)
+        self.assertIn("## Shared compiler source excerpts", user)
+        self.assertIn("Error 1: see Current source.", user)
         self.assertNotRegex(user, r"(?:at|from) line \d+")
         repaired = self.check(source.replace("output y", "output reg y"))
         self.assertEqual(repaired.status, "passed")
@@ -505,6 +535,27 @@ class SlangToolTests(unittest.TestCase):
         self.assertNotIn("attempt_001", user)
         self.assertNotIn("Do not return Current source unchanged", user)
         self.assertNotIn("Modify Current source to resolve the slang", user)
+
+    def test_tab_indented_net_errors_keep_each_native_location(self):
+        for first_indent in ("\t", "    "):
+            with self.subTest(first_indent=repr(first_indent)):
+                source = ("module TopModule(input a,b, output y);\nalways @* begin\n"
+                          + first_indent + "if(a) y=b;\n\telse y=a;\nend\nendmodule\n")
+                result = self.check(source)
+                self.assertEqual(result.status, "failed")
+                records = result.evidence["repair_errors"]
+                self.assertEqual(len(records), 2)
+                bundle = self.feedback(source, result)
+                feedback = bundle.messages[-1]["content"].split("## Current check", 1)[1]
+                self.assertEqual(bundle.manifest["packing"]["slang_errors_included"], 2)
+                self.assertEqual(feedback.count(records[0]["message"]), 1)
+                for index, record in enumerate(records, 1):
+                    body = record["compiler_diagnostic"].split("\n", 1)[1]
+                    self.assertIn(f"Error {index}:\n  " + body.replace("\n", "\n  "), feedback)
+                self.assertIn("output y", feedback)
+                self.assertIn("Required edit for errors 1, 2", feedback)
+                self.assertEqual(feedback.count(records[0]["required_change"]), 1)
+                self.assertNotIn("representative", feedback)
 
     def test_same_name_in_nested_scope_is_not_mistaken_for_output(self):
         source = ("module TopModule(input a, output y);\nassign y=a;\n"
@@ -543,8 +594,8 @@ class SlangToolTests(unittest.TestCase):
         bundle = self.feedback(source, result, 100000)
         text = bundle.messages[-1]["content"]
         self.assertIn("## Compiler warnings", text)
-        self.assertIn("warning:", text)
-        self.assertIn("error:", text)
+        self.assertIn("Warning 1 [DiagCode(WidthTruncate)]", text)
+        self.assertIn("Error 1 [DiagCode(AssignToNet)]", text)
         available = bundle.manifest["packing"]["slang_warnings_available"]
         self.assertGreater(available, 0)
         # A warning flood must be dropped before any compiler error or source.
@@ -553,7 +604,7 @@ class SlangToolTests(unittest.TestCase):
              "offset": n} for n in range(100)]
         bounded = self.feedback(source, result, 8000)
         self.assertLess(bounded.manifest["packing"]["slang_warnings_included"], available + 100)
-        self.assertIn("error:", bounded.messages[-1]["content"])
+        self.assertIn("Error 1 [DiagCode(AssignToNet)]", bounded.messages[-1]["content"])
         self.assertIn(source, bounded.messages[-1]["content"])
 
     def test_archived_missing_end_failures_and_complete_repairs(self):

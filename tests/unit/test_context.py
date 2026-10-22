@@ -487,7 +487,6 @@ class PromptContextTests(unittest.TestCase):
                    {"producer": {}}, {"producer": {"tool": "vivado", "version": "unknown"}},
                    {"producer": {"tool": "vivado", "version": "2025.1"}},
                    {"purpose": "interface_diagnostics"},
-                   {"scope": {"testbench_origin": "generated"}},
                    {"diagnostic": {}}, {"stages": []})
         for change in changes:
             with self.subTest(change=change):

@@ -8,6 +8,7 @@ from typing import Any
 from agent.context.guidance import model_guidance_view
 from agent.context.observation import (model_additional_diagnostics, model_diagnostic_message, model_duplicate_view, model_observation_view,
                                        model_repair_focus, model_slang_warnings, slang_feedback_groups, slang_feedback_text,
+                                       slang_feedback_excerpts, slang_shared_excerpts,
                                        WARNING_REVIEW_GUIDANCE, warning_review_text)
 from agent.context.problem import (annotate_referenced_requirements,
                                    focused_requirement_ids, model_problem_view,
@@ -191,8 +192,6 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
     observation_text = (_observation_text(display_view)
                         if display_view else "")
     slang_errors = repair_focus.get("slang_errors", []) if repair_focus else []
-    slang_groups = slang_feedback_groups(slang_errors)
-    included_slang_groups = len(slang_groups)
     slang_warnings = model_slang_warnings(observation, candidate) if repair_response and observation else []
     warning_review = bool(repair_response and observation and observation.get("warning_review_codes"))
     if warning_review:
@@ -200,6 +199,10 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                           if d.get("code") in observation["warning_review_codes"]
                           and d.get("code") in WARNING_REVIEW_GUIDANCE]
         warning_review = bool(slang_warnings)
+    # Share messages for display; budget each complete diagnostic separately.
+    slang_groups = [[index] for index in range(len(slang_errors))]
+    display_slang_groups = slang_feedback_groups(slang_errors, source=candidate)
+    included_slang_groups = len(slang_groups)
     included_warnings = len(slang_warnings)
     include_source_excerpt = bool(repair_focus)
     actionable_failure = bool(
@@ -250,7 +253,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                     "do not remove required behavior to make the check pass.\n")
     if warning_review:
         task = "- Return complete RTL after the warning review above.\n"
-    if actionable_failure and not duplicate_view:
+    if actionable_failure and not duplicate_view and not slang_errors:
         task = (
             "- Fix the reported errors in Current source. "
             "Do not return the source unchanged or only change whitespace. "
@@ -284,12 +287,17 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                     "Use Current source as the repair base.\n" + task)
 
     def render(selected_guidance):
+        source_regions = []
         current_observation_text = (_observation_text(display_view, tool_name=duplicate_tool)
                                     if duplicate_tool else observation_text)
         if slang_errors:
             included_slang_errors = sum(map(len, slang_groups[:included_slang_groups]))
             omitted = len(slang_errors) - included_slang_errors
-            message = slang_feedback_text(slang_errors, slang_groups[:included_slang_groups])
+            selected_errors = {index for group in slang_groups[:included_slang_groups] for index in group}
+            display_groups = [[index for index in group if index in selected_errors]
+                              for group in display_slang_groups]
+            message = slang_feedback_text(slang_errors, [group for group in display_groups if group],
+                                          source=candidate, regions=source_regions)
             if omitted:
                 inventory = {}
                 for group in slang_groups[included_slang_groups:]:
@@ -464,8 +472,10 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             ))
         visible_excerpts = []
         if slang_warnings:
-            warning_text = (warning_review_text(slang_warnings[:included_warnings])
-                            if warning_review else slang_feedback_text(slang_warnings[:included_warnings]))
+            warning_text = (warning_review_text(slang_warnings[:included_warnings],
+                                               source=candidate, regions=source_regions)
+                            if warning_review else slang_feedback_text(slang_warnings[:included_warnings],
+                                                                        source=candidate, regions=source_regions))
             omitted_warnings = len(slang_warnings) - included_warnings
             if omitted_warnings:
                 warning_text += f"\n{omitted_warnings} warnings omitted for context budget; full report archived."
@@ -476,11 +486,16 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         if include_source_excerpt and repair_focus:
             if slang_errors:
                 # Packing removes these optional excerpts before dropping groups.
-                excerpts = zip(repair_focus["excerpt_errors"], repair_focus["excerpts"])
+                excerpts = slang_feedback_excerpts(slang_errors, candidate,
+                    display_groups, shared_regions=source_regions)
             else:
                 excerpts = [([], text) for text in repair_focus["excerpts"]]
             visible_excerpts = [(indices, text) for indices, text in excerpts
                                 if not duplicate_view or text.strip() != candidate.strip()]
+        if source_regions:
+            sections.append(("user", "slang_source_excerpts",
+                             "\n## Shared compiler source excerpts (data)\n"
+                             + slang_shared_excerpts(source_regions, candidate)))
         if visible_excerpts:
             sections.append((
                 "user", "repair_source_excerpt",
@@ -491,7 +506,10 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                             for indices, excerpt in visible_excerpts),
             ))
         if task and repair_response:
-            sections.append(("user", "request_task", "\n## Task\n" + task))
+            shared_instruction = (
+                "- Use the Error/Warning IDs to match shared excerpts to their diagnostics.\n"
+                if source_regions else "")
+            sections.append(("user", "request_task", "\n## Task\n" + task + shared_instruction))
         manifest = context_manifest(
             sections, max_chars=max_chars,
             max_estimated_tokens=max_context_tokens,
@@ -541,12 +559,14 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         included_diagnostics, selected_conditional = 0, ()
         included_warnings = included_warnings if warning_review else 0
         _, essential = render([])
-        if essential["estimated_input_tokens"] >= model_context_tokens and included_slang_groups > 1:
+        if essential["estimated_input_tokens"] >= model_context_tokens and (
+                included_slang_groups > 1 or included_warnings > 1):
             # If the complete inventory itself overflows, reserve against one
             # atomic diagnostic plus the explicit omission inventory. Otherwise
             # dropping groups only until input fits could leave one output token.
             saved_groups = included_slang_groups
-            included_slang_groups = 1
+            included_slang_groups = min(included_slang_groups, 1)
+            included_warnings = min(included_warnings, 1)
             _, essential = render([])
             included_slang_groups = saved_groups
         (include_rejected_response, include_previous_repair,
@@ -590,6 +610,9 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             continue
         if selected_conditional:
             selected_conditional = selected_conditional[:-1]
+            continue
+        if warning_review and included_warnings > 1:
+            included_warnings -= 1
             continue
         if included_slang_groups > 1:
             included_slang_groups -= 1
