@@ -59,7 +59,7 @@ python -m pip install -r requirements.txt
 | `AGENT_DYNAMIC_BUDGET` | 默认开启；每次调用前按剩余时间、上下文和完整正文预留计算思考额度 |
 | `AGENT_INITIAL_OUTPUT_TOKENS` | 首轮正文预留，默认8192 token |
 | `AGENT_REPAIR_OUTPUT_GROWTH`、`AGENT_REPAIR_OUTPUT_MARGIN` | 修复正文预留：当前完整代码token × 1.25＋512，向上取整 |
-| `AGENT_DECODE_TOKENS_PER_S`、`AGENT_PREFILL_ALLOWANCE_S` | 初始35 token/秒，后续按本题已完成调用的总生成token/总调用耗时更新；额外输入处理预留0秒 |
+| `AGENT_DECODE_TOKENS_PER_S`、`AGENT_PREFILL_ALLOWANCE_S` | 初始45 token/秒，后续按本题已完成调用的总生成token/总调用耗时更新；额外输入处理预留0秒 |
 | `AGENT_MAX_TOKENS`、`AGENT_INITIAL_TIMEOUT_S` | 仅在关闭动态预算时限制总输出和首轮时长 |
 | `AGENT_VERIFICATION_RESERVE_S`、`AGENT_VERIFICATION_TIMEOUT_S` | 模型后检查估计71秒；Vivado超时默认0，使用剩余工作时间，保留5秒提交 |
 

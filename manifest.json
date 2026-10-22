@@ -61,7 +61,7 @@
       "repair_compile_timeout_s": 0,
       "repair_other_timeout_s": 0,
       "repair_verification_reserve_s": 71,
-      "decode_tokens_per_s": 35,
+      "decode_tokens_per_s": 45,
       "prefill_allowance_s": 0
     },
     "tools": [

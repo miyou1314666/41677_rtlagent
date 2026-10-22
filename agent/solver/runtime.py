@@ -882,7 +882,9 @@ class Runtime:
                     break
                 if self.limits.dynamic_budget:
                     thinking_budget = (None if getattr(self.model, 'enable_thinking', None) is False
-                                       else max(estimated_tokens - output_reserve, 0))
+                                       else min(max(estimated_tokens - output_reserve, 0), 16384))
+                    if thinking_budget is not None and thinking_budget < 512:
+                        thinking_budget = 0
                 else:
                     thinking_budget = (self.limits.initial_thinking_budget if parent_attempt is None
                                        else self.limits.repair_thinking_budget)

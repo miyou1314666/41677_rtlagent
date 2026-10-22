@@ -64,7 +64,7 @@ class StartupConfigurationTests(unittest.TestCase):
         self.assertEqual((limits.initial_timeout_s, limits.verification_reserve_s,
                           limits.verification_timeout_s), (0, 71, 0))
         self.assertEqual((limits.decode_tokens_per_s, limits.prefill_allowance_s,
-                          limits.model_context_tokens), (35, 0, 32768))
+                          limits.model_context_tokens), (45, 0, 32768))
         self.assertTrue(limits.dynamic_budget)
         self.assertEqual((limits.initial_output_tokens, limits.repair_output_growth,
                           limits.repair_output_margin), (8192, 1.25, 512))

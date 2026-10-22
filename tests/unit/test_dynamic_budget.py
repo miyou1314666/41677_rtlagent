@@ -56,7 +56,7 @@ class DynamicBudgetTests(unittest.TestCase):
         result, _, requests, _, _ = self.solve(
             [fixture.GOOD], [ToolResult('passed', 'checked')],
             initial_thinking_budget=1, initial_timeout_s=1)
-        self.assertEqual(requests, [dict(timeout=895, max_tokens=31640, thinking_budget=20648)])
+        self.assertEqual(requests, [dict(timeout=895, max_tokens=31640, thinking_budget=16384)])
         record = json.loads((Path(result['archive']) / 'calls/001.json').read_text())
         self.assertEqual(record['context_manifest']['generation_budget']['output_reserved_tokens'], 8192)
 
@@ -65,6 +65,30 @@ class DynamicBudgetTests(unittest.TestCase):
             [fixture.GOOD], [ToolResult('passed', 'checked')], input_tokens=24448)
         self.assertEqual(requests[0]['max_tokens'], 8192)
         self.assertEqual(requests[0]['thinking_budget'], 0)
+
+    def test_thinking_threshold_preserves_generation_and_submission(self):
+        for available, expected in ((0, 0), (1, 0), (511, 0), (512, 512),
+                                    (513, 513), (16384, 16384), (16385, 16384)):
+            with self.subTest(available=available):
+                result, root, requests, _, _ = self.solve(
+                    [fixture.GOOD], [ToolResult('passed', 'checked')],
+                    input_tokens=32768 - 128 - 8192 - available)
+                self.assertEqual(requests[0]['thinking_budget'], expected)
+                self.assertEqual(requests[0]['max_tokens'], 8192 + available)
+                self.assertEqual(requests[0]['timeout'], 895)
+                self.assertEqual(root.read('solution.v'), fixture.GOOD)
+                self.assertEqual(result['stop_reason'], 'checks_passed')
+
+    def test_repair_thinking_cap_and_threshold(self):
+        for available, expected in ((511, 0), (512, 512), (16385, 16384)):
+            with self.subTest(available=available):
+                result, root, requests, _, _ = self.solve(
+                    [fixture.BAD, fixture.GOOD], [ToolResult('passed', 'checked')],
+                    input_tokens=32768 - 128 - 3012 - available)
+                self.assertEqual(requests[1]['thinking_budget'], expected)
+                self.assertEqual(requests[1]['max_tokens'], 3012 + available)
+                self.assertEqual(root.read('solution.v'), fixture.GOOD)
+                self.assertEqual(result['stop_reason'], 'checks_passed')
 
     def test_thinking_off_omits_budget_in_initial_and_repair_calls(self):
         result, _, requests, _, _ = self.solve(
@@ -167,7 +191,7 @@ class DynamicBudgetTests(unittest.TestCase):
     def test_generation_can_cross_check_reserve_without_increasing_token_budget(self):
         result, root, requests, _, _ = self.solve(
             [fixture.GOOD], [ToolResult('passed', 'checked')], spent=850, verify_spent=40)
-        self.assertEqual(requests[0], dict(timeout=895, max_tokens=31640, thinking_budget=20648))
+        self.assertEqual(requests[0], dict(timeout=895, max_tokens=31640, thinking_budget=16384))
         self.assertEqual(result['stop_reason'], 'checks_passed')
         self.assertEqual(root.read('solution.v'), fixture.GOOD)
         record = json.loads((Path(result['archive']) / 'calls/001.json').read_text())
