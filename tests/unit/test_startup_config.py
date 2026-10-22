@@ -64,7 +64,7 @@ class StartupConfigurationTests(unittest.TestCase):
         self.assertEqual((limits.initial_timeout_s, limits.verification_reserve_s,
                           limits.verification_timeout_s), (0, 71, 0))
         self.assertEqual((limits.decode_tokens_per_s, limits.prefill_allowance_s,
-                          limits.model_context_tokens), (45, 0, 32768))
+                          limits.model_context_tokens), (50, 0, 32768))
         self.assertTrue(limits.dynamic_budget)
         self.assertEqual((limits.initial_output_tokens, limits.repair_output_growth,
                           limits.repair_output_margin), (8192, 1.25, 512))
@@ -81,6 +81,13 @@ class StartupConfigurationTests(unittest.TestCase):
         self.assertEqual((service.max_deadline_s, service.default_deadline_s), (900, 900))
         self.assertNotIn("AGENT_SELFTEST", service.environment)
         self.assertEqual(service.environment["AGENT_MAX_TOKENS"], "20480")
+
+    def test_minimum_thinking_budget_configuration(self):
+        self.assertEqual(config.limits_from_env().min_thinking_budget_tokens, 1024)
+        self.assertEqual(Limits(min_thinking_budget_tokens=2048).min_thinking_budget_tokens, 2048)
+        for value in (0, -1, 16385, True, 1.5):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                Limits(min_thinking_budget_tokens=value)
 
     def test_stream_uses_manifest_default_and_explicit_environment(self):
         for environment, generation, expected in (

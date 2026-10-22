@@ -59,7 +59,7 @@ class GenerationBudgetTests(unittest.TestCase):
         self.assertEqual(len(requests), 1)
         self.assertEqual(requests[0]['timeout'], 895)
         self.assertEqual(requests[0]['max_tokens'], 27036)
-        self.assertEqual(requests[0]['thinking_budget'], 27036 - 8192)
+        self.assertEqual(requests[0]['thinking_budget'], 16384)
         self.assertEqual(checks, [fixture.GOOD])
         self.assertEqual(result['stop_reason'], 'checks_passed')
 
@@ -118,7 +118,7 @@ class GenerationBudgetTests(unittest.TestCase):
             record = json.loads((Path(result['archive']) / f'calls/{number:03d}.json').read_text())
             self.assertEqual(request['max_tokens'],
                              32768 - record['context_manifest']['estimated_input_tokens'])
-        self.assertEqual(record['context_manifest']['generation_budget']['estimated_generation_tokens'], 11340)
+        self.assertEqual(record['context_manifest']['generation_budget']['estimated_generation_tokens'], (395 - 71) * 50)
         self.assertEqual(result['stop_reason'], 'checks_passed')
         first = json.loads((Path(result['archive']) / 'calls/001.json').read_text())
         self.assertEqual(first['max_tokens'], 27036)
@@ -151,7 +151,7 @@ class GenerationBudgetTests(unittest.TestCase):
             record = json.loads((Path(result['archive']) / f'calls/{number:03d}.json').read_text())
             self.assertEqual(request['max_tokens'],
                              32768 - record['context_manifest']['estimated_input_tokens'])
-        self.assertEqual(record['context_manifest']['generation_budget']['estimated_generation_tokens'], 11340)
+        self.assertEqual(record['context_manifest']['generation_budget']['estimated_generation_tokens'], (395 - 71) * 50)
         self.assertEqual(result['stop_reason'], 'checks_passed')
 
     def test_verification_uses_remaining_time_and_repair_deducts_actual_cost(self):
@@ -194,7 +194,7 @@ class GenerationBudgetTests(unittest.TestCase):
         record = json.loads((Path(result['archive']) / 'calls/002.json').read_text())
         self.assertEqual(requests[1]['max_tokens'],
                          32768 - record['context_manifest']['estimated_input_tokens'])
-        self.assertEqual(record['context_manifest']['generation_budget']['estimated_generation_tokens'], 10185)
+        self.assertEqual(record['context_manifest']['generation_budget']['estimated_generation_tokens'], (362 - 80) * 50)
         self.assertLess(clock[0], 995)
         self.assertEqual(result['stop_reason'], 'checks_passed')
 
