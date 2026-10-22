@@ -57,6 +57,8 @@ class StartupConfigurationTests(unittest.TestCase):
     def test_shipped_defaults_match_cli_service_and_library(self):
         limits = config.limits_from_env()
         runtime = bootstrap.build_runtime(limits)
+        client = runtime.model
+        assert isinstance(client, ChatClient)
         self.assertEqual((limits.deadline_s, limits.max_tokens, limits.rounds), (900, 20480, 3))
         self.assertEqual((Limits().deadline_s, Limits().max_tokens), (900, 20480))
         self.assertEqual((limits.initial_timeout_s, limits.verification_reserve_s,
@@ -66,18 +68,30 @@ class StartupConfigurationTests(unittest.TestCase):
         self.assertTrue(limits.dynamic_budget)
         self.assertEqual((limits.initial_output_tokens, limits.repair_output_growth,
                           limits.repair_output_margin), (8192, 1.25, 512))
-        self.assertEqual(runtime.model.thinking_budget_field, 'reasoning_budget_tokens')
+        self.assertEqual(client.thinking_budget_field, 'reasoning_budget_tokens')
         self.assertFalse(hasattr(runtime, "selftest_mode"))
-        self.assertEqual(runtime.model.name, "Qwen3.8-27B-Q4_K_M")
-        self.assertIs(runtime.model.enable_thinking, True)
-        self.assertEqual(runtime.model.reasoning_effort, "medium")
-        self.assertEqual(runtime.model.base_url, "http://127.0.0.1:8000/v1")
+        self.assertEqual(client.name, "Qwen3.8-27B-Q4_K_M")
+        self.assertIs(client.enable_thinking, True)
+        self.assertIs(client.stream, True)
+        self.assertEqual(client.reasoning_effort, "medium")
+        self.assertEqual(client.base_url, "http://127.0.0.1:8000/v1")
         self.assertEqual(SolveRequest.parse({"task_id": "t", "nonce": "n", "prompt": "p"}).deadline_s, 900)
         with tempfile.TemporaryDirectory() as folder:
-            service = ServiceConfig(Path(folder), runtime.model.name, "test-token", {})
+            service = ServiceConfig(Path(folder), client.name, "test-token", {})
         self.assertEqual((service.max_deadline_s, service.default_deadline_s), (900, 900))
         self.assertNotIn("AGENT_SELFTEST", service.environment)
         self.assertEqual(service.environment["AGENT_MAX_TOKENS"], "20480")
+
+    def test_stream_uses_manifest_default_and_explicit_environment(self):
+        for environment, generation, expected in (
+                ({}, {'stream': True}, True),
+                ({'LLM_STREAM': 'off'}, {'stream': True}, False),
+                ({'LLM_STREAM': 'on'}, {'stream': False}, True),
+                ({}, {}, False)):
+            with self.subTest(environment=environment, generation=generation):
+                client = ChatClient.from_env(environment={'LLM_MODEL': 'fixture', **environment},
+                                             generation=generation)
+                self.assertIs(client.stream, expected)
 
     def test_shorter_dynamic_request_keeps_full_check_reserve(self):
         with patch.dict(os.environ, {'AGENT_DEADLINE_S': '90',
@@ -104,10 +118,12 @@ class StartupConfigurationTests(unittest.TestCase):
         self.use_manifest(declared)
         limits = config.limits_from_env()
         runtime = bootstrap.build_runtime(limits)
+        client = runtime.model
+        assert isinstance(client, ChatClient)
         self.assertEqual((limits.deadline_s, limits.max_tokens, limits.rounds), (600, 4096, 2))
-        self.assertEqual(runtime.model.name, "fixture-model")
-        self.assertEqual(runtime.model.base_url, "http://127.0.0.1:8123/v1")
-        self.assertIs(runtime.model.enable_thinking, False)
+        self.assertEqual(client.name, "fixture-model")
+        self.assertEqual(client.base_url, "http://127.0.0.1:8123/v1")
+        self.assertIs(client.enable_thinking, False)
         self.assertEqual(SolveRequest.parse({"task_id": "t", "nonce": "n", "prompt": "p"}).deadline_s, 600)
 
     def test_explicit_environment_overrides_manifest_without_mutating_it(self):
@@ -119,12 +135,14 @@ class StartupConfigurationTests(unittest.TestCase):
                                      "LLM_ENABLE_THINKING": "off"}):
             limits = config.limits_from_env()
             runtime = bootstrap.build_runtime(limits)
+        client = runtime.model
+        assert isinstance(client, ChatClient)
         self.assertEqual((limits.deadline_s, limits.max_tokens, limits.rounds), (120, 2048, 2))
-        self.assertEqual(runtime.model.name, "development-model")
-        self.assertEqual(runtime.model.base_url, "http://localhost:8124/v1")
-        self.assertIs(runtime.model.enable_thinking, False)
+        self.assertEqual(client.name, "development-model")
+        self.assertEqual(client.base_url, "http://localhost:8124/v1")
+        self.assertIs(client.enable_thinking, False)
         self.assertEqual(config.load_manifest(), before)
-        self.assertIs(runtime.model.enable_thinking, False)  # Startup snapshot survives env changes.
+        self.assertIs(client.enable_thinking, False)  # Startup snapshot survives env changes.
 
     def test_official_baseline_and_agent_share_declared_generation(self):
         declared = deepcopy(self.manifest)
@@ -134,6 +152,7 @@ class StartupConfigurationTests(unittest.TestCase):
         environment = config.resolve_environment()
         client = ChatClient.from_env(environment=environment, generation=declared["generation"])
         spec = importlib.util.spec_from_file_location("official_baseline_config_fixture", ROOT / "baseline.py")
+        assert spec is not None and spec.loader is not None
         baseline = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(baseline)
         with patch.object(baseline.os.path, "join", return_value=str(config.MANIFEST_PATH)):

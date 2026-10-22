@@ -48,7 +48,7 @@ python -m pip install -r requirements.txt
 | `MODEL_NAME` / `LLM_MODEL` | 覆盖 manifest 的模型名；前者优先 |
 | `LLM_BASE_URL` | 覆盖按 manifest 推理端口构造的本地端点，可用于开发 API |
 | `LLM_API_KEY` | API 鉴权，安全输入后传给进程 |
-| `LLM_STREAM` | `on` / `off` |
+| `LLM_STREAM` | `on` / `off`；默认读取manifest的`generation.stream=true`，Agent默认流式 |
 | `LLM_ENABLE_THINKING` | `on` / `off`；未设置时使用 manifest 的思考设置，当前为 `on`，思考强度声明为 `medium` |
 | `LLM_THINKING_FORMAT` | `top_level` / `chat_template_kwargs`，按后端接口选择 |
 | `LLM_TEMPERATURE`、`LLM_TOP_P`、`LLM_TOP_K`、`LLM_MIN_P` | 本轮采样参数 |

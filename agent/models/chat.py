@@ -239,7 +239,8 @@ class ChatClient:
                    enable_thinking=enabled,
                    thinking_format=environment.get(
                        "LLM_THINKING_FORMAT", "chat_template_kwargs").strip().lower(),
-                   stream=_optional_boolean_from_env("LLM_STREAM", environment) or False,
+                   stream=(_optional_boolean_from_env("LLM_STREAM", environment)
+                           if "LLM_STREAM" in environment else generation.get('stream', False)),
                    thinking_budget=int(budget) if budget is not None else None,
                    thinking_budget_field=environment.get('LLM_THINKING_BUDGET_FIELD',
                                                          generation.get('thinking_budget_field', 'thinking_budget')),

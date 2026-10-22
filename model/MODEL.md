@@ -29,6 +29,7 @@ Fodex 全链路与题集峰值验收。
 | --- | --- |
 | 上下文与并发 | 每槽32768、单槽，总`--ctx-size 32768`；MTP关闭 |
 | 共用思考设置 | `enable_thinking=true`、`reasoning_effort=medium`；服务默认`--reasoning-budget 16384` |
+| Agent流式输出 | `generation.stream=true`，正式入口默认发送流式请求并读取SSE |
 | Agent思考额度 | 每轮动态计算，通过`reasoning_budget_tokens`发送；关闭思考时不发送额度字段 |
 | Agent总生成上限 | 剩余上下文容量，包含思考和正文；动态模式不使用旧20480上限 |
 | 正文预留 | 首轮8192 token；修复轮为当前代码token × 1.25＋512，向上取整，仅用于分配思考额度 |
