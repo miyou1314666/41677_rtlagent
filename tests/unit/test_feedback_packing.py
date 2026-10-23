@@ -5,7 +5,7 @@ import hashlib
 import unittest
 
 from agent.context.observation import (slang_feedback_excerpts, slang_feedback_groups,
-                                       slang_feedback_text, slang_shared_excerpts)
+                                       slang_feedback_text, slang_shared_excerpts, slang_feedback_sections)
 from agent.context.prompts import build_messages
 from agent.run.context_metrics import ContextBudgetExceeded
 from agent.solver.runtime import Limits
@@ -14,6 +14,37 @@ from agent.tools.types import ToolResult
 
 
 class FeedbackPackingTests(unittest.TestCase):
+    def test_group_evidence_and_edit_precede_next_diagnostic(self):
+        source = "a = b;\nc = d;\n"
+        records = [self.located_error(source, line, code=code, required_change=edit)
+                   for line, code, edit in (("a = b;", "First", "Correct b."),
+                                            ("c = d;", "Second", "Correct d."))]
+        before = copy.deepcopy(records)
+        errors, warnings = slang_feedback_sections(
+            records, [], source=source, error_groups=[[0], [1]],
+            include_declarations=True, warning_review=False)
+        self.assertLess(errors.index("### Error 1: First"), errors.index("a = b;"))
+        self.assertLess(errors.index("a = b;"), errors.index("Required edit: Correct b."))
+        self.assertLess(errors.index("Correct b."), errors.index("### Error 2: Second"))
+        self.assertLess(errors.index("### Error 2: Second"), errors.index("c = d;"))
+        self.assertEqual(warnings, "")
+        self.assertEqual(records, before)
+
+    def test_cross_severity_shared_evidence_and_edits_are_not_repeated(self):
+        source = "a = b;\n"
+        first = self.located_error(source, "a = b;", required_change="Check b.")
+        second = {**first, "code": "Second"}
+        warning = {**first, "severity": "warning", "required_change": "",
+                   "compiler_diagnostic": first["compiler_diagnostic"].replace("error:", "warning:")}
+        errors, warnings = slang_feedback_sections(
+            [first, second], [warning], source=source, error_groups=[[0], [1]],
+            include_declarations=False, warning_review=False)
+        self.assertEqual((errors + warnings).count("a = b;"), 1)
+        self.assertIn("Error 1, Error 2, Warning 1:\n", errors)
+        self.assertEqual(errors.count("Required edit: Check b."), 1)
+        self.assertIn("Error 1, Error 2:\nRequired edit: Check b.", errors)
+        self.assertIn("Warning 1", warnings)
+
     def test_long_overlapping_declarations_merge_without_repeating_code(self):
         from agent.context.observation import _merge_source_regions
         source = "a" * 900
@@ -134,7 +165,7 @@ class FeedbackPackingTests(unittest.TestCase):
         before = copy.deepcopy(observation)
         text = build_messages("task", "", source, "", 100000, repair_response=True,
                               observation=observation).messages[-1]["content"]
-        feedback = text[text.index("## Current check"):text.index("## Task")]
+        feedback = text.split("## Slang errors", 1)[1]
         self.assertIn("wire signed [7:0]\n    q;", feedback)
         self.assertEqual(feedback.count("always @* q = d;"), 1)
         self.assertEqual(observation, before)
@@ -151,14 +182,25 @@ class FeedbackPackingTests(unittest.TestCase):
                     "tool": "pyslang", "source_sha256": digest, "repair_errors": [error],
                     "diagnostics": [error, warning]}))], source=source)
         full = build_messages("task", "", source, "", 100000, repair_response=True, observation=observation)
+        content = full.messages[-1]["content"]
+        self.assertLess(content.index("## Current source"), content.index("## Slang compiler feedback"))
+        self.assertLess(content.index("## Slang compiler feedback"), content.index("## Repair requirements"))
+        self.assertLess(content.index("## Repair requirements"), content.index("## Slang errors"))
+        self.assertLess(content.index("## Slang errors"), content.index("## Slang warnings"))
+        self.assertEqual(content.count("Use them to correct Current source."), 1)
+        self.assertNotIn("external lookup", content)
+        self.assertEqual(content.count("Resolve every listed slang compiler error"), 1)
+        for internal in ("FODEX-STATIC-SLANG-001", "attempt_001", "- Owner:", "- Stage:"):
+            self.assertNotIn(internal, content)
+        self.assertNotIn("\n\n\n", content.split("## Slang compiler feedback", 1)[1])
         size = sum(len(m["content"]) for m in full.messages)
         packed = build_messages("task", "", source, "", size - 1, repair_response=True, observation=observation)
         text = packed.messages[-1]["content"]
         self.assertEqual(packed.manifest["packing"]["slang_warnings_included"], 0)
         self.assertNotIn("Warning 1", text)
-        self.assertIn("Error 1:", text)
+        self.assertIn("### Error 1:", text)
         self.assertIn("warnings omitted", text)
-        self.assertIn("Use the Error/Warning IDs to match shared excerpts", text)
+        self.assertIn("## Slang compiler feedback", text)
         self.assertEqual(text.count("Resolve every listed slang compiler error"), 1)
         self.assertNotIn("Fix the reported errors in Current source", text)
 
@@ -178,7 +220,7 @@ class FeedbackPackingTests(unittest.TestCase):
         self.assertIn("Warning 1, Warning 2:", text)
         self.assertIn("return Current source unchanged", text)
         self.assertIn("destination width and signedness", text)
-        self.assertIn("do not automatically widen", text)
+        self.assertIn("Correct the constant or width to match the specified value", text)
 
     def test_shared_declaration_uses_displayed_error_id(self):
         source = "wire q;\nwire r;\n"
@@ -228,10 +270,10 @@ class FeedbackPackingTests(unittest.TestCase):
         content = bundle.messages[-1]["content"]
         self.assertIn("Error 1, Error 13:\n", content)
         self.assertNotIn("Error 1, Error 2,", content)
-        self.assertEqual(content.count(native.replace("\n", "\n  ")), 1)
-        self.assertEqual(content.count("compiler output:"), 1)
+        self.assertEqual(content.count(native), 1)
+        self.assertEqual(content.count("### Error 13: FutureDiagnostic"), 1)
         for index in range(1, 13):
-            self.assertIn(f"Error {index}:\n  q = 1;\n  ^", content)
+            self.assertIn(f"Error {index}:\nq = 1;\n^", content)
 
     def error(self, **changes):
         return {"code": "DiagCode(AssignToNet)", "message": "cannot assign to a net",
@@ -367,16 +409,15 @@ class FeedbackPackingTests(unittest.TestCase):
                     self.assertFalse(bundle.manifest["over_budget"])
                     text = bundle.messages[-1]["content"]
                     self.assertIn(source, text)
-                    feedback = text[text.index("## Current check"):text.index("## Task")]
+                    feedback = text.split("## Slang errors", 1)[1]
                     self.assertEqual(feedback.count("cannot assign to a net"), 1)
                     self.assertEqual(feedback.count(instruction), 1)
-                    ids = ", ".join(str(i + 1) for i in range(kept))
-                    self.assertIn("Required edit for errors " + ids + ": " + instruction, feedback)
+                    self.assertIn("Required edit: " + instruction, feedback)
+                    self.assertIn("### Error " + ", ".join(str(i + 1) for i in range(kept))
+                                  + ": AssignToNet", feedback)
                     for i, error in enumerate(errors):
                         body = error["compiler_diagnostic"].split("\n", 1)[1]
                         if i < kept:
-                            if indent == "\t":  # Native fallback is inside the observation list.
-                                body = body.replace("\n", "\n  ")
                             self.assertIn(body, feedback)
                         else:
                             self.assertNotIn(lines[i].expandtabs(8), feedback)

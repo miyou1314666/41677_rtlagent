@@ -7,9 +7,9 @@ from typing import Any
 
 from agent.context.guidance import model_guidance_view
 from agent.context.observation import (model_additional_diagnostics, model_diagnostic_message, model_duplicate_view, model_observation_view,
-                                       model_repair_focus, model_slang_warnings, slang_feedback_groups, slang_feedback_text,
-                                       slang_feedback_excerpts, slang_shared_excerpts,
-                                       WARNING_REVIEW_GUIDANCE, warning_review_text)
+                                       model_repair_focus, model_slang_warnings, slang_feedback_groups,
+                                       slang_feedback_sections,
+                                       WARNING_REVIEW_GUIDANCE, WARNING_REVIEW_TASK)
 from agent.context.problem import (annotate_referenced_requirements,
                                    focused_requirement_ids, model_problem_view,
                                    requirement_annotation_ids)
@@ -230,11 +230,11 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         if repair_focus and repair_focus["required_change"]:
             task = "- " + repair_focus["required_change"] + "\n"
         elif interface_failure:
-            task = ("- Correct the interface differences listed in Current check. Add any reported missing "
-                    "required port and remove any reported extra port. Replace the reported module name, "
-                    "port name, port direction or port width with the value required by the supplied "
-                    "interface or Original specification. Update references to any renamed port in "
-                    "Current source. Do not remove required ports or change ports not reported as different.\n")
+            task = ("- Correct each interface difference listed in Current check.\n"
+                    "- Set the reported module name and each changed port's name, direction and width "
+                    "to the required values.\n"
+                    "- Add reported missing ports; remove reported extra ports.\n"
+                    "- Update affected internal connections and references. Preserve other required ports and behavior.\n")
         elif observation_view["failed_stage"] in ("compile", "elaborate", "synthesize"):
             task = "- Correct Current source to resolve the primary error in Current check.\n"
             field = "Message" if observation_view["causal_message"] else "Codes"
@@ -252,7 +252,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                     "Keep required ports, operating modes, reset conditions and output timing; "
                     "do not remove required behavior to make the check pass.\n")
     if warning_review:
-        task = "- Return complete RTL after the warning review above.\n"
+        task = WARNING_REVIEW_TASK + "\n"
     if actionable_failure and not duplicate_view and not slang_errors:
         task = (
             "- Fix the reported errors in Current source. "
@@ -264,7 +264,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         task = ("- The previous response was rejected and was not applied.\n"
                 "- Use Current source as the repair base.\n" + task)
     duplicate_tool = None
-    if duplicate_view:
+    if duplicate_view and not slang_errors:
         duplicate_tool = ("slang Verilog/SystemVerilog compiler"
                           if "FODEX-STATIC-SLANG-001" in observation_view["diagnostic_codes"] else
                           "Fodex static RTL checks" if observation_view["failed_stage"] == "static" else
@@ -287,29 +287,29 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                     "Use Current source as the repair base.\n" + task)
 
     def render(selected_guidance):
-        source_regions = []
+        selected_errors = {index for group in slang_groups[:included_slang_groups] for index in group}
+        display_groups = [[index for index in group if index in selected_errors]
+                          for group in display_slang_groups]
+        display_groups = [group for group in display_groups if group]
+        error_text, warning_text = slang_feedback_sections(
+            slang_errors, slang_warnings[:included_warnings], source=candidate,
+            error_groups=display_groups, include_declarations=include_source_excerpt,
+            warning_review=warning_review)
         current_observation_text = (_observation_text(display_view, tool_name=duplicate_tool)
                                     if duplicate_tool else observation_text)
         if slang_errors:
             included_slang_errors = sum(map(len, slang_groups[:included_slang_groups]))
             omitted = len(slang_errors) - included_slang_errors
-            selected_errors = {index for group in slang_groups[:included_slang_groups] for index in group}
-            display_groups = [[index for index in group if index in selected_errors]
-                              for group in display_slang_groups]
-            message = slang_feedback_text(slang_errors, [group for group in display_groups if group],
-                                          source=candidate, regions=source_regions)
+            message = error_text
             if omitted:
                 inventory = {}
                 for group in slang_groups[included_slang_groups:]:
                     error = slang_errors[group[0]]
                     key = error["code"]
                     inventory[key] = inventory.get(key, 0) + len(group)
-                message += (f"\n\n{omitted} additional errors are omitted from this input because of "
-                            "the context budget. The complete diagnostic report remains archived. "
-                            "The displayed errors are not a complete list or a priority ranking. "
+                message += (f"\n\n{omitted} additional errors are omitted for the context budget; full report archived. "
                             "Omitted diagnostic counts: " + json.dumps(inventory, separators=(",", ":")))
-            current_observation_text = _observation_text(
-                {**display_view, "causal_message": message}, tool_name=duplicate_tool)
+            current_observation_text = message
         sections = [("system", "system_policy", SYSTEM)]
         if stage_instructions:
             sections.append((
@@ -465,37 +465,32 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             ))
         if repair_response and diagnostic and not observation_has_diagnostic:
             sections.append(("user", "diagnostic", "\n## Feedback (data)\n" + diagnostic))
-        if repair_response and current_observation_text:
+        if repair_response and (slang_errors or slang_warnings):
+            sections.append(("user", "slang_feedback",
+                             "\n## Slang compiler feedback\n"
+                             "The diagnostics below were produced by the Slang Verilog/SystemVerilog compiler "
+                             "on Current source. Use them to correct Current source.\n"))
+            if task:
+                sections.append(("user", "request_task", "\n## Repair requirements\n" + task))
+        if repair_response and current_observation_text and not warning_review:
             sections.append((
                 "user", "candidate_observation",
-                "\n## Current check (data)\n" + current_observation_text,
+                ("\n## Slang errors\n" if slang_errors else "\n## Current check (data)\n")
+                + current_observation_text,
             ))
         visible_excerpts = []
         if slang_warnings:
-            warning_text = (warning_review_text(slang_warnings[:included_warnings],
-                                               source=candidate, regions=source_regions)
-                            if warning_review else slang_feedback_text(slang_warnings[:included_warnings],
-                                                                        source=candidate, regions=source_regions))
             omitted_warnings = len(slang_warnings) - included_warnings
             if omitted_warnings:
-                warning_text += f"\n{omitted_warnings} warnings omitted for context budget; full report archived."
+                warning_text += f"\n{omitted_warnings} warnings omitted for context budget."
             sections.append(("user", "slang_warnings",
                              ("\n## Warning review\n" if warning_review else
-                              "\n## Compiler warnings (data; assess against Original specification)\n")
+                              "\n## Slang warnings (assess against Original specification)\n")
                              + warning_text))
-        if include_source_excerpt and repair_focus:
-            if slang_errors:
-                # Packing removes these optional excerpts before dropping groups.
-                excerpts = slang_feedback_excerpts(slang_errors, candidate,
-                    display_groups, shared_regions=source_regions)
-            else:
-                excerpts = [([], text) for text in repair_focus["excerpts"]]
+        if include_source_excerpt and repair_focus and not slang_errors:
+            excerpts = [([], text) for text in repair_focus["excerpts"]]
             visible_excerpts = [(indices, text) for indices, text in excerpts
                                 if not duplicate_view or text.strip() != candidate.strip()]
-        if source_regions:
-            sections.append(("user", "slang_source_excerpts",
-                             "\n## Shared compiler source excerpts (data)\n"
-                             + slang_shared_excerpts(source_regions, candidate)))
         if visible_excerpts:
             sections.append((
                 "user", "repair_source_excerpt",
@@ -505,11 +500,8 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                             + ("" if excerpt.endswith("\n") else "\n") + "```\n"
                             for indices, excerpt in visible_excerpts),
             ))
-        if task and repair_response:
-            shared_instruction = (
-                "- Use the Error/Warning IDs to match shared excerpts to their diagnostics.\n"
-                if source_regions else "")
-            sections.append(("user", "request_task", "\n## Task\n" + task + shared_instruction))
+        if task and repair_response and not (slang_errors or slang_warnings):
+            sections.append(("user", "request_task", "\n## Task\n" + task))
         manifest = context_manifest(
             sections, max_chars=max_chars,
             max_estimated_tokens=max_context_tokens,

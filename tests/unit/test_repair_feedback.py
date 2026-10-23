@@ -151,7 +151,7 @@ class RepairFeedbackTests(unittest.TestCase):
         current = user.split("## Current check", 1)[1]
         self.assertIn("Missing required output valid", current)
         self.assertNotIn("`begin` / `end`", current)
-        self.assertIn("Correct the interface differences", current)
+        self.assertIn("Correct each interface difference", current)
 
     def test_budget_removes_duplicate_excerpt_before_current_inputs(self):
         full = self.request()

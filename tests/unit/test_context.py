@@ -121,7 +121,7 @@ class PromptContextTests(unittest.TestCase):
                                     repair_response=True, observation=observation,
                                     stage_instructions=skill, response_feedback="hunk context mismatch")
             system, user = (m["content"] for m in bundle.messages)
-            self.assertIn("Correct the interface differences", user)
+            self.assertIn("Correct each interface difference", user)
             self.assertIn("was rejected and was not applied", user)
             self.assertIn("Use Current source as the repair base", user)
             self.assertLess(user.index("## Current source"), user.index("## Current check"))
@@ -315,7 +315,7 @@ class PromptContextTests(unittest.TestCase):
         self.assertEqual(main["requirement_ids"], ["R2"])
         bundle = build_messages(PROMPT, "", "module Demo; endmodule\n", "", 20000,
                                 observation=observation, repair_response=True)
-        self.assertNotIn("Correct the interface differences", bundle.messages[-1]["content"])
+        self.assertNotIn("Correct each interface difference", bundle.messages[-1]["content"])
         extra = self.additional_payload(bundle)["diagnostics"]
         self.assertEqual(len(extra), 1)
         self.assertEqual(extra[0]["message"], "Missing port y")

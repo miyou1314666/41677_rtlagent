@@ -87,17 +87,18 @@ def check_source(source: Path, *, top: str, timeout: float, python: str) -> Tool
         name = error.get("identifier")
         if (error["code"] == "DiagCode(AssignToNet)" and error.get("output_net") is True
                 and isinstance(name, str) and name and error.get("declaration_offset") is not None):
-            instruction = (f"Output '{name}' is declared as a net and is the target of the reported "
-                           "procedural assignment, which slang rejects. Use Original specification to determine "
-                           "the required behavior and output timing, then correct the declaration or assignment "
-                           "to implement that behavior.")
+            instruction = (f"For reported output '{name}', choose a legal assignment form for the required behavior:\n"
+                           "- Procedural assignment: declare a variable. Scalar example: "
+                           "`output logic y; always_comb y = a;`.\n"
+                           "- Continuous assignment: keep a net. Scalar example: "
+                           "`output wire y; assign y = a;`.\n"
+                           "Keep clocked, reset-dependent or state-holding logic in its process and correct "
+                           "the target declaration. Use the port names, widths and behavior required by Original specification.")
         elif error["code"] == "DiagCode(UndeclaredIdentifier)":
-            instruction = ("Compare the reported identifier with the ports in Original specification and "
-                           "the declarations in Current source. If it is a misspelled reference to an existing "
-                           "object, replace that reference with the declared name. Add a declaration only "
-                           "when the specification and existing logic require a distinct object; determine "
-                           "its width, type and driver from those requirements. Do not invent a new input "
-                           "or replace the identifier with a constant to silence this error.")
+            instruction = ("Check the reported name against the specified ports and existing declarations. "
+                           "Correct misspelled references to existing objects. For a genuinely missing object, "
+                           "add its declaration, width, type and driver as required by the specification and logic. "
+                           "Do not invent an input or substitute a constant to silence the error.")
         details.append({"code": error["code"], "message": error["message"],
                         "source_sha256": digest, "source_spans": spans, "excerpts": excerpts,
                         "required_change": instruction,

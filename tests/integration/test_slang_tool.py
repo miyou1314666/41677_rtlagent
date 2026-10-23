@@ -37,7 +37,7 @@ class SlangToolTests(unittest.TestCase):
         records = result.evidence["diagnostics"]
         self.assertEqual({d["code"] for d in records},
                          {"DiagCode(SignConversion)", "DiagCode(WidthTruncate)"})
-        text = self.feedback(source, result).messages[-1]["content"].split("## Compiler warnings", 1)[1]
+        text = self.feedback(source, result).messages[-1]["content"].split("## Slang warnings", 1)[1]
         self.assertEqual(text.count(line), 1)
         for record in records:
             self.assertIn(record["message"], text)
@@ -82,7 +82,7 @@ class SlangToolTests(unittest.TestCase):
                    if d["code"] == "DiagCode(VectorLiteralOverflow)"]
         self.assertEqual(len(records), 2)
         bundle = self.feedback(source, result, 100000)
-        text = bundle.messages[-1]["content"].split("## Compiler warnings", 1)[1]
+        text = bundle.messages[-1]["content"].split("## Slang warnings", 1)[1]
         self.assertEqual(text.count(records[0]["message"]), 1)
         for index, record in enumerate(records, 1):
             code_line = record["compiler_diagnostic"].splitlines()[1]
@@ -495,16 +495,22 @@ class SlangToolTests(unittest.TestCase):
         self.assertEqual(source[error["declaration_offset"]], "y")
         self.assertTrue(error["output_net"])
         user = self.feedback(source, result).messages[-1]["content"]
-        self.assertIn("Output 'y' is declared as a net", user)
-        self.assertIn("correct the declaration or assignment", user)
-        self.assertIn("required behavior and output timing", user)
+        self.assertIn("For reported output 'y'", user)
+        self.assertIn("Procedural assignment: declare a variable", user)
+        self.assertIn("Continuous assignment: keep a net", user)
+        self.assertIn("output logic y; always_comb y = a;", user)
+        self.assertIn("output wire y; assign y = a;", user)
+        self.assertIn("Keep clocked, reset-dependent or state-holding logic in its process", user)
+        self.assertIn("port names, widths and behavior required by Original specification", user)
         self.assertNotIn("If retaining procedural assignment", user)
         self.assertNotIn("declaration to a variable", user)
         self.assertNotIn("Change the existing declaration of output 'y'", user)
-        self.assertIn("## Shared compiler source excerpts", user)
-        self.assertIn("Error 1: see Current source.", user)
+        feedback = user.split("## Slang errors", 1)[1]
+        self.assertLess(feedback.index("### Error 1: AssignToNet"), feedback.index("always_comb y=a;"))
+        self.assertLess(feedback.index("always_comb y=a;"), feedback.index("Required edit:"))
+        self.assertIn("see Current source.", user)
         self.assertNotRegex(user, r"(?:at|from) line \d+")
-        repaired = self.check(source.replace("output y", "output reg y"))
+        repaired = self.check(source.replace("output y", "output logic y"))
         self.assertEqual(repaired.status, "passed")
         # Both implement this combinational example; feedback must allow either.
         repaired_assignment = self.check(source.replace("always_comb y=a;", "assign y=a;"))
@@ -524,17 +530,32 @@ class SlangToolTests(unittest.TestCase):
             "Implement the specified module.", "", source, "", 100000,
             repair_response=True, observation=observation, duplicate_feedback=feedback
         ).messages[-1]["content"]
-        self.assertIn("Tool: slang Verilog/SystemVerilog compiler", user)
+        self.assertIn("Slang Verilog/SystemVerilog compiler", user)
         self.assertEqual(user.count("cannot assign to a net within a procedural context"), 1)
         self.assertIn("2 occurrences refer to the same declared net 'y'", user)
         self.assertIn("output y", user)
-        self.assertIn("Output 'y' is declared as a net", user)
+        self.assertIn("For reported output 'y'", user)
         self.assertEqual(user.count(source), 1)
-        self.assertEqual(user.count("## Task"), 1)
-        self.assertIn("declaration, expression or statement to modify", user)
+        self.assertEqual(user.count("## Repair requirements"), 1)
+        self.assertIn("Resolve every listed slang compiler error", user)
+        self.assertNotIn("returned code is identical", user)
+        self.assertNotIn("earlier rejected version", user)
         self.assertNotIn("attempt_001", user)
         self.assertNotIn("Do not return Current source unchanged", user)
         self.assertNotIn("Modify Current source to resolve the slang", user)
+        normal = build_messages("Implement the specified module.", "", source, "", 100000,
+                                repair_response=True, observation=observation)
+        self.assertEqual(user, normal.messages[-1]["content"])
+        # Returning an older rejected candidate uses the same source-bound repair guidance.
+        earlier_observation = {**observation, "attempt_id": "attempt_002",
+                               "archive_ref": "attempts/attempt_002/observations/static.json"}
+        earlier_feedback = {**feedback, "parent_attempt_id": "attempt_002",
+                            "repeated_candidate_hash": "sha256:" + "0" * 64,
+                            "observation_ref": earlier_observation["archive_ref"]}
+        earlier = build_messages("Implement the specified module.", "", source, "", 100000,
+                                 repair_response=True, observation=earlier_observation,
+                                 duplicate_feedback=earlier_feedback)
+        self.assertEqual(user, earlier.messages[-1]["content"])
 
     def test_tab_indented_net_errors_keep_each_native_location(self):
         for first_indent in ("\t", "    "):
@@ -546,14 +567,14 @@ class SlangToolTests(unittest.TestCase):
                 records = result.evidence["repair_errors"]
                 self.assertEqual(len(records), 2)
                 bundle = self.feedback(source, result)
-                feedback = bundle.messages[-1]["content"].split("## Current check", 1)[1]
+                feedback = bundle.messages[-1]["content"].split("## Slang errors", 1)[1]
                 self.assertEqual(bundle.manifest["packing"]["slang_errors_included"], 2)
                 self.assertEqual(feedback.count(records[0]["message"]), 1)
                 for index, record in enumerate(records, 1):
                     body = record["compiler_diagnostic"].split("\n", 1)[1]
-                    self.assertIn(f"Error {index}:\n  " + body.replace("\n", "\n  "), feedback)
+                    self.assertIn(f"Error {index}:\n" + body, feedback)
                 self.assertIn("output y", feedback)
-                self.assertIn("Required edit for errors 1, 2", feedback)
+                self.assertIn("Required edit:", feedback)
                 self.assertEqual(feedback.count(records[0]["required_change"]), 1)
                 self.assertNotIn("representative", feedback)
 
@@ -564,13 +585,13 @@ class SlangToolTests(unittest.TestCase):
         error = next(d for d in result.evidence["diagnostics"] if "AssignToNet" in d["code"])
         self.assertEqual(error["declaration_offset"], source.index("wire y") + len("wire "))
         self.assertNotIn("output_net", error)
-        self.assertNotIn("Output 'y' is declared as a net", self.feedback(source, result).messages[-1]["content"])
+        self.assertNotIn("For reported output 'y'", self.feedback(source, result).messages[-1]["content"])
 
     def test_input_net_is_not_instructed_to_become_output_variable(self):
         source = "module TopModule(input a, output y); assign y=a; always_comb a=1'b0; endmodule"
         result = self.check(source)
         self.assertEqual(result.status, "failed")
-        self.assertNotIn("Output 'a' is declared as a net", self.feedback(source, result).messages[-1]["content"])
+        self.assertNotIn("For reported output 'a'", self.feedback(source, result).messages[-1]["content"])
 
     def test_budget_omissions_are_explicit_and_do_not_change_archive(self):
         source = ("module TopModule(output logic y); always_comb begin\n"
@@ -593,9 +614,9 @@ class SlangToolTests(unittest.TestCase):
         result = self.check(source)
         bundle = self.feedback(source, result, 100000)
         text = bundle.messages[-1]["content"]
-        self.assertIn("## Compiler warnings", text)
-        self.assertIn("Warning 1 [DiagCode(WidthTruncate)]", text)
-        self.assertIn("Error 1 [DiagCode(AssignToNet)]", text)
+        self.assertIn("## Slang warnings", text)
+        self.assertIn("### Warning 1: WidthTruncate", text)
+        self.assertIn("### Error 1: AssignToNet", text)
         available = bundle.manifest["packing"]["slang_warnings_available"]
         self.assertGreater(available, 0)
         # A warning flood must be dropped before any compiler error or source.
@@ -604,7 +625,7 @@ class SlangToolTests(unittest.TestCase):
              "offset": n} for n in range(100)]
         bounded = self.feedback(source, result, 8000)
         self.assertLess(bounded.manifest["packing"]["slang_warnings_included"], available + 100)
-        self.assertIn("Error 1 [DiagCode(AssignToNet)]", bounded.messages[-1]["content"])
+        self.assertIn("### Error 1: AssignToNet", bounded.messages[-1]["content"])
         self.assertIn(source, bounded.messages[-1]["content"])
 
     def test_archived_missing_end_failures_and_complete_repairs(self):
@@ -706,7 +727,8 @@ class SlangToolTests(unittest.TestCase):
                   "always_comb begin\n"
                   + "\n".join("y=(a;" for _ in range(30)) + "\nend endmodule")
         result = self.check(source)
-        bundle = self.feedback(source, result, 6500)
+        full = self.feedback(source, result)
+        bundle = self.feedback(source, result, full.manifest["total_chars"] - 500)
         user = bundle.messages[-1]["content"]
         included = bundle.manifest["packing"]["slang_errors_included"]
         self.assertGreater(included, 0)

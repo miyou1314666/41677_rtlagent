@@ -11,50 +11,37 @@ from typing import TypeGuard
 
 WARNING_REVIEW_GUIDANCE = MappingProxyType({
     "DiagCode(ConstantConversion)": (
-        "Trace the reported value through the destination width and signedness. "
-        "Check whether the changed value or discarded bits are required or intentional. "
-        "Correct the conversion or necessary declaration only if it violates the specified range or encoding."),
+        "Calculate the actual value after conversion to the destination width and signedness. "
+        "Compare it with the specified value, range or encoding. Correct a mismatching constant, "
+        "conversion or declaration; retain truncation and low-bit selection explicitly required by the specification."),
     "DiagCode(VectorLiteralOverflow)": (
-        "Evaluate the literal at its stated width, including discarded bits; compare that value "
-        "with the required bound or encoding. Correct a mismatching constant or necessary declaration; "
-        "do not automatically widen it. For a negative value, put unary minus before the complete "
+        "Check whether the reported literal fits its declared width and calculate its value after truncation. "
+        "Correct the constant or width to match the specified value. For a negative value, "
+        "put unary minus before the complete "
         "sized literal, e.g. -8'sd8."),
     "DiagCode(BitwiseOpParentheses)": (
-        "Check the flagged operators' precedence and operand grouping against the specified expression. "
-        "Use explicit parentheses for the required grouping; do not change operators or operands "
-        "merely to silence the warning."),
+        "Check the flagged expression's evaluation order against the specification. "
+        "Use parentheses to make the required grouping explicit, preserving the required operators and operands."),
     "DiagCode(CaseDup)": (
-        "Compare the reported case items, their effective values and any wildcard matching. "
-        "Check the required encodings and branch behavior before correcting overlap; "
-        "do not delete a required branch or change its priority merely to remove duplication."),
+        "Check the duplicate case matches. Correct them according to the specification, "
+        "preserving required branch behavior and priority."),
     "DiagCode(UnassignedVariable)": (
         "Find the flagged variable's declaration, reads and intended assignments. "
         "If required behavior depends on it, implement that behavior with the specified reset and hold conditions. "
         "Do not add an arbitrary initializer or default value to silence the warning."),
     "DiagCode(UndrivenPort)": (
-        "Trace the flagged output through internal aliases and drivers. "
-        "Implement any missing specified driver while preserving the port and output timing. "
-        "Do not tie it to a constant unless the specification requires that value."),
+        "Use the specified output function to check the port and its internal drivers. "
+        "Implement missing logic with the required reset, enable and output timing. "
+        "Connect a constant only when the specification requires that value."),
 })
 
 
-def warning_review_text(warnings: list[dict], *, source: str = "", regions: list | None = None) -> str:
-    """One review contract and one guide per type; keep native diagnostic groups intact."""
-    sections = [
-        "Check each flagged expression or declaration against Original specification. "
-        "Change only a demonstrated mismatch and its necessary dependencies; keep unrelated RTL unchanged. "
-        "Preserve specified widths, signs, bounds and timing. If the warnings do not violate required behavior, "
-        "return Current source unchanged; do not edit merely to silence them."
-    ]
-    groups_by_code: dict[str, list[list[int]]] = {}
-    for group in slang_feedback_groups(warnings, source=source):
-        code = warnings[group[0]]["code"]
-        groups_by_code.setdefault(code, []).append(group)
-    for code, groups in groups_by_code.items():
-        sections.append(f"### {code}\n{WARNING_REVIEW_GUIDANCE[code]}\n\n"
-                        "Compiler diagnostics (data):\n" + slang_feedback_text(
-                            warnings, groups, source=source, regions=regions))
-    return "\n\n".join(sections)
+WARNING_REVIEW_TASK = (
+    "Check each flagged expression or declaration against Original specification. "
+    "Change only a demonstrated mismatch and its necessary dependencies; keep unrelated RTL unchanged. "
+    "Preserve specified widths, signs, bounds and timing. If the warnings do not violate required behavior, "
+    "return Current source unchanged; do not edit merely to silence them."
+)
 
 
 def _unique_strings(values) -> list[str]:
@@ -358,7 +345,8 @@ def slang_feedback_groups(errors: list[dict], *, source: str = "") -> list[list[
 
 
 def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = None, *,
-                        source: str = "", regions: list | None = None) -> str:
+                        source: str = "", regions: list | None = None,
+                        compact: bool = False) -> str:
     """Render diagnostic groups without implying common causality."""
     own_regions = bool(source) and regions is None
     if own_regions:
@@ -369,6 +357,10 @@ def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = Non
         index = members[0] + 1
         error = errors[members[0]]
         label = "Warning" if error.get("severity") == "warning" else "Error"
+        code = error["code"]
+        if code.startswith("DiagCode(") and code.endswith(")"):
+            code = code[9:-1]
+        heading = f"### {label} {', '.join(str(i + 1) for i in members)}: {code}"
         compiler_text = error.get("compiler_diagnostic")
         same_net = (error.get("code") == "DiagCode(AssignToNet)" and error.get("identifier")
                     and type(error.get("declaration_offset")) is int
@@ -377,7 +369,8 @@ def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = Non
         spans = [_slang_source_spans(errors[member], source) for member in members]
         if regions is not None and all(spans):
             labels = [f"{label} {member + 1}" for member in members]
-            messages.append(f"{', '.join(labels)} [{error['code']}]: {error['message']}")
+            messages.append(heading + "\n" + error["message"] if compact else
+                            f"{', '.join(labels)} [{error['code']}]: {error['message']}")
             for member, member_label, member_spans in zip(members, labels, spans):
                 body = errors[member]["compiler_diagnostic"].split("\n", 1)[1]
                 regions.append((min(start for start, _ in member_spans),
@@ -391,10 +384,11 @@ def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = Non
             continue
         if len(members) > 1 and ((label == "Error" and not same_net)
                                 or (label == "Warning" and error.get("required_change"))):
-            messages.extend(slang_feedback_text(errors, [[member]]) for member in members)
+            messages.extend(slang_feedback_text(errors, [[member]], compact=compact) for member in members)
             continue
         if len(members) > 1:
-            messages.append(f"{label}s {', '.join(str(i + 1) for i in members)} "
+            messages.append(heading + "\n" + error["message"] if compact else
+                            f"{label}s {', '.join(str(i + 1) for i in members)} "
                             f"[{error['code']}]: {error['message']}")
             for member in members:
                 body = errors[member]["compiler_diagnostic"].split("\n", 1)[1]
@@ -406,14 +400,16 @@ def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = Non
                 edits.setdefault(error["required_change"], []).extend(member + 1 for member in members)
             continue
         if compiler_text:
-            messages.append(f"{label} {index} [{error['code']}], compiler output:\n{compiler_text}")
+            messages.append(heading + "\n" + compiler_text if compact else
+                            f"{label} {index} [{error['code']}], compiler output:\n{compiler_text}")
         else:
-            messages.append(f"{label} {index} [{error['code']}]: {error['message']}")
+            messages.append(heading + "\n" + error["message"] if compact else
+                            f"{label} {index} [{error['code']}]: {error['message']}")
         if error.get("required_change"):
             edits.setdefault(error["required_change"], []).append(index)
     for instruction, indices in edits.items():
         messages.append("Required edit for errors " + ", ".join(map(str, indices)) + ": " + instruction)
-    text = "\n\n".join(messages)
+    text = ("\n" if compact else "\n\n").join(messages)
     if own_regions and regions:
         text += "\n\nShared compiler source excerpts:\n" + slang_shared_excerpts(regions, source)
     return text
@@ -457,7 +453,7 @@ def _merge_source_regions(regions: list, source: str) -> list:
     return [(sorted(indices), source[start:end]) for start, end, indices in merged]
 
 
-def slang_shared_excerpts(regions: list, source: str) -> str:
+def _slang_excerpt_blocks(regions: list, source: str) -> list:
     # Keep compiler code and pointers together. Share only identical native blocks
     # at the same source interval; declarations still use ordinary span merging.
     native, declarations = {}, []
@@ -466,13 +462,56 @@ def slang_shared_excerpts(regions: list, source: str) -> str:
             native.setdefault((start, end, body), []).append(label)
         else:
             declarations.append((start, end, label))
-    blocks = [", ".join(dict.fromkeys(labels)) + ":\n```text\n" + body + "\n```\n"
+    blocks = [(list(dict.fromkeys(labels)), "```text\n" + body + "\n```\n")
               for (_, _, body), labels in native.items()]
     blocks.extend(
-        ", ".join(labels) + (": see Current source.\n" if text.strip() == source.strip() else
-        ":\n```verilog\n" + text + ("" if text.endswith("\n") else "\n") + "```\n")
+        (labels, "see Current source.\n" if text.strip() == source.strip() else
+        "```verilog\n" + text + ("" if text.endswith("\n") else "\n") + "```\n")
         for labels, text in _merge_source_regions(declarations, source))
-    return "\n".join(blocks)
+    return blocks
+
+
+def slang_shared_excerpts(regions: list, source: str) -> str:
+    return "\n".join(", ".join(labels) + ":\n" + text
+                     for labels, text in _slang_excerpt_blocks(regions, source))
+
+
+def slang_feedback_sections(errors: list[dict], warnings: list[dict], *, source: str,
+                            error_groups: list[list[int]], include_declarations: bool,
+                            warning_review: bool) -> tuple[str, str]:
+    """Keep each diagnostic group beside its evidence; share identical evidence once."""
+    blocks, regions, edits, guides = [], [], {}, {}
+    for label, records, groups in (
+            ("Error", errors, error_groups),
+            ("Warning", warnings, slang_feedback_groups(warnings, source=source))):
+        # Required edits are attached once, with all affected visible IDs.
+        plain_records = [{k: v for k, v in record.items() if k != "required_change"}
+                         for record in records]
+        for group in groups:
+            ids = [f"{label} {i + 1}" for i in group]
+            text = slang_feedback_text(plain_records, [group], source=source, regions=regions, compact=True)
+            if label == "Warning" and warning_review:
+                code = records[group[0]]["code"]
+                guides.setdefault(code, []).extend(ids)
+            blocks.append((label, ids, [text]))
+            for i in group:
+                if instruction := records[i].get("required_change"):
+                    edits.setdefault(instruction, []).append(f"{label} {i + 1}")
+    if include_declarations:
+        slang_feedback_excerpts(errors, source, error_groups, shared_regions=regions)
+    # Put shared evidence at its first diagnostic, naming every related ID.
+    attachments = _slang_excerpt_blocks(regions, source)
+    attachments.extend((ids, "Required edit: " + instruction)
+                       for instruction, ids in edits.items())
+    attachments.extend((ids, f"Review guidance ({code[9:-1]}): {WARNING_REVIEW_GUIDANCE[code]}")
+                       for code, ids in guides.items())
+    for ids, text in attachments:
+        for _, group_ids, parts in blocks:
+            if set(ids).intersection(group_ids):
+                parts.append(("" if ids == group_ids else ", ".join(ids) + ":\n") + text.rstrip())
+                break
+    return tuple("\n\n".join("\n".join(parts) for kind, _, parts in blocks if kind == label)
+                 for label in ("Error", "Warning"))
 
 
 def model_repair_focus(observation: dict, view: dict, source: str) -> dict | None:
@@ -519,10 +558,8 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
                         "excerpts": [text for _, text in snippets],
                         "required_change": (
                             "Resolve every listed slang compiler error in Current source.\n"
-                            "- Use each error message, source excerpt, attached notes and Required edit, when provided, "
-                            "to locate and correct the reported declaration, expression or statement.\n"
-                            "- Check related declarations and references in Current source; update those "
-                            "affected by the repair.\n"
+                            "- Use the source excerpts, carets and notes to locate each fault. "
+                            "Apply any attached Required edit and update affected references.\n"
                             "- Preserve the functionality, module interface, widths, clock events, reset behavior "
                             "and output timing required by Original specification; leave unrelated code unchanged."),
                         "slang_errors": errors,

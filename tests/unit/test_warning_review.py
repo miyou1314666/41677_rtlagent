@@ -35,25 +35,28 @@ def bundle(records, codes, *, source=SOURCE, max_chars=100000, **kwargs):
 class WarningReviewPromptTests(unittest.TestCase):
     def test_only_matched_type_has_guidance_and_legal_warnings_may_be_kept(self):
         cases = {
-            OVERFLOW: ("discarded bits", "do not automatically widen", "For a negative value", "-8'sd8"),
-            CONVERSION: ("destination width and signedness", "intentional"),
-            "DiagCode(BitwiseOpParentheses)": ("precedence", "do not change operators"),
-            "DiagCode(CaseDup)": ("wildcard", "do not delete a required branch"),
+            OVERFLOW: ("fits its declared width", "value after truncation", "For a negative value", "-8'sd8"),
+            CONVERSION: ("destination width and signedness", "retain truncation and low-bit selection"),
+            "DiagCode(BitwiseOpParentheses)": ("evaluation order", "preserving the required operators and operands"),
+            "DiagCode(CaseDup)": ("duplicate case matches", "preserving required branch behavior and priority"),
             "DiagCode(UnassignedVariable)": ("reads", "arbitrary initializer"),
-            "DiagCode(UndrivenPort)": ("internal aliases", "unless the specification requires"),
+            "DiagCode(UndrivenPort)": ("specified output function", "required reset, enable and output timing", "only when the specification requires"),
         }
         for code, phrases in cases.items():
             with self.subTest(code=code):
                 text = bundle([warning(code)], [code]).messages[-1]["content"]
                 self.assertIn("keep unrelated RTL unchanged", text)
                 self.assertIn("return Current source unchanged", text)
+                self.assertEqual(text.count("## Slang compiler feedback"), 1)
+                self.assertLess(text.index("## Repair requirements"), text.index("## Warning review"))
+                self.assertNotIn("FODEX-STATIC-SLANG-001", text)
                 self.assertIn("do not edit merely to silence", text)
-                self.assertEqual(text.count("### DiagCode("), 1)
+                self.assertEqual(text.count("Review guidance ("), 1)
                 for phrase in phrases:
                     self.assertIn(phrase, text)
                 self.assertNotIn("8'sd-8", text)
-                self.assertLess(text.index("## Warning review"), text.index("### " + code))
-                self.assertLess(text.index("### " + code), text.index("Compiler diagnostics (data)"))
+                self.assertLess(text.index("## Warning review"), text.index("Review guidance (" + code[9:-1] + "):"))
+                self.assertLess(text.index("Warning 1"), text.index("Review guidance (" + code[9:-1] + "):"))
 
     def test_common_contract_and_type_guide_once_with_all_distinct_locations(self):
         first = warning(OVERFLOW, 1)
@@ -62,10 +65,10 @@ class WarningReviewPromptTests(unittest.TestCase):
         result = bundle(records, [OVERFLOW, CONVERSION])
         text = result.messages[-1]["content"]
         self.assertEqual(text.count("Check each flagged expression"), 1)
-        self.assertEqual(text.count("### " + OVERFLOW), 1)
-        self.assertEqual(text.count("### " + CONVERSION), 1)
+        self.assertEqual(text.count("Review guidance (VectorLiteralOverflow):"), 1)
+        self.assertEqual(text.count("Review guidance (ConstantConversion):"), 1)
         self.assertEqual(text.count("literal truncated"), 1)
-        self.assertIn("Warnings 1, 3", text)
+        self.assertIn("### Warning 1, 3:", text)
         for offset in (1, 2, 3):
             self.assertEqual(text.count(f"site_{offset}"), 1)
         self.assertNotIn("site_4", text)
@@ -78,21 +81,21 @@ class WarningReviewPromptTests(unittest.TestCase):
                    warning(OVERFLOW, 3, note="note: declaration is here\noriginal declaration\n"),
                    warning(OVERFLOW, None)]
         text = bundle(records, [OVERFLOW]).messages[-1]["content"]
-        self.assertEqual(text.count("### " + OVERFLOW), 1)
+        self.assertEqual(text.count("Review guidance (VectorLiteralOverflow):"), 1)
         self.assertEqual(text.count("literal truncated"), 4)
         for record in records:
             self.assertIn(record["compiler_diagnostic"], text)
 
     def test_advisory_warning_on_error_path_does_not_receive_review_instructions(self):
         text = bundle([warning(OVERFLOW)], None).messages[-1]["content"]
-        self.assertIn("## Compiler warnings", text)
+        self.assertIn("## Slang warnings", text)
         self.assertNotIn("## Warning review", text)
-        self.assertNotIn("do not automatically widen", text)
+        self.assertNotIn("Correct the constant or width to match the specified value", text)
 
     def test_stale_evidence_does_not_produce_specialist_instructions(self):
         text = bundle([warning(OVERFLOW)], [OVERFLOW], source=SOURCE + "\n").messages[-1]["content"]
         self.assertNotIn("## Warning review", text)
-        self.assertNotIn("do not automatically widen", text)
+        self.assertNotIn("Correct the constant or width to match the specified value", text)
         self.assertNotIn("site_1", text)
 
     def test_large_review_keeps_complete_occurrences_and_only_retained_type_guidance(self):
@@ -120,9 +123,9 @@ class WarningReviewPromptTests(unittest.TestCase):
                 self.assertIn(f"{len(records) - kept} warnings omitted", text)
                 self.assertIn("## Warning review", text)
                 self.assertIn("return Current source unchanged", text)
-                self.assertEqual(text.count("### " + OVERFLOW), 1)
-                self.assertIn("do not automatically widen", text)
-                self.assertNotIn("### " + CONVERSION, text)
+                self.assertEqual(text.count("Review guidance (VectorLiteralOverflow):"), 1)
+                self.assertIn("Correct the constant or width to match the specified value", text)
+                self.assertNotIn("Review guidance (ConstantConversion):", text)
                 self.assertNotIn("destination width and signedness", text)
                 for index, record in enumerate(records):
                     if index < kept:
