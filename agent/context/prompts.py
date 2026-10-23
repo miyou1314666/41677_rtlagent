@@ -51,8 +51,8 @@ MAX_REJECTED_RESPONSE_CHARS = 4000
 MAX_ADDITIONAL_DIAGNOSTIC_CHARS = 2000
 
 
-def _vivado_feedback_text(records: list[dict], source: str, *, include_excerpts: bool = True) -> str:
-    """Render selected records together with their notes and shared source slices."""
+def _vivado_feedback_text(records: list[dict], *, include_related: bool = True) -> str:
+    """Render selected diagnostics against the numbered Current source."""
     stages = {"compile": "compilation", "elaborate": "elaboration", "synthesize": "synthesis"}
     # The selected prefix follows repair priority; display each stage only once.
     records = [item for stage in dict.fromkeys(item["stage"] for item in records)
@@ -61,12 +61,11 @@ def _vivado_feedback_text(records: list[dict], source: str, *, include_excerpts:
         f"{'Diagnostic' if item['severity'] == 'unknown' else item['severity'].replace('_', ' ').capitalize()} {i + 1}"
         for i, item in enumerate(records)]
 
-    source_lines = source.splitlines()
+    def position(item):
+        column = (item.get("location") or {}).get("column")
+        return str(item["source_line"]) + (f", column {column}" if column else "")
 
-    def source_statement(item):
-        return source_lines[item["source_line"] - 1].strip()
-
-    blocks, excerpts, instructions = [], {}, {}
+    blocks, instructions = [], {}
     for members in vivado_feedback_groups(records):
         record = records[members[0]]
         labels = [diagnostic_labels[i] for i in members]
@@ -78,9 +77,8 @@ def _vivado_feedback_text(records: list[dict], source: str, *, include_excerpts:
         if codes:
             parts.append("Codes: " + ", ".join(codes))
         for i in members:
-            if (include_excerpts and records[i].get("source_line")
-                    and len(source_statement(records[i])) <= 600):
-                parts.append(f"{diagnostic_labels[i]} code: `" + source_statement(records[i]) + "`")
+            if records[i].get("source_line"):
+                parts.append(f"{diagnostic_labels[i]}: Current source line " + position(records[i]))
         if location := record.get("reported_location"):
             parts.append(f"Reported location: {location['file']}:{location['line']}"
                          + (f":{location['column']}" if location.get("column") else ""))
@@ -89,36 +87,23 @@ def _vivado_feedback_text(records: list[dict], source: str, *, include_excerpts:
                 parts.append(key.capitalize() + ": " + str(record[key]))
         for note in record.get("notes", []):
             text = "Note: " + re.sub(r"^(?:NOTE\s*:\s*)+", "", note["message"], flags=re.I)
-            if (include_excerpts and note.get("source_line")
-                    and len(source_statement(note)) <= 600):
-                text += " - Code: `" + source_statement(note) + "`"
+            if note.get("source_line"):
+                text += " [Current source line " + position(note) + "]"
+            elif location := note.get("reported_location"):
+                text += (f" [{location['file']}:{location['line']}"
+                         + (f":{location['column']}" if location.get("column") else "") + "]")
             parts.append(text)
         for i in members:
-            for excerpt in records[i].get("excerpts", []) if include_excerpts else ():
-                key = (excerpt["line"], excerpt["end_line"], excerpt["text"])
-                excerpts.setdefault(key, []).append((len(blocks), i))
+            ranges = list(dict.fromkeys(
+                str(e["line"]) if e["line"] == e["end_line"] else f"{e['line']}-{e['end_line']}"
+                for e in records[i].get("excerpts", []) if include_related))
+            if ranges:
+                parts.append(f"{diagnostic_labels[i]} related source lines: " + ", ".join(ranges))
             for field, title in (("required_change", "Required edit"), ("review_guidance", "Review guidance")):
                 if instruction := records[i].get(field):
                     _, affected = instructions.setdefault((title, instruction), (len(blocks), []))
                     affected.append(diagnostic_labels[i])
         blocks.append((record["stage"], label, parts))
-    shared = []
-    lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", source)
-    for (line, end, text), indices in sorted(excerpts.items()):
-        if shared and line <= shared[-1][1] + 1:
-            combined_end = max(shared[-1][1], end)
-            combined = "".join(lines[shared[-1][0] - 1:combined_end])
-            if len(combined) <= 600:
-                shared[-1][1:3] = [combined_end, combined]
-                shared[-1][3].extend(indices)
-                continue
-        shared.append([line, end, text, indices.copy()])
-    for line, end, text, indices in shared:
-        ids = sorted(set(indices))
-        labels = ", ".join(diagnostic_labels[i] for _, i in ids)
-        code = ("See Current source." if text.strip() == source.strip() else
-                "```verilog\n" + text.rstrip("\r\n") + "\n```")
-        blocks[ids[0][0]][2].append(f"{labels} - Related code:\n{code}")
     for (title, instruction), (index, labels) in instructions.items():
         parts = blocks[index][2]
         applies = " (" + ", ".join(labels) + ")" if len(labels) > 1 else ""
@@ -219,6 +204,12 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         raise ValueError("a rejected response requires repair format feedback")
     if repair_response and not candidate:
         raise ValueError("repair responses require a complete parent candidate")
+    # Display numbers refer to physical candidate lines, including blank lines.
+    candidate_display = candidate
+    if repair_response:
+        candidate_display = "\n".join(
+            f"{index} | " + line.rstrip("\r\n") for index, line in enumerate(
+                re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", candidate), 1))
     duplicate_view = None
     if duplicate_feedback is not None:
         if not repair_response or response_feedback or rejected_response:
@@ -405,12 +396,12 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         error_text, warning_text = slang_feedback_sections(
             slang_errors, slang_warnings[:included_warnings], source=candidate,
             error_groups=display_groups, include_declarations=include_source_excerpt,
-            warning_review=warning_review)
+            warning_review=warning_review, line_references=True)
         current_observation_text = (_observation_text(display_view, tool_name=duplicate_tool)
                                     if duplicate_tool else observation_text)
         if vivado_records:
             current_observation_text = _vivado_feedback_text(
-                vivado_records[:included_vivado], candidate, include_excerpts=include_source_excerpt)
+                vivado_records[:included_vivado], include_related=include_source_excerpt)
             if included_vivado:
                 status = observation.get("outcome", observation.get("status", "unknown"))
                 current_observation_text = f"Vivado result: {status}.\n" + current_observation_text
@@ -467,6 +458,9 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 "- These rules govern response format; preserve all functionality and interface requirements in the specification.\n"
                 "- End the response immediately after the closing code fence.\n"
         )
+        if repair_response:
+            output += ("- Current source uses 'line | code' for diagnostic references only. "
+                       "Return complete RTL without line numbers or these display prefixes.\n")
         output += (
                 "\nFollow the response format shown below. Implement Original specification; "
                 "do not copy the example's module name, ports or logic.\n"
@@ -525,8 +519,8 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             ))
         if candidate:
             sections.append(("user", "previous_candidate",
-                             "\n## Current source\n```verilog\n"
-                             + candidate + ("" if candidate.endswith("\n") else "\n") + "```\n"))
+                             "\n## Current source\n```" + ("text" if repair_response else "verilog") + "\n"
+                             + candidate_display + ("" if candidate_display.endswith("\n") else "\n") + "```\n"))
         if rtl_draft:
             sections.append((
                 "user", "rtl_draft",

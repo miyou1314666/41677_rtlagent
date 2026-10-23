@@ -553,9 +553,10 @@ def _slang_source_spans(record: dict, source: str) -> list[tuple[int, int]]:
             or type(offset) is not int or not 0 <= offset < len(source)
             or not native.startswith(header)):
         return []
-    body = native[len(header):].splitlines()
+    body = re.split(r"\r\n|\r|\n", native[len(header):])
     # Notes, fix-its and unfamiliar output stay atomic, including their code.
-    source_lines = set(source.splitlines())
+    lines = list(re.finditer(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", source))
+    source_lines = {line.group().rstrip("\r\n") for line in lines}
     if (not body or not any("^" in line for line in body)
             or re.search(r"(?m)^\s*(?:note|warning|error|fatal error):", native[len(header):])
             or any(
@@ -570,14 +571,51 @@ def _slang_source_spans(record: dict, source: str) -> list[tuple[int, int]]:
         if type(span.get("start")) is int and type(span.get("end")) is int
         and 0 <= span["start"] < span["end"] <= len(source)]
     for start, end in positions:
-        start = source.rfind("\n", 0, start) + 1
-        following = source.find("\n", end - 1)
-        spans.append((start, len(source) if following < 0 else following))
-    covered_lines = {line for start, end in spans for line in source[start:end].splitlines()}
+        first = next(line for line in lines if line.start() <= start < line.end())
+        last = next(line for line in lines if line.start() <= end - 1 < line.end())
+        spans.append((first.start(), last.start() + len(last.group().rstrip("\r\n"))))
+    covered_lines = {line for start, end in spans
+                     for line in re.split(r"\r\n|\r|\n", source[start:end])}
     if any(line.strip() and not re.fullmatch(r"[ \t~^]+", line) and line not in covered_lines
            for line in body):
         return []
     return sorted(set(spans))
+
+
+def _slang_line_references(record: dict, source: str) -> str:
+    """Reference only character offsets bound to this exact candidate source."""
+    if record.get("source_sha256") != hashlib.sha256(source.encode()).hexdigest():
+        return ""
+    lines = list(re.finditer(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", source))
+
+    def position(offset: int) -> tuple[int, int]:
+        return next((index, offset - line.start() + 1)
+                    for index, line in enumerate(lines, 1)
+                    if line.start() <= offset < line.end())
+
+    references = []
+    offset = record.get("offset")
+    if type(offset) is int and 0 <= offset < len(source):
+        line, column = position(offset)
+        references.append(f"line {line}, column {column}")
+    for span in record.get("ranges", []):
+        if not _valid_span(span, source):
+            continue
+        first, last = position(span["start"]), position(span["end"] - 1)
+        if first == last:
+            reference = f"line {first[0]}, column {first[1]}"
+        elif first[0] == last[0]:
+            reference = f"line {first[0]}, columns {first[1]}-{last[1]}"
+        else:
+            reference = f"lines {first[0]}-{last[0]}"
+        if reference not in references:
+            references.append(reference)
+    parts = ["Current source: " + "; ".join(references) + "."] if references else []
+    declaration = record.get("declaration_offset")
+    if type(declaration) is int and 0 <= declaration < len(source):
+        line, column = position(declaration)
+        parts.append(f"Declaration: line {line}, column {column}.")
+    return "\n".join(parts)
 
 
 def slang_feedback_groups(errors: list[dict], *, source: str = "") -> list[list[int]]:
@@ -630,7 +668,7 @@ def slang_feedback_groups(errors: list[dict], *, source: str = "") -> list[list[
 
 def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = None, *,
                         source: str = "", regions: list | None = None,
-                        compact: bool = False) -> str:
+                        compact: bool = False, line_references: bool = False) -> str:
     """Render diagnostic groups without implying common causality."""
     own_regions = bool(source) and regions is None
     if own_regions:
@@ -651,6 +689,27 @@ def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = Non
                     and all(errors[m].get("declaration_offset") == error["declaration_offset"]
                             and errors[m].get("identifier") == error["identifier"] for m in members))
         spans = [_slang_source_spans(errors[member], source) for member in members]
+        if line_references:
+            references = [_slang_line_references(errors[member], source) for member in members]
+            if all(references) and all(span or not errors[member].get("compiler_diagnostic")
+                                       for member, span in zip(members, spans)):
+                messages.append(heading)
+                messages.append(error["message"])
+                messages.extend(f"{label} {member + 1}: {reference}"
+                                for member, reference in zip(members, references))
+                if same_net:
+                    messages.append(f"Declared net: {error['identifier']}.")
+            else:
+                # Retain native notes and existing grouping when source mapping is incomplete.
+                messages.append(slang_feedback_text(errors, [members], compact=compact))
+                for member, reference in zip(members, references):
+                    if reference:
+                        messages.append(f"{label} {member + 1}: {reference}")
+                continue
+            for member in members:
+                if instruction := errors[member].get("required_change"):
+                    edits.setdefault(instruction, []).append(member + 1)
+            continue
         if regions is not None and all(spans):
             labels = [f"{label} {member + 1}" for member in members]
             messages.append(heading + "\n" + error["message"] if compact else
@@ -762,7 +821,7 @@ def slang_shared_excerpts(regions: list, source: str) -> str:
 
 def slang_feedback_sections(errors: list[dict], warnings: list[dict], *, source: str,
                             error_groups: list[list[int]], include_declarations: bool,
-                            warning_review: bool) -> tuple[str, str]:
+                            warning_review: bool, line_references: bool = False) -> tuple[str, str]:
     """Keep each diagnostic group beside its evidence; share identical evidence once."""
     blocks, regions, edits, guides = [], [], {}, {}
     for label, records, groups in (
@@ -773,7 +832,8 @@ def slang_feedback_sections(errors: list[dict], warnings: list[dict], *, source:
                          for record in records]
         for group in groups:
             ids = [f"{label} {i + 1}" for i in group]
-            text = slang_feedback_text(plain_records, [group], source=source, regions=regions, compact=True)
+            text = slang_feedback_text(plain_records, [group], source=source, regions=regions,
+                                       compact=True, line_references=line_references)
             if label == "Warning" and warning_review:
                 code = records[group[0]]["code"]
                 guides.setdefault(code, []).extend(ids)
@@ -781,7 +841,7 @@ def slang_feedback_sections(errors: list[dict], warnings: list[dict], *, source:
             for i in group:
                 if instruction := records[i].get("required_change"):
                     edits.setdefault(instruction, []).append(f"{label} {i + 1}")
-    if include_declarations:
+    if include_declarations and not line_references:
         slang_feedback_excerpts(errors, source, error_groups, shared_regions=regions)
     # Put shared evidence at its first diagnostic, naming every related ID.
     attachments = _slang_excerpt_blocks(regions, source)
@@ -842,7 +902,7 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
                         "excerpts": [text for _, text in snippets],
                         "required_change": (
                             "Resolve every listed slang compiler error in Current source.\n"
-                            "- Use the source excerpts, carets and notes to locate each fault. "
+                            "- Use the reported source locations and compiler notes to locate each fault. "
                             "Apply any attached Required edit and update affected references.\n"
                             "- Preserve the functionality, module interface, widths, clock events, reset behavior "
                             "and output timing required by Original specification; leave unrelated code unchanged."),

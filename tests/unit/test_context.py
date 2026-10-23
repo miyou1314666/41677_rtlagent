@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import unittest
 
+from tests.prompt_assertions import assert_numbered_source
+
 from agent.context.observation import (compare_repair_progress, model_additional_diagnostics,
                                        model_observation_view,
                                        model_previous_repair_view)
@@ -86,7 +88,11 @@ class PromptContextTests(unittest.TestCase):
         initial = build_messages(PROMPT, "", "", "", 20000)
         repair = build_messages(PROMPT, "", "module Demo; endmodule\n", "", 20000,
                                 repair_response=True)
-        self.assertEqual(initial.messages[0], repair.messages[0])
+        numbering_rule = ("- Current source uses 'line | code' for diagnostic references only. "
+                          "Return complete RTL without line numbers or these display prefixes.\n")
+        self.assertIn(numbering_rule, repair.messages[0]["content"])
+        self.assertEqual(initial.messages[0]["content"],
+                         repair.messages[0]["content"].replace(numbering_rule, ""))
         self.assertNotIn("```diff", repair.messages[0]["content"])
         self.assertNotIn("@@ -", repair.messages[0]["content"])
 
@@ -126,7 +132,7 @@ class PromptContextTests(unittest.TestCase):
             self.assertIn("Use Current source as the repair base", user)
             self.assertLess(user.index("## Current source"), user.index("## Current check"))
             self.assertLess(user.index("## Current check"), user.index("## Task"))
-            self.assertEqual(user.count(parent), 1)
+            assert_numbered_source(self, user, parent)
             self.assertEqual(user.count("Missing output tick"), 1)
             self.assertIn("ONLY one complete verilog code fence", system)
             self.assertNotIn("--- previous.sv", system)
@@ -172,7 +178,7 @@ class PromptContextTests(unittest.TestCase):
                                     observation=current, repair_response=True)
             self.assertIn("resolve the primary error in Current check", bundle.messages[-1]["content"])
             self.assertNotIn("Start at line", bundle.messages[-1]["content"])
-            self.assertEqual(bundle.messages[-1]["content"].count(candidate), 1)
+            assert_numbered_source(self, bundle.messages[-1]["content"], candidate)
             self.assertIn(observation["diagnostic"]["summary"], bundle.messages[-1]["content"])
         for changes in ({"outcome": "unknown"}, {"outcome": "passed"},
                         {"cause": {"owner": "environment", "actionable": True}},
@@ -226,7 +232,7 @@ class PromptContextTests(unittest.TestCase):
                         self.assertNotIn("- File:", content)
                         if summary:
                             self.assertEqual(content.count(summary), 1)
-                        self.assertEqual(content.count(parent), 1)
+                        assert_numbered_source(self, content, parent)
                         self.assertIn(PROMPT, content)
                         self.assertEqual(json.dumps(observation, sort_keys=True), before)
 

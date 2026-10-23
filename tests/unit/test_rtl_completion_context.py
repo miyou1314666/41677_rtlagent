@@ -4,6 +4,8 @@ from copy import deepcopy
 import hashlib
 import unittest
 
+from tests.prompt_assertions import assert_numbered_source
+
 from agent.context.prompts import SYSTEM, build_messages, messages
 from agent.run.context_metrics import ContextBudgetExceeded
 from agent.solver.stages import static_observation
@@ -70,8 +72,7 @@ class RTLCompletionContextTests(unittest.TestCase):
             response_feedback="Demo is missing endmodule")
         user = bundle.messages[-1]["content"]
         self.assertEqual(observation, before)
-        self.assertIn("## Current source\n```verilog\n" + PARENT, user)
-        self.assertEqual(user.count(PARENT), 1)
+        assert_numbered_source(self, user, PARENT)
         self.assertEqual(user.count(DRAFT), 1)
         self.assertIn("attempt_002", user)
         self.assertIn("missing is undeclared", user)

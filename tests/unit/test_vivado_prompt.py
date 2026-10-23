@@ -5,6 +5,7 @@ import hashlib
 import unittest
 
 from agent.context.prompts import build_messages
+from tests.prompt_assertions import assert_numbered_source
 
 
 class VivadoPromptTests(unittest.TestCase):
@@ -54,7 +55,7 @@ class VivadoPromptTests(unittest.TestCase):
         text = bundle.messages[-1]["content"]
         self.assertEqual(bundle.manifest["packing"]["vivado_diagnostics_included"], 4)
         self.assertEqual(text.count(": first"), 2)
-        self.assertIn("Error 1 code: `assign t=a;`", text)
+        self.assertIn("Error 1: Current source line 3", text)
         self.assertIn(": second", text)
         self.assertIn("Warning", text)
 
@@ -65,7 +66,7 @@ class VivadoPromptTests(unittest.TestCase):
         text = self.bundle(records).messages[-1]["content"]
         self.assertEqual(text.count("Note: first driver"), 1)
         self.assertIn("assign t=a;", text)
-        self.assertIn("See Current source.", text)
+        self.assertIn("Note: first driver [Current source line 2]", text)
         self.assertLess(text.index("Note: first driver"), text.index("different fault"))
 
     def test_prior_stage_warning_retained_after_main_error(self):
@@ -87,9 +88,11 @@ class VivadoPromptTests(unittest.TestCase):
         self.assertIn("second declaration ignored", text)
         self.assertIn("object already declared", text)
         self.assertIn("another nearby error", text)
-        self.assertIn("wire t8;", text)
-        self.assertEqual(text.count("```verilog"), 1)
-        self.assertIn("Error 1, Error 2, Warning 3", text)
+        self.assertNotIn("wire t8;", text)
+        self.assertNotIn("```verilog", text)
+        self.assertIn("Error 1: Current source line 10", text)
+        self.assertIn("Error 2: Current source line 11", text)
+        self.assertIn("Warning 3: Current source line 10", text)
 
     def test_stage_heading_is_not_repeated_when_severities_are_interleaved(self):
         records = [self.record("synth error", stage="synthesize"),
@@ -167,7 +170,7 @@ class VivadoPromptTests(unittest.TestCase):
         self.assertIn("main failure", text)
         self.assertNotIn("unique omitted note", text)
         self.assertNotIn("Error 2", text)
-        self.assertIn(self.source, text)
+        assert_numbered_source(self, text, self.source)
         self.assertLessEqual(bundle.manifest["total_chars"], budget)
         self.assertEqual(bundle.manifest["reserved_output_tokens"], 8192)
 
@@ -193,10 +196,10 @@ class VivadoPromptTests(unittest.TestCase):
                                "reserved_output_tokens": 8192})
                 result = self.bundle([record], **options)
                 text = result.messages[-1]["content"]
-                self.assertIn(self.source, text)
+                assert_numbered_source(self, text, self.source)
                 self.assertIn("diagnosed statement", text)
-                self.assertNotIn("Current source line:", text)
-                self.assertIn("wire [31:0] stage_048;", text)
+                self.assertIn("Error 1: Current source line 50", text)
+                self.assertEqual(text.count("wire [31:0] stage_048;"), 1)
                 self.assertEqual(result.manifest["packing"]["vivado_diagnostics_included"], 1)
                 self.assertFalse(result.manifest["over_budget"])
                 if kind == "tokens":
@@ -213,10 +216,10 @@ class VivadoPromptTests(unittest.TestCase):
                    self.record("same diagnostic", line=10)]
         text = self.bundle(records).messages[-1]["content"].split("## Current check (data)\n")[1]
         first, second = text.split("Error 2:", 1)
-        self.assertIn("Error 1 code: `wire t6;`", first)
-        self.assertIn("Note: previous declaration - Code: `wire t3;`", first)
-        self.assertIn("Error 2 code: `wire t8;`", second)
-        self.assertIn("wire t7;", text)
+        self.assertIn("Error 1: Current source line 8", first)
+        self.assertIn("Note: previous declaration [Current source line 5]", first)
+        self.assertIn("Error 2: Current source line 10", second)
+        self.assertNotIn("wire t7;", text)
 
     def test_shared_instruction_keeps_all_port_names_and_one_edit(self):
         names = ["dout", "tag_out", "issued", "retired", "error", "used", "head_done"]
@@ -241,7 +244,7 @@ class VivadoPromptTests(unittest.TestCase):
         self.assertEqual(text.count("Review guidance:"), 1)
         self.assertIn("Keep truncation when the specification requires those low bits", text)
         self.assertNotIn("Required edit:", text)
-        self.assertIn("Warning 2 code: `assign t=a;`", text)
+        self.assertIn("Warning 2: Current source line 3", text)
         self.assertNotIn("Warning 2, Warning 3: WARNING:", text)
 
     def test_note_prefix_is_not_duplicated(self):
@@ -264,7 +267,7 @@ class VivadoPromptTests(unittest.TestCase):
         result = self.bundle(records, max_chars=budget)
         text = result.messages[-1]["content"]
         self.assertIn("distinct warning", text)
-        self.assertIn("wire [31:0] stage_048;", text)
+        self.assertEqual(text.count("wire [31:0] stage_048;"), 1)
         self.assertEqual(result.manifest["packing"]["vivado_diagnostics_included"], 2)
         self.assertLessEqual(result.manifest["total_chars"], budget)
 
@@ -288,9 +291,10 @@ class VivadoPromptTests(unittest.TestCase):
         records = [self.record("same warning", line=line, severity="warning") for line in (5, 30)]
         text = self.bundle(records).messages[-1]["content"]
         self.assertIn("#### Warning 1, Warning 2: same warning", text)
-        headers = [line for line in text.splitlines() if "Related code" in line]
-        self.assertEqual(headers, ["Warning 1 - Related code:",
-                                   "Warning 2 - Related code:"])
+        self.assertIn("Warning 1: Current source line 5", text)
+        self.assertIn("Warning 2: Current source line 30", text)
+        self.assertEqual(text.count("wire q3;"), 1)
+        self.assertEqual(text.count("wire q28;"), 1)
 
     def test_same_line_columns_survive_grouping_and_note_display(self):
         records = [self.record("same fault", location={"file": "solution.sv", "line": 3, "column": column})
@@ -298,7 +302,7 @@ class VivadoPromptTests(unittest.TestCase):
         result = self.bundle(records)
         text = result.messages[-1]["content"]
         self.assertEqual(result.manifest["packing"]["vivado_diagnostics_included"], 2)
-        self.assertIn("Error 2 code: `assign t=a;`", text)
+        self.assertIn("Error 2: Current source line 3, column 9", text)
         self.assertIn("#### Error 1, Error 2: same fault", text)
         self.assertIn("assign t=a;", text)
         for bound in (True, False):
@@ -312,12 +316,12 @@ class VivadoPromptTests(unittest.TestCase):
                     note.pop("source_sha256")
                 text = self.bundle([record]).messages[-1]["content"]
                 if bound:
-                    self.assertIn("Error 1 code: `assign t=a;`", text)
-                    self.assertIn("Note: previous declaration - Code: `wire t;`", text)
+                    self.assertIn("Error 1: Current source line 3", text)
+                    self.assertIn("Note: previous declaration [Current source line 2, column 4]", text)
                 else:
                     self.assertIn("Reported location: solution.sv:3:6", text)
-                    self.assertIn("Note: previous declaration", text)
-                    self.assertNotIn("Current source line:", text)
+                    self.assertIn("Note: previous declaration [solution.sv:2:4]", text)
+                    self.assertNotIn("Current source line ", text)
 
     def test_mixed_feedback_keeps_both_warnings_before_duplicate_code(self):
         self.source = "\n".join(["module TopModule(input a, output y);"]
@@ -344,10 +348,10 @@ class VivadoPromptTests(unittest.TestCase):
             with self.subTest(options=options):
                 result = self.bundle([], observation=observation, **options)
                 text = result.messages[-1]["content"]
-                self.assertIn(self.source, text)
+                assert_numbered_source(self, text, self.source)
                 self.assertIn("undriven port y", text)
                 self.assertIn("distinct Vivado warning", text)
-                self.assertIn("wire [31:0] stage_048;", text)
+                self.assertEqual(text.count("wire [31:0] stage_048;"), 1)
                 self.assertEqual(result.manifest["packing"]["slang_warnings_included"], 1)
                 self.assertEqual(result.manifest["packing"]["vivado_diagnostics_included"], 2)
                 self.assertFalse(result.manifest["over_budget"])

@@ -3,6 +3,8 @@
 import hashlib
 import unittest
 
+from tests.prompt_assertions import assert_numbered_source
+
 from agent.context.prompts import build_messages
 from agent.tools.repair.declarations import repair_declarations
 from agent.tools.rtl import module_ports
@@ -133,10 +135,10 @@ class DeclarationRepairTests(unittest.TestCase):
         bundle = build_messages('clocked register', '', MISSING, '', 20000,
                                 repair_response=True)
         self.assertIn('ONLY one complete verilog code fence', bundle.messages[0]['content'])
-        self.assertIn(MISSING, bundle.messages[1]['content'])
+        assert_numbered_source(self, bundle.messages[1]['content'], MISSING)
         self.assertIn('output_format', [s['name'] for s in bundle.manifest['sections']])
         self.assertIn('Return ONLY one complete verilog code fence',
                       bundle.messages[0]['content'])
-        self.assertEqual(bundle.messages[1]['content'].count(MISSING), 1)
+        self.assertEqual(bundle.messages[1]['content'].count('## Current source\n'), 1)
         with self.assertRaises(ValueError):
             build_messages('register', '', '', '', 20000, repair_response=True)

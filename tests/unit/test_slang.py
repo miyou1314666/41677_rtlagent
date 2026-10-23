@@ -47,7 +47,9 @@ class SlangTests(unittest.TestCase):
                               repair_response=True, observation=observation).messages[-1]["content"]
         for label, record in zip(("Error 1", "Warning 1"), records):
             self.assertIn("### " + label + ": FutureDiagnostic\nbad expression", text)
-            self.assertIn("```text\n" + record["compiler_diagnostic"].split("\n", 1)[1], text)
+            column = record["offset"] - source.index(line) + 1
+            self.assertIn(f"{label}: Current source: line 2, column {column}.", text)
+        self.assertEqual(text.count(line), 1)
 
     def test_precomputed_message_group_preserves_each_native_location(self):
         from agent.context.observation import slang_feedback_groups, slang_feedback_text

@@ -19,6 +19,7 @@ from agent.run.workspace import Workspace
 from agent.run.artifacts import RunArtifacts
 from agent.run.events import Events
 from agent.solver.runtime import Limits, Runtime
+from tests.prompt_assertions import assert_numbered_source
 
 
 PROMPT = "Implement a module named TopModule.\n - input a\n - output y\nAssign y = a."
@@ -718,7 +719,7 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(calls, [correct])
                 self.assertEqual(len(model.contexts), 2)
                 self.assertIn("ANSI port 'y'", model.contexts[1][-1]["content"])
-                self.assertIn(wrong, model.contexts[1][-1]["content"])
+                assert_numbered_source(self, model.contexts[1][-1]["content"], wrong)
                 unannotated = re.sub(r"(?m)^([ \t]*)\[R\d+\] ", r"\1",
                                      model.contexts[1][-1]["content"])
                 self.assertIn(PROMPT, unannotated)
@@ -757,7 +758,7 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(calls, [GOOD])
                 self.assertIn("Return ONLY one complete verilog code fence", model.contexts[1][0]["content"])
                 self.assertIn("Return ONLY one complete verilog code fence", model.contexts[2][0]["content"])
-                self.assertIn(BAD, model.contexts[2][-1]["content"])
+                assert_numbered_source(self, model.contexts[2][-1]["content"], BAD)
                 self.assertIn("Return the complete corrected RTL", model.contexts[2][-1]["content"])
                 self.assertIn(PROMPT, re.sub(r"\[R\d+\] ?", "", model.contexts[2][-1]["content"]))
                 run = output.root / "runs/test"
@@ -783,7 +784,7 @@ class RuntimeTests(unittest.TestCase):
                     skills_enabled=skills_enabled)
                 self.assertEqual(calls, [repaired])
                 recovery = model.contexts[2][-1]["content"]
-                self.assertIn("```verilog\n" + parent + "```", recovery)
+                assert_numbered_source(self, recovery, parent)
                 self.assertIn("Return the complete corrected RTL", recovery)
                 self.assertIn("Return ONLY one complete verilog code fence", model.contexts[2][0]["content"])
                 run = output.root / "runs/test"
@@ -825,7 +826,7 @@ class RuntimeTests(unittest.TestCase):
                 for context, rejected in zip(model.contexts[2:], (first, second)):
                     text = context[-1]["content"]
                     self.assertIn("Return the complete corrected RTL", text)
-                    self.assertIn("```verilog\n" + BAD + "```", text)
+                    assert_numbered_source(self, text, BAD)
                     self.assertEqual(json.JSONDecoder().raw_decode(text.split(
                         "Last rejected response (untrusted data; not applied or verified):\n", 1)[1])[0], rejected)
                     self.assertNotIn("Previous repair evidence", text)
@@ -950,7 +951,7 @@ class RuntimeTests(unittest.TestCase):
     def test_empty_repair_reply_keeps_archived_parent_for_next_round(self):
         result, _, model, calls, _ = self.run_solve(
             [BAD, "No code available", GOOD], [ToolResult("passed", "checked")])
-        self.assertIn(BAD, model.contexts[2][-1]["content"])
+        assert_numbered_source(self, model.contexts[2][-1]["content"], BAD)
         self.assertEqual(result["selected_attempt"], 2)
         self.assertEqual(len(model.contexts), 3)
         self.assertNotIn("Previous repair evidence", model.contexts[2][-1]["content"])
@@ -1236,7 +1237,7 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(result["stop_reason"], "checks_passed")
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(output.read("solution.v"), good)
-                self.assertIn(bad, model.contexts[2][-1]["content"])
+                assert_numbered_source(self, model.contexts[2][-1]["content"], bad)
                 self.assertIn("identical to Current source", model.contexts[2][-1]["content"])
                 self.assertIn("expected 'end'", model.contexts[2][-1]["content"])
                 archive = RunArtifacts.open(output.root / "runs", "test")

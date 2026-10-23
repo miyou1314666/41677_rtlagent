@@ -4,6 +4,8 @@ import copy
 import hashlib
 import unittest
 
+from tests.prompt_assertions import assert_numbered_source
+
 from agent.context.observation import (slang_feedback_excerpts, slang_feedback_groups,
                                        slang_feedback_text, slang_shared_excerpts, slang_feedback_sections)
 from agent.context.prompts import build_messages
@@ -166,8 +168,10 @@ class FeedbackPackingTests(unittest.TestCase):
         text = build_messages("task", "", source, "", 100000, repair_response=True,
                               observation=observation).messages[-1]["content"]
         feedback = text.split("## Slang errors", 1)[1]
-        self.assertIn("wire signed [7:0]\n    q;", feedback)
-        self.assertEqual(feedback.count("always @* q = d;"), 1)
+        assert_numbered_source(self, text, source)
+        self.assertIn("Declaration: line 3, column 5", feedback)
+        self.assertIn("Current source: line 5, column 1", feedback)
+        self.assertNotIn("always @* q = d;", feedback)
         self.assertEqual(observation, before)
 
     def test_compact_prompt_packing_rebuilds_warning_references(self):
@@ -216,8 +220,10 @@ class FeedbackPackingTests(unittest.TestCase):
                 "tool": "pyslang", "source_sha256": digest, "diagnostics": records}}]}
         text = build_messages("task", "", source, "", 100000, repair_response=True,
                               observation=observation).messages[-1]["content"]
-        self.assertEqual(text.count("wire q = 2'd4;"), 2)  # Complete source plus one shared excerpt.
-        self.assertIn("Warning 1, Warning 2:", text)
+        assert_numbered_source(self, text, source)
+        self.assertEqual(text.count("wire q = 2'd4;"), 1)
+        for number in (1, 2):
+            self.assertIn(f"Warning {number}: Current source: line 2, column 1", text)
         self.assertIn("return Current source unchanged", text)
         self.assertIn("destination width and signedness", text)
         self.assertIn("Correct the constant or width to match the specified value", text)
@@ -268,12 +274,13 @@ class FeedbackPackingTests(unittest.TestCase):
         bundle = build_messages("task", "", source, "", 60000,
                                 repair_response=True, observation=observation)
         content = bundle.messages[-1]["content"]
-        self.assertIn("Error 1, Error 13:\n", content)
-        self.assertNotIn("Error 1, Error 2,", content)
+        assert_numbered_source(self, content, source)
+        self.assertIn("Declaration: line 2, column 1", content)
         self.assertEqual(content.count(native), 1)
         self.assertEqual(content.count("### Error 13: FutureDiagnostic"), 1)
         for index in range(1, 13):
-            self.assertIn(f"Error {index}:\nq = 1;\n^", content)
+            block = content.split(f"Error {index}:\n", 1)[1].split("\n\n", 1)[0]
+            self.assertIn("q = 1;\n^", block)
 
     def error(self, **changes):
         return {"code": "DiagCode(AssignToNet)", "message": "cannot assign to a net",
@@ -363,7 +370,7 @@ class FeedbackPackingTests(unittest.TestCase):
             repair_response=True, observation=observation, model_context_tokens=32768,
             reserved_output_tokens=20480, max_context_tokens=60000)
         content = "\n".join(m["content"] for m in bundle.messages)
-        self.assertIn(source, content)
+        assert_numbered_source(self, content, source)
         self.assertIn("Required behavior", content)
         self.assertEqual(bundle.manifest["packing"]["slang_errors_included"], 111)
         self.assertEqual(bundle.manifest["packing"]["slang_groups_included"], 111)
@@ -408,17 +415,16 @@ class FeedbackPackingTests(unittest.TestCase):
                     self.assertEqual(kept + packing["slang_errors_omitted"], len(errors))
                     self.assertFalse(bundle.manifest["over_budget"])
                     text = bundle.messages[-1]["content"]
-                    self.assertIn(source, text)
+                    assert_numbered_source(self, text, source)
                     feedback = text.split("## Slang errors", 1)[1]
                     self.assertEqual(feedback.count("cannot assign to a net"), 1)
                     self.assertEqual(feedback.count(instruction), 1)
                     self.assertIn("Required edit: " + instruction, feedback)
                     self.assertIn("### Error " + ", ".join(str(i + 1) for i in range(kept))
                                   + ": AssignToNet", feedback)
-                    for i, error in enumerate(errors):
-                        body = error["compiler_diagnostic"].split("\n", 1)[1]
+                    for i in range(len(errors)):
                         if i < kept:
-                            self.assertIn(body, feedback)
+                            self.assertIn(f"Error {i + 1}: Current source: line {i + 4}, column 1", feedback)
                         else:
                             self.assertNotIn(lines[i].expandtabs(8), feedback)
                             self.assertNotRegex(feedback, rf"\bError {i + 1}\b")
@@ -494,7 +500,10 @@ class FeedbackPackingTests(unittest.TestCase):
         observation = static_observation("attempt_001", digest,
             ToolResult("passed", "supported"), None, semantic_results=[("slang", tool)], source=source)
 
-        bundle = build_messages("task", "", source, "", 11000,
+        full = build_messages("task", "", source, "", 100000,
+                              repair_response=True, observation=observation)
+        limit = full.manifest["total_chars"] - 1000
+        bundle = build_messages("task", "", source, "", limit,
                                 repair_response=True, observation=observation)
         packing = bundle.manifest["packing"]
         text = bundle.messages[-1]["content"]
@@ -502,8 +511,8 @@ class FeedbackPackingTests(unittest.TestCase):
         self.assertGreater(kept, 0)
         self.assertLess(kept, len(errors))
         self.assertEqual(kept + packing["slang_errors_omitted"], len(errors))
-        self.assertLessEqual(sum(len(m["content"]) for m in bundle.messages), 11000)
-        self.assertIn(source, text)
+        self.assertLessEqual(sum(len(m["content"]) for m in bundle.messages), limit)
+        assert_numbered_source(self, text, source)
         self.assertIn("Omitted diagnostic counts", text)
         for index in range(1, len(errors) + 1):
             pattern = rf"\bError {index}\b"

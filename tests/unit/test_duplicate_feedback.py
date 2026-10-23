@@ -3,6 +3,8 @@
 from copy import deepcopy
 import unittest
 
+from tests.prompt_assertions import assert_numbered_source
+
 from agent.context.observation import model_observation_view, model_repair_focus
 from agent.context.prompts import build_messages
 from agent.run.context_metrics import ContextBudgetExceeded
@@ -38,7 +40,7 @@ class DuplicateFeedbackTests(unittest.TestCase):
         focus = model_repair_focus(
             self.observation, model_observation_view(self.observation), self.source)
         user = self.request().messages[-1]["content"]
-        self.assertIn(self.source, user)
+        assert_numbered_source(self, user, self.source)
         self.assertIn("identical to Current source; no code modification was made", user)
         self.assertEqual(user.count(focus["message"]), 1)
         self.assertIn("declaration, expression or statement to modify", user)
@@ -47,7 +49,7 @@ class DuplicateFeedbackTests(unittest.TestCase):
         self.assertGreater(user.index("identical to Current source"),
                            user.index("## Current check"))
         self.assertEqual(user.count("## Task"), 1)
-        self.assertEqual(user.count(self.source), 1)
+        self.assertEqual(user.count("## Current source\n"), 1)
         self.assertIn("slang Verilog/SystemVerilog compiler", user)
         self.assertNotIn("Apply the correction required above to the RTL statements", user)
         self.assertNotIn("Previous model response was rejected before candidate creation", user)
@@ -62,7 +64,7 @@ class DuplicateFeedbackTests(unittest.TestCase):
         self.assertIn("Current source", user)
         self.assertNotIn("identical to Current source", user)
         self.assertNotRegex(user, r"(?:attempt_001|earlier candidate).{0,70}(?:same error|same diagnostic)")
-        self.assertIn(self.source, user)
+        assert_numbered_source(self, user, self.source)
         self.assertNotIn("attempt_001", user)
         self.assertNotIn("attempt_002", user)
         self.assertIn("expected 'end'", user)
@@ -89,7 +91,7 @@ class DuplicateFeedbackTests(unittest.TestCase):
                    "previous_diagnostic": "historical error", "progress": "changed_blocker",
                    "change_summary": "historical edit"}
         user = self.request(previous_repair=history).messages[-1]["content"]
-        self.assertIn(self.source, user)
+        assert_numbered_source(self, user, self.source)
         self.assertIn("expected 'end'", user)
         self.assertNotIn("historical error", user)
         self.assertNotIn("historical edit", user)
@@ -150,7 +152,7 @@ class DuplicateFeedbackTests(unittest.TestCase):
                 max_context_tokens=compact.manifest["estimated_input_tokens"])):
             user = bundle.messages[-1]["content"]
             self.assertIn(SPEC, user)
-            self.assertIn(self.source, user)
+            assert_numbered_source(self, user, self.source)
             self.assertIn("identical to Current source", user)
             self.assertEqual(user.count(focus["message"]), 1)
             self.assertIn("reset behavior and output timing required by Original specification", user)

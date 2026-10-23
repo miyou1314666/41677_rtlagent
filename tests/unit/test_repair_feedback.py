@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import unittest
 
+from tests.prompt_assertions import assert_numbered_source
+
 from agent.context.observation import model_observation_view, model_repair_focus
 from agent.context.prompts import build_messages
 from agent.run.context_metrics import ContextBudgetExceeded
@@ -55,7 +57,7 @@ class RepairFeedbackTests(unittest.TestCase):
                 self.assertIn("Resolve the errors in Current check", user)
                 self.assertIn("reported statements, related notes", user)
                 self.assertIn("Do not generate // line comments", bundle.messages[0]["content"])
-                self.assertIn(source, user)
+                assert_numbered_source(self, user, source)
                 self.assertIn("syntax error near '<='", user)
                 self.assertNotIn("Previous repair evidence", user)
         generation = build_messages(SPEC, "", "", "", 30000)
@@ -83,7 +85,7 @@ class RepairFeedbackTests(unittest.TestCase):
                                                          "design_decision": "Preserve the clocked behavior."}]})
             user = bundle.messages[-1]["content"]
             self.assertIn(SPEC, user)
-            self.assertIn("\n" + self.source + "```", user)
+            assert_numbered_source(self, user, self.source)
             self.assertLess(user.index("Bounded stage guidance"), user.index("## Current check"))
             self.assertLess(user.index("## Current check"), user.index("## Source excerpts"))
             self.assertLess(user.index("## Source excerpts"), user.index("## Task"))
@@ -107,13 +109,14 @@ class RepairFeedbackTests(unittest.TestCase):
         history = json.loads((FIXTURES / "set5_on_prob091_repair.json").read_text(encoding="utf-8"))
         bundle = self.request(observation, source, previous_repair=history)
         user = bundle.messages[-1]["content"]
-        self.assertIn(source, user)
+        assert_numbered_source(self, user, source)
         self.assertNotIn("+end", user)
         self.assertNotIn("Applied changes (already in Current source", user)
         self.assertLess(user.index("Previous repair evidence"), user.index("## Current check"))
         current = user.split("## Current check", 1)[1]
         self.assertIn("syntax error near '<='", current)
-        self.assertIn("q <= (history[7]", current)
+        self.assertIn("Current source line 43", current)
+        self.assertIn("43 | q <= (history[7]", user)
         self.assertNotIn(str(Path.cwd()), current)
         self.assertNotIn("- Line:", current)
         self.assertNotIn("@@ -38", user)
@@ -162,7 +165,7 @@ class RepairFeedbackTests(unittest.TestCase):
                                  repair_response=True, observation=self.observation)
         user = compact.messages[-1]["content"]
         self.assertIn(SPEC, user)
-        self.assertIn(self.source, user)
+        assert_numbered_source(self, user, self.source)
         self.assertIn("expected 'end'", user)
         self.assertNotIn("## Source excerpts", user)
         self.assertEqual(compact.manifest["total_chars"], minimum)
@@ -218,7 +221,7 @@ class RepairFeedbackTests(unittest.TestCase):
                 self.assertEqual(model_repair_focus(changed, model_observation_view(changed), source), original)
                 user = self.request(changed, source).messages[-1]["content"]
                 self.assertIn("syntax error near '<='", user)
-                self.assertIn(source, user)
+                assert_numbered_source(self, user, source)
                 self.assertNotIn("standalone statement at module scope", user)
 
     def test_scope_detail_must_intersect_the_primary_compiler_line(self):
@@ -240,13 +243,13 @@ class RepairFeedbackTests(unittest.TestCase):
             self.assertIn("#### Error 1: [VRFC 10-4982] syntax error near '<='", user)
             self.assertNotIn(str(Path.cwd()), user)
             if len(source) > 700:
-                self.assertNotIn("Current source line:", user)
+                self.assertIn("Current source line 2", user)
                 self.assertIn("q <= 1;", user)
                 self.assertNotIn("Current source lines", user)
             else:
                 self.assertIn("Reported location: solution.sv:2", user)
-                self.assertNotIn("Current source line:", user)
-            self.assertIn(source, user)
+                self.assertNotIn("Current source line 2", user)
+            assert_numbered_source(self, user, source)
 
     def test_history_preserves_diagnostic_but_excludes_archived_diffs(self):
         history = {"from_attempt_id": "attempt_001", "to_attempt_id": "attempt_002",

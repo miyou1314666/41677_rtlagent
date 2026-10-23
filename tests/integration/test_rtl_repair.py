@@ -13,6 +13,7 @@ from agent.run.events import Events
 from agent.run.workspace import Workspace
 from agent.solver.runtime import Limits, Runtime
 from agent.verification.base import ToolResult
+from tests.prompt_assertions import assert_numbered_source
 
 
 SOURCE = ("module TopModule(input clk, input [7:0] d, output [7:0] q);\n"
@@ -243,7 +244,7 @@ class RepairRuntimeTests(unittest.TestCase):
         self.assertEqual(result['selected_attempt'], 3)
         self.assertEqual(calls, [SOURCE, CORRECT, repaired])
         self.assertEqual(len(model.calls), 2)
-        self.assertIn(CORRECT, model.calls[1][0][-1]['content'])
+        assert_numbered_source(self, model.calls[1][0][-1]['content'], CORRECT)
         child = json.loads((archive.path /
             'attempts/attempt_003/candidate-attempt.json').read_text())
         self.assertEqual(child['repair']['method'], 'model')
@@ -300,7 +301,7 @@ class RepairRuntimeTests(unittest.TestCase):
         self.assertEqual(result['selected_attempt'], 2)
         self.assertIn('ONLY one complete verilog code fence', model.calls[1][0][0]['content'])
         self.assertIn('ONLY one complete verilog code fence', model.calls[2][0][0]['content'])
-        self.assertIn(source, model.calls[2][0][-1]['content'])
+        assert_numbered_source(self, model.calls[2][0][-1]['content'], source)
         recovery = model.calls[2][0][-1]['content']
         self.assertIn('#### Error 1: ' + SYNTAX.removeprefix('ERROR: '), recovery)
         self.assertIn('was rejected and was not applied', recovery)

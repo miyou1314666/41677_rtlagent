@@ -3,6 +3,8 @@
 import hashlib
 import unittest
 
+from tests.prompt_assertions import assert_numbered_source
+
 from agent.context.prompts import build_messages
 from agent.context.runtime_skills import RuntimeSkillCatalog
 from agent.solver.stages import static_observation
@@ -47,7 +49,7 @@ class IntegratedRepairContextTests(unittest.TestCase):
                     stage_instructions=instructions, observation=observation,
                     repair_response=True)
                 content = '\n'.join(message['content'] for message in bundle.messages)
-                self.assertIn(source, content)
+                assert_numbered_source(self, content, source)
                 self.assertIn(prompt, content)
                 self.assertLessEqual(bundle.manifest['total_chars'], 12000)
                 yield observation, content
