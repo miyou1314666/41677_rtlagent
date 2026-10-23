@@ -172,7 +172,7 @@ class DuplicateFeedbackTests(unittest.TestCase):
         self.assertIn("identical to Current source", user)
         self.assertIn("syntax error near '<='", user)
         self.assertIn("q <= 1;", user)
-        self.assertIn("declaration, expression or statement to modify", user)
+        self.assertIn("reported statements, related notes", user)
         self.assertNotIn("`begin` / `end`", user)
 
     def test_omitting_duplicate_feedback_leaves_generation_and_regular_repair_unchanged(self):

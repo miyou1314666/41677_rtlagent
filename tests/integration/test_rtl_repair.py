@@ -302,7 +302,7 @@ class RepairRuntimeTests(unittest.TestCase):
         self.assertIn('ONLY one complete verilog code fence', model.calls[2][0][0]['content'])
         self.assertIn(source, model.calls[2][0][-1]['content'])
         recovery = model.calls[2][0][-1]['content']
-        self.assertIn(SYNTAX, recovery)
+        self.assertIn('#### Error 1: ' + SYNTAX.removeprefix('ERROR: '), recovery)
         self.assertIn('was rejected and was not applied', recovery)
         self.assertIn('Return the complete corrected RTL', recovery)
         self.assertEqual(len(archive.summary['attempts']), 2)

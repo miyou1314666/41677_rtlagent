@@ -478,6 +478,11 @@ def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2
         if not required.issubset(features):
             rejected["precondition_mismatch"] += 1
             continue
+        patterns = lesson.get("required_patterns", [])
+        if any(not any(_has_affirmed_feature(row.get("requirement", "").lower(), pattern)
+                       for row in problem.get("requirements", [])) for pattern in patterns):
+            rejected["precondition_mismatch"] += 1
+            continue
         lesson_features = _normalized_terms(lesson.get("features", []))
         matched_features = features & lesson_features
         if not matched_features:
@@ -673,6 +678,7 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
             "execution_state": ("timed_out" if stopped else "cleanup_failed" if cleanup_failed else
                                 classification.get("execution_state", "completed")),
             "issues": issues,
+            "vivado_diagnostics": report.get("diagnostics", []),
             "stages": stages,
             "diagnostic": {"summary": diagnostic,
                            "source_ref": structured.get("source_ref"),

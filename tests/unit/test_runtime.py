@@ -925,8 +925,8 @@ class RuntimeTests(unittest.TestCase):
             "## Current check", 1)[0]
         self.assertIn("Previous failed stage: static", history)
         current = prompt.split("## Current check (data)\n", 1)[1].split("\n## Current source", 1)[0]
-        self.assertIn("- Stage: synthesize\n", current)
-        self.assertIn("- Message: new synthesis error\n", current)
+        self.assertIn("### Vivado synthesis\n", current)
+        self.assertIn("Diagnostic 1: new synthesis error\n", current)
         self.assertEqual(result["selected_attempt"], 3)
 
     def test_repair_reuses_feature_matched_generation_rules(self):
@@ -1084,9 +1084,9 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn("Observed feedback (data):", repair_prompt)
         model_observation = repair_prompt.split(
             "## Current check (data)\n", 1)[1].split("\n## Current source", 1)[0]
-        self.assertIn("- Stage: synthesize\n", model_observation)
-        self.assertIn("- Owner: candidate\n", model_observation)
-        self.assertIn("- Message: syntax error\n", model_observation)
+        self.assertIn("### Vivado synthesis\n", model_observation)
+        self.assertNotIn("Owner:", model_observation)
+        self.assertIn("Diagnostic 1: syntax error\n", model_observation)
         for omitted in ("candidate_hash", "producer", "stages", "scope", "artifact_manifest_ref"):
             self.assertNotIn(omitted, model_observation)
         archived = json.loads((output.root /
@@ -1095,6 +1095,7 @@ class RuntimeTests(unittest.TestCase):
                          "artifact_manifest_ref"):
             self.assertIn(retained, archived)
         self.assertEqual(archived["diagnostic"]["summary"], "syntax error")
+        self.assertEqual(archived["cause"]["owner"], "candidate")
         self.assertEqual(output.read("solution.v"), alternate)
         self.assertEqual(result["stop_reason"], "checks_passed")
 

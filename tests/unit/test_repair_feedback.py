@@ -52,9 +52,9 @@ class RepairFeedbackTests(unittest.TestCase):
                     SPEC, "", source, "", 30000, repair_response=True,
                     observation=observation, stage_instructions=instructions)
                 user = bundle.messages[-1]["content"]
-                self.assertIn("Fix the reported errors in Current source.", user)
-                self.assertIn("Do not return the source unchanged or only change whitespace.", user)
-                self.assertIn("Do not add // ... or /* ... */ comments.", user)
+                self.assertIn("Resolve the errors in Current check", user)
+                self.assertIn("reported statements, related notes", user)
+                self.assertIn("Do not generate // line comments", bundle.messages[0]["content"])
                 self.assertIn(source, user)
                 self.assertIn("syntax error near '<='", user)
                 self.assertNotIn("Previous repair evidence", user)
@@ -233,10 +233,19 @@ class RepairFeedbackTests(unittest.TestCase):
             observation = compiler(source, 2)
             if len(source) < 700:
                 observation["diagnostic"].pop("source_sha256")
+                for issue in observation.get("issues", []):
+                    issue.pop("source_sha256", None)
             user = self.request(observation, source).messages[-1]["content"]
             self.assertNotIn("## Source excerpts", user)
-            self.assertIn("ERROR: [VRFC 10-4982] syntax error near '<='", user)
-            self.assertNotIn("solution.sv:2", user)
+            self.assertIn("#### Error 1: [VRFC 10-4982] syntax error near '<='", user)
+            self.assertNotIn(str(Path.cwd()), user)
+            if len(source) > 700:
+                self.assertNotIn("Current source line:", user)
+                self.assertIn("q <= 1;", user)
+                self.assertNotIn("Current source lines", user)
+            else:
+                self.assertIn("Reported location: solution.sv:2", user)
+                self.assertNotIn("Current source line:", user)
             self.assertIn(source, user)
 
     def test_history_preserves_diagnostic_but_excludes_archived_diffs(self):
