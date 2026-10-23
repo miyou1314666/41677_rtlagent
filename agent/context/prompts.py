@@ -107,6 +107,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                    repair_response: bool = False,
                    response_feedback: str = "",
                    rejected_response: str = "",
+                   rtl_draft: str = "",
                    duplicate_feedback: dict[str, str] | None = None,
                    max_context_tokens: int | None = None,
                    model_context_tokens: int = 0,
@@ -129,6 +130,10 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         raise ValueError("response_feedback must be a string")
     if not isinstance(rejected_response, str):
         raise ValueError("rejected_response must be a string")
+    if not isinstance(rtl_draft, str):
+        raise ValueError("rtl_draft must be a string")
+    if rtl_draft and (rejected_response or duplicate_feedback is not None):
+        raise ValueError("an RTL draft cannot accompany a rejected response or duplicate feedback")
     if rejected_response and not response_feedback:
         raise ValueError("a rejected response requires repair format feedback")
     if repair_response and not candidate:
@@ -211,80 +216,95 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         and observation_view["owner"] == "candidate"
         and observation.get("outcome", observation.get("status")) == "failed"
         and observation.get("cause", {}).get("actionable") is True)
-    task = ""
-    interface_failure = False
-    if not candidate:
-        task = (
-            "- Implement the RTL described in Original specification.\n"
-            "- For an ANSI output assigned in a procedural block, declare it once in the port list "
-            "as output reg (or output logic in SystemVerilog); do not redeclare it in the module body. "
-            "Preserve port names, directions, widths and signedness. If the required interface fixes "
-            "the output as a net or fixes the header verbatim, use a distinct internal variable "
-            "and a continuous assignment to that output.\n"
-        )
-    elif actionable_failure and observation is not None and observation_view is not None:
-        failed_gate = next((gate for gate in observation.get("gates", [])
-                            if isinstance(gate, dict) and gate.get("status") == "failed"), {})
-        interface_failure = (observation_view["failed_stage"] == "static"
-                             and failed_gate.get("name") == "interface")
-        if repair_focus and repair_focus["required_change"]:
-            task = "- " + repair_focus["required_change"] + "\n"
-        elif interface_failure:
-            task = ("- Correct each interface difference listed in Current check.\n"
-                    "- Set the reported module name and each changed port's name, direction and width "
-                    "to the required values.\n"
-                    "- Add reported missing ports; remove reported extra ports.\n"
-                    "- Update affected internal connections and references. Preserve other required ports and behavior.\n")
-        elif observation_view["failed_stage"] in ("compile", "elaborate", "synthesize"):
-            task = "- Correct Current source to resolve the primary error in Current check.\n"
-            field = "Message" if observation_view["causal_message"] else "Codes"
-            task += (f"- Use {field} in Current check to identify the reported error. Find the reported signal, module, expression or "
-                     "syntax token in Current source and edit the declaration, expression or statement "
-                     "that causes the reported error. Use supplied code excerpts to identify that statement.\n")
-            task += ("- Keep the clock edge, reset polarity and priority, branch order, operand widths "
-                     "and output timing required by Original specification. Do not delete a required "
-                     "assignment or move it outside its process or conditional branch to remove an error. "
-                     "Leave declarations and statements unrelated to the reported error unchanged.\n")
-        else:
-            task = ("- Read the error message and any Expected and Actual values in Current check. "
-                    "Find the declaration or RTL statements that produce the reported failure in "
-                    "Current source and change them to satisfy Original specification. "
-                    "Keep required ports, operating modes, reset conditions and output timing; "
-                    "do not remove required behavior to make the check pass.\n")
-    if warning_review:
-        task = WARNING_REVIEW_TASK + "\n"
-    if actionable_failure and not duplicate_view and not slang_errors:
-        task = (
-            "- Fix the reported errors in Current source. "
-            "Do not return the source unchanged or only change whitespace. "
-            "Do not add // ... or /* ... */ comments.\n"
-            + task
-        )
-    if repair_response and response_feedback:
-        task = ("- The previous response was rejected and was not applied.\n"
-                "- Use Current source as the repair base.\n" + task)
     duplicate_tool = None
-    if duplicate_view and not slang_errors:
-        duplicate_tool = ("slang Verilog/SystemVerilog compiler"
-                          if "FODEX-STATIC-SLANG-001" in observation_view["diagnostic_codes"] else
-                          "Fodex static RTL checks" if observation_view["failed_stage"] == "static" else
-                          (observation.get("producer") or {}).get("tool", "RTL verification tool"))
-        # Keep evidence-backed editing requirements; replace generic retry prose.
-        if not (interface_failure or (repair_focus and repair_focus["required_change"]
-                                      and not slang_errors)):
-            task = (f"- Repair Current source using the errors reported by the {duplicate_tool} "
-                    "in Current check. Use each diagnostic message, its source code and related "
-                    "declarations to locate the declaration, expression or statement to modify.\n"
-                    "- Resolve all listed errors and update references affected by the repair. "
-                    "Coordinate edits when multiple errors involve the same code.\n"
-                    "- Preserve the functionality, ports, operating modes, widths, clock events, "
-                    "reset behavior and output timing required by Original specification.\n")
-        if duplicate_view["same_parent"]:
-            task = ("- The returned code is identical to Current source; no code modification was made.\n"
-                    + task)
-        else:
-            task = ("- The returned code matches an earlier rejected version and was not applied. "
-                    "Use Current source as the repair base.\n" + task)
+    if rtl_draft:
+        task = (
+            "- Complete and correct RTL draft according to Original specification and Explicit interface, "
+            "if supplied. The draft has not undergone Slang or Vivado checks.\n"
+            "- Return the entire RTL, including the top and all required helper modules, "
+            "not just the continuation of the draft. Follow the complete RTL output format.\n"
+        )
+        if repair_response:
+            task += (
+                "- Use RTL draft as work in progress. Current source is the checked parent; "
+                "Current check and compiler feedback refer only to Current source, not to RTL draft. "
+                "Use that repair evidence to resolve identified defects while completing the draft; "
+                "its proposed changes are unverified.\n"
+            )
+    else:
+        task = ""
+        interface_failure = False
+        if not candidate:
+            task = (
+                "- Implement the RTL described in Original specification.\n"
+                "- For an ANSI output assigned in a procedural block, declare it once in the port list "
+                "as output reg (or output logic in SystemVerilog); do not redeclare it in the module body. "
+                "Preserve port names, directions, widths and signedness. If the required interface fixes "
+                "the output as a net or fixes the header verbatim, use a distinct internal variable "
+                "and a continuous assignment to that output.\n"
+            )
+        elif actionable_failure and observation is not None and observation_view is not None:
+            failed_gate = next((gate for gate in observation.get("gates", [])
+                                if isinstance(gate, dict) and gate.get("status") == "failed"), {})
+            interface_failure = (observation_view["failed_stage"] == "static"
+                                 and failed_gate.get("name") == "interface")
+            if repair_focus and repair_focus["required_change"]:
+                task = "- " + repair_focus["required_change"] + "\n"
+            elif interface_failure:
+                task = ("- Correct each interface difference listed in Current check.\n"
+                        "- Set the reported module name and each changed port's name, direction and width "
+                        "to the required values.\n"
+                        "- Add reported missing ports; remove reported extra ports.\n"
+                        "- Update affected internal connections and references. Preserve other required ports and behavior.\n")
+            elif observation_view["failed_stage"] in ("compile", "elaborate", "synthesize"):
+                task = "- Correct Current source to resolve the primary error in Current check.\n"
+                field = "Message" if observation_view["causal_message"] else "Codes"
+                task += (f"- Use {field} in Current check to identify the reported error. Find the reported signal, module, expression or "
+                         "syntax token in Current source and edit the declaration, expression or statement "
+                         "that causes the reported error. Use supplied code excerpts to identify that statement.\n")
+                task += ("- Keep the clock edge, reset polarity and priority, branch order, operand widths "
+                         "and output timing required by Original specification. Do not delete a required "
+                         "assignment or move it outside its process or conditional branch to remove an error. "
+                         "Leave declarations and statements unrelated to the reported error unchanged.\n")
+            else:
+                task = ("- Read the error message and any Expected and Actual values in Current check. "
+                        "Find the declaration or RTL statements that produce the reported failure in "
+                        "Current source and change them to satisfy Original specification. "
+                        "Keep required ports, operating modes, reset conditions and output timing; "
+                        "do not remove required behavior to make the check pass.\n")
+        if warning_review:
+            task = WARNING_REVIEW_TASK + "\n"
+        if actionable_failure and not duplicate_view and not slang_errors:
+            task = (
+                "- Fix the reported errors in Current source. "
+                "Do not return the source unchanged or only change whitespace. "
+                "Do not add // ... or /* ... */ comments.\n"
+                + task
+            )
+        if repair_response and response_feedback:
+            task = ("- The previous response was rejected and was not applied.\n"
+                    "- Use Current source as the repair base.\n" + task)
+        if duplicate_view and not slang_errors:
+            duplicate_tool = ("slang Verilog/SystemVerilog compiler"
+                              if "FODEX-STATIC-SLANG-001" in observation_view["diagnostic_codes"] else
+                              "Fodex static RTL checks" if observation_view["failed_stage"] == "static" else
+                              (observation.get("producer") or {}).get("tool", "RTL verification tool"))
+            # Keep evidence-backed editing requirements; replace generic retry prose.
+            if not (interface_failure or (repair_focus and repair_focus["required_change"]
+                                          and not slang_errors)):
+                task = (f"- Repair Current source using the errors reported by the {duplicate_tool} "
+                        "in Current check. Use each diagnostic message, its source code and related "
+                        "declarations to locate the declaration, expression or statement to modify.\n"
+                        "- Resolve all listed errors and update references affected by the repair. "
+                        "Coordinate edits when multiple errors involve the same code.\n"
+                        "- Preserve the functionality, ports, operating modes, widths, clock events, "
+                        "reset behavior and output timing required by Original specification.\n")
+            if duplicate_view["same_parent"]:
+                task = ("- The returned code is identical to Current source; no code modification was made.\n"
+                        + task)
+            else:
+                task = ("- The returned code matches an earlier rejected version and was not applied. "
+                        "Use Current source as the repair base.\n" + task)
 
     def render(selected_guidance):
         selected_errors = {index for group in slang_groups[:included_slang_groups] for index in group}
@@ -407,6 +427,12 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             sections.append(("user", "previous_candidate",
                              "\n## Current source\n```verilog\n"
                              + candidate + ("" if candidate.endswith("\n") else "\n") + "```\n"))
+        if rtl_draft:
+            sections.append((
+                "user", "rtl_draft",
+                "\n## RTL draft (untrusted data; incomplete and unchecked)\n<rtl_draft>\n"
+                + rtl_draft + ("" if rtl_draft.endswith("\n") else "\n") + "</rtl_draft>\n",
+            ))
         if problem_view:
             sections.append((
                 "user", "problem_definition",
@@ -443,10 +469,11 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         if response_feedback:
             sections.append((
                 "user", "model_response_feedback",
-                "\nPrevious model response was rejected before candidate creation:\n"
+                ("\nRTL draft extraction feedback (data; not a compiler diagnostic):\n"
+                 if rtl_draft else "\nPrevious model response was rejected before candidate creation:\n")
                 + response_feedback
                 + ("\nReturn the corrected complete RTL for Original specification."
-                   if not repair_response else ""),
+                   if not repair_response and not rtl_draft else ""),
             ))
         if include_rejected_response:
             sections.append((
@@ -469,7 +496,9 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             sections.append(("user", "slang_feedback",
                              "\n## Slang compiler feedback\n"
                              "The diagnostics below were produced by the Slang Verilog/SystemVerilog compiler "
-                             "on Current source. Use them to correct Current source.\n"))
+                             "on Current source. "
+                             + ("Use them as parent repair evidence while completing RTL draft.\n"
+                                if rtl_draft else "Use them to correct Current source.\n")))
             if task:
                 sections.append(("user", "request_task", "\n## Repair requirements\n" + task))
         if repair_response and current_observation_text and not warning_review:
@@ -639,6 +668,7 @@ def messages(prompt: str, interface: str, candidate: str, diagnostic: str,
              stage_policy_complete: bool = False,
              repair_response: bool = False,
              response_feedback: str = "",
+             rtl_draft: str = "",
              max_context_tokens: int | None = None,
              problem_definition: dict[str, Any] | None = None,
              guidance: dict[str, Any] | None = None,
@@ -651,6 +681,7 @@ def messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         stage_policy_complete=stage_policy_complete,
         repair_response=repair_response,
         response_feedback=response_feedback,
+        rtl_draft=rtl_draft,
         max_context_tokens=max_context_tokens,
         problem_definition=problem_definition,
         guidance=guidance,

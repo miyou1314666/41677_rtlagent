@@ -14,7 +14,7 @@ from unittest.mock import patch
 from agent.models.chat import ChatClient
 from agent.models.base import ModelError
 from agent.tools.rtl import check_interface
-from agent.solver.candidates import CandidateResponseError, extract_candidate, extract_rtl
+from agent.solver.candidates import extract_candidate
 from agent.run.workspace import Workspace
 from agent.tools.vivado.candidate import availability, diagnostic_record, verify_candidate
 from agent.tools.vivado.flow import run_flow
@@ -25,22 +25,25 @@ from agent.verification.base import ToolResult
 class RtlTests(unittest.TestCase):
     def test_helper_modules_preserved_without_renaming(self):
         code = "module Helper(); endmodule\nmodule TopModule(); Helper x(); endmodule"
-        self.assertEqual(extract_rtl("```verilog\n" + code + "\n```"), code + "\n")
-        self.assertIn("module Other", extract_rtl("module Other(); endmodule"))
+        self.assertEqual(extract_candidate("```verilog\n" + code + "\n```").source, code + "\n")
+        self.assertIn("module Other", extract_candidate("module Other(); endmodule").source)
 
     def test_incomplete_module_rejected(self):
-        self.assertEqual(extract_rtl("module TopModule();"), "")
-        self.assertEqual(extract_rtl("Here is code: module TopModule(); endmodule"), "")
+        self.assertEqual(extract_candidate("module TopModule();").source, "")
+        self.assertEqual(extract_candidate("Here is code: module TopModule(); endmodule").source,
+                         "module TopModule(); endmodule\n")
 
     def test_complete_block_does_not_hide_unfinished_or_unknown_blocks(self):
         complete = "```verilog\nmodule TopModule; endmodule\n```"
         incomplete = "```verilog\nmodule Helper;"
-        for response in (complete + "\n" + incomplete, incomplete + "\n" + complete,
-                         complete + "\n```diff\n", complete + "\n```python\nx = 1\n```"):
+        for response, status in ((complete + "\n" + incomplete, "partial"),
+                                 (incomplete + "\n" + complete, "partial"),
+                                 (complete + "\n```diff\n", "empty"),
+                                 (complete + "\n```python\nx = 1\n```", "empty")):
             with self.subTest(response=response):
-                self.assertEqual(extract_rtl(response), "")
-                with self.assertRaises(CandidateResponseError):
-                    extract_candidate(response)
+                extracted = extract_candidate(response)
+                self.assertEqual(extracted.source, "")
+                self.assertEqual(extracted.status, status)
 
     def test_complete_helper_blocks_remain_supported(self):
         response = ("```verilog\nmodule TopModule; Helper h(); endmodule\n```\n"
@@ -59,9 +62,10 @@ class RtlTests(unittest.TestCase):
         good = "```verilog\nmodule TopModule; endmodule\n```"
         for response in (diff, "```diff\n" + diff + "```",
                          "```verilog\n" + diff + "```", good + "\n```diff\n" + diff + "```"):
-            with self.subTest(response=response), self.assertRaisesRegex(
-                    CandidateResponseError, "Return the complete corrected RTL"):
-                extract_candidate(response)
+            with self.subTest(response=response):
+                result = extract_candidate(response)
+                self.assertEqual(result.status, "empty")
+                self.assertIn("Return the complete corrected RTL", result.reason)
 
     def test_inherited_width_and_reordered_ports(self):
         result = check_interface("module TopModule(output [7:0] z, input [7:0] a,b); endmodule", "",

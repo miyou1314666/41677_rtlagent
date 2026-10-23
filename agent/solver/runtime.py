@@ -20,8 +20,7 @@ from agent.run.artifacts import RunArtifacts
 from agent.run.context_metrics import ContextBudgetExceeded, with_reported_usage
 from agent.run.events import Events
 from agent.run.workspace import Workspace
-from agent.solver.candidates import (CandidateExtraction, CandidateResponseError,
-                                     extract_candidate)
+from agent.solver.candidates import CandidateExtraction, extract_candidate
 from agent.solver import routing
 from agent.solver.requirements import bind_observation_requirements
 from agent.solver.selection import (complete_plan_stages, fallback_rank,
@@ -551,6 +550,7 @@ class Runtime:
         feedback = ""
         response_feedback = ""
         rejected_response = ""
+        rtl_draft = ""
         duplicate_count = 0
         duplicate_feedback = None
         stop = "round_limit"
@@ -692,6 +692,7 @@ class Runtime:
             parent_record = None
             repair_probe = None
             probe_ref = None
+            extraction_ref = None
             if parent_attempt is not None:
                 if not repair_observation or not routing.can_repair(
                         repair_observation, round_number=round_number - 1,
@@ -719,18 +720,19 @@ class Runtime:
                 archive.validate_stage_evidence(parent_attempt,
                                                 require_verification=parent_attempt in observations)
                 candidate = archive.attempt_path(parent_attempt).read_bytes().decode("utf-8")
-                tool_repair = repair_candidate_declarations(candidate, repair_observation, top=top)
-                repair_probe = {
-                    "method": "declaration_tool", "version": DECLARATION_REPAIR_VERSION,
-                    "parent_attempt_id": repair_observation["attempt_id"],
-                    "parent_hash": repair_observation["candidate_hash"],
-                    "observation_ref": repair_observation["archive_ref"],
-                    "status": "proposed" if tool_repair.source is not None else "unsupported",
-                    "reason": tool_repair.reason, "edits": list(tool_repair.edits)}
-                probe_ref = f"repairs/{round_number:03d}-declarations.json"
-                archive.write_record(probe_ref, repair_probe)
-                events.emit("repair_declarations", "result", round=round_number,
-                            execution="host", status=repair_probe["status"], evidence_ref=probe_ref)
+                if not rtl_draft:
+                    tool_repair = repair_candidate_declarations(candidate, repair_observation, top=top)
+                    repair_probe = {
+                        "method": "declaration_tool", "version": DECLARATION_REPAIR_VERSION,
+                        "parent_attempt_id": repair_observation["attempt_id"],
+                        "parent_hash": repair_observation["candidate_hash"],
+                        "observation_ref": repair_observation["archive_ref"],
+                        "status": "proposed" if tool_repair.source is not None else "unsupported",
+                        "reason": tool_repair.reason, "edits": list(tool_repair.edits)}
+                    probe_ref = f"repairs/{round_number:03d}-declarations.json"
+                    archive.write_record(probe_ref, repair_probe)
+                    events.emit("repair_declarations", "result", round=round_number,
+                                execution="host", status=repair_probe["status"], evidence_ref=probe_ref)
             tool_used = tool_repair is not None and tool_repair.source is not None
             stage_skill = use_stage(code_stage, execution="host" if tool_used else None)
             stage_name = stage_skill.name if stage_skill else code_stage
@@ -834,6 +836,7 @@ class Runtime:
                         repair_response=parent_attempt is not None,
                         response_feedback=response_feedback,
                         rejected_response=rejected_response,
+                        rtl_draft=rtl_draft,
                         duplicate_feedback=duplicate_feedback,
                         max_context_tokens=self.limits.context_tokens,
                         model_context_tokens=self.limits.model_context_tokens,
@@ -993,22 +996,36 @@ class Runtime:
                                       "skills_enabled": self.skills_enabled,
                                       "stage_skill": stage_skill.identity() if stage_skill else None,
                                       "skill_projection": skill_projection})
-                if reply.finish_reason != "stop":
+                if reply.finish_reason not in ("stop", "length"):
                     stop = "incomplete_generation"
                     break
-                repair_call = parent_attempt is not None
-                try:
-                    extracted = extract_candidate(reply.content)
-                except CandidateResponseError as exc:
+                extracted = extract_candidate(reply.content)
+                if reply.finish_reason == "length" and (extracted.source or extracted.draft):
+                    # Closed module boundaries do not establish that a truncated
+                    # answer contains all required units. Ask for a full answer.
+                    extracted = CandidateExtraction(
+                        "", extracted.response_format, status="partial",
+                        draft=extracted.source or extracted.draft,
+                        reason="The model output was truncated (finish_reason=length); "
+                               "return the complete RTL, including every required module.")
+                extraction_ref = archive.write_record(
+                    f"extractions/{round_number:03d}.json", asdict(extracted))
+                if extracted.status != "complete":
                     duplicate_feedback = None
-                    response_feedback = str(exc)
-                    rejected_response = reply.content
+                    response_feedback = extracted.reason
+                    rtl_draft = extracted.draft
+                    rejected_response = "" if rtl_draft else reply.content
                     events.emit(
                         "extract_rtl", "result", round=round_number, rc=1,
                         stage=stage_name, repair=repair_call,
-                        response_format="invalid", response_chars=len(reply.content),
-                        candidate_chars=None,
+                        response_format=extracted.response_format,
+                        extraction_status=extracted.status, extraction_ref=extraction_ref,
+                        response_chars=len(reply.content), candidate_chars=None,
+                        draft_chars=len(rtl_draft), reason=extracted.reason,
                         rejection=response_feedback)
+                    if reply.finish_reason == "length" and not rtl_draft:
+                        stop = "incomplete_generation"
+                        break
                     if self.model.name == "mock-contract-only":
                         stop = "mock_contract_only"
                         break
@@ -1027,11 +1044,14 @@ class Runtime:
             candidate = extracted.source
             response_feedback = ""
             rejected_response = ""
+            rtl_draft = ""
             duplicate_feedback = None
             events.emit(
                 "extract_rtl", "result", round=round_number, rc=0,
                 stage=stage_name, repair=repair_call,
                 response_format=extracted.response_format,
+                extraction_status=extracted.status, extraction_ref=extraction_ref,
+                draft_chars=0, reason=extracted.reason,
                 response_chars=response_chars, candidate_chars=len(candidate))
             digest = hashlib.sha256(candidate.encode()).hexdigest()
             if digest in observed:

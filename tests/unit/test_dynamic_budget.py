@@ -313,8 +313,8 @@ class DynamicBudgetTests(unittest.TestCase):
     def test_truncated_repair_keeps_previous_complete_candidate(self):
         result, root, _, _, _ = self.solve(
             [fixture.GOOD, fixture.Completion('module TopModule(', 'test-model', 'length')],
-            [ToolResult('failed', 'ERROR: [Synth 8-1] invalid RTL', True)])
-        self.assertEqual(result['stop_reason'], 'incomplete_generation')
+            [ToolResult('failed', 'ERROR: [Synth 8-1] invalid RTL', True)], rounds=2)
+        self.assertEqual(result['stop_reason'], 'round_limit')
         self.assertEqual(result['selected_attempt'], 1)
         self.assertEqual(root.read('solution.v'), fixture.GOOD)
 

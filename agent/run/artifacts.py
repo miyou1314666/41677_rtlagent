@@ -100,7 +100,8 @@ class RunArtifacts:
         fields = ("seq", "tool", "event", "stage", "phase", "rc", "status",
                   "owner", "exception_type", "finish_reason", "success", "timed_out",
                   "summary", "excerpt", "error", "reason", "rejection",
-                  "last_recorded_phase", "last_attempt_id", "stack")
+                  "last_recorded_phase", "last_attempt_id", "stack",
+                  "extraction_status", "extraction_ref", "draft_chars")
         with trace_path.open(encoding="utf-8") as stream:
             for line in stream:
                 event = json.loads(line)

@@ -26,7 +26,7 @@ def code_tokens(text: str) -> str:
     Callers needing string contents (such as a simulation pass marker) must
     inspect those separately. Never use this view as the archived RTL source.
     """
-    return re.sub(r'"(?:\\[\s\S]|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/|\\[^\s]+',
+    return re.sub(r'"(?:\\[\s\S]|[^"\\])*(?:"|$)|//[^\r\n]*|/\*[\s\S]*?(?:\*/|$)|\\[^\s]+',
                   lambda match: re.sub(r"[^\r\n]", " ", match[0]), text)
 
 

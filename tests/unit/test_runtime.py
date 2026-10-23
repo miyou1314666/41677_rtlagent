@@ -360,8 +360,8 @@ class RuntimeTests(unittest.TestCase):
             [partial, GOOD], [ToolResult("passed", "DUT checks passed")],
             source_checker=checker)
         context = model.contexts[1][-1]["content"]
-        self.assertIn(json.dumps(partial), context)
-        self.assertIn("Return the corrected complete RTL", context)
+        self.assertIn("<rtl_draft>\n" + partial.removeprefix("```verilog\n"), context)
+        self.assertIn("Complete and correct RTL draft", context)
         self.assertNotIn("This response did not change Current source", context)
         self.assertEqual(checked, [GOOD])
         self.assertEqual(calls, [GOOD])
@@ -1360,8 +1360,8 @@ class RuntimeTests(unittest.TestCase):
 
     def test_truncated_completion_never_sent_to_tools(self):
         result, output, _, calls, _ = self.run_solve(
-            [Completion(GOOD, "test-model", "length")], [])
-        self.assertEqual(result["stop_reason"], "incomplete_generation")
+            [Completion(GOOD, "test-model", "length")], [], limits=Limits(rounds=1))
+        self.assertEqual(result["stop_reason"], "round_limit")
         self.assertFalse(calls)
         self.assertEqual(output.read("solution.v"), "")
         archive = Path(result["archive"])
