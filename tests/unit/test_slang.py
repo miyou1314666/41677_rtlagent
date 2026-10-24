@@ -126,10 +126,11 @@ class SlangTests(unittest.TestCase):
             self.assertNotIn("Error", slang_feedback_text(projected))
             self.assertEqual(model_slang_warnings(observation, source + "\n"), [])
 
-    def run_report(self, records, *, identity=None, returncode=0, timed_out=False):
+    def run_report(self, records, *, identity=None, returncode=0, timed_out=False, source_code=None):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "solution.sv"
-            code = "module TopModule(output y); assign y = 0; endmodule"
+            code = ("module TopModule(output y); assign y = 0; endmodule"
+                    if source_code is None else source_code)
             source.write_bytes(code.encode())
 
             def execute(argv, *, cwd, log, stderr_log, timeout):
@@ -156,6 +157,29 @@ class SlangTests(unittest.TestCase):
         self.assertIn("expected ';'", result.summary)
         self.assertIn("assign y = 0", result.summary)
         self.assertNotIn("line", result.summary)
+
+    def test_invalid_signed_decimal_literal_gets_value_preserving_syntax_guidance(self):
+        source = "module TopModule(output logic signed [4:0] y); always_comb y = 5'sd-8; endmodule"
+        record = {"severity": "error", "code": "DiagCode(ExpectedVectorDigits)",
+                  "message": "expected vector literal digits", "offset": source.index("-8")}
+        result = self.run_report([record], source_code=source)
+        self.assertEqual(result.evidence["diagnostics"], [record])
+        change = result.evidence["repair_errors"][0]["required_change"]
+        self.assertIsNotNone(change)
+        for text in ("-5'sd8", "numeric value", "signedness", "clamping bounds"):
+            self.assertIn(text, change)
+
+    def test_syntax_guidance_requires_the_matching_native_code_and_source_location(self):
+        source = ("module TopModule(output logic [4:0] y); "
+                  "localparam string NOTE = \"5'sd-8\"; // signed [4:0] value;\n"
+                  "always_comb y = 7'shG; endmodule")
+        for code, offset in (("DiagCode(ExpectedVectorDigits)", source.index("-8")),
+                             ("DiagCode(ExpectedStatement)", source.index("signed"))):
+            with self.subTest(code=code):
+                record = {"severity": "error", "code": code,
+                          "message": "intentional frontend fixture", "offset": offset}
+                result = self.run_report([record], source_code=source)
+                self.assertIsNone(result.evidence["repair_errors"][0]["required_change"])
 
     def test_wrong_identity_is_not_rtl_failure(self):
         result = self.run_report([], identity="wrong")

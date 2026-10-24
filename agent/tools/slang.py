@@ -3,9 +3,10 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 
 from agent.tools.execution.native import execute
-from agent.tools.rtl import source_excerpt_span
+from agent.tools.rtl import code_tokens, source_excerpt_span
 from agent.tools.types import ToolResult
 
 
@@ -61,6 +62,10 @@ def check_source(source: Path, *, top: str, timeout: float, python: str) -> Tool
     if not errors:
         return ToolResult("passed", "pyslang compilation and analysis completed; "
                           f"{len(records)} advisory diagnostics retained", evidence=evidence)
+    clean = code_tokens(code)
+    negative_literals = tuple(re.finditer(
+        r"(?<![\w$])(?P<bits>\d{1,4})\s*'\s*s\s*d\s*-\s*(?P<digits>\d[\d_]{0,31})(?![\w$])",
+        clean, re.I))
     details, seen = [], set()
     all_spans, all_excerpts = [], []
     for error in errors:
@@ -102,6 +107,18 @@ def check_source(source: Path, *, top: str, timeout: float, python: str) -> Tool
                            "when the specification and existing logic require a distinct object; determine "
                            "its width, type and driver from those requirements. Do not invent a new input "
                            "or replace the identifier with a constant to silence this error.")
+        elif error["code"] == "DiagCode(ExpectedVectorDigits)" and type(error.get("offset")) is int:
+            literal = next((match for match in negative_literals
+                            if match.start() <= error["offset"] < match.end()), None)
+            if literal is not None:
+                canonical = f"-{literal['bits']}'sd{literal['digits']}"
+                instruction = (
+                    "Place unary minus before the complete signed decimal literal: "
+                    f"use `{canonical}` for `{code[literal.start():literal.end()]}`. "
+                    "Preserve its numeric value, width and signedness; do not change arithmetic "
+                    "or clamping bounds or substitute a different binary pattern merely to fix syntax. "
+                    "If the value does not fit that width, resolve its representation from Original "
+                    "specification rather than arbitrarily widening a public port.")
         details.append({"code": error["code"], "message": error["message"],
                         "source_sha256": digest, "source_spans": spans, "excerpts": excerpts,
                         "required_change": instruction,
