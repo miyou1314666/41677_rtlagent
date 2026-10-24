@@ -48,16 +48,19 @@ class FeedbackPackingTests(unittest.TestCase):
         self.assertIn("Warning 1", warnings)
 
     def test_long_overlapping_declarations_merge_without_repeating_code(self):
-        from agent.context.observation import _merge_source_regions
         source = "a" * 900
-        self.assertEqual(_merge_source_regions([(0, 700, 1), (0, 700, 2), (600, 900, 3)], source),
+        records = [{"source_spans": [{"start": start, "end": end}]}
+                   for start, end in ((0, 700), (0, 700), (600, 900))]
+        self.assertEqual(slang_feedback_excerpts(records, source, [[0], [1], [2]]),
                          [([1, 2, 3], source)])
 
     def test_range_ending_at_next_line_does_not_include_that_line(self):
-        from agent.context.observation import _slang_source_spans
         source = "a = b;\nc = d;\n"
         record = self.located_error(source, "a = b;", ranges=[{"start": 0, "end": 7}])
-        self.assertEqual(_slang_source_spans(record, source), [(0, 6)])
+        regions = []
+        text = slang_feedback_text([record], source=source, regions=regions)
+        self.assertIn("cannot select range", text)
+        self.assertEqual([(start, end) for start, end, *_ in regions], [(0, 6)])
 
     def located_error(self, source, line, **changes):
         return {"code": "DiagCode(RangeOOB)", "severity": "error",
