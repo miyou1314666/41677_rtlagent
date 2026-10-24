@@ -95,10 +95,13 @@ def check_source(source: Path, *, top: str, timeout: float, python: str) -> Tool
                            "Keep clocked, reset-dependent or state-holding logic in its process and correct "
                            "the target declaration. Use the port names, widths and behavior required by Original specification.")
         elif error["code"] == "DiagCode(UndeclaredIdentifier)":
-            instruction = ("Check the reported name against the specified ports and existing declarations. "
+            instruction = ("Check the reported name against the ports in Original specification and "
+                           "the declarations in Current source. "
                            "Correct misspelled references to existing objects. For a genuinely missing object, "
-                           "add its declaration, width, type and driver as required by the specification and logic. "
-                           "Do not invent an input or substitute a constant to silence the error.")
+                           "add a declaration only "
+                           "when the specification and existing logic require a distinct object; determine "
+                           "its width, type and driver from those requirements. Do not invent a new input "
+                           "or replace the identifier with a constant to silence this error.")
         details.append({"code": error["code"], "message": error["message"],
                         "source_sha256": digest, "source_spans": spans, "excerpts": excerpts,
                         "required_change": instruction,
