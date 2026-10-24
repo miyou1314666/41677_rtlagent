@@ -134,10 +134,12 @@ class SkillSwitchTests(unittest.TestCase):
             limits=Limits(rounds=2), skills_enabled=False)
         self.assertEqual(len(model.contexts), 2)
         self.assertEqual(output.read("solution.v"), "")
-        result, output, model, _, _ = self.run_solve(
-            [fixtures.GOOD], [ToolResult("unavailable", "missing tool")], skills_enabled=False)
+        result, output, model, calls, _ = self.run_solve(
+            [fixtures.GOOD], [ToolResult("unavailable", "missing tool") for _ in range(2)],
+            skills_enabled=False)
         self.assertEqual(output.read("solution.v"), "")
         self.assertEqual(len(model.contexts), 1)
+        self.assertEqual(len(calls), 2)
         self.assertEqual(result["verification"], "unavailable")
 
     def test_enabled_retains_knowledge_failure_gate(self):

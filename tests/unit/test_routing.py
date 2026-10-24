@@ -86,7 +86,7 @@ class RoutingTests(unittest.TestCase):
                  ["static_check", "error_memory_retrieval", "candidate_repair",
                   "static_check", "vivado_verification"], 2,
                  ["candidate_selection", "experience_extraction"]),
-                ([GOOD], [ToolResult("unavailable", "missing backend")],
+                ([GOOD], [ToolResult("unavailable", "missing backend") for _ in range(2)],
                  ["static_check", "vivado_verification"], None, ["candidate_selection"]),
                 ([ModelError("mock failure")], [], [], None, ["candidate_selection"])):
             with self.subTest(selected=selected, middle=middle):
