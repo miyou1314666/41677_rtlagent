@@ -66,7 +66,7 @@ class RuntimeTests(unittest.TestCase):
     def test_warning_review_once_retains_passed_parent_and_ordinary_warnings_do_not_trigger(self):
         for code in ("DiagCode(ConstantConversion)", "DiagCode(VectorLiteralOverflow)",
                      "DiagCode(CaseOutsideRange)", "DiagCode(CaseTypeMismatch)",
-                     "DiagCode(ArithOpMismatch)"):
+                     "DiagCode(ArithOpMismatch)", "DiagCode(WidthTruncate)"):
             with self.subTest(code=code):
                 self.check_warning_review_lifecycle(code)
 
@@ -99,7 +99,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(result["selected_attempt"], 1)
             self.assertEqual(len(model.contexts), 2)
             self.assertEqual(len(calls), 1)
-        for code, limits in (("DiagCode(WidthTruncate)", None),
+        for code, limits in (("DiagCode(WidthExpand)", None),
                              (warning_code, Limits(rounds=1)),
                              (warning_code,
                               Limits(deadline_s=360, repair_verification_reserve_s=360))):

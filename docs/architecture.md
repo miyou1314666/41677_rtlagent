@@ -94,7 +94,8 @@ slang 完成且无错误后继续原有题目要求检查和 Vivado 验证。原
 Vivado observation 携带同一候选的 `source_diagnostics`，供上下文层展示辅助警告，不参与失败阶段判定。
 普通警告不单独触发修复；预算不足时先逐条省略辅助警告并记录数量，再裁剪其他上下文。完整报告仍归档。
 静态检查与 Vivado 均通过后，求解器对 `ConstantConversion`、`VectorLiteralOverflow`、`BitwiseOpParentheses`、
-`CaseDup`、`CaseOutsideRange`、`CaseTypeMismatch`、`ArithOpMismatch`、`UnassignedVariable`、`UndrivenPort` 最多触发一次 warning 复核，消耗现有轮次，
+`CaseDup`、`CaseOutsideRange`、`CaseTypeMismatch`、`ArithOpMismatch`、`WidthTruncate`、`UnassignedVariable`、`UndrivenPort`
+最多触发一次 warning 复核，消耗现有轮次，
 并沿用生成及验证时间预算。诊断保持 warning，验证结果保持 passed；归档记录触发类别。
 复核输入保留命中类别的原生诊断，要求结合题意判断是否修改；预算不足时先移除可选上下文，
 再逐条省略完整复核警告，至少保留一条，并记录省略数量。
@@ -104,6 +105,8 @@ Vivado observation 携带同一候选的 `source_diagnostics`，供上下文层�
 不预设告警必定错误或固定修改答案；无关 RTL 保持不变，符合题意的告警允许原样返回。
 混合类型算术复核还核对负数、零、正数的数学含义；幅值舍入后的负号恢复应核对算术取负，
 不把减符号位偏置当成取负，也不把有意且正确的混合类型一律改写。
+位宽截断复核核对操作数、拼接和目标位宽，并追踪高位与已接收字段经过后续更新后的去向；
+仅修正违反题意的字段丢失，允许保留有意截断，不把 warning 升格为编译错误或擅自扩宽端口。
 已有语义检查链还检查一种窄范围分字段累积矛盾：题意明确命名 3..8 字段的输出字、
 逐次 append 具名输入，源码为单一时钟过程与单个封闭累积寄存器，首字段放在高位。
 仅当所有写入/发布均已识别，且证明每次覆盖低字段又不在发布中使用它，或下一次左移

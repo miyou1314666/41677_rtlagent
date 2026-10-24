@@ -40,6 +40,12 @@ WARNING_REVIEW_GUIDANCE = MappingProxyType({
         "rounding, restore a negative result by arithmetic negation, not by subtracting a "
         "sign-bit bias. Keep intentionally mixed types unchanged when they implement the "
         "specified range and encoding; do not widen public ports merely to remove a warning."),
+    "DiagCode(WidthTruncate)": (
+        "Count operand, concatenation and destination widths. Trace discarded high bits and "
+        "each accepted field through successive updates to the required published output, "
+        "including hold, cancel and restart conditions. Correct only demonstrated loss of "
+        "required bits or fields. Keep intentional truncation unchanged; preserve required "
+        "widths, reset, priority and timing, and do not widen public ports merely to silence the warning."),
     "DiagCode(UnassignedVariable)": (
         "Find the flagged variable's declaration, reads and intended assignments. "
         "If required behavior depends on it, implement that behavior with the specified reset and hold conditions. "
