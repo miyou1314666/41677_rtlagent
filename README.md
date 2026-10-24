@@ -60,7 +60,7 @@ python -m pip install -r requirements.txt
 | `AGENT_INITIAL_OUTPUT_TOKENS` | 首轮正文预留，默认8192 token |
 | `AGENT_REPAIR_OUTPUT_GROWTH`、`AGENT_REPAIR_OUTPUT_MARGIN` | 修复正文预留：当前完整代码token × 1.25＋512，向上取整 |
 | `AGENT_DECODE_TOKENS_PER_S`、`AGENT_PREFILL_ALLOWANCE_S` | 初始50 token/秒，后续按本题已完成调用的总生成token/总调用耗时更新；额外输入处理预留0秒 |
-| `AGENT_MAX_TOKENS`、`AGENT_INITIAL_TIMEOUT_S` | 仅在关闭动态预算时限制总输出和首轮时长 |
+| `AGENT_MAX_TOKENS`、`AGENT_INITIAL_TIMEOUT_S` | 仅在关闭动态预算时限制总输出和首轮时长；首轮额外上限默认0，不恢复540秒限制 |
 | `AGENT_VERIFICATION_RESERVE_S`、`AGENT_VERIFICATION_TIMEOUT_S` | 模型后检查估计71秒；Vivado超时默认0，使用剩余工作时间，保留5秒提交 |
 
 CLI、HTTP worker 和容器共用 `agent/config.py` 的启动解析：**显式环境变量优先，
@@ -71,6 +71,11 @@ Skill 默认开启。Agent 执行 slang、接口检查和 DUT 的 Vivado 编译�
 已耗时间由截止时钟扣除，不再重复扣初始化预留。思考额度每轮动态计算，最多16384 token，
 低于 `min_thinking_budget_tokens` 时跳过调用并选择已有候选；下限在 `agent/solver/runtime.py` 的 `Limits` 中统一赋值1024，调整该值即可。显式关闭思考时不应用下限。旧20480总输出和阶段时限不参与动态计算。算法与参数见[模型调用资源分配](docs/模型调用资源分配算法.md)，
 旧部署测速记录见[生成预算](docs/generation-budget.md)。云端服务配置保持原样。
+
+2026-10-24 曾按归档恢复 hard30 首次完整对照的运行快照（历史 Off 18.0/30、On 22.1/30），
+随后按要求合入 `feat/rtl-agent-integration` 的动态预算、RTL提取和诊断反馈更新。
+当前工作树不再等同于该历史快照；既有实验归档不变，历史得分不代表整合后的代码成绩。
+后续公开需求自检等独立工程试验没有因此恢复；模型、预算与采样仍以各轮冻结配置为准。
 
 端点、模型、思考和采样由每次运行配置选择。历史 Qwen3-14B 思考测试使用
 `temperature=0.6`、`top_p=0.95`、`top_k=20`、`min_p=0`；这些是历史实验的显式设置。

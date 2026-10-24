@@ -10,22 +10,25 @@
 
 静态通过的候选 + 验证计划 → VerificationObservation（工具结果）→ 选择或错误检索。
 
-- DUT-only 记录 preflight、compile、elaborate、synthesize；接口诊断计划止于 elaborate。
+- 当前比赛路径为DUT-only，记录preflight、compile、elaborate、synthesize；接口诊断计划止于elaborate，不生成或执行自测台。
 - 诊断保留当前工具实际提供的阶段、代码、位置及期望/实际值；缺失字段保持为空。
-- 当前计划不记录 XDC/时钟：DUT-only 仅按端口名加 5 ns。
+- 当前计划不记录 XDC/时钟；DUT-only仅对clk/clock端口添加5ns时钟，不读取任务XDC。
+- 后续公开需求自检试验已随版本回退移出，本次整合未恢复该能力。
 
 ## 当前实现与接入待办
 
 代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。
+以下按2026-10-24整合后的当前代码核对；历史hard30快照和后续独立工程试验不作为当前能力合同。
 
-- `candidate.py` 的 DUT-only 路径运行预检、xvlog、xelab、综合。
-- 候选验证默认 Vivado 2026.1、器件 xczu3eg-sbva484-1-e。
-- DUT-only 仅对 clk/clock 端口添加 5 ns 时钟，不接收任务 XDC。
-- 验证计划尚未完整记录语言、实际版本、器件和 XDC。
-- 诊断保留工具实际提供的内容；当前 established 只在整体通过时填写，未执行阶段不补造通过记录。
+- `agent/tools/vivado/candidate.py`执行DUT的预检、编译、展开及综合，不运行功能仿真。
+- 默认Vivado 2026.1、器件xczu3eg-sbva484-1-e。
+- 验证计划绑定候选哈希、验证器身份、顶层、阶段、锁存器策略及剩余时限；
+  尚未完整记录语言、实际版本、器件、时钟或XDC；测试台字段为空。
+- 工具报告与源码哈希不一致或缺少计划所需成功阶段时，不能接受为passed。
+- Observation保留实际执行的阶段，未执行的后续阶段不补not_run；缺失诊断字段保持为空。
 
-主 Skill 描述当前候选验证路径，明确计划不完整冻结语言、Vivado 版本、器件、时钟或 XDC；
-DUT-only 的 5 ns 名称约束、未执行阶段不补 `not_run` 等限制均写入当前合同。
+实际Vivado版本、器件和执行日志以工具报告为准。DUT-only通过不证明功能正确或官方L2/L3；
+解题结束后的独立冻结裁判仍是逐题等级来源，不属于比赛求解上下文。
 
 详细规则：[evidence.md](../../skill/rtl-vivado-verification/references/evidence.md)、[handoff.md](../../skill/rtl-vivado-verification/references/handoff.md)。
 
