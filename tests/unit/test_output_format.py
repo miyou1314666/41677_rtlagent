@@ -18,6 +18,20 @@ NUMBERING_RULE = ("- Current source uses 'line | code' for diagnostic references
 
 
 class OutputFormatTests(unittest.TestCase):
+    def test_sample_edge_contract_is_shared_without_changing_full_source_format(self):
+        sections = []
+        for skills in ("", "Preserve the specified latency."):
+            for repair in (False, True):
+                request = self.request(stage_instructions=skills, repair_response=repair)
+                system = request.messages[0]["content"]
+                self.assertIn("sampling edge n, not n+1", system)
+                self.assertIn("align data, valid and bubbles", system)
+                self.assertIn("Trace fields across updates to required outputs or discard", system)
+                self.assertIn(SPEC, request.messages[1]["content"])
+                sections.append(next(s["sha256"] for s in request.manifest["sections"]
+                                     if s["name"] == "system_policy"))
+        self.assertEqual(len(set(sections)), 1)
+
     def request(self, *, stage_instructions="", max_chars=20_000, **options):
         return build_messages(
             SPEC, INTERFACE, PARENT if options.get("repair_response") else "",
