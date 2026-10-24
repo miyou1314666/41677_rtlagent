@@ -2627,6 +2627,56 @@ def check_uncommitted_next_state(code: str, features=()) -> ToolResult | None:
          "location": {"file": "candidate.sv", "line": line}})
 
 
+def check_required_pulse_activity(code: str, prompt: str, top: str,
+                                  features=()) -> ToolResult | None:
+    """Reject explicitly named default-zero pulses with only zero/hold writers."""
+    if "sequential" not in set(features or ()):
+        return None
+    text = " ".join(prompt.split())
+    if re.search(r"\b(?:modes?|optional)\b", text, re.I):
+        return None
+    ports = module_ports(code, top)
+    if ports is None:
+        return None
+    names = {match[1] for match in re.finditer(r"\bpulses?\s+(" + IDENT + r")\b", text, re.I)
+             if match[1] in ports and ports[match[1]].direction == "output" and ports[match[1]].width == 1
+             and _affirmed(text, r"\bpulses?\s+" + re.escape(match[1]) + r"\b")
+             and _affirmed(text, r"\b" + re.escape(match[1]) + r"\s+defaults\s+to\s+(?:zero|0)\b")}
+    if not names or re.search(r"\binitial\b", code_tokens(code)):
+        return None
+    view = _process_view(code, top)
+    if view is None:
+        return None
+    clean, _, header, leaves = view
+    event = re.fullmatch(r"\s*always(?:_ff)?\s*@\s*\(\s*(?:posedge|negedge)\s+("
+                         + IDENT + r")\s*\)\s*begin\s*", header)
+    if (event is None or event[1] not in ports or ports[event[1]].direction != "input"
+            or ports[event[1]].width != 1):
+        return None
+    zero = re.compile(r"(?:0|'0|\d+\s*'\s*[sS]?\s*[bBoOdDhH]\s*0+(?:_0+)*)")
+    failures = []
+    for name in sorted(names):
+        writes = [item for _, assignments in leaves for item in assignments
+                  if re.search(r"\b" + re.escape(name) + r"\b", item[0])]
+        if (not writes or any(lhs != name or op != "<=" or
+                              (rhs.strip() != name and not zero.fullmatch(rhs.strip()))
+                              for lhs, op, rhs, _ in writes)):
+            continue
+        resets = [position for _, _, rhs, position in writes if zero.fullmatch(rhs.strip())]
+        if resets:
+            failures.append((name, min(resets)))
+    if not failures:
+        return ToolResult("passed", "No proven zero-only owner of an explicitly required pulse")
+    return _failure(clean, min(position for _, position in failures),
+                    "FODEX-STATIC-UNASSERTED-PULSE-001",
+                    "The named default-zero pulse output(s) "
+                    + ", ".join(f"`{name}`" for name, _ in failures)
+                    + " are only assigned zero or their own held value in the sole supported clocked owner; "
+                    "the required assertion cannot appear from the cleared state. Implement the specified "
+                    "completion assertion while preserving default clear, reset, priority and payload behavior. "
+                    "Do not add ports or weaken the required completion condition.")
+
+
 def check_one_cycle_done_pulse_clear(code: str, prompt: str,
                                      top: str) -> ToolResult | None:
     """Reject two proven ways an explicitly one-cycle done pulse cannot behave."""

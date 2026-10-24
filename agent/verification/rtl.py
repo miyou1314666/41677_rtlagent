@@ -39,6 +39,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=(), source_re
          rtl.check_uncommitted_next_state(code, features)),
         ("one_cycle_done_pulse_clear",
          rtl.check_one_cycle_done_pulse_clear(code, prompt, top)),
+        ("required_pulse_activity",
+         rtl.check_required_pulse_activity(code, prompt, top, features)),
         ("handshake_timeout_progress",
          rtl.check_handshake_timeout_progress(code, prompt, top)),
         ("handshake_timeout_busy_hold",
