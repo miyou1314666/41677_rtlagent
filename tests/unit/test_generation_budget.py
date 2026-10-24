@@ -17,6 +17,12 @@ from agent.verification.base import ToolResult
 from tests.unit import test_runtime as fixture
 
 
+def fixture_context_headroom(messages):
+    """Independent byte-fallback oracle for this tokenizer-free fixture."""
+    return 32768 - sum(len(message['content'].encode('utf-8')) + 128
+                       for message in messages)
+
+
 class GenerationBudgetTests(unittest.TestCase):
     def test_context_assembly_time_does_not_extend_model_phase(self):
         clock, requests = [100.0], []
@@ -54,11 +60,11 @@ class GenerationBudgetTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), \
                 patch('agent.solver.runtime.time.monotonic', side_effect=lambda: clock[0]), \
                 patch.object(fixture.SequenceModel, 'complete', call):
-            result, _, _, checks, _ = runner.run_solve(
+            result, _, model, checks, _ = runner.run_solve(
                 [fixture.GOOD], [ToolResult('passed', 'checked')], limits=limits_from_env())
         self.assertEqual(len(requests), 1)
         self.assertEqual(requests[0]['timeout'], 895)
-        self.assertEqual(requests[0]['max_tokens'], 27036)
+        self.assertEqual(requests[0]['max_tokens'], fixture_context_headroom(model.contexts[0]))
         self.assertEqual(requests[0]['thinking_budget'], 16384)
         self.assertEqual(checks, [fixture.GOOD])
         self.assertEqual(result['stop_reason'], 'checks_passed')
@@ -111,7 +117,7 @@ class GenerationBudgetTests(unittest.TestCase):
                 patch('agent.solver.runtime.time.monotonic', side_effect=lambda: clock[0]), \
                 patch.object(fixture.SequenceModel, 'complete', call):
             limits = limits_from_env()
-            result, root, _, _, trace = runner.run_solve(
+            result, root, model, _, trace = runner.run_solve(
                 [fixture.BAD, fixture.GOOD], [ToolResult('passed', 'checked')], limits=limits)
         self.assertEqual([r['timeout'] for r in requests], [895, 395])
         for number, request in enumerate(requests, 1):
@@ -121,12 +127,13 @@ class GenerationBudgetTests(unittest.TestCase):
         self.assertEqual(record['context_manifest']['generation_budget']['estimated_generation_tokens'], (395 - 71) * 50)
         self.assertEqual(result['stop_reason'], 'checks_passed')
         first = json.loads((Path(result['archive']) / 'calls/001.json').read_text())
-        self.assertEqual(first['max_tokens'], 27036)
+        first_headroom = fixture_context_headroom(model.contexts[0])
+        self.assertEqual(first['max_tokens'], first_headroom)
         plan = json.loads((Path(result['archive']) /
                            'attempts/attempt_002/verification-plan.json').read_text())
         self.assertEqual(plan['total_timeout'], 375)
         self.assertEqual(next(row['max_tokens'] for row in trace
-                              if row['tool'] == 'llm' and row['event'] == 'result'), 27036)
+                              if row['tool'] == 'llm' and row['event'] == 'result'), first_headroom)
 
     def test_initial_format_retries_share_the_same_phase_deadline(self):
         clock = [100.0]
@@ -211,9 +218,11 @@ class GenerationBudgetTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), \
                 patch('agent.solver.runtime.time.monotonic', return_value=100), \
                 patch.object(fixture.SequenceModel, 'complete', call):
-            runner.run_solve([fixture.GOOD], [ToolResult('passed', 'checked')],
-                             limits=limits_from_env(), hard_deadline=550)
-        self.assertEqual((requests[0]['timeout'], requests[0]['max_tokens']), (445, 27036))
+            _, _, model, _, _ = runner.run_solve(
+                [fixture.GOOD], [ToolResult('passed', 'checked')],
+                limits=limits_from_env(), hard_deadline=550)
+        self.assertEqual((requests[0]['timeout'], requests[0]['max_tokens']),
+                         (445, fixture_context_headroom(model.contexts[0])))
 
     def test_output_allowance_obeys_time_context_and_explicit_maximum(self):
         limits = Limits(max_tokens=20480, decode_tokens_per_s=28,
