@@ -353,47 +353,6 @@ class RunArtifactsTests(unittest.TestCase):
             self.assertEqual(record["verification_status"], "unverified")
             self.assertEqual(record["static_status"], "not_run")
 
-    def test_testbench_can_be_frozen_once_after_static_and_before_verification(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            rtl = root / "design.sv"
-            tb = root / "tb_design.sv"
-            rtl.write_text("module design; endmodule\n", encoding="utf-8")
-            tb.write_text("module tb_design; endmodule\n", encoding="utf-8")
-            archive = RunArtifacts(root / "runs", "late_testbench", {"problem": "A requirement"})
-            attempt = archive.add_attempt(rtl=[rtl])
-            candidate_hash = archive.summary["attempts"][0]["candidate_hash"]
-            archive.add_static_observation(attempt, {
-                "attempt_id": "attempt_001", "candidate_hash": "sha256:" + candidate_hash,
-                "status": "passed",
-            })
-
-            archive.add_testbench_inputs(attempt, [tb], testbench_origin="model")
-
-            record = archive.summary["attempts"][0]
-            self.assertEqual(record["candidate_hash"], candidate_hash)
-            self.assertEqual([item["role"] for item in record["inputs"]], ["rtl", "tb"])
-            self.assertEqual(record["inputs"][1]["origin"], "model")
-            archive.validate_stage_evidence(attempt)
-            handoff = json.loads((archive.path /
-                                  "attempts/attempt_001/candidate-attempt.json").read_text())
-            self.assertEqual(handoff["sources"], record["inputs"])
-            with self.assertRaisesRegex(ValueError, "already has frozen"):
-                archive.add_testbench_inputs(attempt, [tb], testbench_origin="model")
-
-    def test_testbench_cannot_be_frozen_without_passing_static_observation(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            rtl = root / "design.sv"
-            tb = root / "tb_design.sv"
-            rtl.write_text("module design; endmodule\n", encoding="utf-8")
-            tb.write_text("module tb_design; endmodule\n", encoding="utf-8")
-            archive = RunArtifacts(root / "runs", "early_testbench", {"problem": "A requirement"})
-            attempt = archive.add_attempt(rtl=[rtl])
-
-            with self.assertRaisesRegex(ValueError, "static_observation"):
-                archive.add_testbench_inputs(attempt, [tb], testbench_origin="model")
-
     def test_changed_verification_evidence_cannot_be_selected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -111,6 +111,58 @@
         "policy_version": "runtime-experience-policy-v1",
         "evaluation_ref": "runs/self_authored_vector_logic_20261003/review/prepublication-evaluation.json"
       }
+    },
+    {
+      "id": "accepted-event-terminal-update",
+      "kind": "design_pattern",
+      "trust_state": "promoted",
+      "features": [
+        "sequential"
+      ],
+      "preconditions": [
+        "sequential"
+      ],
+      "applicability": [
+        "The specification defines an update on accepted events and a terminal event that advances a phase or completes a transaction."
+      ],
+      "design_decision": "Identify updates required on each accepted event. Execute those updates in the accepted-event branch before choosing between continuation and completion. The event that ends a phase or transaction still performs those updates unless the specification explicitly says otherwise.",
+      "rationale": "Placing a shared update only in the continuation branch omits the final event.",
+      "invariants": [
+        "For an acknowledgement-driven checksum, update the checksum on the final acknowledgement as well as earlier acknowledgements when the specification requires both.",
+        "Keep event-wide updates separate from updates that occur only on continuation or completion."
+      ],
+      "alternatives": [],
+      "tradeoffs": [],
+      "avoid_when": [
+        "The update is specified only at completion, only before completion, or the terminal event explicitly has different update semantics."
+      ],
+      "limitations": [
+        "Validated on one acknowledged-sequencer task; other event types have not been independently evaluated."
+      ],
+      "verification_scope": [
+        "compile",
+        "elaborate",
+        "simulate",
+        "synthesize"
+      ],
+      "required_patterns": [
+        "\\b(?:ack|acknowledgement|acknowledgment|accepted\\s+(?:event|sample|transfer))\\b[^.;!?]{0,100}\\b(?:rotates?|updates?|accumulates?|increments?|xor)\\b",
+        "\\b(?:quota|complet\\w*|final\\s+(?:ack|event|sample|transfer)|last\\s+(?:phase|event|sample|transfer))\\b"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:1a384a48046afd1c9c3ceb048d34cec65b6196e3334ca27a9d994cbc7c82c1ac"
+        ],
+        "evidence_refs": [
+          "dataset:web_candidate/test/02/results/data/retests/B-024/data/results/Prob024.independent.json",
+          "dataset:web_candidate/test/02/results/data/retests/B-024/data/runs/Prob024/agent/solution.v"
+        ]
+      },
+      "promotion": {
+        "reviewer": "user-authorized-codex-curator",
+        "policy_version": "runtime-experience-policy-v1",
+        "evaluation_ref": "docs/experience-reviews/accepted-event-terminal-update.json"
+      }
     }
   ]
 }

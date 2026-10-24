@@ -431,46 +431,30 @@ end
 
 ### serial_transmitter
 
-For the captured, one-bit-per-clock LSB-first transmitter whose accepting start
-immediately presents input bit zero, use one clocked owner for the public `tx`,
-`busy`, `done_pulse`, captured word and a next-bit index. Do not create an FSM,
-public-output mirrors or a second bit counter. Adapt signal names, widths and
-reset timing to the specification. The index must represent the data width as
-well as every bit index (four bits for an eight-bit word).
+Derive frame fields, lengths and transmission order from the specification.
+Map each transmitted position to its field and bit. Derive termination from
+the required length or end condition.
 
-The following recipe assumes idle-high tx, busy ignoring start, and completion
-after the last bit occupies a full cycle. Do not impose these choices on a task
-with different idle level, framing, bit order or accepting-edge behavior.
+Define state and input conditions for request acceptance, input consumption
+and bit emission. Identify events that may occur on the same edge. Sample each
+input on its specified event.
 
-Inside the non-reset arm, default `done_pulse <= 0` before all branches. Use this
-complete branch structure, replacing WIDTH with the actual word width:
+Give each counter one meaning and size it for every reachable value, including
+a stored terminal count. Distinguish current and next values in comparisons.
 
-```systemverilog
-if (!busy) begin
-    tx <= 1'b1;
-    if (start) begin
-        captured_data <= data;
-        tx <= data[0];
-        next_bit <= 1;
-        busy <= 1'b1;
-    end
-end else if (next_bit == WIDTH) begin
-    tx <= 1'b1;
-    busy <= 1'b0;
-    done_pulse <= 1'b1;
-end else begin
-    tx <= captured_data[next_bit];
-    next_bit <= next_bit + 1'b1;
-end
-```
+Scope each hold or stall to its specified states and signals. Preserve each
+signal's update condition when combining branches. Resolve simultaneous writes
+to the same signal by the specified priority; preserve independent updates.
 
-Reset tx high and busy/done low when specified; initialize private state in the
-same owner. Start launches the live input bit, since the captured register still
-contains old data on that edge. When the next-bit index starts at one, select
-`captured_data[next_bit]`, never `[next_bit - 1]`: bit zero has already occupied
-its full cycle. Ignore start throughout busy and complete on the edge after the
-last bit's full cycle. In repair, replace the entire diagnosed bit-progression
-anti-pattern with this structure while preserving the original contract.
+For packed frames, size each concatenation operand and verify the total width.
+Use a one-bit expression or signal for each parity bit.
+
+Clear pulses on their specified clearing edges. Assert each pulse on its
+enabled event according to the specified priority.
+
+Check simultaneous controls at acceptance, first emission, field transitions
+and completion. Verify the resulting output values, final-bit duration and
+post-transfer behavior.
 
 ### handshake_timeout
 

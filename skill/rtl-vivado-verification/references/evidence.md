@@ -27,7 +27,6 @@ module or signal, and trustworthy source locations.
 | --- | --- |
 | Unsupported syntax or invalid declaration in DUT source | Candidate source, subject to configured language support |
 | Unresolved DUT helper or wrong instance port | Candidate hierarchy and public interface |
-| Error located in the frozen testbench | Testbench review with source-role evidence |
 | Expected/actual mismatch from an executed assertion | Requirement, stimulus, sample time and DUT behavior |
 | Missing executable or unsupported target installation | Tool or environment |
 | License checkout denied | License |

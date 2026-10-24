@@ -466,7 +466,6 @@ def main(argv=None) -> int:
         "llm_base_url": environment['LLM_BASE_URL'],
         "windows_vivado_root": os.environ.get("FODEX_WINDOWS_VIVADO_ROOT"),
         "part": args.part, "top": args.top, "tb_top": args.tb_top,
-        "selftest": "removed",
         "solve_timeout_s": args.solve_timeout, "stage_timeout_s": args.stage_timeout,
         "total_timeout_s": args.total_timeout,
     }, ensure_ascii=False, indent=2))

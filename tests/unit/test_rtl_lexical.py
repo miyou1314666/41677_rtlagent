@@ -3,8 +3,7 @@
 import unittest
 
 from agent.tools.rtl import check_interface, check_standalone, code_tokens
-from agent.solver.candidates import extract_rtl
-from agent.verification.rtl import complete_module_text
+from agent.solver.candidates import extract_candidate
 
 
 INTERFACE = "module TopModule(input a, output y);"
@@ -35,16 +34,14 @@ class LexicalBoundaryTests(unittest.TestCase):
     def test_comments_and_strings_do_not_change_module_balance(self):
         code = (INTERFACE + '\n localparam NOTE = "module Helper(); // endmodule";\n'
                 ' assign y=a; /* module phantom; */ endmodule\n')
-        self.assertTrue(complete_module_text(code))
-        self.assertEqual(extract_rtl('```verilog\n' + code + '```'), code)
+        self.assertEqual(extract_candidate('```verilog\n' + code + '```').source, code)
         incomplete = INTERFACE + ' localparam NOTE = "endmodule";'
-        self.assertFalse(complete_module_text(incomplete))
-        self.assertEqual(extract_rtl('```verilog\n' + incomplete + '\n```'), '')
+        self.assertEqual(extract_candidate('```verilog\n' + incomplete + '\n```').source, '')
 
     def test_escaped_identifiers_are_not_keywords_or_operations(self):
         code = (INTERFACE + '\n wire \\endmodule ; wire \\$fopen ; '
                 'wire \\a//b ; assign y=a; endmodule')
-        self.assertTrue(complete_module_text(code))
+        self.assertEqual(extract_candidate(code).source, code + '\n')
         self.assertEqual(check_standalone(code).status, 'passed')
         # A comment marker inside an escaped identifier must not swallow code.
         self.assertEqual(check_standalone(code + '\nwire \\a//b ; $fopen("x");').status,

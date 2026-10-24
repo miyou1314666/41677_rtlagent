@@ -15,7 +15,7 @@ from tests.unit import test_runtime as fixtures
 
 class SkillSwitchTests(unittest.TestCase):
     def test_best_effort_default_and_explicit_strict_override_are_frozen_at_startup(self):
-        with patch.dict(os.environ, {"LLM_BACKEND": "mock", "AGENT_SELFTEST": "off"}, clear=True):
+        with patch.dict(os.environ, {"LLM_BACKEND": "mock"}, clear=True):
             default_runtime = bootstrap.build_runtime(Limits())
             self.assertTrue(default_runtime.allow_unverified)
             os.environ["AGENT_ALLOW_UNVERIFIED"] = "off"
@@ -52,7 +52,7 @@ class SkillSwitchTests(unittest.TestCase):
         direct = Runtime(runtime.model, runtime.verifier, Limits())
         self.assertTrue(direct.skills_enabled)
 
-    def test_candidate_generation_has_no_selftest_call_or_artifact_in_both_skill_modes(self):
+    def test_candidate_generation_uses_dut_stages_in_both_skill_modes(self):
         for enabled in (False, True):
             with self.subTest(skills=enabled):
                 result, _, model, calls, trace = self.run_solve(
@@ -62,11 +62,11 @@ class SkillSwitchTests(unittest.TestCase):
                 self.assertEqual(calls, [fixtures.GOOD])
                 self.assertEqual(result["verification"], "dut_checks_passed_function_unverified")
                 archive = Path(result["archive"])
-                self.assertFalse((archive / "selftest").exists())
                 plan = json.loads((archive / "attempts/attempt_001/verification-plan.json").read_text())
                 self.assertEqual(plan["stages"], ["preflight", "compile", "elaborate", "synthesize"])
-                self.assertIsNone(plan["testbench"])
-                self.assertFalse(any(row["tool"].startswith("selftest") for row in trace))
+                self.assertEqual(set(plan), {"schema_version", "attempt_id", "candidate_hash",
+                                             "verifier", "top", "stages", "allow_latches",
+                                             "total_timeout", "plan_id"})
 
     def test_invalid_mode_rejected_before_building_model(self):
         for value in ("", "false", "auto", "enabled"):

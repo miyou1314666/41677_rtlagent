@@ -376,7 +376,6 @@ class SkillAblationScriptTests(unittest.TestCase):
                 "tasks": {"set_sha256": "frozen-tasks"},
                 "model": {"name": "fixture"},
                 "budgets": {},
-                "selftest": "off",
                 "vivado": {},
                 "runtime": {},
             }

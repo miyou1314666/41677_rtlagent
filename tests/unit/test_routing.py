@@ -234,7 +234,8 @@ class RoutingTests(unittest.TestCase):
                 shutil.copytree(root / folder, target / folder,
                                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             (target / "tests/unit").mkdir(parents=True)
-            for name in ("tests/__init__.py", "tests/unit/__init__.py", "tests/unit/test_runtime.py"):
+            for name in ("tests/__init__.py", "tests/prompt_assertions.py",
+                         "tests/unit/__init__.py", "tests/unit/test_runtime.py"):
                 shutil.copy2(root / name, target / name)
             self.assertFalse((target / "docs").exists())
             env = {key: value for key, value in os.environ.items()

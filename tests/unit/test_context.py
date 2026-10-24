@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import unittest
 
+from tests.prompt_assertions import assert_numbered_source
+
 from agent.context.observation import (compare_repair_progress, model_additional_diagnostics,
                                        model_observation_view,
                                        model_previous_repair_view)
@@ -86,7 +88,11 @@ class PromptContextTests(unittest.TestCase):
         initial = build_messages(PROMPT, "", "", "", 20000)
         repair = build_messages(PROMPT, "", "module Demo; endmodule\n", "", 20000,
                                 repair_response=True)
-        self.assertEqual(initial.messages[0], repair.messages[0])
+        numbering_rule = ("- Current source uses 'line | code' for diagnostic references only. "
+                          "Return complete RTL without line numbers or these display prefixes.\n")
+        self.assertIn(numbering_rule, repair.messages[0]["content"])
+        self.assertEqual(initial.messages[0]["content"],
+                         repair.messages[0]["content"].replace(numbering_rule, ""))
         self.assertNotIn("```diff", repair.messages[0]["content"])
         self.assertNotIn("@@ -", repair.messages[0]["content"])
 
@@ -121,12 +127,12 @@ class PromptContextTests(unittest.TestCase):
                                     repair_response=True, observation=observation,
                                     stage_instructions=skill, response_feedback="hunk context mismatch")
             system, user = (m["content"] for m in bundle.messages)
-            self.assertIn("Correct the interface differences", user)
+            self.assertIn("Correct each interface difference", user)
             self.assertIn("was rejected and was not applied", user)
             self.assertIn("Use Current source as the repair base", user)
             self.assertLess(user.index("## Current source"), user.index("## Current check"))
             self.assertLess(user.index("## Current check"), user.index("## Task"))
-            self.assertEqual(user.count(parent), 1)
+            assert_numbered_source(self, user, parent)
             self.assertEqual(user.count("Missing output tick"), 1)
             self.assertIn("ONLY one complete verilog code fence", system)
             self.assertNotIn("--- previous.sv", system)
@@ -172,7 +178,7 @@ class PromptContextTests(unittest.TestCase):
                                     observation=current, repair_response=True)
             self.assertIn("resolve the primary error in Current check", bundle.messages[-1]["content"])
             self.assertNotIn("Start at line", bundle.messages[-1]["content"])
-            self.assertEqual(bundle.messages[-1]["content"].count(candidate), 1)
+            assert_numbered_source(self, bundle.messages[-1]["content"], candidate)
             self.assertIn(observation["diagnostic"]["summary"], bundle.messages[-1]["content"])
         for changes in ({"outcome": "unknown"}, {"outcome": "passed"},
                         {"cause": {"owner": "environment", "actionable": True}},
@@ -215,7 +221,9 @@ class PromptContextTests(unittest.TestCase):
                         self.assertIn("Use Message" if summary else "Use Codes", task)
                         self.assertIn("Leave declarations and statements unrelated to the reported error unchanged", task)
                         self.assertIn("clock edge, reset polarity and priority, branch order, operand widths", task)
-                        self.assertIn("Do not delete a required assignment or move it outside its process", task)
+                        self.assertIn("Restructure assignments when needed", task)
+                        self.assertIn("preserve their required update conditions and priority", task)
+                        self.assertNotIn("Do not delete a required assignment or move it outside its process", task)
                         self.assertNotIn("related declarations", task)
                         self.assertNotIn("type conversion", task)
                         self.assertNotIn("Start at line", task)
@@ -224,7 +232,7 @@ class PromptContextTests(unittest.TestCase):
                         self.assertNotIn("- File:", content)
                         if summary:
                             self.assertEqual(content.count(summary), 1)
-                        self.assertEqual(content.count(parent), 1)
+                        assert_numbered_source(self, content, parent)
                         self.assertIn(PROMPT, content)
                         self.assertEqual(json.dumps(observation, sort_keys=True), before)
 
@@ -315,7 +323,7 @@ class PromptContextTests(unittest.TestCase):
         self.assertEqual(main["requirement_ids"], ["R2"])
         bundle = build_messages(PROMPT, "", "module Demo; endmodule\n", "", 20000,
                                 observation=observation, repair_response=True)
-        self.assertNotIn("Correct the interface differences", bundle.messages[-1]["content"])
+        self.assertNotIn("Correct each interface difference", bundle.messages[-1]["content"])
         extra = self.additional_payload(bundle)["diagnostics"]
         self.assertEqual(len(extra), 1)
         self.assertEqual(extra[0]["message"], "Missing port y")
@@ -487,7 +495,6 @@ class PromptContextTests(unittest.TestCase):
                    {"producer": {}}, {"producer": {"tool": "vivado", "version": "unknown"}},
                    {"producer": {"tool": "vivado", "version": "2025.1"}},
                    {"purpose": "interface_diagnostics"},
-                   {"scope": {"testbench_origin": "generated"}},
                    {"diagnostic": {}}, {"stages": []})
         for change in changes:
             with self.subTest(change=change):

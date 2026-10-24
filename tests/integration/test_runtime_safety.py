@@ -126,12 +126,13 @@ class ToolFailureRepairTests(unittest.TestCase):
                     self.assertEqual(result["selected_attempt"], 2)
                     self.assertEqual((root / "solution.v").read_text(encoding="utf-8"), repaired)
                     sent = "\n".join(message["content"] for message in model.contexts[1])
-                    visible_diagnostic = diagnostic.rsplit(" [solution.sv:", 1)[0]
+                    severity, message = diagnostic.rsplit(" [solution.sv:", 1)[0].split(": ", 1)
+                    visible_diagnostic = f"#### {severity.capitalize()} 1: {message}"
                     self.assertIn(visible_diagnostic, sent)
                     self.assertNotIn("[solution.sv:", sent)
                     self.assertIn(diagnostic, outcomes[0].evidence["report"]["diagnostic"]["primary"]["summary"])
                     check = sent.split("## Current check (data)\n", 1)[1].split("## Current source", 1)[0]
-                    self.assertIn("- Message: " + visible_diagnostic, check.splitlines())
+                    self.assertTrue(any(line.endswith(visible_diagnostic) for line in check.splitlines()))
                     self.assertTrue(any(row.get("stage") == "rtl-candidate-repair"
                                         for row in trace if row.get("tool") == "llm"))
 
@@ -258,7 +259,7 @@ class ToolFailureRepairTests(unittest.TestCase):
                         self.assertEqual((root / "solution.v").read_text(), repaired)
                         sent = "\n".join(message["content"] for message in model.contexts[1])
                         check = sent.split("## Current check (data)\n", 1)[1].split("## Current source", 1)[0]
-                        self.assertIn("- Message: " + cause, check.splitlines())
+                        self.assertTrue(any(line.endswith(cause) for line in check.splitlines()))
                     else:
                         self.assertEqual(result["verification"], "unknown")
                         self.assertEqual(result["selected_attempt"], 1)

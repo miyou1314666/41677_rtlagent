@@ -434,7 +434,7 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 measured[name]["observation_projection_saved_chars"] = (
                     legacy_total - bundle.manifest["total_chars"])
             self.assertLessEqual(bundle.manifest["total_chars"], 8_000)
-        expected = json.loads((ROOT / "tests/fixtures/model_skill_projection.json").read_text())
+        expected = json.loads((ROOT / "tests/fixtures/model_skill_projection.json").read_text(encoding="utf-8"))
         self.assertEqual(measured, expected["skills"])
 
     def test_wrong_audience_cannot_enter_runtime_context(self):
@@ -489,11 +489,9 @@ class StructuredStageTests(unittest.TestCase):
                 self.assertEqual(observation["cause"]["owner"], "cancellation")
                 self.assertFalse(observation["cause"]["actionable"])
 
-    def test_environment_and_testbench_failures_remain_nonrepairable(self):
+    def test_environment_failures_remain_nonrepairable(self):
         cases = [(ToolResult("unavailable", "License checkout failed"), "license"),
-                 (ToolResult("unavailable", "No complete native Vivado installation"), "environment"),
-                 (ToolResult("unknown", "Frozen testbench needs review; RTL repair stopped. "
-                             "ERROR: [VRFC 10-4982] syntax error"), "testbench")]
+                 (ToolResult("unavailable", "No complete native Vivado installation"), "environment")]
         for result, owner in cases:
             with self.subTest(owner=owner):
                 observation = verification_observation("attempt_001", "a" * 64, result)

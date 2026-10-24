@@ -282,12 +282,28 @@ _FEATURE_PATTERNS = {
 }
 
 
+_UNSIGNED_PORT_DEFAULT = re.compile(
+    r"(?im)^[ \t]*(?:all\s+)?(?:input\s+and\s+output\s+)?ports\s+"
+    r"(?:are\s+unsigned(?:\s+bit\s+vectors?)?\s+"
+    r"(?:unless\s+(?:explicitly\s+(?:stated|specified)\s+otherwise|"
+    r"otherwise\s+(?:stated|specified))|by\s+default)|"
+    r"default\s+to\s+unsigned)[ \t]*\.?[ \t\r]*$"
+)
+
+
+def _feature_source(text: str, feature: str) -> str:
+    """Keep offsets while excluding type-default metadata from arithmetic evidence."""
+    if feature != "arithmetic_signedness":
+        return text
+    return _UNSIGNED_PORT_DEFAULT.sub(lambda match: " " * len(match[0]), text)
+
+
 def decompose_problem(prompt: str, interface: str) -> dict:
     """Conservative, traceable decomposition without inventing observable behavior."""
     top, basis, ports, ports_complete = _interface(prompt, interface)
     lowered = prompt.lower()
     affirmed = [feature for feature, patterns in _FEATURE_PATTERNS.items()
-                if _has_affirmed_feature(lowered, *patterns)]
+                if _has_affirmed_feature(_feature_source(lowered, feature), *patterns)]
     sequential = "sequential" in affirmed
     combinational = "combinational" in affirmed
     classification = "mixed" if sequential and combinational else "sequential" if sequential else "combinational" if combinational else "ambiguous"
@@ -372,11 +388,12 @@ def _requirement_ids_for_features(problem: dict, features: set[str]) -> list[str
     text = "\n".join(str(item.get("requirement", "")) for item in rows).lower()
     spans = []
     for feature in features:
+        feature_text = _feature_source(text, feature)
         patterns = _FEATURE_PATTERNS.get(feature, tuple(
             r"(?<!\w)" + re.escape(term) + r"(?!\w)" for term in
             (feature, feature.replace("_", " "), feature.replace("-", " "))))
-        spans.extend(match.span() for pattern in patterns for match in re.finditer(pattern, text)
-                     if not _negated_feature_occurrence(text, match.start(), match.end()))
+        spans.extend(match.span() for pattern in patterns for match in re.finditer(pattern, feature_text)
+                     if not _negated_feature_occurrence(feature_text, match.start(), match.end()))
     identifiers, offset = [], 0
     for item in rows:
         end = offset + len(str(item.get("requirement", "")))
@@ -459,6 +476,11 @@ def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2
             continue
         required = _normalized_terms(lesson.get("preconditions", []))
         if not required.issubset(features):
+            rejected["precondition_mismatch"] += 1
+            continue
+        patterns = lesson.get("required_patterns", [])
+        if any(not any(_has_affirmed_feature(row.get("requirement", "").lower(), pattern)
+                       for row in problem.get("requirements", [])) for pattern in patterns):
             rejected["precondition_mismatch"] += 1
             continue
         lesson_features = _normalized_terms(lesson.get("features", []))
@@ -605,8 +627,6 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
         owner = "tool"
     elif category == "rtl" and result.status == "failed":
         owner = "candidate"
-    elif result.status == "unknown" and status_message.startswith("Frozen testbench needs review;"):
-        owner = "testbench"
     elif (result.status == "unknown"
           and structured.get("failure_kind") == "unexplained_command_failure"):
         owner = "tool"
@@ -643,8 +663,7 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
                        if any(stage.get("name") == name and stage.get("success") for stage in report.get("stages", []))]
     if plan_id is None:
         plan = {"top": report.get("top"), "part": report.get("part"),
-                "stages": [item.get("name") for item in report.get("stages", [])],
-                "testbench_origin": result.evidence.get("testbench_origin", "absent")}
+                "stages": [item.get("name") for item in report.get("stages", [])]}
         plan_id = "sha256:" + hashlib.sha256(json.dumps(
             plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
     return {"schema_version": 1, "attempt_id": attempt_id,
@@ -659,6 +678,7 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
             "execution_state": ("timed_out" if stopped else "cleanup_failed" if cleanup_failed else
                                 classification.get("execution_state", "completed")),
             "issues": issues,
+            "vivado_diagnostics": report.get("diagnostics", []),
             "stages": stages,
             "diagnostic": {"summary": diagnostic,
                            "source_ref": structured.get("source_ref"),
@@ -675,7 +695,6 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
             "scope": {"established": established,
                       "not_established": [item for item in ("functional_behavior", "timing_closure", "bitstream", "hardware")
                                           if item not in established],
-                      "testbench_origin": result.evidence.get("testbench_origin", "absent"),
                       "coverage_status": result.evidence.get("coverage", "absent"),
                       "timing_closure": report.get("timing_closure", "not_verified"),
                       "bitstream_ready": bool(report.get("bitstream_ready", False))},
@@ -976,7 +995,7 @@ def _error_experience_candidate(problem: dict, attempts: list[dict],
                                   "Use the retained diagnostic location to bound the source change",
                                   "Rerun the complete configured verification plan"],
         "counterindications_or_avoid_when": [
-            "failure is owned by the testbench, tool, environment, license or cancellation",
+            "failure is owned by the tool, environment, license or cancellation",
             "repair changes checks or the public interface"],
         "limitations": ["Candidate wording is not promoted knowledge",
                         "Evidence supports only the recorded verification scope",

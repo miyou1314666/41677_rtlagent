@@ -74,13 +74,15 @@ docker run --rm -it --init \
 
 Dockerfile 不再重复写模型名、推理端口、思考设置和 Agent 预算；CLI 与 HTTP 启动层
 共用 manifest 默认值，显式 `docker run -e ...` 覆盖优先。当前为本地 8000 端口、
-开启思考并声明 `reasoning_effort=medium`、20480 输出天花板和 900 秒 Agent 预算。
-首轮 540 秒、验证预留/上限各 90 秒，实际输出按保守 28 tokens/s 分配；
-共用推理启动器设置思考预算 8196 tokens，完整参数见[生成预算](generation-budget.md)。
+开启思考并声明`reasoning_effort=medium`，Agent默认900秒、最多3轮，动态分配思考额度。
+首轮正文预留8192 token，修复轮按代码长度预留；初始速度50 token/秒，后续按本题实测更新。
+检查估计预留71秒，仅参与预算计算；模型调用与普通Vivado检查使用剩余工作时间，留5秒提交。
+总生成上限使用剩余上下文容量，旧20480上限不参与动态模式。
+共用推理启动器默认思考预算16384 token，Agent按请求发送动态额度，最多16384；低于配置下限（默认1024）时跳过调用并选择已有候选，关闭思考时省略额度字段。
+完整算法见[模型调用资源分配](模型调用资源分配算法.md)。
 模型上下文、并发槽和 MTP 也由
 manifest 声明，本地默认每槽 32768、单槽、MTP 关闭。Skill 默认开启，
-可通过 `docker run -e AGENT_SKILLS=...` 覆盖。自测台功能已从当前版本移除，
-manifest 不再声明 `agent.selftest`，部署时不要配置旧的自测模式。
+可通过 `docker run -e AGENT_SKILLS=...` 覆盖。部署配置以当前 manifest 和启动参数为准。
 
 临时工作写入 `/var/tmp`，解题输出写入挂载的 `/outputs`。容器内的经验候选审查区
 默认在 `/var/tmp/fodex/experience-review`，不修改打包源码；需要持久保存时可通过

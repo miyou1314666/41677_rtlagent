@@ -48,7 +48,7 @@ python -m pip install -r requirements.txt
 | `MODEL_NAME` / `LLM_MODEL` | 覆盖 manifest 的模型名；前者优先 |
 | `LLM_BASE_URL` | 覆盖按 manifest 推理端口构造的本地端点，可用于开发 API |
 | `LLM_API_KEY` | API 鉴权，安全输入后传给进程 |
-| `LLM_STREAM` | `on` / `off` |
+| `LLM_STREAM` | `on` / `off`；默认读取manifest的`generation.stream=true`，Agent默认流式 |
 | `LLM_ENABLE_THINKING` | `on` / `off`；未设置时使用 manifest 的思考设置，当前为 `on`，思考强度声明为 `medium` |
 | `LLM_THINKING_FORMAT` | `top_level` / `chat_template_kwargs`，按后端接口选择 |
 | `LLM_TEMPERATURE`、`LLM_TOP_P`、`LLM_TOP_K`、`LLM_MIN_P` | 本轮采样参数 |
@@ -56,20 +56,21 @@ python -m pip install -r requirements.txt
 | `FODEX_REQUIRED_VIVADO_VERSION`、`FODEX_TARGET_PART` | 工具版本与目标器件；当前使用 `2026.1`、`xczu3eg-sbva484-1-e` |
 | `AGENT_SKILLS` | `on` / `off`，默认 `on` |
 | `AGENT_DEADLINE_S`、`AGENT_MAX_ROUNDS` | 覆盖 manifest 的整题预算与候选轮次，当前为 900 秒、3 轮 |
-| `AGENT_MAX_TOKENS` | 覆盖 manifest 的输出天花板，当前为 20480；实际请求按剩余时间缩小 |
-| `AGENT_INITIAL_TIMEOUT_S` | 首个候选阶段上限，当前为 540 秒，格式重试共用此额度 |
-| `AGENT_VERIFICATION_RESERVE_S`、`AGENT_VERIFICATION_TIMEOUT_S` | 模型后验证预留、单次验证上限，当前均为 90 秒 |
+| `AGENT_DYNAMIC_BUDGET` | 默认开启；每次调用前按剩余时间、上下文和完整正文预留计算思考额度 |
+| `AGENT_INITIAL_OUTPUT_TOKENS` | 首轮正文预留，默认8192 token |
+| `AGENT_REPAIR_OUTPUT_GROWTH`、`AGENT_REPAIR_OUTPUT_MARGIN` | 修复正文预留：当前完整代码token × 1.25＋512，向上取整 |
+| `AGENT_DECODE_TOKENS_PER_S`、`AGENT_PREFILL_ALLOWANCE_S` | 初始50 token/秒，后续按本题已完成调用的总生成token/总调用耗时更新；额外输入处理预留0秒 |
+| `AGENT_MAX_TOKENS`、`AGENT_INITIAL_TIMEOUT_S` | 仅在关闭动态预算时限制总输出和首轮时长 |
+| `AGENT_VERIFICATION_RESERVE_S`、`AGENT_VERIFICATION_TIMEOUT_S` | 模型后检查估计71秒；Vivado超时默认0，使用剩余工作时间，保留5秒提交 |
 
 CLI、HTTP worker 和容器共用 `agent/config.py` 的启动解析：**显式环境变量优先，
 其余从 `manifest.json` 读取**。模型客户端只接收启动层传入的配置，不自行读仓库文件。
-自测台生成与执行功能已移除，Skill 默认开启。Agent 执行 slang、接口检查和
-DUT 的 Vivado 编译、展开、综合，不额外生成测试台或调用模型填写自测配置。
-旧 `AGENT_SELFTEST=generate/auto/config` 配置会报错；旧值 `off` 仅作启动兼容并被丢弃。
+Skill 默认开启。Agent 执行 slang、接口检查和 DUT 的 Vivado 编译、展开、综合。
 
-900 秒试验按无 MTP 实测速率保守取 28 tokens/s：开启思考、medium、共用服务端
-思考预算 8196 tokens、首轮最多 540 秒。完整首轮实际输出额度约 14280 tokens，
-后续验证与修复共享剩余时间，不保证用满三轮。
-配置、吞吐证据和覆盖方法见[生成预算](docs/generation-budget.md)。本次没有改变云端正在运行的测试。
+动态预算顺序执行，不提前给后续轮次划时间。完整候选保存后检查，需要修复时重新计算；
+已耗时间由截止时钟扣除，不再重复扣初始化预留。思考额度每轮动态计算，最多16384 token，
+低于 `min_thinking_budget_tokens` 时跳过调用并选择已有候选；下限在 `agent/solver/runtime.py` 的 `Limits` 中统一赋值1024，调整该值即可。显式关闭思考时不应用下限。旧20480总输出和阶段时限不参与动态计算。算法与参数见[模型调用资源分配](docs/模型调用资源分配算法.md)，
+旧部署测速记录见[生成预算](docs/generation-budget.md)。云端服务配置保持原样。
 
 端点、模型、思考和采样由每次运行配置选择。历史 Qwen3-14B 思考测试使用
 `temperature=0.6`、`top_p=0.95`、`top_k=20`、`min_p=0`；这些是历史实验的显式设置。
@@ -128,7 +129,8 @@ export AGENT_TMP=/var/tmp EDA_TMP=/var/tmp/eda
 修改本地 manifest 不会自动修改已运行的云端服务或评测快照。
 Agent 启动层读取同一份声明并注入客户端，也支持声明中的 `reasoning_effort`。
 直接运行 `python -m agent.main` 开发时可覆盖思考变量；正式 `run.sh` 与 HTTP 服务
-会拒绝与 manifest 不同的思考设置、思考参数格式或 Agent 独有的思考预算。
+会拒绝与 manifest 不同的思考设置、思考参数格式或显式固定思考预算覆盖。
+动态预算按每次请求发送思考额度，不改共用服务的默认思考配置。
 要改变正式思考模式，应修改 manifest，使方案与基线一起生效。
 官方基线保持原样，其固定采样、输出上限和请求超时不受 Agent 变量覆盖。
 基线输出上限固定为 `16384`，请求超时为 `840` 秒。详见[基线说明](docs/baseline.md)。

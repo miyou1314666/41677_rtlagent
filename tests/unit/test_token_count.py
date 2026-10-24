@@ -80,6 +80,9 @@ class TokenCountTests(unittest.TestCase):
             factory.from_pretrained.assert_called_once_with(
                 str(root.resolve()), local_files_only=True, trust_remote_code=False)
             self.assertEqual(counter.count([{"role": "user", "content": "x"}]), 3)
+            tokenizer.encode.return_value = [7, 8]
+            self.assertEqual(counter.count_text('module M; endmodule'), 2)
+            tokenizer.encode.assert_called_once_with('module M; endmodule', add_special_tokens=False)
             self.assertEqual(len(counter.metadata["files_sha256"]), 2)
             self.assertEqual(tokenizer.apply_chat_template.call_args.kwargs,
                              dict(tokenize=True, add_generation_prompt=True,

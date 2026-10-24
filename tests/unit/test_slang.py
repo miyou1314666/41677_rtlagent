@@ -14,6 +14,59 @@ from agent.verification.rtl import review_semantics
 
 
 class SlangTests(unittest.TestCase):
+    def test_standalone_feedback_handles_unknown_error_groups(self):
+        from agent.context.observation import slang_feedback_text
+        source = "module TopModule;\na = b;\nc = d;\nendmodule\n"
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        records = [{"severity": "error", "code": "FutureDiagnostic", "message": "bad expression",
+                    "source_sha256": digest, "offset": source.index(line),
+                    "compiler_diagnostic": f"error: bad expression\n{line}\n^~~~"}
+                   for line in ("a = b;", "c = d;")]
+        text = slang_feedback_text(records, source=source)
+        self.assertEqual(text.count("bad expression"), 1)
+        self.assertIn("Error 1, Error 2", text)
+        self.assertEqual(text.count("a = b;"), 1)
+        self.assertEqual(text.count("c = d;"), 1)
+
+    def test_different_targets_on_one_line_keep_native_pointers_across_severities(self):
+        from agent.context.prompts import build_messages
+        from agent.solver.stages import static_observation
+        source = "module TopModule;\nassign z = (a + b) + (c + d);\nendmodule\n"
+        line = source.splitlines()[1]
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        records = []
+        for severity, target in (("error", "a + b"), ("warning", "c + d")):
+            records.append({"severity": severity, "code": "FutureDiagnostic", "message": "bad expression",
+                "source_sha256": digest, "offset": source.index(target),
+                "compiler_diagnostic": f"{severity}: bad expression\n{line}\n" + " " * line.index(target) + "^~~~~"})
+        observation = static_observation("attempt_001", digest, ToolResult("passed", "supported"), None,
+            semantic_results=[("slang", ToolResult("failed", "bad expression", True, {
+                "tool": "pyslang", "diagnostic_code": "FODEX-STATIC-SLANG-001", "source_sha256": digest,
+                "repair_errors": records[:1], "diagnostics": records}))], source=source)
+        text = build_messages("task", "", source, "", 100000,
+                              repair_response=True, observation=observation).messages[-1]["content"]
+        for label, record in zip(("Error 1", "Warning 1"), records):
+            self.assertIn("### " + label + ": FutureDiagnostic\nbad expression", text)
+            column = record["offset"] - source.index(line) + 1
+            self.assertIn(f"{label}: Current source: line 2, column {column}.", text)
+        self.assertEqual(text.count(line), 1)
+
+    def test_precomputed_message_group_preserves_each_native_location(self):
+        from agent.context.observation import slang_feedback_groups, slang_feedback_text
+        source = "assign z = (a + b) + (c + d);\n"
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        records = [{"severity": "error", "code": "FutureDiagnostic", "message": "bad expression",
+                    "source_sha256": digest, "offset": source.index(target),
+                    "compiler_diagnostic": "error: bad expression\n" + source
+                    + " " * source.index(target) + "^~~~~"}
+                   for target in ("a + b", "c + d")]
+        groups = slang_feedback_groups(records, source=source)
+        self.assertEqual(groups, [[0, 1]])
+        text = slang_feedback_text(records, groups, source=source)
+        self.assertEqual(text.count("bad expression"), 1)
+        for index, record in enumerate(records, 1):
+            self.assertIn(f"Error {index}:\n```text\n" + record["compiler_diagnostic"].split("\n", 1)[1], text)
+
     def test_warning_group_shares_heading_and_keeps_each_native_excerpt(self):
         from agent.context.observation import model_slang_warnings, slang_feedback_text
         source = "wire a = p == 2'd4;\nwire b = q == 2'd4;\n"

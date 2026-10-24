@@ -100,7 +100,8 @@ class RunArtifacts:
         fields = ("seq", "tool", "event", "stage", "phase", "rc", "status",
                   "owner", "exception_type", "finish_reason", "success", "timed_out",
                   "summary", "excerpt", "error", "reason", "rejection",
-                  "last_recorded_phase", "last_attempt_id", "stack")
+                  "last_recorded_phase", "last_attempt_id", "stack",
+                  "extraction_status", "extraction_ref", "draft_chars")
         with trace_path.open(encoding="utf-8") as stream:
             for line in stream:
                 event = json.loads(line)
@@ -312,55 +313,6 @@ class RunArtifacts:
         if index < 0 or index >= len(matches):
             raise ValueError(f"Attempt has no {role} input at index {index}")
         return (self.path / matches[index]["path"]).resolve()
-
-    def add_testbench_inputs(self, number, testbench, *, testbench_origin="unknown"):
-        """Freeze testbench inputs once after static gates and before verification."""
-        attempt = self._attempt(number)
-        self._check_snapshot(attempt)
-        testbench = tuple(testbench)
-        origins = ([testbench_origin] * len(testbench)
-                   if isinstance(testbench_origin, str) else list(testbench_origin))
-        if not testbench:
-            raise ValueError("At least one testbench file is required")
-        if len(origins) != len(testbench) or any(item not in TESTBENCH_ORIGINS for item in origins):
-            raise ValueError(
-                f"testbench origin must match each testbench and use {sorted(TESTBENCH_ORIGINS)}")
-        if any(item["role"] == "tb" for item in attempt["inputs"]):
-            raise ValueError("This attempt already has frozen testbench inputs")
-        folder = self.path / attempt["directory"]
-        if (attempt.get("verification") is not None
-                or attempt.get("verification_observation") is not None
-                or (folder / "verification-plan.json").exists()
-                or (folder / "verification").exists()):
-            raise ValueError("Testbench inputs must be frozen before verification")
-        static = self.validate_stage_evidence(number)["static_observation"]
-        if static.get("status") != "passed":
-            raise ValueError("Testbench inputs require a passing static observation")
-
-        entries = []
-        for index, (source, source_origin) in enumerate(zip(testbench, origins)):
-            source = Path(source).expanduser().resolve(strict=True)
-            destination = folder / "inputs" / "tb" / f"{index}_{source.name}"
-            if destination.exists():
-                raise ValueError("Testbench input destination already exists")
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination)
-            entries.append({"role": "tb",
-                            "path": destination.relative_to(self.path).as_posix(),
-                            "source": str(source), "sha256": _sha256(destination),
-                            "origin": source_origin})
-
-        insertion = next((index for index, item in enumerate(attempt["inputs"])
-                          if item["role"] == "xdc"), len(attempt["inputs"]))
-        attempt["inputs"][insertion:insertion] = entries
-        handoff_path = folder / "candidate-attempt.json"
-        handoff = json.loads(handoff_path.read_text(encoding="utf-8"))
-        handoff["sources"] = attempt["inputs"]
-        _write_json(folder / "inputs.json", attempt["inputs"])
-        _write_json(handoff_path, handoff)
-        _write_json(self.path / "result.json", self.summary)
-        self._check_snapshot(attempt)
-        return [entry["path"] for entry in entries]
 
     def add_static_observation(self, number, observation):
         attempt = self._attempt(number)

@@ -60,8 +60,6 @@ param(
     [int]$ContextTokens = 60000,
     [ValidateRange(1, 200000)]
     [int]$GuidanceChars = 4000,
-    [ValidateSet('off', 'generate', 'auto', 'config')]
-    [string]$SelfTest = 'off',
     [ValidateSet('off', 'on')]
     [string]$AllowUnverified = 'off',
     [ValidateNotNullOrEmpty()]
@@ -1990,7 +1988,7 @@ $managedEnvironmentNames = @(
     'SILICONFLOW_API_KEY', 'DASHSCOPE_API_KEY', 'LLM_API_KEY',
     'LLM_BACKEND', 'LLM_BASE_URL', 'MODEL_NAME', 'LLM_MODEL',
     'LLM_ENABLE_THINKING', 'LLM_THINKING_FORMAT',
-    'AGENT_SKILLS', 'AGENT_SELFTEST', 'AGENT_MAX_ROUNDS',
+    'AGENT_SKILLS', 'AGENT_MAX_ROUNDS',
     'AGENT_DEADLINE_S', 'AGENT_RESERVE_S', 'AGENT_VERIFICATION_RESERVE_S',
     'AGENT_MAX_TOKENS',
     'AGENT_CONTEXT_CHARS', 'AGENT_CONTEXT_TOKENS', 'AGENT_GUIDANCE_CHARS',

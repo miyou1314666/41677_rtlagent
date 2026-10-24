@@ -2,7 +2,7 @@
 
 import unittest
 
-from agent.solver.candidates import extract_rtl
+from agent.solver.candidates import extract_candidate
 from agent.tools.rtl import check_interface
 
 
@@ -15,7 +15,7 @@ class ModuleStructureTests(unittest.TestCase):
         return check_interface(source, "", INTERFACE, "TopModule")
 
     def test_two_alternative_answers_are_rejected_with_source_lines(self):
-        source = extract_rtl(f"```verilog\n{TOP}```\n```sv\n{TOP}```")
+        source = extract_candidate(f"```verilog\n{TOP}```\n```sv\n{TOP}```").source
         result = self.check(source)
         self.assertEqual(result.status, "failed")
         self.assertTrue(result.retryable)
@@ -32,7 +32,7 @@ class ModuleStructureTests(unittest.TestCase):
 
     def test_distinct_helpers_across_fences_are_preserved(self):
         helper = "module Helper #(parameter W=1) (); endmodule\n"
-        source = extract_rtl(f"```sv\n{helper}```\n```verilog\n{TOP}```")
+        source = extract_candidate(f"```sv\n{helper}```\n```verilog\n{TOP}```").source
         self.assertIn(helper, source)
         self.assertIn(TOP, source)
         self.assertEqual(self.check(source).status, "passed")

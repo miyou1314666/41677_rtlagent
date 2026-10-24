@@ -4,31 +4,28 @@
 
 ## 做什么
 
-执行本题配置的编译、仿真或综合流程，保存结果，供修复和最终选择使用。
+执行 DUT 的编译、展开与综合，保存结果，供修复和最终选择使用。
 
 ## 前后怎么接
 
 静态通过的候选 + 验证计划 → VerificationObservation（工具结果）→ 选择或错误检索。
 
-- DUT-only 记录 preflight、compile、elaborate、synthesize；自测路径额外执行 simulate。
+- DUT-only 记录 preflight、compile、elaborate、synthesize；接口诊断计划止于 elaborate。
 - 诊断保留当前工具实际提供的阶段、代码、位置及期望/实际值；缺失字段保持为空。
-- 当前计划不记录 XDC/时钟：DUT-only 仅按端口名加 5 ns，自测路径不传 XDC。
-- `generate` 模式在 RTL 前准备测试台；`auto`/`config` 在首个静态通过后准备，修复期间复用。
+- 当前计划不记录 XDC/时钟：DUT-only 仅按端口名加 5 ns。
 
 ## 当前实现与接入待办
 
-代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。以下状态依据 2026-10-03 的代码核对。
+代码入口：[runtime.py](../../agent/solver/runtime.py)、[stages.py](../../agent/solver/stages.py)。
 
-- `candidate.py` 的 DUT-only 路径运行预检、xvlog、xelab、综合；功能仿真在 `selftest_flow.py` 的自测路径中执行。
-- 两条路径当前默认 Vivado 2026.1、器件 xczu3eg-sbva484-1-e。
-- DUT-only 仅对 clk/clock 端口添加 5 ns 时钟；selftest_flow 尚未传入 XDC，两条路径的综合时钟约束需要统一。
-- 验证计划尚未完整记录语言、实际版本、器件和 XDC；自测路径与 DUT-only 的综合检查项也有差别。
-- `stages.py` 目前用摘要关键词分类，location、requirement_ids、expected、actual 仍为空，未执行阶段需要补充 not_run。
-- 自测覆盖状态为 model_proposed_unreviewed；当前 established 只在整体通过时填写。
+- `candidate.py` 的 DUT-only 路径运行预检、xvlog、xelab、综合。
+- 候选验证默认 Vivado 2026.1、器件 xczu3eg-sbva484-1-e。
+- DUT-only 仅对 clk/clock 端口添加 5 ns 时钟，不接收任务 XDC。
+- 验证计划尚未完整记录语言、实际版本、器件和 XDC。
+- 诊断保留工具实际提供的内容；当前 established 只在整体通过时填写，未执行阶段不补造通过记录。
 
-2026-10-09 已把主 Skill 对齐为两条真实路径，并明确计划当前不冻结语言、
-Vivado 版本、器件、时钟或 XDC；DUT-only 的 5 ns 名称约束、自测无 XDC、
-未执行阶段不补 `not_run`、覆盖未独立审查等限制均写入当前合同。
+主 Skill 描述当前候选验证路径，明确计划不完整冻结语言、Vivado 版本、器件、时钟或 XDC；
+DUT-only 的 5 ns 名称约束、未执行阶段不补 `not_run` 等限制均写入当前合同。
 
 详细规则：[evidence.md](../../skill/rtl-vivado-verification/references/evidence.md)、[handoff.md](../../skill/rtl-vivado-verification/references/handoff.md)。
 

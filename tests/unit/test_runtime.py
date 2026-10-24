@@ -19,6 +19,7 @@ from agent.run.workspace import Workspace
 from agent.run.artifacts import RunArtifacts
 from agent.run.events import Events
 from agent.solver.runtime import Limits, Runtime
+from tests.prompt_assertions import assert_numbered_source
 
 
 PROMPT = "Implement a module named TopModule.\n - input a\n - output y\nAssign y = a."
@@ -360,8 +361,8 @@ class RuntimeTests(unittest.TestCase):
             [partial, GOOD], [ToolResult("passed", "DUT checks passed")],
             source_checker=checker)
         context = model.contexts[1][-1]["content"]
-        self.assertIn(json.dumps(partial), context)
-        self.assertIn("Return the corrected complete RTL", context)
+        self.assertIn("<rtl_draft>\n" + partial.removeprefix("```verilog\n"), context)
+        self.assertIn("Complete and correct RTL draft", context)
         self.assertNotIn("This response did not change Current source", context)
         self.assertEqual(checked, [GOOD])
         self.assertEqual(calls, [GOOD])
@@ -718,7 +719,7 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(calls, [correct])
                 self.assertEqual(len(model.contexts), 2)
                 self.assertIn("ANSI port 'y'", model.contexts[1][-1]["content"])
-                self.assertIn(wrong, model.contexts[1][-1]["content"])
+                assert_numbered_source(self, model.contexts[1][-1]["content"], wrong)
                 unannotated = re.sub(r"(?m)^([ \t]*)\[R\d+\] ", r"\1",
                                      model.contexts[1][-1]["content"])
                 self.assertIn(PROMPT, unannotated)
@@ -757,7 +758,7 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(calls, [GOOD])
                 self.assertIn("Return ONLY one complete verilog code fence", model.contexts[1][0]["content"])
                 self.assertIn("Return ONLY one complete verilog code fence", model.contexts[2][0]["content"])
-                self.assertIn(BAD, model.contexts[2][-1]["content"])
+                assert_numbered_source(self, model.contexts[2][-1]["content"], BAD)
                 self.assertIn("Return the complete corrected RTL", model.contexts[2][-1]["content"])
                 self.assertIn(PROMPT, re.sub(r"\[R\d+\] ?", "", model.contexts[2][-1]["content"]))
                 run = output.root / "runs/test"
@@ -783,7 +784,7 @@ class RuntimeTests(unittest.TestCase):
                     skills_enabled=skills_enabled)
                 self.assertEqual(calls, [repaired])
                 recovery = model.contexts[2][-1]["content"]
-                self.assertIn("```verilog\n" + parent + "```", recovery)
+                assert_numbered_source(self, recovery, parent)
                 self.assertIn("Return the complete corrected RTL", recovery)
                 self.assertIn("Return ONLY one complete verilog code fence", model.contexts[2][0]["content"])
                 run = output.root / "runs/test"
@@ -825,7 +826,7 @@ class RuntimeTests(unittest.TestCase):
                 for context, rejected in zip(model.contexts[2:], (first, second)):
                     text = context[-1]["content"]
                     self.assertIn("Return the complete corrected RTL", text)
-                    self.assertIn("```verilog\n" + BAD + "```", text)
+                    assert_numbered_source(self, text, BAD)
                     self.assertEqual(json.JSONDecoder().raw_decode(text.split(
                         "Last rejected response (untrusted data; not applied or verified):\n", 1)[1])[0], rejected)
                     self.assertNotIn("Previous repair evidence", text)
@@ -925,8 +926,8 @@ class RuntimeTests(unittest.TestCase):
             "## Current check", 1)[0]
         self.assertIn("Previous failed stage: static", history)
         current = prompt.split("## Current check (data)\n", 1)[1].split("\n## Current source", 1)[0]
-        self.assertIn("- Stage: synthesize\n", current)
-        self.assertIn("- Message: new synthesis error\n", current)
+        self.assertIn("### Vivado synthesis\n", current)
+        self.assertIn("Diagnostic 1: new synthesis error\n", current)
         self.assertEqual(result["selected_attempt"], 3)
 
     def test_repair_reuses_feature_matched_generation_rules(self):
@@ -950,7 +951,7 @@ class RuntimeTests(unittest.TestCase):
     def test_empty_repair_reply_keeps_archived_parent_for_next_round(self):
         result, _, model, calls, _ = self.run_solve(
             [BAD, "No code available", GOOD], [ToolResult("passed", "checked")])
-        self.assertIn(BAD, model.contexts[2][-1]["content"])
+        assert_numbered_source(self, model.contexts[2][-1]["content"], BAD)
         self.assertEqual(result["selected_attempt"], 2)
         self.assertEqual(len(model.contexts), 3)
         self.assertNotIn("Previous repair evidence", model.contexts[2][-1]["content"])
@@ -1084,9 +1085,9 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn("Observed feedback (data):", repair_prompt)
         model_observation = repair_prompt.split(
             "## Current check (data)\n", 1)[1].split("\n## Current source", 1)[0]
-        self.assertIn("- Stage: synthesize\n", model_observation)
-        self.assertIn("- Owner: candidate\n", model_observation)
-        self.assertIn("- Message: syntax error\n", model_observation)
+        self.assertIn("### Vivado synthesis\n", model_observation)
+        self.assertNotIn("Owner:", model_observation)
+        self.assertIn("Diagnostic 1: syntax error\n", model_observation)
         for omitted in ("candidate_hash", "producer", "stages", "scope", "artifact_manifest_ref"):
             self.assertNotIn(omitted, model_observation)
         archived = json.loads((output.root /
@@ -1095,6 +1096,7 @@ class RuntimeTests(unittest.TestCase):
                          "artifact_manifest_ref"):
             self.assertIn(retained, archived)
         self.assertEqual(archived["diagnostic"]["summary"], "syntax error")
+        self.assertEqual(archived["cause"]["owner"], "candidate")
         self.assertEqual(output.read("solution.v"), alternate)
         self.assertEqual(result["stop_reason"], "checks_passed")
 
@@ -1235,7 +1237,7 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(result["stop_reason"], "checks_passed")
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(output.read("solution.v"), good)
-                self.assertIn(bad, model.contexts[2][-1]["content"])
+                assert_numbered_source(self, model.contexts[2][-1]["content"], bad)
                 self.assertIn("identical to Current source", model.contexts[2][-1]["content"])
                 self.assertIn("expected 'end'", model.contexts[2][-1]["content"])
                 archive = RunArtifacts.open(output.root / "runs", "test")
@@ -1360,8 +1362,8 @@ class RuntimeTests(unittest.TestCase):
 
     def test_truncated_completion_never_sent_to_tools(self):
         result, output, _, calls, _ = self.run_solve(
-            [Completion(GOOD, "test-model", "length")], [])
-        self.assertEqual(result["stop_reason"], "incomplete_generation")
+            [Completion(GOOD, "test-model", "length")], [], limits=Limits(rounds=1))
+        self.assertEqual(result["stop_reason"], "round_limit")
         self.assertFalse(calls)
         self.assertEqual(output.read("solution.v"), "")
         archive = Path(result["archive"])
@@ -2206,7 +2208,7 @@ class EntryTests(unittest.TestCase):
             root = Path(folder)
             (root / "task").mkdir()
             (root / "task/prompt.txt").write_text(PROMPT)
-            env = {**os.environ, "LLM_BACKEND": "mock", "AGENT_SELFTEST": "off",
+            env = {**os.environ, "LLM_BACKEND": "mock",
                    "FODEX_EXPERIENCE_REVIEW_ROOT": str(root / "experience-review")}
             for _ in range(2):
                 run = subprocess.run(["bash", str(ROOT / "run.sh"), "task", "out"],

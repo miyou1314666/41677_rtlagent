@@ -11,8 +11,8 @@ gates. The host invokes one configured verifier for that attempt.
 ## Attempt Plan
 
 Before invocation, the runtime writes `verification-plan.json` containing the
-attempt ID and candidate hash, verifier identity, DUT top, stage names, a null
-testbench field, latch policy and remaining total timeout. Its plan ID is a
+attempt ID and candidate hash, verifier identity, DUT top, stage names,
+latch policy and remaining total timeout. Its plan ID is a
 short SHA-256-derived identity over those fields.
 
 The current plan does not record language mode, Vivado version, FPGA part, clock
@@ -61,7 +61,6 @@ currently follows this order:
 - pass: `none`;
 - timeout/deadline: `cancellation`;
 - cleanup failure: `environment`;
-- an `unknown` result beginning `Frozen testbench needs review;`: `testbench`;
 - other `failed`: `candidate`;
 - `unavailable`: `license` only for recognized license phrases, otherwise
   `environment`;
