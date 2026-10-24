@@ -19,7 +19,7 @@
     "max_output_tokens": 20480,
     "tokenizer": {
       "path": "agent/models/tokenizers/qwen38",
-      "models": ["Qwen3.8-27B-Q4_K_M", "qwen3.8-27b"]
+      "models": ["Qwen3.8-27B-Q4_K_M", "qwen3.8-27b", "Qwen/Qwen3.8-27B"]
     },
     "rope_scaling": null
   },
