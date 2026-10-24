@@ -190,6 +190,7 @@ _FEATURE_PATTERNS = {
     "scalar_logical_logic": (r"\blogical(?:\s+|-)(?:or|and)\b",),
     "vector_packing": (r"\bconcatenat\w*\b", r"\bupper\s+half\b",
                        r"\blower\s+half\b", r"\bbit\s+packing\b",
+                       r"\bappend(?:s|ed|ing)?\s+(?:(?:one|a|another|the|current|input|new)\s+){0,2}(?:nibble|byte|field|symbol)s?\b",
                        r"\b(?:pack|unpack)(?:ed|ing|s)?\s+(?:bits?|fields?)\b"),
     "level_sensitive_storage": (_LATCH_REQUIREMENT,),
     "arithmetic_signedness": (

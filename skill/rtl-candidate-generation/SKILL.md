@@ -154,6 +154,11 @@ and 0. Count retries, gaps or attempts exactly once at their stated boundary.
 
 Map every field and slice in the specified order and direction; verify both slice
 endpoints and do not infer layout from convention.
+For multi-step assembly, trace distinct accepted pieces through every partial
+update to their final positions. Use one consistent representation: either shift
+the retained pieces before appending or write each piece to its destination slice.
+Do not mix a left-aligned partial word with low-end appends that later discard a
+previous piece. Preserve restart, abort, stall and publication timing from the task.
 
 ### memory_parameter
 

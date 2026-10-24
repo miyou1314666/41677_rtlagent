@@ -1022,6 +1022,22 @@ class StructuredStageTests(unittest.TestCase):
             "finite_state_machine", "pipeline", "handshake",
         }.issubset(problem["retrieval_features"]))
 
+    def test_explicit_append_fields_selects_packing_but_signal_names_and_negation_do_not(self):
+        packs = RuntimeSkillCatalog().load("rtl-candidate-generation").conditional_rule_packs
+        for verb in ("Append one nibble", "Each accepted edge appends the input byte",
+                     "Append another symbol", "Append fields"):
+            with self.subTest(verb=verb):
+                problem = decompose_problem(verb + " to the partial word.", "")
+                self.assertIn("vector_packing", problem["retrieval_features"])
+                selected = dict(select_conditional_rule_packs(packs, problem["retrieval_features"])[1])
+                self.assertIn("packing_mapping", selected)
+                self.assertIn("trace distinct accepted pieces", selected["packing_mapping"])
+                self.assertIn("Preserve restart, abort, stall", selected["packing_mapping"])
+        for text in ("Do not append bytes to the word.", "An append input is asserted.",
+                     "The packet input selects a mode."):
+            with self.subTest(text=text):
+                self.assertNotIn("vector_packing", decompose_problem(text, "")["retrieval_features"])
+
     def test_negated_conditional_features_do_not_trigger_rules(self):
         problem = decompose_problem(
             "Implement module Logic(input a, output y). Use combinational logic with no "
