@@ -24,7 +24,16 @@ WARNING_REVIEW_GUIDANCE = MappingProxyType({
         "Use parentheses to make the required grouping explicit, preserving the required operators and operands."),
     "DiagCode(CaseDup)": (
         "Check the duplicate case matches. Correct them according to the specification, "
-        "preserving required branch behavior and priority."),
+        "preserving required branch behavior and priority. Check effective encodings and wildcard matching; "
+        "do not delete a required branch or change its priority merely to remove duplication."),
+    "DiagCode(CaseOutsideRange)": (
+        "Compare the selector width with each item's effective value and the specified encoding. "
+        "An out-of-range item is unreachable; correct a demonstrated encoding or selector mismatch, "
+        "but do not delete a required branch or widen public ports merely to silence the warning."),
+    "DiagCode(CaseTypeMismatch)": (
+        "Compare the effective widths and signedness of the selector and case items. "
+        "Check which values actually match, including zero and each required mode; correct only a "
+        "specification mismatch. If the differing types implement the required mapping, keep them unchanged."),
     "DiagCode(UnassignedVariable)": (
         "Find the flagged variable's declaration, reads and intended assignments. "
         "If required behavior depends on it, implement that behavior with the specified reset and hold conditions. "

@@ -38,7 +38,10 @@ class WarningReviewPromptTests(unittest.TestCase):
             OVERFLOW: ("fits its declared width", "value after truncation", "For a negative value", "-8'sd8"),
             CONVERSION: ("destination width and signedness", "retain truncation and low-bit selection"),
             "DiagCode(BitwiseOpParentheses)": ("evaluation order", "preserving the required operators and operands"),
-            "DiagCode(CaseDup)": ("duplicate case matches", "preserving required branch behavior and priority"),
+            "DiagCode(CaseDup)": ("duplicate case matches", "preserving required branch behavior and priority",
+                                  "wildcard", "do not delete a required branch"),
+            "DiagCode(CaseOutsideRange)": ("selector width", "unreachable", "do not delete a required branch"),
+            "DiagCode(CaseTypeMismatch)": ("effective widths", "signedness", "unchanged"),
             "DiagCode(UnassignedVariable)": ("reads", "arbitrary initializer"),
             "DiagCode(UndrivenPort)": ("specified output function", "required reset, enable and output timing", "only when the specification requires"),
         }
