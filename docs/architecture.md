@@ -94,7 +94,7 @@ slang 完成且无错误后继续原有题目要求检查和 Vivado 验证。原
 Vivado observation 携带同一候选的 `source_diagnostics`，供上下文层展示辅助警告，不参与失败阶段判定。
 普通警告不单独触发修复；预算不足时先逐条省略辅助警告并记录数量，再裁剪其他上下文。完整报告仍归档。
 静态检查与 Vivado 均通过后，求解器对 `ConstantConversion`、`VectorLiteralOverflow`、`BitwiseOpParentheses`、
-`CaseDup`、`UnassignedVariable`、`UndrivenPort` 最多触发一次 warning 复核，消耗现有轮次，
+`CaseDup`、`CaseOutsideRange`、`CaseTypeMismatch`、`UnassignedVariable`、`UndrivenPort` 最多触发一次 warning 复核，消耗现有轮次，
 并沿用生成及验证时间预算。诊断保持 warning，验证结果保持 passed；归档记录触发类别。
 复核输入保留命中类别的原生诊断，要求结合题意判断是否修改；预算不足时先移除可选上下文，
 再逐条省略完整复核警告，至少保留一条，并记录省略数量。
