@@ -5,7 +5,7 @@ import json
 import re
 from typing import Any
 
-from agent.context.guidance import model_guidance_view
+from agent.context.guidance import model_guidance_view, slang_diagnostic_key
 from agent.context.observation import (model_additional_diagnostics, model_diagnostic_message, model_duplicate_view, model_observation_view,
                                        model_repair_focus, model_slang_warnings, slang_feedback_groups,
                                        slang_feedback_sections, model_vivado_diagnostics, vivado_feedback_groups,
@@ -55,7 +55,8 @@ MAX_REJECTED_RESPONSE_CHARS = 4000
 MAX_ADDITIONAL_DIAGNOSTIC_CHARS = 2000
 
 
-def _vivado_feedback_text(records: list[dict], *, include_related: bool = True) -> str:
+def _vivado_feedback_text(records: list[dict], *, include_related: bool = True,
+                          experience: list[tuple[list[str], dict]] | None = None) -> str:
     """Render selected diagnostics against the numbered Current source."""
     stages = {"compile": "compilation", "elaborate": "elaboration", "synthesize": "synthesis"}
     # The selected prefix follows repair priority; display each stage only once.
@@ -69,8 +70,9 @@ def _vivado_feedback_text(records: list[dict], *, include_related: bool = True) 
         column = (item.get("location") or {}).get("column")
         return str(item["source_line"]) + (f", column {column}" if column else "")
 
-    blocks, instructions = [], {}
+    blocks, instructions, member_blocks = [], {}, {}
     for members in vivado_feedback_groups(records):
+        member_blocks.update((i, len(blocks)) for i in members)
         record = records[members[0]]
         labels = [diagnostic_labels[i] for i in members]
         label = "Stage result" if record.get("stage_summary") else ", ".join(labels)
@@ -112,6 +114,21 @@ def _vivado_feedback_text(records: list[dict], *, include_related: bool = True) 
         parts = blocks[index][2]
         applies = " (" + ", ".join(labels) + ")" if len(labels) > 1 else ""
         parts.append(title + ":" + applies + " " + instruction)
+    for keys, payload in experience or []:
+        matched = [i for i, record in enumerate(records)
+                   if set(keys).intersection(record.get("experience_diagnostic_keys", []))]
+        if not matched:
+            continue
+        actions = payload.get("corrective_actions", [])
+        actions = [action for action in actions
+                   if not all(records[i].get("required_change") == action for i in matched)]
+        content = {k: v for k, v in payload.items() if k != "corrective_actions"}
+        if actions:
+            content["corrective_actions"] = actions
+        labels = [diagnostic_labels[i] for i in matched]
+        parts = blocks[member_blocks[matched[0]]][2]
+        parts.append("Repair experience (" + ", ".join(labels) + "):\n"
+                     + json.dumps(content, ensure_ascii=False, separators=(",", ":")))
     text, previous = [], None
     for stage, _, parts in blocks:
         if stage != previous:
@@ -397,15 +414,43 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         display_groups = [[index for index in group if index in selected_errors]
                           for group in display_slang_groups]
         display_groups = [group for group in display_groups if group]
+        separate_guidance, error_experience, vivado_experience = [], [], []
+        for item, record in zip(selected_guidance, guidance_records):
+            vivado_keys = record.get("vivado_diagnostic_keys", [])
+            if any(set(vivado_keys).intersection(d.get("experience_diagnostic_keys", []))
+                   for d in vivado_records):
+                vivado_experience.append((vivado_keys, item))
+                continue
+            keys = record.get("slang_diagnostic_keys", [])
+            matched = [i for i, error in enumerate(slang_errors)
+                       if slang_diagnostic_key(error) in keys]
+            if not matched:
+                separate_guidance.append(item)
+                continue
+            visible = [i for i in matched if i in selected_errors]
+            if visible:
+                payload = dict(item)
+                actions = payload.get("corrective_actions", [])
+                actions = [action for action in actions
+                           if not all(slang_errors[i].get("required_change") == action
+                                      for i in visible)]
+                if actions:
+                    payload["corrective_actions"] = actions
+                else:
+                    payload.pop("corrective_actions", None)
+                error_experience.append((visible, json.dumps(
+                    payload, ensure_ascii=False, separators=(",", ":"))))
         error_text, warning_text = slang_feedback_sections(
             slang_errors, slang_warnings[:included_warnings], source=candidate,
             error_groups=display_groups, include_declarations=include_source_excerpt,
-            warning_review=warning_review, line_references=True)
+            warning_review=warning_review, line_references=True,
+            error_experience=error_experience)
         current_observation_text = (_observation_text(display_view, tool_name=duplicate_tool)
                                     if duplicate_tool else observation_text)
         if vivado_records:
             current_observation_text = _vivado_feedback_text(
-                vivado_records[:included_vivado], include_related=include_source_excerpt)
+                vivado_records[:included_vivado], include_related=include_source_excerpt,
+                experience=vivado_experience)
             if included_vivado:
                 status = observation.get("outcome", observation.get("status", "unknown"))
                 current_observation_text = f"Vivado result: {status}.\n" + current_observation_text
@@ -537,11 +582,11 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 "\nTraceable problem view:\n" + json.dumps(
                     problem_view, ensure_ascii=False, separators=(",", ":")),
             ))
-        if selected_guidance:
+        if separate_guidance:
             sections.append((
                 "user", "stage_guidance",
                 "\nBounded stage guidance:\n" + json.dumps(
-                    selected_guidance, ensure_ascii=False, separators=(",", ":")),
+                    separate_guidance, ensure_ascii=False, separators=(",", ":")),
             ))
         if (included_diagnostics or include_diagnostic_inventory) and observation_view is not None:
             sections.append((

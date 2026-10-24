@@ -5,7 +5,8 @@ import json
 import re
 
 from agent.context.guidance import (DEFAULT_GUIDANCE_CONTEXT_CHARS,
-                                    select_guidance_prefix)
+                                    select_guidance_prefix, slang_diagnostic_key,
+                                    vivado_diagnostic_key)
 from agent.context.problem import focused_requirement_ids
 from agent.solver.requirements import source_requirements
 from agent.verification.rtl import code_tokens, interface_ports
@@ -728,6 +729,10 @@ def _merge_error_guidance(items: list[dict]) -> list[dict]:
         for field in ("memory_ids", "match_basis", "applies_to_requirement_ids",
                       "limitations", "verification_scope"):
             existing[field] = list(dict.fromkeys([*existing[field], *item[field]]))
+        for field in ("slang_diagnostic_keys", "vivado_diagnostic_keys"):
+            if field in existing or field in item:
+                existing[field] = list(dict.fromkeys([
+                    *existing.get(field, []), *item.get(field, [])]))
     for number, item in enumerate(merged, 1):
         item["guidance_id"] = f"EG{number}"
         item.pop("match_conditions", None)
@@ -844,6 +849,39 @@ def error_guidance(observation: dict, problem: dict, catalog: dict,
                     field: sorted(_normalized_terms(conditions.get(field, [])))
                     for field in ("stages", "tools", "tool_versions", "languages",
                                   "rtl_constructs")}}
+        if stage == "static":
+            keys = []
+            for gate in observation.get("gates", []):
+                evidence = gate.get("evidence") or {}
+                if (gate.get("status") != "failed"
+                        or evidence.get("diagnostic_code") != "FODEX-STATIC-SLANG-001"):
+                    continue
+                for error in evidence.get("repair_errors", []):
+                    if not isinstance(error, dict):
+                        continue
+                    native_text = (str(error.get("compiler_diagnostic", "")) + "\n"
+                                   + f"pyslang {error.get('code', '')}: {error.get('message', '')}")
+                    if (str(error.get("code", "")).lower() in matching_codes
+                            or any(phrase.lower() in native_text.lower()
+                                   for phrase in matching_phrases)):
+                        keys.append(slang_diagnostic_key(error))
+            if keys:
+                item["slang_diagnostic_keys"] = list(dict.fromkeys(keys))
+        elif tool == "vivado":
+            digest = str(observation.get("candidate_hash", "")).removeprefix("sha256:")
+            keys = []
+            for record in observation.get("vivado_diagnostics", []):
+                if (not isinstance(record, dict) or record.get("stage") != stage
+                        or record.get("severity") not in ("error", "fatal")
+                        or not digest or record.get("source_sha256") != digest):
+                    continue
+                codes = _normalized_terms(record.get("diagnostic_codes", []))
+                message = str(record.get("message", "")).lower()
+                if (codes.intersection(matching_codes)
+                        or any(phrase.lower() in message for phrase in matching_phrases)):
+                    keys.append(vivado_diagnostic_key(record))
+            if keys:
+                item["vivado_diagnostic_keys"] = list(dict.fromkeys(keys))
         diagnostic_rank = 2 if matching_codes else 1
         phrase_specificity = max((len(phrase) for phrase in matching_phrases), default=0)
         scope_specificity = len(required_constructs) + bool(required_versions)

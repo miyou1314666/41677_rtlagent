@@ -8,6 +8,8 @@ import re
 from types import MappingProxyType
 from typing import TypeGuard
 
+from agent.context.guidance import vivado_diagnostic_key
+
 
 WARNING_REVIEW_GUIDANCE = MappingProxyType({
     "DiagCode(ConstantConversion)": (
@@ -397,6 +399,8 @@ def model_vivado_diagnostics(observation: dict, source: str) -> list[dict]:
         item = {"stage": record["stage"], "severity": record["severity"], "message": message,
                 "diagnostic_codes": codes, "location": location, "notes": [], "excerpts": [],
                 "required_change": None}
+        if bound:
+            item["experience_diagnostic_keys"] = [vivado_diagnostic_key(record)]
         if line := source_line(record, location):
             item["source_line"] = line
             if record["severity"] in ("warning", "critical_warning") and primary.get("owner") != "environment":
@@ -457,16 +461,22 @@ def model_vivado_diagnostics(observation: dict, source: str) -> list[dict]:
             item["reported_location"] = dict(
                 location, file=location["file"].replace("\\", "/").rsplit("/", 1)[-1])
         identity = {k: v for k, v in item.items()
-                    if k not in ("excerpts", "required_change", "reported_location", "source_line")}
+                    if k not in ("excerpts", "required_change", "reported_location", "source_line",
+                                 "experience_diagnostic_keys")}
         identity["notes"] = [{k: v for k, v in note.items() if k not in ("reported_location", "source_line")}
                              for note in item["notes"]]
         key = json.dumps(identity, sort_keys=True, ensure_ascii=False)
         if key in seen:
             index = seen[key]
             was_primary, existing = result[index]
+            experience_keys = list(dict.fromkeys([
+                *existing.get("experience_diagnostic_keys", []),
+                *item.get("experience_diagnostic_keys", [])]))
             if (bool(item.get("source_line")), bool(item["excerpts"]), bool(item["required_change"])) <= (
                     bool(existing.get("source_line")), bool(existing["excerpts"]), bool(existing["required_change"])):
                 item = existing
+            if experience_keys:
+                item["experience_diagnostic_keys"] = experience_keys
             result[index] = (was_primary or is_primary, item)
         else:
             seen[key] = len(result)
@@ -821,7 +831,8 @@ def slang_shared_excerpts(regions: list, source: str) -> str:
 
 def slang_feedback_sections(errors: list[dict], warnings: list[dict], *, source: str,
                             error_groups: list[list[int]], include_declarations: bool,
-                            warning_review: bool, line_references: bool = False) -> tuple[str, str]:
+                            warning_review: bool, line_references: bool = False,
+                            error_experience: list[tuple[list[int], str]] | None = None) -> tuple[str, str]:
     """Keep each diagnostic group beside its evidence; share identical evidence once."""
     blocks, regions, edits, guides = [], [], {}, {}
     for label, records, groups in (
@@ -849,6 +860,11 @@ def slang_feedback_sections(errors: list[dict], warnings: list[dict], *, source:
                        for instruction, ids in edits.items())
     attachments.extend((ids, f"Review guidance ({code[9:-1]}): {WARNING_REVIEW_GUIDANCE[code]}")
                        for code, ids in guides.items())
+    visible_errors = {i for group in error_groups for i in group}
+    for indices, text in error_experience or []:
+        ids = [f"Error {i + 1}" for i in indices if i in visible_errors]
+        if ids:
+            attachments.append((ids, "Repair experience:\n" + text))
     for ids, text in attachments:
         for _, group_ids, parts in blocks:
             if set(ids).intersection(group_ids):
