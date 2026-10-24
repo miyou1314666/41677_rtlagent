@@ -2,6 +2,188 @@
   "schema_version": 1,
   "lessons": [
     {
+      "id": "public-source-facts-shared-concatenation-encoding",
+      "stage": "retained source-fact audit",
+      "keywords": ["zero_prefix_review", "expected_review", "bare concatenation", "signed cast"],
+      "cause": "A new retained-source audit expected findings on both actual numerical-failure candidates, but the first implementation recognized only a zero-prefix concatenation wrapped in $signed. The earlier candidate had the same zero-prefix expression without that cast. Synthetic controls covered only the wrapped form. This was a scope/coverage mismatch, not a missing native mismatch or permission to rewrite an archived candidate.",
+      "actions": [
+        "Preserve the failed audit, exact helper bytes and both immutable source/observation identities. Inspect the real expressions before changing the expected-review assertions.",
+        "When both encodings share an independently valid expression fact, recognize only that common concatenation and describe its bits/type rather than claiming the outer expression is universally wrong. Keep flat-scope, explicit signed declaration, literal width, source hash, numerical failure and bounded-fact safeguards.",
+        "Retain the two real-source assertions and add bare/wrapped equivalence controls. Rerun the complete retained audit and software gates; any model efficacy and native expression controls remain separately required."
+      ],
+      "verification": "2026-10-24 local: public-zero-prefix-retained-audit.log retains the first missing-fact assertion. After recognizing the common concatenation, public-zero-prefix-focused-after.log passes25 tests with unchanged prior product/sequence controls. The actual retained replay passes15 native mismatch displays and8 source-fact records, including both R24 candidates and all6 older product/sequential records. Their original observation/source files are only read; no new model or numerical tool calls occur in this audit.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/public-source-review-v3-validation.json",
+      "limitations": "Developer source-fact evidence and encoding coverage only; not proof of paid-model repair, complete function or L3. No assertion, numerical checker, private oracle, frozen candidate or score was relaxed. No runtime catalog promotion."
+    },
+    {
+      "id": "developer-fault-incident-explicit-test-context",
+      "stage": "incident audit",
+      "keywords": ["expected fault injection lacks test identity or assertion evidence", "test_context"],
+      "cause": "An ad-hoc developer native-control driver correctly asserted two intentional mathematical rejections and retained their result identities, but marked their incidents expected_fault_injection without the required test_context.test_id and intentional_fault_injection fields. Numeric validation passed; the closeout audit correctly remained failing.",
+      "actions": [
+        "Preserve the failed audit, original incidents, exact completed driver and native result hashes. Verify the frozen intentional cases really passed their fault assertions before changing classification metadata.",
+        "Populate the incident's explicit stable case ID and intentional flag from that completed case, retaining classification evidence and the original result_file. Do not alter native results or merely relabel an unexpected failure.",
+        "Include these fields in the future control driver, rerun the incident audit and then the full closeout. Report numerical and audit results separately."
+      ],
+      "verification": "2026-10-24 local: closeout-integer-root-recipe-final.log has1378 software tests passing with120 skips but rejects2 expected-fault records for missing test identity. integer-root-fault-context-repair.json preserves both old incident bytes and binds the supplied IDs to the completed3-case native validation; native result hashes do not change. integer-root-post-native-incident-check.log then passes with23 resolved,26 expected,0 pending.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/integer-root-fault-context-repair.json",
+      "limitations": "Developer incident bookkeeping only; it does not fix RTL, change a score, establish model efficacy or weaken the audit. No runtime promotion."
+    },
+    {
+      "id": "unexpected-scalar-type-unchanged-suite-replay",
+      "stage": "regression testing",
+      "keywords": ["range_iterator", "test_digit_recurrence_matches_independent_integer_decimal_oracle", "unexpected scalar TypeError"],
+      "cause": "One full Windows Python3.11 software run raised range_iterator-minus-int at a local decimal arithmetic value that ordinarily holds an integer. The same unmodified test passes in isolation and the exact unchanged1378-test inventory passes on replay. The intrinsic cause is unknown; this is verified operational recovery, not a diagnosed interpreter or production defect.",
+      "actions": [
+        "Preserve the failing full command, traceback, source and incident. Do not change an independent numerical oracle or suppress its assertion based only on the unexpected type.",
+        "Replay the unchanged isolated test, then the exact full maintained inventory in a fresh process. Verify source hashes and identical executed inventory, not merely a smaller green subset.",
+        "If the same full suite passes unchanged, record operational recovery with the unknown root cause explicit, then require a fresh full software/incident closeout. If it repeats, keep the blocker unresolved and investigate; do not blanket-ignore similar exceptions."
+      ],
+      "verification": "2026-10-24 local: closeout-integer-root-recipe.log retains1 error among1378 tests. integer-root-packed-decimal-unchanged-replay.log passes the identical isolated test. integer-root-unchanged-suite-replay.log passes the exact1378-test inventory in109.055s with120 unchanged configured skips; the receipt verifies unchanged test bytes and original command. No production/test source, expected value, assertion or skip was changed for this recovery.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/integer-root-unchanged-suite-replay.json",
+      "limitations": "Windows developer-suite operational evidence only. Does not prove a durable source fix, explain the exception, establish paid-model quality, or justify treating future repeated failures as resolved. No runtime promotion."
+    },
+    {
+      "id": "control-instance-reserved-strength-keyword",
+      "stage": "compile",
+      "keywords": ["VRFC 10-8549", "keyword 'small'", "keyword 'large'"],
+      "cause": "A developer control wrapper used the SystemVerilog reserved strength words small and large as module instance identifiers. VRFC rejected those two names before the generic arithmetic fragment or testbench could execute.",
+      "actions": [
+        "Map the first VRFC keyword diagnostic to the original wrapper, preserving its frozen source, generator, testbench, independent oracle and failed result.",
+        "Use ordinary non-keyword instance identifiers in a fresh control directory. Do not modify the mathematical fragment, expected outputs, constraints, public competition candidates or scoring.",
+        "Prove that only those identifiers changed, then rerun preflight through synthesis plus the existing intentional arithmetic fault controls."
+      ],
+      "verification": "2026-10-24 local, native Vivado2026.1 / xczu3eg-sbva484-1-e: the first integer-root control stops at compile with VRFC10-4982/10-8549 for small and large. Renaming only those two instances in a new directory passes9756 independent combinational checks,464 temporal edges covering two job configurations, and synthesis. Low-first and wrong-trial mutants compile/elaborate and fail the intended numerical check. Oracle, testbench, XDC and fragment hashes are unchanged.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/integer-root-control-wrapper-repair.json",
+      "limitations": "Developer control-wrapper identifiers only. Native results retain board DRC findings, timing closure and hardware remain unverified; this is not a competition model score or a runtime knowledge promotion."
+    },
+    {
+      "id": "public-source-review-fixture-concrete-diagnostics",
+      "stage": "regression testing",
+      "keywords": ["sequential source review", "concrete diagnostic", "missing source fact"],
+      "cause": "The new sequential source-fact gate intentionally requires concrete native expected/actual hex fields to avoid distracting from X/Z failures. Its integration fixture supplied only a human-readable summary, so the guarded reviewer correctly skipped it in both Skill modes.",
+      "actions": [
+        "Preserve the failed integration output and compare the fixture report with the actual native report's structured primary diagnostic.",
+        "Supply explicit expected/actual fields for this numeric-failure fixture. Do not infer missing native evidence in production or weaken the X/Z, source hash, candidate ownership, scope or stage checks.",
+        "Rerun both-mode repair-input, unchanged candidate publication, two-model/two-verifier limits, retained real-source audit and complete software closeout before paid evaluation."
+      ],
+      "verification": "2026-10-23: public-sequence-source-facts-runtime.log retains2 failing subcases among14 tests. Adding the missing structured primary diagnostic only to the explicit fixture passes the same14 tests in1.586s in public-sequence-source-facts-runtime-after.log. Both modes now receive the source facts on repair, perform exactly2 fixture model/verifier calls and publish the supplied second source unchanged.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/public-sequence-source-facts-runtime-after.log",
+      "limitations": "Developer fixture evidence fidelity only. Does not establish actual paid-model efficacy or justify adding source facts to unknown-valued failures. Not promoted to runtime knowledge."
+    },
+    {
+      "id": "public-check-fixture-independent-identity-and-packed-flags",
+      "stage": "regression testing",
+      "keywords": ["MagicMock", "public verification top", "sequential packed done bit"],
+      "cause": "Generalizing a verifier fixture made its expected top depend on the same plan that the stale-top negative deliberately mutates, so the mock flow was unexpectedly reached. A separate new unsigned display fixture encoded root/remainder but omitted the declared done flag bit.",
+      "actions": [
+        "Retain both original failures and confirm their fixture dataflow and bit positions before changing production behavior.",
+        "Keep the invocation's expected top independently owned by the fixture and set it explicitly for each public control. Construct packed scalar flags from declared bit positions, retaining exact decoded-value assertions.",
+        "Rerun stale-identity refusal with run_flow.assert_not_called, sequential history/dependency controls, both Skill modes and the full closeout before paid evaluation."
+      ],
+      "verification": "2026-10-23: public-sequential-v3-focused.log preserves one error and one failed assertion among27 tests. Keeping fixture top independent and adding done at bit11 passes the identical27-test suite in1.333s in public-sequential-v3-focused-after.log. No production source, private fixture, candidate, score, tolerance or assertion was changed by this correction.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/public-sequential-v3-focused-after.log",
+      "limitations": "Developer test setup only. Does not establish mathematical completeness, native simulation success or a model-quality improvement; no runtime knowledge promotion."
+    },
+    {
+      "id": "configuration-proof-explicit-json-receipt",
+      "stage": "configuration proof",
+      "keywords": ["JSONDecodeError", "configuration receipt", "tokenizer startup output"],
+      "cause": "Inspecting the actual configured bootstrap runtime loads the local tokenizer. A benign transformers startup message is merged into the retained stdout/stderr log, so a strict JSON consumer cannot treat that log as the machine-readable configuration proof.",
+      "actions": [
+        "Retain both original mixed logs and reproduce their JSONDecodeError without stripping warnings or guessing a JSON substring.",
+        "Write the allowlisted proof object to an exclusive structured receipt file, separate from startup output. Prefer that receipt and preserve legacy pure-JSON logs when no receipt exists; keep all configuration, source identity and zero-network assertions.",
+        "Rerun the actual direct and CMD startup checks, verify both strict receipts and actual capability enablement, then rerun the full software/incident closeout before paid evaluation. Tokenizer-only startup does not require installing model weights or PyTorch."
+      ],
+      "verification": "2026-10-23: r20-configuration-preflight.log and its through-cmd log both reproduce JSONDecodeError at line1 column2 because of tokenizer startup text. The focused43-test external suite passes with receipt preference, strict decoding and legacy behavior retained. Fresh actual direct/CMD receipt files both parse as complete JSON, statuspassed, network_requests0 and public_source_review_enabledtrue; no paid R20 request was made during this correction.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/r20-configuration-preflight.proof.json",
+      "limitations": "External experiment proof I/O only. The printed startup warning remains in the logs, inference settings do not change, and these zero-network checks prove neither API health nor RTL correctness. No developer incident metadata is promoted to runtime knowledge."
+    },
+    {
+      "id": "public-check-runtime-fixture-explicit-interface",
+      "stage": "regression testing",
+      "keywords": ["static_unknown", "expected_interface_unparsed", "public requirements", "zero verifier calls"],
+      "cause": "A new runtime integration fixture omitted both an explicit interface and an injected source checker. The existing conservative interface gate correctly stopped at prompt_advisory inference, so selected_attempt1 did not establish a public-check or repair-selection defect.",
+      "actions": [
+        "Retain the failed both-mode assertions and replay the unchanged fixture, including its static observation and exact verifier call count.",
+        "Supply the same public ANSI declaration as the fixture's explicit interface so the intended verification boundary is actually reached. Do not weaken the static gate or selected repaired-candidate assertions.",
+        "Rerun both Skill modes, frozen testbench identity, current round/deadline caps and full closeout before any paid evaluation."
+      ],
+      "verification": "2026-10-23: public-requirements-software-focused.log retains2 failing subcases among57 tests. The unchanged retained replay stops static_unknown with expected_interface_unparsed and zero verifier calls. Supplying the original public declaration explicitly passes the identical57-test suite with2 configured skips in1.086s; both modes now perform exactly2 model-fixture turns and2 verifier calls, select attempt2, and bind the same public TB across the chain. Full closeout is separately required.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/public-requirements-software-focused-after.log",
+      "limitations": "Developer integration fixture setup only. No production acceptance gate, candidate, private oracle, scoring or model-quality claim is changed. This entry is not promoted runtime knowledge."
+    },
+    {
+      "id": "startup-test-cleared-environment-temp-cache-isolation",
+      "stage": "regression testing",
+      "keywords": ["CandidateStoreError", "test_collect_only_updates_default_candidate_catalog", "tempfile", "cleared environment"],
+      "cause": "The startup configuration fixture cleared os.environ before the first tempfile lookup. On Windows with no remaining writable standard fallback, tempfile selected and cached the repository cwd. Later batch fixtures then correctly hit the production prohibition on arbitrary in-repository experience-review roots.",
+      "actions": [
+        "Retain the failed module-order run and trace both the cleared TEMP/TMP and cached tempfile selection; do not weaken the production path boundary.",
+        "Create the startup fixture's external temporary root before clearing environment variables, and scope tempfile.tempdir to that root with cleanup. Preserve all original candidate-catalog and configuration assertions.",
+        "Rerun the exact startup-config, model-tools and batch module order, then the full software/incident gate before paid model execution."
+      ],
+      "verification": "2026-10-23: r16-aliyun-config-focused.log retains1 failure among121 tests, with a temporary review directory under the repository. The fixture isolation correction reruns the identical121-test command successfully in10.602s with2 configured skips; batch fixture paths are external Windows Temp directories. Evidence: r16-aliyun-config-focused-after.log. Full closeout is separately required.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/r16-aliyun-config-focused-after.log",
+      "limitations": "Developer Python fixture isolation only; no competition RTL, oracle, scoring, production directory policy or runtime knowledge is changed. This is not an RTL model-quality claim."
+    },
+    {
+      "id": "developer-parity-oracle-explicit-membership-fold",
+      "stage": "regression testing",
+      "keywords": ["TypeError", "int and cell", "parity membership generator"],
+      "cause": "A new independent parity-row oracle unexpectedly raised an int/cell shift TypeError inside a nested generator during its first combined run. An unchanged isolated replay passed, so a deterministic interpreter-internal cause is not established. The oracle needs only a scalar parity fold and does not require captured generator state.",
+      "actions": [
+        "Retain the unexpected combined failure and unchanged isolated replay; do not claim a Python interpreter defect from this evidence.",
+        "Use a direct member loop and XOR scalar fold for the parity row and deliberately incomplete negative control. Preserve the independent position-XOR oracle, exhaustive complete-word domains, final-position checks and every assertion.",
+        "Rerun the exact focused suite and the complete software gate. Treat the explicit fold as a verified narrow workaround, not proof of a general root cause or model-quality benefit."
+      ],
+      "verification": "2026-10-23: r15-rank-syndrome-width-focused.log retains the unexpected generator exception among102 tests. r15-hamming-isolated-original.log passes the unchanged original test. The direct scalar fold preserves the complete H=1/3/7/12 word domains and missing-final-member negative control; r15-rank-syndrome-width-focused-after.log reruns all102 tests successfully in0.298s. Full closeout remains a separate mandatory gate.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/r15-rank-syndrome-width-focused-after.log",
+      "limitations": "Windows Python3.11 developer-test workaround only. The original isolated success means determinism/root cause is unproven. Does not alter or validate any frozen competition fixture or candidate and is not promoted runtime knowledge."
+    },
+    {
+      "id": "runtime-arithmetic-compaction-preserves-shift-signedness",
+      "stage": "runtime_knowledge_projection",
+      "keywords": ["arithmetic_signedness", "unsigned data logical-right mode", "structural recipes"],
+      "cause": "Compacting arithmetic instructions to accommodate exact-width sign extension dropped the existing explicit unsigned qualifier for logical-right mode. The existing structural-recipe test correctly rejected the incomplete preservation of the instruction contract.",
+      "actions": [
+        "Restore unsigned logical-right mode explicitly while retaining signed arithmetic-right mode and unsigned consumer semantics.",
+        "Keep existing assertions and fixed context ceilings. Compact other wording without dropping saturation, range, carry, overflow, declaration or shift obligations.",
+        "Recompute only actual Skill identity and measured context metrics, then rerun the failing focused checks and the full software gate before model evaluation."
+      ],
+      "verification": "2026-10-23: r15-rank-syndrome-width-focused.log retains the exact missing unsigned assertion. Restoring unsigned data >> amount without changing the assertion passes all102 tests in r15-rank-syndrome-width-focused-after.log. Generation/repair mod10 contexts are7987/7883 characters under the unchanged8000 cap; specialist cap remains2. Model efficacy is not verified by these software checks.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/r15-rank-syndrome-width-focused-after.log",
+      "limitations": "Instruction fidelity during compaction only, not a claim that warnings or signed/unsigned mixing are universally invalid. Independent native controls and actual generated-candidate judging remain required."
+    },
+    {
+      "id": "developer-full-flow-rejects-candidate-export-option",
+      "stage": "invocation",
+      "keywords": ["--timing-report and --out require --candidate-only"],
+      "cause": "The developer full-flow command used --out, which belongs only to the candidate-only export route. argparse rejected the command before any preflight, RTL compilation or simulation. The RTL and testbench were not the cause.",
+      "actions": [
+        "Retain the original exit2 invocation log and distinguish parser rejection from an actual Vivado stage failure.",
+        "Remove the candidate-only export flag, preserving explicit RTL/TB tops, part, timeout and the full-flow route. Use EDA_TMP and the returned result_file for the retained archive; never add --candidate-only merely to make the flag legal because that would omit functional simulation.",
+        "Rerun the same frozen inputs through all five stages, verify input hashes and independent checks, and resolve the invocation incident only against that fresh complete result."
+      ],
+      "verification": "2026-10-23: rolling-template-vivado-full.log retains the exit2 parser rejection. The corrected command leaves RTL/TB/oracle unchanged and passes preflight, compile, elaborate,1812 independent integer checks, and synthesis under Vivado2026.1 / xczu3eg-sbva484-1-e. rolling-recipe-control/validation.json binds the manifest, fragment, original/successful invocation logs and actual result.json SHA. Native status retains board DRC findings; timing closure and bitstream remain unverified.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/rolling-recipe-control/validation.json",
+      "limitations": "Developer CLI route selection only. Does not establish any competition candidate grade, replace a self-checking TB, or authorize changing expected values, flags or tool-stage requirements."
+    },
+    {
+      "id": "runtime-recipe-split-static-completeness",
+      "stage": "runtime_knowledge_projection",
+      "keywords": ["complete sort", "rolling_statistics", "static median"],
+      "cause": "The explicit complete-sort promise was present only in a rolling-window paragraph. Moving that paragraph into its focused specialist left the static median recipe without the independently asserted completeness phrase, despite retaining a complete-network description. This is domain-content placement coupling, not a changed sort oracle or wrong feature selection.",
+      "actions": [
+        "Preserve the failing semantic-body assertion and check which responsibility owns each moved statement.",
+        "State the required complete-sort guarantee explicitly in the static sorter as well as the separate rolling algorithm. Do not weaken the assertion or replace complete sorting with a partial comparator network.",
+        "Keep static-median, rolling-window, negative-directive, legacy-fallback and independent numeric references separate; rerun focused checks and the full software gate before new model calls."
+      ],
+      "verification": "2026-10-23: rolling-statistics-routing-and-reference.log retains1 failure among20 tests after extracting the rolling specialist. Making the existing static sorting instruction explicitly require a complete sort, without changing its assertion, passes all20 in0.101s in rolling-statistics-routing-and-reference-after.log. Fixed context caps and frozen candidate grades are not changed; independent fragment/Vivado and final software gates remain separately required.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/rolling-statistics-routing-and-reference-after.log",
+      "limitations": "Instruction ownership after a reviewed specialist split only. Does not validate an agent-generated candidate or authorize changing expected numeric results, task scoring, or context ceilings."
+    },
+    {
       "id": "fixture-verification-unavailable-versus-not-run",
       "stage": "integration",
       "keywords": [
@@ -775,7 +957,7 @@
         "After intentionally retaining updated main fixtures, recompute reviewed seed evidence from the actual retained source files and synchronize only the affected evidence; preserve lesson actions, exact identity validation and unrelated trial lessons.",
         "Rerun the complete software suite and separately audit the retained incidents."
       ],
-      "verification": "Verified on 2026-10-07 after integrating local changes onto e8b150c7: focused 55 tests passed; final software suite ran 922 tests, 895 passed and 27 platform/live-tool tests skipped. Full log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261007-212508\\incidents\\verification-20261007T133334-1609a63b.log On 2026-10-08, after integration onto b00b1bdf and correction of the affected evidence hashes, scripts.closeout run --no-runtime-experience-sync ran 959 tests: 932 passed and 27 skipped. Fresh log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261008\\incidents\\verification-20261008T120208-f09886c0.log On 2026-10-12, installing the exact requirements.txt versions into an isolated temporary PYTHONPATH changed a 22-error ModuleNotFoundError: jsonschema closeout into 1032 passing tests with 27 platform/live-tool skips. Fresh log: C:\\Users\\16692\\AppData\\Local\\Temp\\Fodex-N07-N09-Repair-20261012-6c2c0bb30a89461b93ae673650ef4393\\incidents\\verification-20261012T152555-87eac1e3.log",
+      "verification": "Verified on 2026-10-07 after integrating local changes onto e8b150c7: focused 55 tests passed; final software suite ran 922 tests, 895 passed and 27 platform/live-tool tests skipped. Full log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261007-212508\\incidents\\verification-20261007T133334-1609a63b.log On 2026-10-08, after integration onto b00b1bdf and correction of the affected evidence hashes, scripts.closeout run --no-runtime-experience-sync ran 959 tests: 932 passed and 27 skipped. Fresh log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261008\\incidents\\verification-20261008T120208-f09886c0.log On 2026-10-12, installing the exact requirements.txt versions into an isolated temporary PYTHONPATH changed a 22-error ModuleNotFoundError: jsonschema closeout into 1032 passing tests with 27 platform/live-tool skips. Fresh log: C:\\Users\\16692\\AppData\\Local\\Temp\\Fodex-N07-N09-Repair-20261012-6c2c0bb30a89461b93ae673650ef4393\\incidents\\verification-20261012T152555-87eac1e3.log On 2026-10-22, a main-workspace 1206-test closeout retained four fixture-contract issues: two single-result verifier stubs exhausted after the already documented bounded environment retry, an exact wording assertion expected an old synonym, and two unchanged RTL fixtures had CRLF bytes despite eol=lf. Supplying both unavailable outcomes while retaining strict empty publication and asserting two verifier calls, matching the unchanged repair instruction's actual wording, and normalizing only the two fixtures to the declared LF restored all 38 targeted tests in 3.861s. Original assertions, seed actions and candidate/oracle contracts were not relaxed; original and fresh logs: D:/Fodex-Ablation-Runs/main30-all-l3-repair-20261022-cc3aea03/closeout-r1.log and D:/Fodex-Ablation-Runs/main30-all-l3-repair-20261022-cc3aea03/regression-gates-after.log. These are software/fixture checks only.",
       "limitations": "Windows Python 3.13 integration evidence only; no real model or real Vivado executed in this synchronization. This does not establish any RTL score improvement."
     },
     {
@@ -1067,7 +1249,8 @@
       ],
       "verification": "2026-10-16: 16 focused local-judge tests pass, including prepared-pack coverage/missing-evidence rejection and unchanged unfiltered complete-arm behavior. The original three archived competition candidates then graded successfully through real Vivado 2026.1 without any new model calls: t09, t15 and t30 final candidates each reach L3. The output remains partial with exactly three task records, not a comparison total.",
       "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-SkillOn-Blocked-Repair-20261015-v2-r1/independent-judge-diagnostic/skill-on-judge-results.json",
-      "limitations": "Developer evaluation I/O only. Does not alter runtime solving, frozen fixtures, official coefficients or baseline gain. A complete 30-fixture L3 gate and actual candidate hashes remain required."
+      "limitations": "Developer evaluation I/O only. Does not alter runtime solving, frozen fixtures, official coefficients or baseline gain. A complete 30-fixture L3 gate and actual candidate hashes remain required.",
+      "additional_verification": "2026-10-23: a10-task repair batch was incorrectly passed as the judge's full frozen base and was rejected for task-order mismatch after all paid solves. The controller now uses the unchanged30-task base plus the new diagnostic manifest overlay and task filter. The frozen judge reran its identity/verdict aggregation using only its original RTL/TB/version/part-checked cache lookup delegated to retained per-task directories; run_flow was forbidden. All10 results matched existing independent judgments, with0 new model or tool calls. Evidence: D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/r1/reporting-repair-validation.json. Original failure/controller and all raw evidence remain unchanged."
     },
     {
       "id": "bcd-invalid-input-vs-computed-overflow",
@@ -1239,7 +1422,8 @@
         "Recompute the deterministic Skill hashes and section measurements from the reviewed files, retain the observation-savings calculation, and run focused, affected and complete regressions."
       ],
       "verification": "2026-10-19 on Windows Python3.11: the fixed mod10 generation projection is 7346 characters and repair projection is 7945, with the ceiling unchanged at 8000. All 104 focused tests, 366 affected tests and the 1154-test closeout suite pass; 95 closeout tests are configured skips. Evidence: C:/Users/16692/AppData/Local/Temp/Fodex-Merge-20261019/verification-20261019T104236-2a8afcfc.log.",
-      "limitations": "This is a deterministic repository fixture and projection-bound fix, not evidence of lower provider token usage or improved official task scores. Future semantic Skill additions still require independent budget measurement rather than blind compression."
+      "limitations": "This is a deterministic repository fixture and projection-bound fix, not evidence of lower provider token usage or improved official task scores. Future semantic Skill additions still require independent budget measurement rather than blind compression.",
+      "additional_verification": "2026-10-23: putting complex arithmetic guidance into the generic arithmetic pack reproduced a 9356-character mod10 overflow. Moving only that new guidance to a positively feature-gated arithmetic_invariants pack kept the two-specialist cap and restored unchanged generation7997/repair7893 measurements and the8000 ceiling. The225-test affected suite passed with3 configured skips. Evidence: D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/regression-r1c.log. This is software/context evidence only; candidate L3 effects remain separately judged."
     },
     {
       "id": "model-diagnostic-location-boundary-test-drift",
@@ -1257,6 +1441,190 @@
       ],
       "verification": "2026-10-19 on Windows Python3.11: the diagnostic-binding test passes with expected=4 and actual=9 retained and no model-side location; the affected 366-test group and complete 1154-test closeout suite pass, with 3 and 95 configured skips respectively. Evidence: C:/Users/16692/AppData/Local/Temp/Fodex-Merge-20261019/verification-20261019T104236-2a8afcfc.log.",
       "limitations": "This preserves an established model-projection privacy and size boundary. It does not authorize deleting locations from archives, tool results or source-excerpt binding, and does not claim that every consumer should omit locations."
+    },
+    {
+      "id": "case-selector-native-warning-review",
+      "stage": "regression_testing",
+      "keywords": ["DiagCode(CaseOutsideRange)", "DiagCode(CaseTypeMismatch)", "DiagCode(SignCompare)", "warning_review"],
+      "cause": "The shared warning-review guidance omitted native case-range and case-type diagnostics. A candidate using a narrower concatenated selector with wider unreachable items passed DUT checks without the existing optional review being requested; independent simulation rejected its required mode.",
+      "actions": [
+        "Add the two native categories to the existing shared guidance map consumed by routing; do not duplicate the category list, make all warnings fatal, or invent a new repair loop.",
+        "Ask the model to compare effective selector/item values, widths and signedness against the original specification. Keep legal differing types unchanged; do not delete required branches or widen public ports to silence warnings.",
+        "Preserve one review maximum, existing round/deadline limits, candidate hashing and passed-parent fallback. Test both Skill modes, unchanged responses, failed reviews, stale evidence, exhausted budgets and ordinary-warning non-trigger controls. Independent functional grading remains mandatory."
+      ],
+      "verification": "2026-10-22: new required controls reproduce 8 failed subtests across 7 tests before the shared-map extension. The unchanged controls then pass all 7 tests in 5.337s. The affected runtime/token/context/output/warning suite passes 184 tests with 3 configured skips in 35.381s; 80 prompt/Skill tests also pass. These are deterministic software/mock checks, not a claimed live RTL repair or L3 gain.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/main30-all-l3-repair-20261022-cc3aea03/warning-review-after.log",
+      "limitations": "A bounded optional warning-review routing fix only. Case or comparison type differences are not automatically RTL defects. No live model outcome, official score or new runtime knowledge promotion is established by these checks.",
+      "additional_verification": "2026-10-23: the same omitted-native-category mechanism was observed for SignCompare on unsigned negative-bound comparisons. Adding it only to the shared guidance map reproduced4 failed subcases before repair and passed all7 prompt/lifecycle tests afterwards in5.969s, including both Skill modes, legal-warning unchanged output, failed-review parent fallback, stale evidence and exhausted budgets. Evidence: D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/sign-compare-review-after.log. No warning became fatal and no round or deadline limit increased."
+    },
+    {
+      "id": "public-interface-prohibition-feature-routing",
+      "stage": "problem_decomposition",
+      "keywords": ["public ports", "parameter_edge_cases", "affirmed feature", "cache lines"],
+      "cause": "Bounded negation recognition omitted public, so Do not add public ports, parameters falsely affirmed a parameter feature and consumed a specialist slot. Addressed cache/table operations also lacked affirmative storage recognition; broad truth-table words cannot safely substitute for it.",
+      "actions": [
+        "Extend the existing bounded negation vocabulary with the actual interface qualifier. Keep punctuation and contrast boundaries so later affirmative parameter requirements remain visible.",
+        "Recognize bounded affirmative storage actions on cache lines or table entries, retaining the verb inside negation checking. Reject forbidden storage actions and non-storage truth table text.",
+        "Test feature identity and actual rule-pack selection, including multi-line prohibition lists and later affirmative clauses; retain the two-specialist cap and fixed context ceiling."
+      ],
+      "verification": "2026-10-23: required controls reproduce public prohibition false positives and missing storage features in focused-before.log. After the shared decomposition fix, all225 affected tests pass with3 configured skips in22.493s; positive later-clause and negative truth-table controls remain unchanged.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/regression-r1c.log",
+      "limitations": "Bounded natural-language feature routing, not general semantic parsing or independent RTL correctness. No benchmark ID, oracle answer or candidate-derived feature is used."
+    },
+    {
+      "id": "affirmed-symbolic-product-domain-routing",
+      "stage": "problem_decomposition",
+      "keywords": ["arithmetic_invariants", "symbolic product", "compute", "accept"],
+      "cause": "The arithmetic-invariant feature recognized prose algorithm names but not equivalent public compute/accept directives containing symbolic multiplication, so the advanced arithmetic pack was omitted for explicit formula requirements.",
+      "actions": [
+        "Extend the existing feature matcher with a bounded affirmative directive followed by a product of identifiers. Keep the verb in the matched occurrence so the shared negation check rejects prohibited computations.",
+        "Use public problem text only, not candidate code, task IDs or judge outcomes. Retain basic signedness guidance beside the advanced pack within the original two-specialist cap.",
+        "Test formula and signed-accept positives, matching negated directives, unrelated modulo counters and unchanged fixed-budget projection controls."
+      ],
+      "verification": "2026-10-23: two positive controls reproduce missing routing in multiplication-routing-before.log. The unchanged5-test routing suite then passes, including negative directives and the ordinary-counter control. The87-test affected routing/projection/output suite also passes without increasing the8000-character ceiling.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/multiplication-routing-after.log",
+      "limitations": "Bounded lexical requirement recognition, not general algebra parsing or a guarantee that a model follows the selected instructions. These checks establish no paid-model or L3 gain."
+    },
+    {
+      "id": "typed-incomplete-stream-bounded-caller-recovery",
+      "stage": "model_transport_runtime",
+      "keywords": ["IncompleteModelStream", "Incomplete model stream", "retry_scheduled"],
+      "cause": "Clean EOF or DONE without finish in an SSE response discarded partial content correctly but raised only generic ModelError. The solver therefore could not distinguish this narrow recoverable failure from authentication, balance, timeout and other non-retryable errors, and stopped despite remaining normal rounds/time.",
+      "actions": [
+        "Raise a sanitized ModelError subtype only for incomplete SSE termination; keep transport requests single-shot and partial content discarded.",
+        "Let the caller schedule at most one explicit retry, consuming one existing solve round and sharing original solve/initial deadlines and verification reserve. Preserve any archived parent and its observations.",
+        "Retain the original failure event plus a separate retry decision. Test both Skill modes, repeated truncation, existing-candidate fallback, auth/generic-error non-retry, exhausted rounds and original initial-deadline expiry."
+      ],
+      "verification": "2026-10-23: new deterministic parser/mock-runtime controls fail before repair and pass afterwards; all225 affected tests pass with3 configured skips. A typed failure followed by complete RTL invokes the model twice in normal rounds1/2, while repeated typed failure stops after one retry and auth/generic errors remain non-retryable.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/regression-r1c.log",
+      "limitations": "Software controls prove the bounded recovery contract, not provider reliability, successful paid regeneration or improved L3. HTTP-layer exceptions still follow their existing sanitized non-retry path."
+    },
+    {
+      "id": "native-latch-policy-rejection-ownership",
+      "stage": "synthesize",
+      "keywords": ["Latches require explicit design review", "FODEX_LATCH_POLICY_REJECTED", "latch_policy", "verification_unknown"],
+      "cause": "The existing default-deny native latch guard correctly rejected inferred storage, but the later HDL-diagnostic-only ownership classifier could not recognize the host policy failure. It returned unknown/non-retryable and bypassed normal candidate repair despite an executed candidate-owned acceptance gate.",
+      "actions": [
+        "Keep the shared LD* acceptance policy and intentional-latch exception unchanged. Emit a positive count witness from the existing guard only when actual synthesized latch cells trigger rejection.",
+        "Require default-deny configuration, synthesis stage, positive count and a complete matching native Tcl catch frame before attributing the host policy failure to the exact current candidate hash. A warning, copied phrase, partial frame or explicit allow_latches=true is insufficient.",
+        "Use the existing failed/retryable candidate route, preserve interruption/environment safeguards and old unknown reports. Verify accepted hold/default and intentional-latch controls, both denied controls, public policy forwarding in both Skill modes, and a fresh unchanged-source replay of the original failure."
+      ],
+      "verification": "2026-10-23, native Vivado2026.1, xczu3eg-sbva484-1-e: 3 required unit subcases fail before repair; all4 routing tests pass afterwards. The122-test affected software set passes with3 configured skips. Five opt-in tests covering6 native invocations pass in230.911s: correct hold and three allowed-latch cases pass; two denied cases retain candidate-owned latch_policy evidence. Replaying unchanged h24 source bcda0a43a0597bf98dc9a0c0fe13e7ed30e84d1549354868f3332912f25d9a28 then returns failed/retryable with the same source hash, not unknown.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/latch-policy-control-audit.json",
+      "limitations": "Core DUT acceptance-policy/routing evidence only, not functional correctness or L3. The retained h24 candidate remains independently L1. No judge, fixture, target, global unknown-error policy, timeout/round budget or official baseline is weakened; old marker-free reports are not reclassified."
+    },
+    {
+      "id": "optional-warning-review-write-only-literal-scope",
+      "stage": "candidate_review_selection",
+      "keywords": ["warning_review", "ArithOpMismatch", "write-only output", "FODEX-STATIC-REVIEW-SCOPE-001"],
+      "cause": "An optional arithmetic-warning review left the flagged expression and dependencies unchanged, but rewrote only never-read output constants. DUT checks passed for both versions, so the solver preferred the newer child. Native directed checks proved the original parent satisfies a lower-saturation requirement while the child violates it; the finite frozen judge had not exercised that case.",
+      "actions": [
+        "Retain all old sources, selection records and frozen grades. Separate a fixture coverage gap from the model/selection regression; do not replace the selected candidate with its offline-tested parent or retrofit old scores.",
+        "Use source-hash-bound native arithmetic warnings and the already retained checked parent to prove only the narrow unrelated edit: otherwise byte-identical flat RTL, sole edits are literal nonblocking writes to never-read output ports, and no warning overlaps those assignments.",
+        "Report the review-contract violation through the existing static gate and parent fallback. Reuse the checked parent's observation across failed review descendants. Leave meaningful edits, stale or unknown evidence, output reads and unsupported scopes to ordinary verification.",
+        "Test both Skill modes, an intermediate review syntax failure, direct-warning assignments and conservative unknown cases. Verify the unchanged real source pair against its native warning records. Keep developer-directed negative-bound controls separate from frozen experiment scoring."
+      ],
+      "verification": "2026-10-23: two required runtime tests fail in4 both-mode subcases before the guard. All8 scope and lifecycle tests pass afterwards. retained-warning-scope-check.json binds2 actual native arithmetic warnings and2 unrelated endpoint writes to their original source hashes. Native Vivado2026.1, xczu3eg-sbva484-1-e: the unchanged parent passes both the frozen full flow and13 directed developer checks; the unchanged selected child fails the directed underflow assertion while its original frozen L3 remains preserved.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/retained-warning-scope-check.json",
+      "limitations": "A narrow optional-review scope guard, not general semantic equivalence, complete test coverage, proof of a paid-model fix or L3 improvement. Formatting or other substantive edits are intentionally indeterminate. No original fixture, oracle, score, candidate, deadline, model setting, official baseline or runtime experience catalog is changed by this diagnostic."
+    },
+    {
+      "id": "pre-model-partial-freeze-proof-identity",
+      "stage": "evaluation_orchestration",
+      "keywords": ["pre-model freeze", "variable shadowing", "partial proof"],
+      "cause": "An evaluation gate reused the software-log Path variable for parsed supplemental metadata, so the main freeze attempted read_bytes on a dict. The supplemental proof had already been written and then a blanket exists assertion prevented safe completion, although no paid model had started.",
+      "actions": [
+        "Use distinct names for filesystem paths and loaded proof objects. Preserve the failing helper bytes and diagnostic before editing.",
+        "Revalidate the exact plan, gold/reference/testbench and checker hashes before resuming. Reuse a matching partial proof byte-for-byte, preserving its original timestamp; reject a stale or differently shaped proof and never overwrite a final freeze.",
+        "Test fresh creation, matching partial-proof resume and stale-proof refusal without writing experiment artifacts. Bind the successfully executed pre-model checker hash in the final metadata before issuing paid commands."
+      ],
+      "verification": "2026-10-23: a read-only replay over the actual prepared r4 and existing native gold validation reproduces the dict/Path error and partial-proof assertion (2 failing controls). After repair all3 controls pass in0.329s; intercepted metadata writes leave real partial-proof bytes unchanged. No RTL result is mocked and no paid request is issued by these controls.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/supplemental-freeze-after.log",
+      "limitations": "External experiment-freeze orchestration only. It does not establish an RTL score, model quality or completed paid run; all ordinary source, configuration and native evidence checks remain required."
+    },
+    {
+      "id": "runtime-rule-pack-source-registry-order",
+      "stage": "runtime_knowledge_projection",
+      "keywords": ["conditional_rule_packs", "CONDITIONAL_RULE_PACK_IDS", "registry order"],
+      "cause": "A newly scoped runtime recipe was inserted at different positions in the Skill's conditional headings and fixed ordered registry. Its focused selection tests passed, but the existing complete-catalog projection contract rejected the declaration-order drift.",
+      "actions": [
+        "Keep the existing order assertion. Synchronize the ordered registry with the unique Skill heading sequence instead of weakening catalog validation.",
+        "When a focused structural recipe supersedes a broader algorithm pack, do so only if that focused recipe is actually supplied and affirmed by public task text. Preserve the legacy subset fallback, arithmetic foundation and existing two-specialist cap.",
+        "Validate the complete Skill identity/projection fixture without enlarging its context ceiling. Check actual public-task projections, negative directives and dependency/link boundaries; no oracle or candidate content should choose the recipe."
+      ],
+      "verification": "2026-10-23: the unchanged complete catalog assertion fails once in focused-restart-projection.log. After synchronizing the registry order, all101 affected routing/projection/output tests pass. focused-public-rule-profile.json matches old IDs to actual r4 context records and shows the focused public restart task keeps arithmetic_signedness plus restart_accumulation, with specialist body5547 to2879 characters; the ordinary memory task keeps its original two IDs. The fixed mod10 contexts remain7997/7893 under the unchanged8000-character ceiling.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/focused-restart-final.log",
+      "limitations": "Software/catalog routing validation only. The smaller specialist projection is not proof of better model behavior, generalization or L3. No task ID or independent oracle is used by runtime selection; no original experiment score or runtime experience catalog is changed."
+    },
+    {
+      "id": "runtime-recipe-specialization-selection-matrix",
+      "stage": "runtime_knowledge_projection",
+      "keywords": ["selection matrix", "sorting", "arithmetic_invariants", "median specialization"],
+      "cause": "A documented focused sorting recipe deliberately superseded the broad arithmetic recipe for explicit median behavior, but an older cross-domain test still required arithmetic_invariants for every positive case. The separate focused tests passed while the full suite correctly exposed the stale selection matrix.",
+      "actions": [
+        "Confirm that the changed routing is intended and requirement-preserving before changing any expectation; retain the original failing assertion and full-suite evidence.",
+        "Specify the expected specialist per public behavior, preserving exact two-pack selection and the arithmetic foundation. For the newly specialized median case also assert complete sorting and the first-complete-window rule.",
+        "Keep negative-directive checks and assert that legacy catalogs without the new specialist still select the prior generic algorithm. Rerun focused checks, then the complete closeout; do not change candidate grades or claim a live RTL fix from routing tests."
+      ],
+      "verification": "2026-10-23: the1293-test full suite retained one stale median selection assertion in closeout-r8-functional-recipes.log. After updating only its explicit per-case selection matrix and strengthening semantic-body/legacy-fallback/negative checks, all81 affected tests pass in0.181s in median-specialization-matrix-after.log. Runtime source and the prepared r8 snapshot remain unchanged by the test-only correction; complete closeout must still pass before paid calls.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/median-specialization-matrix-after.log",
+      "limitations": "Only for a reviewed intentional specialization. Never change tests to accept unexpected routing, omitted functionality, weaker assertions, or larger context caps. These are software selection controls, not independent L3 or evidence of model quality. Developer audit metadata is not promoted to runtime experience."
+    },
+    {
+      "id": "merge-numbered-feedback-prompt-cap",
+      "stage": "runtime_knowledge_projection",
+      "keywords": ["8142", "8000", "numbered repair", "duplicate format rules"],
+      "cause": "Combining the shared sampling-edge/field-preservation policy with numbered repair presentation exceeded the fixed context regression ceiling. Each side's isolated snapshot fit, but their composition reached8142 characters.",
+      "actions": [
+        "Preserve both instruction sets and the original8000-character ceiling. Locate duplicated format instructions rather than dropping task, source, diagnostics or behavioral rules.",
+        "Remove only the repeated one-fence declaration and repeated exactly-one-fence/no-outside-text line, retaining the Return ONLY complete-fence rule, complete-helper requirements, no-prose rules, closing-fence rule, concrete example and numbered-source restriction.",
+        "Measure the composed Skill identity, generation/repair section sizes and legacy observation baseline together. Rerun full-source format, exact-budget input retention, source-numbering and projection assertions unchanged."
+      ],
+      "verification": "2026-10-24 Windows: focused-after-conflicts.log retains8142>8000. Removing151 redundant format characters yields generation7846 and repair7991, legacy observation baseline8658 and unchanged667-character projection saving. The169-test focused replay passes with1 configured platform skip, retaining both-mode policy and mandatory-input assertions; no model or Vivado calls.",
+      "verification_ref": "D:/Fodex-Merge-Backups/rtl-agent-integration-20261024/incidents/verification-20261024T054900-abf4340e.log",
+      "limitations": "Developer prompt-composition and measurement evidence only; not proof of model efficacy or L3. Frozen historical experiments and runtime knowledge catalogs remain unchanged."
+    },
+    {
+      "id": "feedback-public-api-boundary-contract",
+      "stage": "regression testing",
+      "keywords": ["test_feedback_packing", "private symbol", "slang_feedback_excerpts", "slang_feedback_text"],
+      "cause": "Two incoming feedback tests directly imported private observation helpers, violating the existing module-boundary gate despite their behavioral assertions passing.",
+      "actions": [
+        "Retain the boundary diagnostics. Test the same behavior through existing public APIs instead of suppressing the checker or exposing private helpers as new production contracts.",
+        "Feed the same three overlapping spans through slang_feedback_excerpts and require the exact merged source and diagnostic IDs. Feed the half-open next-line range through slang_feedback_text and assert the exact(0,6) region and original diagnostic text.",
+        "Rerun the feedback tests and complete boundary checker; retain source-hash and immutable-record checks."
+      ],
+      "verification": "2026-10-24: all27 feedback-packing tests pass after switching only the two private-helper tests to public APIs. The unchanged checker accepts186 modules with0 boundary/cycle errors. No production interface, expected interval, diagnostic ID, model request or Vivado execution changed.",
+      "verification_ref": "D:/Fodex-Merge-Backups/rtl-agent-integration-20261024/boundaries-final.log",
+      "limitations": "Developer test API usage only; does not establish RTL correctness, native Vivado success or paid-model improvement. No runtime promotion."
+    },
+    {
+      "id": "byte-fallback-budget-oracle-after-prompt-change",
+      "stage": "regression testing",
+      "keywords": ["27036", "27030", "estimated_input_tokens", "generation budget snapshot"],
+      "cause": "After composing the shared policy and removing duplicate output-format rules, the tokenizer-free fixture input grew by6 bytes. Three tests retained a27036-token snapshot even though the unchanged32768-capacity contract now yields27030. The allocator and archived measured-input relation remained correct.",
+      "actions": [
+        "Retain the failed full run and verify the input-size delta before changing expectations. Do not change deadlines, capacity, thinking allocation or production budget calculations.",
+        "For tokenizer-free fixtures independently derive headroom from the actual captured messages as32768 minus the sum of each UTF-8 byte length plus128. Require exact equality for request, archived call and trace; keep the895/395/445-second deadlines,16384-thinking and375-second verification assertions.",
+        "Keep the separate exact section-size/hash fixture and8000-character cap, then rerun generation/dynamic budget, full-source output and Skill projection tests plus the full regression."
+      ],
+      "verification": "2026-10-24: the first1424-test combined run retains3 snapshot failures,27030 versus27036. After replacing only the three prompt-dependent constants with an independent captured-message oracle, all128 affected tests pass in9.502s. Production allocation, required inputs, exact comparisons and time/round/context limits are unchanged. No real model or Vivado calls.",
+      "verification_ref": "D:/Fodex-Merge-Backups/rtl-agent-integration-20261024/budget-compatibility.log",
+      "limitations": "Applies only to fixtures deliberately using the documented byte fallback, not real tokenizer estimates or a license to update behavioral oracles. Software validation is not model efficacy or L3; no runtime promotion."
+    },
+    {
+      "id": "runtime-projection-fixture-dependent-metrics",
+      "stage": "runtime_knowledge_projection",
+      "keywords": ["pre_observation_projection_context_chars", "model_skill_projection.json", "dependent measurement"],
+      "cause": "A value-preserving arithmetic-widening lesson reduced the selected foundation by28 characters. The Skill fingerprint and projected generation/repair measurements were refreshed, but the separately recorded legacy pre-observation repair baseline was missed, leaving8560 instead of8532. The8000-character assertion itself still passed.",
+      "actions": [
+        "Confirm the exact intentional content delta and preserve the failing full-record comparison; do not raise context ceilings or accept unrelated measurement changes.",
+        "Inventory every dependent measured field, including projected sections, total contexts and pre-projection baselines. The same28-character decrease must propagate consistently; observation-only savings remain unchanged.",
+        "Rerun the unchanged measured-record equality and cap assertions, the arithmetic obligation controls and real frontend value-preservation checks. Keep active experiment snapshots immutable and use a new version for the lesson."
+      ],
+      "verification": "2026-10-23: signed-widening-projection.log retains the single stale-field failure. Updating only the derived baseline to8532 makes all71 affected tests pass in0.129s. Generation/repair contexts are7969/7865 under the unchanged8000 cap, while observation savings remain667. A real pyslang elaboration control accepts the projected signed-widening expression for minimum/-1/zero/+1/maximum cases and rejects the low-end-zero-concatenation negative control in0.197s.",
+      "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/signed-widening-projection-after.log",
+      "limitations": "Measured fixture maintenance only after an independently justified content change. It is not permission to weaken behavior assertions or expand caps, and frontend constant controls do not establish a competition candidate's L3."
     }
   ]
 }
