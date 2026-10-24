@@ -3682,6 +3682,106 @@ def _failure(clean, position, code, message):
                        'location': {'file': 'candidate.sv', 'line': line}})
 
 
+def check_delayed_public_valid(code, prompt, top, features=()):
+    """Find a current-edge valid assertion against an explicit delayed bubble contract.
+
+    Only unconditional, named edge-n/edge-n+k sentences, scalar input paths and
+    one simple synchronous process are supported. This is not a latency proof.
+    """
+    if not ({'sequential', 'pipeline', 'mixed'} & set(features or ())):
+        return None
+    text = ' '.join(prompt.split())
+    clock_contract = re.findall(r'\b(rising|falling)[- ]edge\s+updates\b', text, re.I)
+    if len(clock_contract) != 1 or re.search(r'\bmodes?\b', text, re.I):
+        return None
+    clock_edge = 'posedge' if clock_contract[0].lower() == 'rising' else 'negedge'
+    contract_pattern = (
+        r"^(?:An?|Each)\s+(?P<accept>" + IDENT + r")\s+sample\s+at\s+edge\s+"
+        r"(?P<edge>[A-Za-z])\s+produces\b.{0,240}?\bwith\s+(?P<valid>" + IDENT
+        + r")\s*=\s*1\b.{0,80}?\bat\s+edge\s+(?P=edge)\s*\+\s*(?P<delay>[1-9]\d*)\b")
+    sentences = [part.strip() for part in re.split(r'[.;!?]', text)]
+    contracts = [match for sentence in sentences
+                 if not re.search(r"\b(?:not|never|without|example|instead|if|when|unless|except)\b", sentence, re.I)
+                 and (match := re.search(contract_pattern, sentence, re.I))]
+    if len(contracts) != 1:
+        return None
+    contract = contracts[0]
+    accept, valid, edge, delay = (contract[key] for key in ('accept', 'valid', 'edge', 'delay'))
+    bubble_pattern = (r"^(?:An?|Each)\s+input\s+bubble\s+at\s+edge\s+" + re.escape(edge)
+                      + r"\s+produces\s+" + re.escape(valid) + r"\s*=\s*0\b.{0,160}?"
+                      r"\bat\s+edge\s+" + re.escape(edge) + r"\s*\+\s*" + re.escape(delay) + r"\b")
+    if not any(re.search(bubble_pattern, sentence, re.I)
+               and not re.search(r"\b(?:not|never|without|example|if|when|unless|except)\b", sentence, re.I)
+               for sentence in sentences):
+        return None
+    polarity = re.findall(r'\bactive[- ](high|low)\s+synchronous\s+reset\b', text, re.I)
+    ports = module_ports(code, top)
+    if ports is None or len(polarity) != 1:
+        return None
+    if (accept not in ports or ports[accept].direction != 'input' or ports[accept].width != 1
+            or valid not in ports or ports[valid].direction != 'output' or ports[valid].width != 1):
+        return None
+    resets = [name for name, port in ports.items() if port.direction == 'input'
+              and port.width == 1 and re.fullmatch(r'(?:rst|reset)(?:_n)?', name, re.I)]
+    if len(resets) != 1:
+        return None
+    reset, active = resets[0], polarity[0].lower() == 'high'
+    scoped = module_code_view(code, top)
+    if scoped is None:
+        return None
+    processes = tuple(_procedural_processes(scoped))
+    if len(processes) != 1:
+        return None
+    # Internal data helpers cannot drive scalar ports or the event clock. Supported
+    # branch paths depend only on input ports, not these helpers. Mask simple helper
+    # initializers/assigns only here; the shared process reader stays conservative.
+    prefix_end = processes[0][0]
+    prefix = scoped[:prefix_end]
+    event_names = set(re.findall(r'\b(?:posedge|negedge)\s+(' + IDENT + r')', scoped[prefix_end:]))
+    wire_pattern = (r'\bwire\s+(?:signed\s+)?(?:\[\s*\d+\s*:\s*\d+\s*\]\s*)?'
+                    r'(?P<name>' + IDENT + r')\s*=\s*(?P<rhs>[^;=]+);')
+    def mask_internal_data(match):
+        if (match['name'] in ports or match['name'] in event_names
+                or re.search(r',\s*' + IDENT + r'\s*$', match['rhs'])):
+            return match[0]
+        return re.sub(r'[^\r\n]', ' ', match[0])
+    assign_pattern = r'\bassign\s+(?P<name>' + IDENT + r')\s*=\s*(?P<rhs>[^;=]+);'
+    masked_prefix = re.sub(wire_pattern, mask_internal_data, prefix)
+    masked_prefix = re.sub(assign_pattern, mask_internal_data, masked_prefix)
+    masked = masked_prefix + scoped[prefix_end:]
+    view = _process_view(masked, top)
+    if view is None:
+        return None
+    clean, _, header, leaves = view
+    if not re.fullmatch(r'\s*always(?:_ff)?\s*@\s*\(\s*' + clock_edge + r'\s+'
+                        + IDENT + r'\s*\)\s*begin\s*', header):
+        return None
+    for conditions, assignments in leaves:
+        if not _scalar_path(conditions, ports):
+            continue
+        values = {}
+        for condition, truth in conditions:
+            atom = re.fullmatch(r'\s*(!?)\s*(' + IDENT + r')\s*', condition)
+            values[atom[2]] = truth != bool(atom[1])
+        if values.get(reset) != (not active) or values.get(accept) is False:
+            continue
+        writes = [item for item in assignments if item[0] == valid]
+        if not writes or writes[-1][1] != '<=':
+            continue
+        _, _, rhs, position = writes[-1]
+        rhs = rhs.strip()
+        if rhs != accept and not re.fullmatch(r"(?:1|'1|\d+'[bBdDhH]0*1)", rhs):
+            continue
+        return _failure(
+            clean, position, 'FODEX-STATIC-DELAYED-VALID-CURRENT-001',
+            f"`{valid}` can assert from current `{accept}` at the sampling edge, "
+            f"but the explicit edge {edge}+{delay} contract and delayed bubble-zero rule "
+            "require the preceding sample's result instead. Retain the required pipeline "
+            "boundary for both payload and valid, including bubbles and reset flushing; "
+            "do not change the arithmetic, interface or unrelated behavior.")
+    return ToolResult('passed', 'No proven current-edge assertion against the delayed-valid contract')
+
+
 def check_gray_uses_new_binary(code, prompt, top, features=()):
     if ('sequential' not in (features or ())
             or not _affirmed(prompt, r'\breflected\s+Gray\s+encoding\b')

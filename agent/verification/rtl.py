@@ -62,6 +62,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=(), source_re
              code, prompt, top, features)),
         ("same_edge_next_shadow",
          rtl.check_same_edge_next_shadow(code, prompt, top, features)),
+        ("delayed_public_valid",
+         rtl.check_delayed_public_valid(code, prompt, top, features)),
         ("priority_selection_encoding",
          rtl.check_priority_selection_encoding(code, prompt, top, features)),
         ("bcd_increment_encoding",
