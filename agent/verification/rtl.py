@@ -49,6 +49,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=(), source_re
          rtl.check_handshake_timeout_limit_use(code, prompt, top)),
         ("serial_transmitter_progress",
          rtl.check_serial_transmitter_progress(code, prompt, top)),
+        ("append_field_retention",
+         rtl.check_append_field_retention(code, prompt, top, features)),
         ("reset_event_control",
          rtl.check_reset_event_control(code, prompt, top, features)),
         ("cleared_output_values",

@@ -3104,6 +3104,125 @@ def check_handshake_timeout_busy_hold(code: str, prompt: str,
     return ToolResult("passed", "No unconditional waiting-state busy clear was found")
 
 
+def check_append_field_retention(code: str, prompt: str, top: str,
+                                 features=()) -> ToolResult | None:
+    """Reject two closed, single-register append representations that lose fields.
+
+    This is not general packing/dataflow verification. Require an affirmative
+    named 3..8-field word contract, literal widths, one clocked process, a
+    high-aligned first-field seed, and no unknown writes/aliases. Either keeping
+    the upper slice forever overwrites/discards intermediate fields, or shifting
+    the lower slice discards the high-aligned first field on the first append.
+    """
+    if "sequential" not in set(features or ()) or re.search(
+            r"\b(?:modes?|optional|example)\b", prompt, re.I):
+        return None
+    clean = module_code_view(code, top)
+    ports = module_ports(code, top)
+    if clean is None or ports is None or re.search(r"\binitial\b", clean):
+        return None
+    processes = tuple(_procedural_processes(clean))
+    if len(processes) != 1:
+        return None
+    process_start, _, body_start, process_end = processes[0]
+    header = re.fullmatch(r"always(?:_ff)?\s*@\s*\(\s*posedge\s+(" + IDENT
+                          + r")\s*\)\s*begin\s*", clean[process_start:body_start])
+    if header is None or header[1] not in ports or ports[header[1]].width != 1:
+        return None
+    if ports[header[1]].direction != "input":
+        return None
+    count_words = {3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
+    declarations = tuple(re.finditer(
+        r"\b(?:logic|reg)\s*\[\s*(?P<high>\d+)\s*:\s*0\s*\]\s*"
+        r"(?P<state>" + IDENT + r")\s*;", clean))
+    zero = r"(?:0|'0|\d+\s*'\s*[bBoOdDhH]\s*0+)"
+    for field, field_port in ports.items():
+        if field_port.direction != "input" or field_port.signed:
+            continue
+        if not _affirmed(prompt, r"\bappends?\s+(?:one|a)\s+" + re.escape(field) + r"\b"):
+            continue
+        width = field_port.width
+        for word, word_port in ports.items():
+            if word_port.direction != "output" or word_port.signed:
+                continue
+            count, remainder = divmod(word_port.width, width)
+            if remainder or count not in count_words or word_port.packed_range != (word_port.width - 1, 0):
+                continue
+            contract = (r"\b(?:" + str(count) + "|" + count_words[count] + r")[\s-]+"
+                        + re.escape(field) + r"\s+" + re.escape(word) + r"\b")
+            if not _affirmed(prompt, contract):
+                continue
+            total = word_port.width
+            for declaration in declarations:
+                state = declaration["state"]
+                if state in ports or int(declaration["high"]) != total - 1:
+                    continue
+                target = r"(?P<target>" + re.escape(state) + "|" + re.escape(word) + r")"
+                writes = tuple(re.finditer(
+                    r"\b" + target + r"(?P<part>(?:\s*\[[^\[\]]+\])*)\s*"
+                    r"(?P<op><=|=(?!=))\s*(?P<rhs>[^;]+);", clean))
+                if (not writes or any(write["part"].strip() or write["op"] != "<="
+                        or not (body_start <= write.start() < write.end() <= process_end)
+                        for write in writes)):
+                    continue
+                state_writes = [write for write in writes if write["target"] == state]
+                word_writes = [write for write in writes if write["target"] == word]
+                seed = (r"\{\s*" + re.escape(field) + r"\s*,\s*" + str(total - width)
+                        + r"\s*'\s*[bBoOdDhH]\s*0+\s*\}")
+                if not any(re.fullmatch(seed, write["rhs"].strip()) for write in state_writes):
+                    continue
+                # Closed data dependencies only. Other reads might save fields
+                # elsewhere or constrain input values as a reset/event/control.
+                masked = list(clean)
+                public_header = re.search(_top_declaration(top) + r"\s*\(.*?\)\s*;", clean, re.S)
+                if public_header is None:
+                    continue
+                for start, end in [declaration.span(), public_header.span(),
+                                   *(write.span() for write in writes)]:
+                    masked[start:end] = " " * (end - start)
+                if re.search(r"\b(?:" + re.escape(state) + "|" + re.escape(field)
+                             + r")\b", "".join(masked)):
+                    continue
+                for retained, cause in (
+                        ((total - 1, width), "intermediate"),
+                        ((total - width - 1, 0), "first")):
+                    append = (r"\{\s*" + re.escape(state) + r"\s*\[\s*"
+                              + str(retained[0]) + r"\s*:\s*" + str(retained[1])
+                              + r"\s*\]\s*,\s*" + re.escape(field) + r"\s*\}")
+                    if not any(re.fullmatch(append, write["rhs"].strip()) for write in state_writes):
+                        continue
+                    if any(not re.fullmatch(r"(?:" + zero + "|" + re.escape(state)
+                                            + "|" + seed + "|" + append + ")", write["rhs"].strip())
+                           for write in state_writes):
+                        continue
+                    publications = [write for write in word_writes
+                                    if re.fullmatch(append, write["rhs"].strip())]
+                    if not publications or any(not re.fullmatch(
+                            r"(?:" + zero + "|" + re.escape(word) + "|" + append + ")",
+                            write["rhs"].strip()) for write in word_writes):
+                        continue
+                    line = clean.count("\n", 0, publications[0].start()) + 1
+                    detail = (
+                        f"`{state}` keeps the same upper {total - width} bits while "
+                        f"replacing its low {width} bits, and `{word}` also omits those "
+                        "low bits. Intermediate accepted fields never reach publication"
+                        if cause == "intermediate" else
+                        f"`{state}` seeds the first field in its high {width} bits, "
+                        f"but each append/publication keeps only [{retained[0]}:0]. "
+                        "The first accepted field is discarded by the first append")
+                    return ToolResult(
+                        "failed", detail + ". The explicit " + str(count) + "-field "
+                        f"`{word}` contract requires every accepted field. Use one "
+                        "consistent shifting representation or distinct destination "
+                        "slices; preserve field order, hold, reset, restart, abort "
+                        "priority and the specified completion edge.", True,
+                        {"diagnostic_code": "FODEX-STATIC-APPEND-FIELD-LOSS-001",
+                         "location": {"file": "candidate.sv", "line": line},
+                         "accumulator": state, "output": word, "field": field,
+                         "field_width": width, "word_width": total, "lost_field": cause})
+    return ToolResult("passed", "No supported closed append-field loss was found")
+
+
 def check_serial_transmitter_progress(code: str, prompt: str,
                                       top: str) -> ToolResult | None:
     """Reject old-payload launch and undriven bit selection in a bounded serial send."""
