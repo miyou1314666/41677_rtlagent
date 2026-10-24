@@ -42,6 +42,7 @@ class WarningReviewPromptTests(unittest.TestCase):
                                   "wildcard", "do not delete a required branch"),
             "DiagCode(CaseOutsideRange)": ("selector width", "unreachable", "do not delete a required branch"),
             "DiagCode(CaseTypeMismatch)": ("effective widths", "signedness", "unchanged"),
+            "DiagCode(ArithOpMismatch)": ("mathematical roles", "arithmetic negation", "bias", "unchanged"),
             "DiagCode(UnassignedVariable)": ("reads", "arbitrary initializer"),
             "DiagCode(UndrivenPort)": ("specified output function", "required reset, enable and output timing", "only when the specification requires"),
         }

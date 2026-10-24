@@ -34,6 +34,12 @@ WARNING_REVIEW_GUIDANCE = MappingProxyType({
         "Compare the effective widths and signedness of the selector and case items. "
         "Check which values actually match, including zero and each required mode; correct only a "
         "specification mismatch. If the differing types implement the required mapping, keep them unchanged."),
+    "DiagCode(ArithOpMismatch)": (
+        "Compare both operands' effective widths, signedness and mathematical roles. "
+        "Trace the result for negative, zero and positive inputs. For magnitude-based "
+        "rounding, restore a negative result by arithmetic negation, not by subtracting a "
+        "sign-bit bias. Keep intentionally mixed types unchanged when they implement the "
+        "specified range and encoding; do not widen public ports merely to remove a warning."),
     "DiagCode(UnassignedVariable)": (
         "Find the flagged variable's declaration, reads and intended assignments. "
         "If required behavior depends on it, implement that behavior with the specified reset and hold conditions. "
