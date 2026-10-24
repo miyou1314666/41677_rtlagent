@@ -169,6 +169,17 @@ class SlangTests(unittest.TestCase):
         for text in ("-5'sd8", "numeric value", "signedness", "clamping bounds"):
             self.assertIn(text, change)
 
+    def test_bare_signed_declaration_gets_datatype_and_update_timing_guidance(self):
+        source = ("module TopModule(input a, output logic y); always_comb begin "
+                  "signed [4:0] value = a; y = value[0]; end endmodule")
+        record = {"severity": "error", "code": "DiagCode(ExpectedStatement)",
+                  "message": "expected statement", "offset": source.index("signed")}
+        result = self.run_report([record], source_code=source)
+        change = result.evidence["repair_errors"][0]["required_change"]
+        self.assertIsNotNone(change)
+        for text in ("logic signed", "qualifier", "per-evaluation", "numeric"):
+            self.assertIn(text, change)
+
     def test_syntax_guidance_requires_the_matching_native_code_and_source_location(self):
         source = ("module TopModule(output logic [4:0] y); "
                   "localparam string NOTE = \"5'sd-8\"; // signed [4:0] value;\n"

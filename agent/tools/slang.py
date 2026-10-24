@@ -66,6 +66,9 @@ def check_source(source: Path, *, top: str, timeout: float, python: str) -> Tool
     negative_literals = tuple(re.finditer(
         r"(?<![\w$])(?P<bits>\d{1,4})\s*'\s*s\s*d\s*-\s*(?P<digits>\d[\d_]{0,31})(?![\w$])",
         clean, re.I))
+    bare_signed = tuple(re.finditer(
+        r"(?:\bbegin|;)\s*(?P<declaration>signed\s*\[\s*\d{1,4}\s*:\s*\d{1,4}\s*\]"
+        r"\s+[A-Za-z_$][A-Za-z0-9_$]*)(?=\s*(?:=|;))", clean))
     details, seen = [], set()
     all_spans, all_excerpts = [], []
     for error in errors:
@@ -119,6 +122,16 @@ def check_source(source: Path, *, top: str, timeout: float, python: str) -> Tool
                     "or clamping bounds or substitute a different binary pattern merely to fix syntax. "
                     "If the value does not fit that width, resolve its representation from Original "
                     "specification rather than arbitrarily widening a public port.")
+        elif error["code"] == "DiagCode(ExpectedStatement)" and type(error.get("offset")) is int:
+            declaration = next((match for match in bare_signed
+                                if match.start("declaration") <= error["offset"] < match.end("declaration")), None)
+            if declaration is not None:
+                instruction = (
+                    "`signed` is a qualifier, not a standalone variable datatype at this statement. "
+                    "Use an explicit type such as `logic signed` before the existing packed range; "
+                    "preserve that range and all numeric expressions. Recompute input-dependent values "
+                    "with explicit per-evaluation assignments, not one-time variable initialization. "
+                    "Keep unrelated behavior, arithmetic bounds and public ports unchanged.")
         details.append({"code": error["code"], "message": error["message"],
                         "source_sha256": digest, "source_spans": spans, "excerpts": excerpts,
                         "required_change": instruction,
