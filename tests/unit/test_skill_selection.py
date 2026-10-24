@@ -42,7 +42,7 @@ class SkillSelectionTests(unittest.TestCase):
         self.assertEqual(len(record["omitted_rules"]), 5)
         self.assertLess(len(selected), len(skill.model_instructions))
         for retained in ("complete", "Declaration/assignment fixes",
-                         "removing a holding", "Keep the exact top", "Preserve unrelated logic",
+                         "removing a holding", "Keep the exact top", "leave unrelated logic unchanged",
                          "Review the changed logic"):
             self.assertIn(retained, selected)
         for omitted in ("Combinational fixes:", "Sequential fixes:", "Retry fixes:",
