@@ -4,7 +4,12 @@
     {
       "id": "public-source-facts-shared-concatenation-encoding",
       "stage": "retained source-fact audit",
-      "keywords": ["zero_prefix_review", "expected_review", "bare concatenation", "signed cast"],
+      "keywords": [
+        "zero_prefix_review",
+        "expected_review",
+        "bare concatenation",
+        "signed cast"
+      ],
       "cause": "A new retained-source audit expected findings on both actual numerical-failure candidates, but the first implementation recognized only a zero-prefix concatenation wrapped in $signed. The earlier candidate had the same zero-prefix expression without that cast. Synthetic controls covered only the wrapped form. This was a scope/coverage mismatch, not a missing native mismatch or permission to rewrite an archived candidate.",
       "actions": [
         "Preserve the failed audit, exact helper bytes and both immutable source/observation identities. Inspect the real expressions before changing the expected-review assertions.",
@@ -18,7 +23,10 @@
     {
       "id": "developer-fault-incident-explicit-test-context",
       "stage": "incident audit",
-      "keywords": ["expected fault injection lacks test identity or assertion evidence", "test_context"],
+      "keywords": [
+        "expected fault injection lacks test identity or assertion evidence",
+        "test_context"
+      ],
       "cause": "An ad-hoc developer native-control driver correctly asserted two intentional mathematical rejections and retained their result identities, but marked their incidents expected_fault_injection without the required test_context.test_id and intentional_fault_injection fields. Numeric validation passed; the closeout audit correctly remained failing.",
       "actions": [
         "Preserve the failed audit, original incidents, exact completed driver and native result hashes. Verify the frozen intentional cases really passed their fault assertions before changing classification metadata.",
@@ -32,7 +40,11 @@
     {
       "id": "unexpected-scalar-type-unchanged-suite-replay",
       "stage": "regression testing",
-      "keywords": ["range_iterator", "test_digit_recurrence_matches_independent_integer_decimal_oracle", "unexpected scalar TypeError"],
+      "keywords": [
+        "range_iterator",
+        "test_digit_recurrence_matches_independent_integer_decimal_oracle",
+        "unexpected scalar TypeError"
+      ],
       "cause": "One full Windows Python3.11 software run raised range_iterator-minus-int at a local decimal arithmetic value that ordinarily holds an integer. The same unmodified test passes in isolation and the exact unchanged1378-test inventory passes on replay. The intrinsic cause is unknown; this is verified operational recovery, not a diagnosed interpreter or production defect.",
       "actions": [
         "Preserve the failing full command, traceback, source and incident. Do not change an independent numerical oracle or suppress its assertion based only on the unexpected type.",
@@ -46,7 +58,11 @@
     {
       "id": "control-instance-reserved-strength-keyword",
       "stage": "compile",
-      "keywords": ["VRFC 10-8549", "keyword 'small'", "keyword 'large'"],
+      "keywords": [
+        "VRFC 10-8549",
+        "keyword 'small'",
+        "keyword 'large'"
+      ],
       "cause": "A developer control wrapper used the SystemVerilog reserved strength words small and large as module instance identifiers. VRFC rejected those two names before the generic arithmetic fragment or testbench could execute.",
       "actions": [
         "Map the first VRFC keyword diagnostic to the original wrapper, preserving its frozen source, generator, testbench, independent oracle and failed result.",
@@ -60,7 +76,11 @@
     {
       "id": "public-source-review-fixture-concrete-diagnostics",
       "stage": "regression testing",
-      "keywords": ["sequential source review", "concrete diagnostic", "missing source fact"],
+      "keywords": [
+        "sequential source review",
+        "concrete diagnostic",
+        "missing source fact"
+      ],
       "cause": "The new sequential source-fact gate intentionally requires concrete native expected/actual hex fields to avoid distracting from X/Z failures. Its integration fixture supplied only a human-readable summary, so the guarded reviewer correctly skipped it in both Skill modes.",
       "actions": [
         "Preserve the failed integration output and compare the fixture report with the actual native report's structured primary diagnostic.",
@@ -74,7 +94,11 @@
     {
       "id": "public-check-fixture-independent-identity-and-packed-flags",
       "stage": "regression testing",
-      "keywords": ["MagicMock", "public verification top", "sequential packed done bit"],
+      "keywords": [
+        "MagicMock",
+        "public verification top",
+        "sequential packed done bit"
+      ],
       "cause": "Generalizing a verifier fixture made its expected top depend on the same plan that the stale-top negative deliberately mutates, so the mock flow was unexpectedly reached. A separate new unsigned display fixture encoded root/remainder but omitted the declared done flag bit.",
       "actions": [
         "Retain both original failures and confirm their fixture dataflow and bit positions before changing production behavior.",
@@ -88,7 +112,11 @@
     {
       "id": "configuration-proof-explicit-json-receipt",
       "stage": "configuration proof",
-      "keywords": ["JSONDecodeError", "configuration receipt", "tokenizer startup output"],
+      "keywords": [
+        "JSONDecodeError",
+        "configuration receipt",
+        "tokenizer startup output"
+      ],
       "cause": "Inspecting the actual configured bootstrap runtime loads the local tokenizer. A benign transformers startup message is merged into the retained stdout/stderr log, so a strict JSON consumer cannot treat that log as the machine-readable configuration proof.",
       "actions": [
         "Retain both original mixed logs and reproduce their JSONDecodeError without stripping warnings or guessing a JSON substring.",
@@ -102,7 +130,12 @@
     {
       "id": "public-check-runtime-fixture-explicit-interface",
       "stage": "regression testing",
-      "keywords": ["static_unknown", "expected_interface_unparsed", "public requirements", "zero verifier calls"],
+      "keywords": [
+        "static_unknown",
+        "expected_interface_unparsed",
+        "public requirements",
+        "zero verifier calls"
+      ],
       "cause": "A new runtime integration fixture omitted both an explicit interface and an injected source checker. The existing conservative interface gate correctly stopped at prompt_advisory inference, so selected_attempt1 did not establish a public-check or repair-selection defect.",
       "actions": [
         "Retain the failed both-mode assertions and replay the unchanged fixture, including its static observation and exact verifier call count.",
@@ -116,7 +149,12 @@
     {
       "id": "startup-test-cleared-environment-temp-cache-isolation",
       "stage": "regression testing",
-      "keywords": ["CandidateStoreError", "test_collect_only_updates_default_candidate_catalog", "tempfile", "cleared environment"],
+      "keywords": [
+        "CandidateStoreError",
+        "test_collect_only_updates_default_candidate_catalog",
+        "tempfile",
+        "cleared environment"
+      ],
       "cause": "The startup configuration fixture cleared os.environ before the first tempfile lookup. On Windows with no remaining writable standard fallback, tempfile selected and cached the repository cwd. Later batch fixtures then correctly hit the production prohibition on arbitrary in-repository experience-review roots.",
       "actions": [
         "Retain the failed module-order run and trace both the cleared TEMP/TMP and cached tempfile selection; do not weaken the production path boundary.",
@@ -130,7 +168,11 @@
     {
       "id": "developer-parity-oracle-explicit-membership-fold",
       "stage": "regression testing",
-      "keywords": ["TypeError", "int and cell", "parity membership generator"],
+      "keywords": [
+        "TypeError",
+        "int and cell",
+        "parity membership generator"
+      ],
       "cause": "A new independent parity-row oracle unexpectedly raised an int/cell shift TypeError inside a nested generator during its first combined run. An unchanged isolated replay passed, so a deterministic interpreter-internal cause is not established. The oracle needs only a scalar parity fold and does not require captured generator state.",
       "actions": [
         "Retain the unexpected combined failure and unchanged isolated replay; do not claim a Python interpreter defect from this evidence.",
@@ -144,7 +186,11 @@
     {
       "id": "runtime-arithmetic-compaction-preserves-shift-signedness",
       "stage": "runtime_knowledge_projection",
-      "keywords": ["arithmetic_signedness", "unsigned data logical-right mode", "structural recipes"],
+      "keywords": [
+        "arithmetic_signedness",
+        "unsigned data logical-right mode",
+        "structural recipes"
+      ],
       "cause": "Compacting arithmetic instructions to accommodate exact-width sign extension dropped the existing explicit unsigned qualifier for logical-right mode. The existing structural-recipe test correctly rejected the incomplete preservation of the instruction contract.",
       "actions": [
         "Restore unsigned logical-right mode explicitly while retaining signed arithmetic-right mode and unsigned consumer semantics.",
@@ -158,7 +204,9 @@
     {
       "id": "developer-full-flow-rejects-candidate-export-option",
       "stage": "invocation",
-      "keywords": ["--timing-report and --out require --candidate-only"],
+      "keywords": [
+        "--timing-report and --out require --candidate-only"
+      ],
       "cause": "The developer full-flow command used --out, which belongs only to the candidate-only export route. argparse rejected the command before any preflight, RTL compilation or simulation. The RTL and testbench were not the cause.",
       "actions": [
         "Retain the original exit2 invocation log and distinguish parser rejection from an actual Vivado stage failure.",
@@ -172,7 +220,11 @@
     {
       "id": "runtime-recipe-split-static-completeness",
       "stage": "runtime_knowledge_projection",
-      "keywords": ["complete sort", "rolling_statistics", "static median"],
+      "keywords": [
+        "complete sort",
+        "rolling_statistics",
+        "static median"
+      ],
       "cause": "The explicit complete-sort promise was present only in a rolling-window paragraph. Moving that paragraph into its focused specialist left the static median recipe without the independently asserted completeness phrase, despite retaining a complete-network description. This is domain-content placement coupling, not a changed sort oracle or wrong feature selection.",
       "actions": [
         "Preserve the failing semantic-body assertion and check which responsibility owns each moved statement.",
@@ -1225,7 +1277,11 @@
     {
       "id": "local-judge-random-reseeded-inputs",
       "stage": "simulation_fixture_generation",
-      "keywords": ["$urandom(seed)", "repeated random input vectors", "incorrect BCD candidate reported L3"],
+      "keywords": [
+        "$urandom(seed)",
+        "repeated random input vectors",
+        "incorrect BCD candidate reported L3"
+      ],
       "cause": "The local differential judge passed the same seed to every input assignment. Actual Vivado 2026.1 waveforms showed that the 2048-loop BCD stimulus visited only 00, FF and DB, so required decimal rollover and disabled-invalid cases were absent. Validating a reference against itself did not expose this coverage defect.",
       "actions": [
         "Initialize the simulator RNG once and advance it with unseeded calls for subsequent port assignments; verify independent-port stimulus with a fault control that identical inputs would hide.",
@@ -1240,7 +1296,12 @@
     {
       "id": "prepared-pack-diagnostic-grading-manifest",
       "stage": "diagnostic_judging",
-      "keywords": ["FileNotFoundError", "grading-manifest.json", "manifest-overlay", "prepared experiment"],
+      "keywords": [
+        "FileNotFoundError",
+        "grading-manifest.json",
+        "manifest-overlay",
+        "prepared experiment"
+      ],
       "cause": "A PrepareOnly input pack freezes all task identities but contains no completed arm manifest. The independent judge unconditionally opened that absent manifest before applying an existing filtered diagnostic batch overlay, aborting grading and the secure operator session after generation had succeeded.",
       "actions": [
         "Reuse the maintained filtered judge and the already archived candidate manifest instead of resampling the model or fabricating an all-task arm.",
@@ -1255,7 +1316,11 @@
     {
       "id": "bcd-invalid-input-vs-computed-overflow",
       "stage": "static_check",
-      "keywords": ["FODEX-STATIC-BCD-INVALID-CARRY-001", "computed decimal digit", "unreachable overflow branch"],
+      "keywords": [
+        "FODEX-STATIC-BCD-INVALID-CARRY-001",
+        "computed decimal digit",
+        "unreachable overflow branch"
+      ],
       "cause": "A lexical BCD gate treated every greater-than-nine condition as original invalid input. A computed next digit may instead represent decimal rollover, or an unreachable redundant overflow branch after original digits were already validated; its carry assertion does not prove the claimed invalid-input defect.",
       "actions": [
         "Recognize the invalid-input predicate only for raw input nibbles, or single-assignment continuous aliases directly bound to those nibbles, compared with nine in a simple positive OR guard.",
@@ -1266,44 +1331,44 @@
       "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-SkillOn-Blocked-Repair-20261015-v2-r1/independent-judge-diagnostic/skill-on/t15_comb_bcd_increment/initial/fodex-vivado-dcy1cja7/result.json",
       "limitations": "Conservative lexical scope, not a general alias, reachability or functional proof. Unknown expressions still need simulation; this lesson does not promote a candidate score without hash-bound independent evidence."
     },
-  {
+    {
       "id": "dual-mode-shift-copy-alias-signedness",
       "stage": "static_check",
       "keywords": [
-          "FODEX-STATIC-ARSHIFT-SIGNEDNESS-001",
-          "unsigned triple shift",
-          "same-width direct-copy alias",
-          "parenthesized signed cast"
+        "FODEX-STATIC-ARSHIFT-SIGNEDNESS-001",
+        "unsigned triple shift",
+        "same-width direct-copy alias",
+        "parenthesized signed cast"
       ],
       "cause": "The dual-mode right-shift gate allowed a logical unsigned >>> only when it found a direct $signed(input) >>> elsewhere. A valid arithmetic branch instead used a uniquely assigned same-width copy and $signed(alias) >>>, or grouped a correct cast as ($signed(input)) >>>. The recognizer missed these equivalent forms, rejected the correct candidates and publication remained empty.",
       "actions": [
-          "Share signed-form recognition between the logical >> and unsigned >>> checks. Recognize a unique, same-width direct input copy cast with $signed at use, or declared signed, alongside the existing direct cast.",
-          "Unwrap only balanced grouping around the recognized signed atom using the shared delimiter helper. Function calls, unsigned recasts, concatenations, modified expressions and logical/reduction operators must not supply signed-form evidence.",
-          "Do not accept a different input, changed value, truncated/extended alias, multiple assignments or a logical >> as evidence of sign extension. Keep genuine unsigned arithmetic-shift rejection and independent behavioral judging.",
-          "Replay the exact archived unpublished source as a separately labeled hash-bound diagnostic. Preserve its original empty published submission and original L0; require fresh model output for a new comparison."
+        "Share signed-form recognition between the logical >> and unsigned >>> checks. Recognize a unique, same-width direct input copy cast with $signed at use, or declared signed, alongside the existing direct cast.",
+        "Unwrap only balanced grouping around the recognized signed atom using the shared delimiter helper. Function calls, unsigned recasts, concatenations, modified expressions and logical/reduction operators must not supply signed-form evidence.",
+        "Do not accept a different input, changed value, truncated/extended alias, multiple assignments or a logical >> as evidence of sign extension. Keep genuine unsigned arithmetic-shift rejection and independent behavioral judging.",
+        "Replay the exact archived unpublished source as a separately labeled hash-bound diagnostic. Preserve its original empty published submission and original L0; require fresh model output for a new comparison."
       ],
       "verification": "2026-10-16, Windows Vivado 2026.1, xczu3eg-sbva484-1-e: all 7 real judge controls passed in 202.764 seconds, including alias-shift L3 and logical-operator mutant L1. The exact archived d102cbe592ce3542a845279405816630501939bfdaf1f5634733b4dd57d708d8 candidate independently reached L3 against the unchanged frozen t27 oracle. Follow-up: the exact 918ed64f3d01e596fdcaac779cedf1fbba77e921018f8da9e2ef7e668a9c8250 parenthesized-cast candidate also independently reached L3; two additional real controls passed in 64.937s (grouped signed cast L3, unsigned recast L1). Main focused regression now passes 59 tests and all 30 frozen references pass static replay. Grouped exact-source evidence: C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/t27-parenthesized-source-counterproof/skill-on/t27_comb_barrel_shifter/initial/fodex-vivado-6p3n9mqv/result.json.",
       "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/t27-exact-last-source-counterproof/skill-on/t27_comb_barrel_shifter/initial/fodex-vivado-t7s2wreh/result.json",
       "limitations": "Conservative literal-width and single-copy recognition only; does not prove branch selection, general aliases or full function. The unpublished diagnostic does not change historical scores. Simulation/synthesis do not prove board readiness."
-  },
-  {
+    },
+    {
       "id": "unsigned-saturation-widen-representation-not-limit",
       "stage": "static_check",
       "keywords": [
-          "FODEX-STATIC-ARITH-WIDTH-001",
-          "FODEX-STATIC-ARITH-LIMIT-001",
-          "widened sum compared with temporary maximum"
+        "FODEX-STATIC-ARITH-WIDTH-001",
+        "FODEX-STATIC-ARITH-LIMIT-001",
+        "widened sum compared with temporary maximum"
       ],
       "cause": "Width-repair feedback said widened maximum without preserving its numeric value. A generated 8-bit saturating accumulator correctly widened the sum to 9 bits but raised the saturation threshold from 255 to 511. Two unsigned 8-bit inputs cannot exceed 510, so the clamp never fired and low-bit truncation wrapped instead.",
       "actions": [
-          "Distinguish representation width from the destination limit. For an unsigned 8-bit saturated result, compare the widened sum with 9'd255, not 9'd511, preserving exact equality, subtract, enable and reset behavior.",
-          "Detect only the narrow explicit contradiction: unique W+1-bit zero-extended addition of equal-width unsigned ports, sole maximum comparison and low-bit use, with an explicit W-bit all-ones clamp reaching the public result.",
-          "Leave signed/unknown declarations, complex arithmetic and additional carry or range guards for behavioral verification. Retain both the wrong-511 negative and corrected-255 positive controls and frozen reference behavior."
+        "Distinguish representation width from the destination limit. For an unsigned 8-bit saturated result, compare the widened sum with 9'd255, not 9'd511, preserving exact equality, subtract, enable and reset behavior.",
+        "Detect only the narrow explicit contradiction: unique W+1-bit zero-extended addition of equal-width unsigned ports, sole maximum comparison and low-bit use, with an explicit W-bit all-ones clamp reaching the public result.",
+        "Leave signed/unknown declarations, complex arithmetic and additional carry or range guards for behavioral verification. Retain both the wrong-511 negative and corrected-255 positive controls and frozen reference behavior."
       ],
       "verification": "2026-10-16, Windows Vivado 2026.1, xczu3eg-sbva484-1-e: all 7 real judge controls passed in 202.764 seconds. Correcting only 9'h1FF to 9'h0FF in the full-mode accumulator produced L3; the unchanged wrong-limit mutant was rejected by ARITH-LIMIT-001 and independently at simulation (L1, 34 checks). The exact original failing candidate is now statically rejected. Main focused regression passed 57 tests; all 30 frozen references remain accepted.",
       "verification_ref": "C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/shift-acc-real-controls/judge-stimulus-v2-bj5wry8y/eda/fodex-vivado-k3zp2vj5/result.json",
       "limitations": "Not a general saturation proof. Extra uses or unproven data-flow stay unknown and need independent tests. No task-specific reference data is provided to the competition agent."
-  },
+    },
     {
       "id": "first-sample-nba-shadow-publication",
       "stage": "simulate",
@@ -1343,7 +1408,11 @@
     {
       "id": "public-latch-requirement-qualified-intent",
       "stage": "synthesize",
-      "keywords": ["level_sensitive_storage", "transparent eight-bit latch", "Latches require explicit design review"],
+      "keywords": [
+        "level_sensitive_storage",
+        "transparent eight-bit latch",
+        "Latches require explicit design review"
+      ],
       "cause": "Public feature recognition only matched adjacent transparent/latch tokens and missed both a width-qualified transparent latch and an explicit implement level-sensitive storage directive. Runtime therefore sent default allow_latches=false for a required latch in both Skill modes; the shared native latch guard correctly applied the wrong upstream policy.",
       "actions": [
         "Extend the existing decompose_problem feature pattern with bounded polarity/width modifiers and explicit level-sensitive storage wording. Keep policy derived from the public requirement in both Skill modes; never infer permission from the candidate or task ID.",
@@ -1445,7 +1514,12 @@
     {
       "id": "case-selector-native-warning-review",
       "stage": "regression_testing",
-      "keywords": ["DiagCode(CaseOutsideRange)", "DiagCode(CaseTypeMismatch)", "DiagCode(SignCompare)", "warning_review"],
+      "keywords": [
+        "DiagCode(CaseOutsideRange)",
+        "DiagCode(CaseTypeMismatch)",
+        "DiagCode(SignCompare)",
+        "warning_review"
+      ],
       "cause": "The shared warning-review guidance omitted native case-range and case-type diagnostics. A candidate using a narrower concatenated selector with wider unreachable items passed DUT checks without the existing optional review being requested; independent simulation rejected its required mode.",
       "actions": [
         "Add the two native categories to the existing shared guidance map consumed by routing; do not duplicate the category list, make all warnings fatal, or invent a new repair loop.",
@@ -1460,7 +1534,12 @@
     {
       "id": "public-interface-prohibition-feature-routing",
       "stage": "problem_decomposition",
-      "keywords": ["public ports", "parameter_edge_cases", "affirmed feature", "cache lines"],
+      "keywords": [
+        "public ports",
+        "parameter_edge_cases",
+        "affirmed feature",
+        "cache lines"
+      ],
       "cause": "Bounded negation recognition omitted public, so Do not add public ports, parameters falsely affirmed a parameter feature and consumed a specialist slot. Addressed cache/table operations also lacked affirmative storage recognition; broad truth-table words cannot safely substitute for it.",
       "actions": [
         "Extend the existing bounded negation vocabulary with the actual interface qualifier. Keep punctuation and contrast boundaries so later affirmative parameter requirements remain visible.",
@@ -1474,7 +1553,12 @@
     {
       "id": "affirmed-symbolic-product-domain-routing",
       "stage": "problem_decomposition",
-      "keywords": ["arithmetic_invariants", "symbolic product", "compute", "accept"],
+      "keywords": [
+        "arithmetic_invariants",
+        "symbolic product",
+        "compute",
+        "accept"
+      ],
       "cause": "The arithmetic-invariant feature recognized prose algorithm names but not equivalent public compute/accept directives containing symbolic multiplication, so the advanced arithmetic pack was omitted for explicit formula requirements.",
       "actions": [
         "Extend the existing feature matcher with a bounded affirmative directive followed by a product of identifiers. Keep the verb in the matched occurrence so the shared negation check rejects prohibited computations.",
@@ -1488,7 +1572,11 @@
     {
       "id": "typed-incomplete-stream-bounded-caller-recovery",
       "stage": "model_transport_runtime",
-      "keywords": ["IncompleteModelStream", "Incomplete model stream", "retry_scheduled"],
+      "keywords": [
+        "IncompleteModelStream",
+        "Incomplete model stream",
+        "retry_scheduled"
+      ],
       "cause": "Clean EOF or DONE without finish in an SSE response discarded partial content correctly but raised only generic ModelError. The solver therefore could not distinguish this narrow recoverable failure from authentication, balance, timeout and other non-retryable errors, and stopped despite remaining normal rounds/time.",
       "actions": [
         "Raise a sanitized ModelError subtype only for incomplete SSE termination; keep transport requests single-shot and partial content discarded.",
@@ -1502,7 +1590,12 @@
     {
       "id": "native-latch-policy-rejection-ownership",
       "stage": "synthesize",
-      "keywords": ["Latches require explicit design review", "FODEX_LATCH_POLICY_REJECTED", "latch_policy", "verification_unknown"],
+      "keywords": [
+        "Latches require explicit design review",
+        "FODEX_LATCH_POLICY_REJECTED",
+        "latch_policy",
+        "verification_unknown"
+      ],
       "cause": "The existing default-deny native latch guard correctly rejected inferred storage, but the later HDL-diagnostic-only ownership classifier could not recognize the host policy failure. It returned unknown/non-retryable and bypassed normal candidate repair despite an executed candidate-owned acceptance gate.",
       "actions": [
         "Keep the shared LD* acceptance policy and intentional-latch exception unchanged. Emit a positive count witness from the existing guard only when actual synthesized latch cells trigger rejection.",
@@ -1516,7 +1609,12 @@
     {
       "id": "optional-warning-review-write-only-literal-scope",
       "stage": "candidate_review_selection",
-      "keywords": ["warning_review", "ArithOpMismatch", "write-only output", "FODEX-STATIC-REVIEW-SCOPE-001"],
+      "keywords": [
+        "warning_review",
+        "ArithOpMismatch",
+        "write-only output",
+        "FODEX-STATIC-REVIEW-SCOPE-001"
+      ],
       "cause": "An optional arithmetic-warning review left the flagged expression and dependencies unchanged, but rewrote only never-read output constants. DUT checks passed for both versions, so the solver preferred the newer child. Native directed checks proved the original parent satisfies a lower-saturation requirement while the child violates it; the finite frozen judge had not exercised that case.",
       "actions": [
         "Retain all old sources, selection records and frozen grades. Separate a fixture coverage gap from the model/selection regression; do not replace the selected candidate with its offline-tested parent or retrofit old scores.",
@@ -1531,7 +1629,11 @@
     {
       "id": "pre-model-partial-freeze-proof-identity",
       "stage": "evaluation_orchestration",
-      "keywords": ["pre-model freeze", "variable shadowing", "partial proof"],
+      "keywords": [
+        "pre-model freeze",
+        "variable shadowing",
+        "partial proof"
+      ],
       "cause": "An evaluation gate reused the software-log Path variable for parsed supplemental metadata, so the main freeze attempted read_bytes on a dict. The supplemental proof had already been written and then a blanket exists assertion prevented safe completion, although no paid model had started.",
       "actions": [
         "Use distinct names for filesystem paths and loaded proof objects. Preserve the failing helper bytes and diagnostic before editing.",
@@ -1545,7 +1647,11 @@
     {
       "id": "runtime-rule-pack-source-registry-order",
       "stage": "runtime_knowledge_projection",
-      "keywords": ["conditional_rule_packs", "CONDITIONAL_RULE_PACK_IDS", "registry order"],
+      "keywords": [
+        "conditional_rule_packs",
+        "CONDITIONAL_RULE_PACK_IDS",
+        "registry order"
+      ],
       "cause": "A newly scoped runtime recipe was inserted at different positions in the Skill's conditional headings and fixed ordered registry. Its focused selection tests passed, but the existing complete-catalog projection contract rejected the declaration-order drift.",
       "actions": [
         "Keep the existing order assertion. Synchronize the ordered registry with the unique Skill heading sequence instead of weakening catalog validation.",
@@ -1559,7 +1665,12 @@
     {
       "id": "runtime-recipe-specialization-selection-matrix",
       "stage": "runtime_knowledge_projection",
-      "keywords": ["selection matrix", "sorting", "arithmetic_invariants", "median specialization"],
+      "keywords": [
+        "selection matrix",
+        "sorting",
+        "arithmetic_invariants",
+        "median specialization"
+      ],
       "cause": "A documented focused sorting recipe deliberately superseded the broad arithmetic recipe for explicit median behavior, but an older cross-domain test still required arithmetic_invariants for every positive case. The separate focused tests passed while the full suite correctly exposed the stale selection matrix.",
       "actions": [
         "Confirm that the changed routing is intended and requirement-preserving before changing any expectation; retain the original failing assertion and full-suite evidence.",
@@ -1573,7 +1684,12 @@
     {
       "id": "merge-numbered-feedback-prompt-cap",
       "stage": "runtime_knowledge_projection",
-      "keywords": ["8142", "8000", "numbered repair", "duplicate format rules"],
+      "keywords": [
+        "8142",
+        "8000",
+        "numbered repair",
+        "duplicate format rules"
+      ],
       "cause": "Combining the shared sampling-edge/field-preservation policy with numbered repair presentation exceeded the fixed context regression ceiling. Each side's isolated snapshot fit, but their composition reached8142 characters.",
       "actions": [
         "Preserve both instruction sets and the original8000-character ceiling. Locate duplicated format instructions rather than dropping task, source, diagnostics or behavioral rules.",
@@ -1587,7 +1703,12 @@
     {
       "id": "feedback-public-api-boundary-contract",
       "stage": "regression testing",
-      "keywords": ["test_feedback_packing", "private symbol", "slang_feedback_excerpts", "slang_feedback_text"],
+      "keywords": [
+        "test_feedback_packing",
+        "private symbol",
+        "slang_feedback_excerpts",
+        "slang_feedback_text"
+      ],
       "cause": "Two incoming feedback tests directly imported private observation helpers, violating the existing module-boundary gate despite their behavioral assertions passing.",
       "actions": [
         "Retain the boundary diagnostics. Test the same behavior through existing public APIs instead of suppressing the checker or exposing private helpers as new production contracts.",
@@ -1601,7 +1722,12 @@
     {
       "id": "byte-fallback-budget-oracle-after-prompt-change",
       "stage": "regression testing",
-      "keywords": ["27036", "27030", "estimated_input_tokens", "generation budget snapshot"],
+      "keywords": [
+        "27036",
+        "27030",
+        "estimated_input_tokens",
+        "generation budget snapshot"
+      ],
       "cause": "After composing the shared policy and removing duplicate output-format rules, the tokenizer-free fixture input grew by6 bytes. Three tests retained a27036-token snapshot even though the unchanged32768-capacity contract now yields27030. The allocator and archived measured-input relation remained correct.",
       "actions": [
         "Retain the failed full run and verify the input-size delta before changing expectations. Do not change deadlines, capacity, thinking allocation or production budget calculations.",
@@ -1615,7 +1741,11 @@
     {
       "id": "runtime-projection-fixture-dependent-metrics",
       "stage": "runtime_knowledge_projection",
-      "keywords": ["pre_observation_projection_context_chars", "model_skill_projection.json", "dependent measurement"],
+      "keywords": [
+        "pre_observation_projection_context_chars",
+        "model_skill_projection.json",
+        "dependent measurement"
+      ],
       "cause": "A value-preserving arithmetic-widening lesson reduced the selected foundation by28 characters. The Skill fingerprint and projected generation/repair measurements were refreshed, but the separately recorded legacy pre-observation repair baseline was missed, leaving8560 instead of8532. The8000-character assertion itself still passed.",
       "actions": [
         "Confirm the exact intentional content delta and preserve the failing full-record comparison; do not raise context ceilings or accept unrelated measurement changes.",
