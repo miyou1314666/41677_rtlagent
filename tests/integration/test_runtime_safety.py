@@ -17,7 +17,7 @@ from agent.run.artifacts import RunArtifacts
 from agent.run.events import Events
 from agent.solver.runtime import Limits, Runtime
 from agent.solver.routing import next_stage
-from agent.solver.stages import verification_observation
+from agent.solver.stages import error_guidance, verification_observation
 from agent.tools.execution.base import ProcessResult
 from agent.tools.vivado.candidate import verify_candidate
 from serve.service import ServiceError, SolveRequest
@@ -32,7 +32,7 @@ class ToolFailureRepairTests(unittest.TestCase):
     """Run the real verifier and solver with recorded-style process outcomes."""
 
     def run_solve(self, *, diagnostic, returncode, skills_enabled=True, failed_stage="synthesize",
-                  persistent_failure=False, retry_diagnostic=None, limits=None):
+                  persistent_failure=False, retry_diagnostic=None, limits=None, cleanup_error=None):
         from tests.unit.test_runtime import GOOD, INTERFACE, PROMPT, SequenceModel
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -54,7 +54,8 @@ class ToolFailureRepairTests(unittest.TestCase):
             if stage == "synthesize" and not failed:
                 for name in ("synthesized.dcp", "utilization.rpt"):
                     (cwd / name).write_text("fixture artifact", encoding="utf-8")
-            return ProcessResult(returncode if failed else 0, False, 0.001, str(log))
+            return ProcessResult(returncode if failed else 0, False, 0.001, str(log),
+                                 cleanup_error if failed else None)
 
         def verify(source, *, top, timeout):
             result = verify_candidate(source, top=top, timeout=timeout,
@@ -73,6 +74,71 @@ class ToolFailureRepairTests(unittest.TestCase):
         trace = [json.loads(line) for line in (root / "trace.jsonl").read_text(
             encoding="utf-8").splitlines()]
         return result, root, model, verification_results, trace, repaired
+
+    @staticmethod
+    def internal_exception_log():
+        fixture = ROOT / "tests/fixtures/vivado_feedback/internal_data_exception.json"
+        return "\n".join(json.loads(fixture.read_text(encoding="utf-8"))["lines"]) + "\n"
+
+    def test_recorded_internal_exception_retries_same_source_without_model_repair(self):
+        for enabled in (True, False):
+            with self.subTest(skills_enabled=enabled):
+                result, root, model, outcomes, trace, _ = self.run_solve(
+                    diagnostic=self.internal_exception_log(), returncode=1, skills_enabled=enabled)
+                self.assertEqual([item.status for item in outcomes], ["unavailable", "passed"])
+                self.assertEqual(result["stop_reason"], "checks_passed")
+                self.assertEqual(len(model.contexts), 1)
+                self.assertEqual((root / "solution.v").read_text(), GOOD)
+                reports = [item.evidence["report"] for item in outcomes]
+                self.assertEqual(reports[0]["inputs"][0]["sha256"], reports[1]["inputs"][0]["sha256"])
+                self.assertNotEqual(reports[0]["workdir"], reports[1]["workdir"])
+                self.assertIn({"owner": "environment", "kind": "internal_exception"},
+                              reports[0]["diagnostic"]["classification"]["issues"])
+                observation = verification_observation("attempt_001", "a" * 64, outcomes[0])
+                self.assertEqual(error_guidance(observation, {}, {}, {})["status"], "skipped")
+                self.assertEqual(Path(reports[0]["stages"][-1]["log"]).read_text(),
+                                 self.internal_exception_log())
+                self.assertFalse(any(row.get("stage") in (
+                    "rtl-error-memory-retrieval", "rtl-candidate-repair") for row in trace))
+                self.assertTrue(list((root / "runs").rglob("verification-before-retry/vivado-result.json")))
+
+    def test_internal_exception_retry_is_bounded_and_preserves_failure(self):
+        for options, expected_calls in (({"persistent_failure": True}, 2),
+                                        ({"limits": Limits(verification_timeout_s=1, reserve_s=5)}, 1),
+                                        ({"cleanup_error": "fixture process cleanup failed"}, 1)):
+            with self.subTest(options=options):
+                result, _, model, outcomes, _, _ = self.run_solve(
+                    diagnostic=self.internal_exception_log(), returncode=1, **options)
+                self.assertEqual(len(outcomes), expected_calls)
+                self.assertEqual(len(model.contexts), 1)
+                self.assertTrue(all(item.status == "unavailable" for item in outcomes))
+                self.assertEqual(result["stop_reason"], "verification_unavailable")
+
+    def test_internal_exception_does_not_hide_a_source_error(self):
+        diagnostic = self.internal_exception_log() + "ERROR: [Synth 8-2715] width mismatch [solution.sv:1]\n"
+        result, _, model, outcomes, _, _ = self.run_solve(diagnostic=diagnostic, returncode=1)
+        self.assertEqual([item.status for item in outcomes], ["failed", "passed"])
+        self.assertEqual(len(model.contexts), 2)
+        issues = outcomes[0].evidence["report"]["diagnostic"]["classification"]["issues"]
+        self.assertTrue(any(item["owner"] == "candidate" for item in issues))
+        self.assertIn({"owner": "environment", "kind": "internal_exception"}, issues)
+        self.assertEqual(result["selected_attempt"], 2)
+
+    def test_similar_or_wrong_stage_errors_remain_unknown(self):
+        original = self.internal_exception_log()
+        cases = [(original.replace("HDDMProto::readMessage failed", "other failure"), "synthesize"),
+                 (original.replace("Common 17-49", "Common 17-50"), "synthesize"),
+                 (original.replace("Timing 38-244", "Timing 38-245"), "synthesize"),
+                 ("ERROR: [Common 17-69] Command failed\n", "synthesize"),
+                 (original, "compile")]
+        for diagnostic, stage in cases:
+            with self.subTest(diagnostic=diagnostic, stage=stage):
+                result, _, model, outcomes, _, _ = self.run_solve(
+                    diagnostic=diagnostic, returncode=1, failed_stage=stage)
+                self.assertEqual(len(outcomes), 1)
+                self.assertEqual(outcomes[0].status, "unknown")
+                self.assertEqual(result["stop_reason"], "verification_unknown")
+                self.assertEqual(len(model.contexts), 1)
 
     def test_tool_crash_stops_before_model_repair_with_skills_on_or_off(self):
         diagnostic = (

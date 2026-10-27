@@ -630,15 +630,22 @@ exit 0
             diagnostic, shortened = _shorten_line(diagnostic, 2000)
             details["truncated"] = details.get("truncated", False) or shortened
             details["summary"] = diagnostic
+            # Recorded Vivado timing-database exception, not an RTL diagnosis.
+            # Require the native wrapper and exact inner signature together.
+            internal_exception = name == "synthesize" and bool(re.search(
+                r"^ERROR:\s+\[Timing 38-244\]\s+Caught exception 'ERROR:\s+"
+                r"\[Common 17-49\]\s+Internal Data Exception: HDDMProto::readMessage failed\b",
+                log, re.M))
             environment = (name == "preflight" or result.timed_out or result.cleanup_error
                            or license_error or file_error or resource_error
-                           or process_failure or not has_error)
+                           or process_failure or internal_exception or not has_error)
             rtl_issues = _rtl_failure_evidence(log, name, work / "solution.sv", source=code)
             execution_issues = []
             for kind, present in (
                     ("preflight", name == "preflight"),
                     ("license", license_error),
                     ("filesystem", file_error or resource_error),
+                    ("internal_exception", internal_exception),
                     ("process_termination", process_failure),
                     ("cleanup", result.cleanup_error)):
                 if present:
