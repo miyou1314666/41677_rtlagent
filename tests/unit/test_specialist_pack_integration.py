@@ -1,9 +1,10 @@
 """New specialist guidance reuses the existing bounded projection path."""
 
+from dataclasses import replace
 import unittest
 
 from agent.context.prompts import build_messages
-from agent.context.runtime_skills import RuntimeSkillCatalog, select_conditional_rule_packs
+from agent.context.runtime_skills import RuntimeSkillCatalog
 from agent.solver.stages import decompose_problem
 
 
@@ -25,10 +26,8 @@ class SpecialistPackIntegrationTests(unittest.TestCase):
             with self.subTest(identifier=identifier):
                 problem = decompose_problem(prompt, INTERFACE)
                 self.assertIn(identifier, problem["retrieval_features"])
-                _, selected = select_conditional_rule_packs(
-                    self.generation.conditional_rule_packs, problem["retrieval_features"])
-                self.assertEqual(selected[-1][0], identifier)
-                self.assertLessEqual(len(selected), 2)
+                _, selected = self.catalog.retrieve(problem["retrieval_features"], phase="generation").project()
+                self.assertIn(identifier, dict(selected))
 
     def test_bcd_requires_combinational_decimal_increment_contract(self):
         for prompt in (
@@ -73,13 +72,15 @@ class SpecialistPackIntegrationTests(unittest.TestCase):
                     bundle = build_messages(
                         prompt, INTERFACE, "module Demo; endmodule" if repair else "", "", 12000,
                         stage_instructions=stage.model_instructions,
-                        conditional_rule_packs=self.generation.conditional_rule_packs,
+                        conditional_rule_packs=self.catalog.retrieve(
+                            problem["retrieval_features"], phase="repair" if repair else "generation"),
                         repair_response=repair, problem_definition=problem)
                     system = bundle.messages[0]["content"]
-                    recipe = dict(self.generation.conditional_rule_packs)[identifier].strip()
+                    recipe = next(rule.skill.model_instructions.strip() for rule in self.catalog.retrieve(
+                        problem["retrieval_features"], phase="generation").rules if rule.metadata.id == identifier)
                     self.assertEqual(system.count(recipe), 1)
                     self.assertIn(prompt, bundle.messages[-1]["content"])
-                    self.assertLessEqual(len(bundle.conditional_rule_pack_ids), 2)
+                    self.assertEqual(bundle.manifest["packing"]["domain_skills"]["omitted"], [])
                     self.assertIn(identifier, bundle.conditional_rule_pack_ids)
                     self.assertLessEqual(bundle.manifest["total_chars"], 12000)
                     self.assertEqual(system.count("[sequential_base]"), int(identifier != "packed_bcd_increment"))
@@ -94,11 +95,12 @@ class SpecialistPackIntegrationTests(unittest.TestCase):
     def test_budget_drops_whole_recipe_and_preserves_required_foundation(self):
         prompt = CASES["handshake_timeout"]
         problem = decompose_problem(prompt, INTERFACE)
-        foundation = tuple(p for p in self.generation.conditional_rule_packs if p[0] == "sequential_base")
+        selection = self.catalog.retrieve(problem["retrieval_features"], phase="generation")
+        foundation = replace(selection, roots=())
         options = dict(stage_instructions=self.generation.model_instructions, problem_definition=problem)
         minimum = build_messages(prompt, INTERFACE, "", "", 20000,
                                  conditional_rule_packs=foundation, **options)
         packed = build_messages(prompt, INTERFACE, "", "", minimum.manifest["total_chars"],
-                                conditional_rule_packs=self.generation.conditional_rule_packs, **options)
+                                conditional_rule_packs=selection, **options)
         self.assertEqual(packed.messages, minimum.messages)
         self.assertEqual(packed.conditional_rule_pack_ids, ())

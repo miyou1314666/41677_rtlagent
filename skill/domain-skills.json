@@ -1,0 +1,430 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {
+      "id": "combinational",
+      "skill": "rtl-combinational-logic",
+      "any_features": [
+        "combinational",
+        "mixed"
+      ],
+      "priority": 120
+    },
+    {
+      "id": "arbitration",
+      "skill": "rtl-priority-arbitration",
+      "any_features": [
+        "arbitration"
+      ],
+      "priority": 50,
+      "requires": [
+        "combinational"
+      ]
+    },
+    {
+      "id": "packed_bcd_increment",
+      "skill": "rtl-packed-bcd-increment",
+      "any_features": [
+        "packed_bcd_increment"
+      ],
+      "priority": 10,
+      "requires": [
+        "combinational"
+      ]
+    },
+    {
+      "id": "sequential_base",
+      "skill": "rtl-sequential-state",
+      "any_features": [
+        "sequential",
+        "pipeline",
+        "mixed"
+      ],
+      "priority": 0,
+      "required": true
+    },
+    {
+      "id": "sequential",
+      "skill": "rtl-reset-semantics",
+      "required": true,
+      "any_features": [
+        "sequential",
+        "pipeline",
+        "mixed"
+      ],
+      "all_features": [
+        "reset"
+      ],
+      "priority": 90,
+      "requires": [
+        "sequential_base"
+      ]
+    },
+    {
+      "id": "event_sampling",
+      "skill": "rtl-event-sampling",
+      "any_features": [
+        "event_sampling",
+        "sequence_detector",
+        "retry_controller"
+      ],
+      "priority": 80
+    },
+    {
+      "id": "first_sample",
+      "skill": "rtl-first-sample-initialization",
+      "any_features": [
+        "first_sample_initialization"
+      ],
+      "priority": 60,
+      "requires": [
+        "sequential_base"
+      ]
+    },
+    {
+      "id": "pulse_timing",
+      "skill": "rtl-pulse-timing",
+      "any_features": [
+        "pulse"
+      ],
+      "priority": 85,
+      "requires": [
+        "sequential_base"
+      ]
+    },
+    {
+      "id": "arithmetic_signedness",
+      "skill": "rtl-arithmetic-widths",
+      "any_features": [
+        "arithmetic_signedness",
+        "saturating_arithmetic",
+        "modulo_arithmetic",
+        "twos_complement_absolute"
+      ],
+      "priority": 95
+    },
+    {
+      "id": "modulo_arithmetic",
+      "skill": "rtl-modular-arithmetic",
+      "any_features": [
+        "modulo_arithmetic"
+      ],
+      "priority": 55,
+      "requires": [
+        "arithmetic_signedness"
+      ]
+    },
+    {
+      "id": "saturating_arithmetic",
+      "skill": "rtl-saturating-arithmetic",
+      "any_features": [
+        "saturating_arithmetic"
+      ],
+      "priority": 55,
+      "requires": [
+        "arithmetic_signedness"
+      ]
+    },
+    {
+      "id": "signed_arithmetic",
+      "skill": "rtl-signed-arithmetic",
+      "any_features": [
+        "signed_arithmetic",
+        "twos_complement_absolute"
+      ],
+      "priority": 55,
+      "requires": [
+        "arithmetic_signedness"
+      ]
+    },
+    {
+      "id": "integer_division",
+      "skill": "rtl-integer-division",
+      "any_features": [
+        "integer_division"
+      ],
+      "priority": 45,
+      "requires": [
+        "arithmetic_signedness"
+      ]
+    },
+    {
+      "id": "nearest_even_rounding",
+      "skill": "rtl-nearest-even-rounding",
+      "any_features": [
+        "nearest_even_rounding"
+      ],
+      "priority": 55,
+      "requires": [
+        "arithmetic_signedness"
+      ]
+    },
+    {
+      "id": "counter",
+      "skill": "rtl-counter-boundaries",
+      "any_features": [
+        "counter_rollover"
+      ],
+      "priority": 70
+    },
+    {
+      "id": "packing_mapping",
+      "skill": "rtl-field-packing",
+      "any_features": [
+        "vector_packing",
+        "bit_permutation",
+        "serial_capture"
+      ],
+      "priority": 60
+    },
+    {
+      "id": "bounded_storage_index",
+      "skill": "rtl-bounded-storage-index",
+      "any_features": [
+        "sample_window"
+      ],
+      "priority": 25
+    },
+    {
+      "id": "sample_history",
+      "skill": "rtl-sample-history",
+      "any_features": [
+        "sequential",
+        "pipeline",
+        "mixed"
+      ],
+      "all_features": [
+        "sample_history"
+      ],
+      "priority": 30,
+      "requires": [
+        "sequential_base"
+      ]
+    },
+    {
+      "id": "fifo_storage",
+      "skill": "rtl-fifo-storage",
+      "any_features": [
+        "fifo_storage"
+      ],
+      "priority": 35,
+      "none_features": [
+        "two_entry_fifo"
+      ],
+      "requires": [
+        "sequential_base",
+        "bounded_storage_index"
+      ]
+    },
+    {
+      "id": "memory_parameter",
+      "skill": "rtl-addressed-memory",
+      "any_features": [
+        "memory_parameter"
+      ],
+      "priority": 55
+    },
+    {
+      "id": "write_first_memory",
+      "skill": "rtl-write-first-memory",
+      "any_features": [],
+      "all_features": [
+        "memory_parameter",
+        "write_first_memory"
+      ],
+      "priority": 30,
+      "requires": [
+        "memory_parameter"
+      ]
+    },
+    {
+      "id": "parameter_boundaries",
+      "skill": "rtl-parameter-boundaries",
+      "any_features": [
+        "parameter_edge_cases"
+      ],
+      "priority": 70
+    },
+    {
+      "id": "latch",
+      "skill": "rtl-level-sensitive-storage",
+      "any_features": [
+        "level_sensitive_storage"
+      ],
+      "priority": 20
+    },
+    {
+      "id": "fsm_handshake",
+      "skill": "rtl-fsm-transitions",
+      "any_features": [
+        "finite_state_machine"
+      ],
+      "priority": 75
+    },
+    {
+      "id": "ready_valid",
+      "skill": "rtl-ready-valid-handshake",
+      "any_features": [
+        "handshake"
+      ],
+      "priority": 75
+    },
+    {
+      "id": "elastic_buffer",
+      "skill": "rtl-elastic-buffer",
+      "any_features": [
+        "elastic_buffer"
+      ],
+      "priority": 10,
+      "requires": [
+        "sequential_base",
+        "ready_valid"
+      ]
+    },
+    {
+      "id": "two_entry_fifo",
+      "skill": "rtl-two-entry-fifo",
+      "all_features": [
+        "handshake"
+      ],
+      "any_features": [
+        "two_entry_fifo"
+      ],
+      "priority": 10,
+      "requires": [
+        "sequential_base"
+      ]
+    },
+    {
+      "id": "two_entry_fifo_template",
+      "skill": "rtl-two-entry-fifo-template",
+      "all_features": [
+        "two_entry_fifo",
+        "handshake",
+        "asynchronous_reset",
+        "fifo_unmodified_payload",
+        "fifo_public_level"
+      ],
+      "none_features": [
+        "payload_transform"
+      ],
+      "requires": [
+        "two_entry_fifo"
+      ],
+      "priority": 15
+    },
+    {
+      "id": "sequence_detector",
+      "skill": "rtl-sequence-acceptance",
+      "any_features": [
+        "sequence_detector"
+      ],
+      "priority": 20,
+      "requires": [
+        "sequential_base"
+      ]
+    },
+    {
+      "id": "bit_sequence_window",
+      "skill": "rtl-bit-sequence-window",
+      "any_features": [],
+      "all_features": [
+        "sequence_detector",
+        "bit_sequence_input"
+      ],
+      "priority": 30,
+      "requires": [
+        "sequence_detector"
+      ]
+    },
+    {
+      "id": "symbol_sequence_window",
+      "skill": "rtl-symbol-sequence-window",
+      "any_features": [],
+      "all_features": [
+        "sequence_detector",
+        "symbol_sequence_input"
+      ],
+      "priority": 30,
+      "requires": [
+        "sequence_detector"
+      ]
+    },
+    {
+      "id": "sequence_1011",
+      "skill": "rtl-overlapping-1011-example",
+      "any_features": [],
+      "all_features": [
+        "sequence_detector",
+        "sequence_1011"
+      ],
+      "priority": 35,
+      "requires": [
+        "sequence_detector"
+      ]
+    },
+    {
+      "id": "retry_controller",
+      "skill": "rtl-retry-accounting",
+      "any_features": [
+        "retry_controller"
+      ],
+      "priority": 20,
+      "requires": [
+        "sequential_base"
+      ]
+    },
+    {
+      "id": "retry_wait_gap",
+      "skill": "rtl-retry-wait-gap",
+      "any_features": [],
+      "all_features": [
+        "retry_controller",
+        "retry_gap"
+      ],
+      "priority": 25,
+      "requires": [
+        "retry_controller"
+      ]
+    },
+    {
+      "id": "retry_busy_response",
+      "skill": "rtl-retry-busy-response",
+      "any_features": [],
+      "all_features": [
+        "retry_controller",
+        "completed_response",
+        "captured_limits"
+      ],
+      "none_features": [
+        "retry_gap"
+      ],
+      "priority": 25,
+      "requires": [
+        "retry_controller"
+      ]
+    },
+    {
+      "id": "serial_transmitter",
+      "skill": "rtl-serial-transmitter",
+      "any_features": [
+        "serial_transmitter"
+      ],
+      "priority": 10,
+      "requires": [
+        "sequential_base"
+      ]
+    },
+    {
+      "id": "handshake_timeout",
+      "skill": "rtl-handshake-timeout",
+      "any_features": [
+        "handshake_timeout"
+      ],
+      "priority": 10,
+      "requires": [
+        "sequential_base"
+      ]
+    }
+  ]
+}

@@ -82,9 +82,16 @@ wording similarly select their dedicated features. The maintained Chinese demo
 terms `计数器` and `回卷` provide the same explicit counter evidence. Population
 count may retain the coarse retrieval feature `counter` without receiving the
 conditional counter pack. Classification is `mixed` when
-both sequential and combinational features match; conditional rule selection
-maps that class to both generic packs. Other tasks use the matching class, or
+both sequential and combinational features match; domain retrieval
+maps that class to combinational logic and the clocked-state foundation. Reset
+rules additionally require affirmative reset evidence. Other tasks use the matching class, or
 `ambiguous`.
+
+Domain-specific features distinguish bit and symbol streams, WAIT/GAP and
+completed-response retry protocols, write-first memory, signed arithmetic,
+parameter bounds, sampling, pulses and first-sample initialization. Their use is
+declared in [the domain catalog](../domain-skills.json); extraction does not read
+every domain Skill body or add a model call.
 
 ### Requirements and obligations
 

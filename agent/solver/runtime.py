@@ -570,7 +570,6 @@ class Runtime:
         current_guidance: dict = {}
         repair_observation = None
         warning_review_used = False
-        domain_rule_packs: tuple[tuple[str, str], ...] = ()
         context_failure = None
 
         def remaining(hard=False):
@@ -736,8 +735,6 @@ class Runtime:
             tool_used = tool_repair is not None and tool_repair.source is not None
             stage_skill = use_stage(code_stage, execution="host" if tool_used else None)
             stage_name = stage_skill.name if stage_skill else code_stage
-            if stage_skill is not None and stage_skill.name == "rtl-candidate-generation":
-                domain_rule_packs = stage_skill.conditional_rule_packs
             persist_state(state)
             active_guidance = guidance if parent_attempt is None else current_guidance
             lesson_ids = [memory_id for item in (active_guidance or {}).get("guidance", [])
@@ -830,8 +827,10 @@ class Runtime:
                         prompt, interface, candidate, feedback,
                         self.limits.context_chars,
                         stage_instructions=stage_instructions,
-                        conditional_rule_packs=(domain_rule_packs
-                                                if stage_skill is not None else ()),
+                        conditional_rule_packs=(self.skill_catalog.retrieve(
+                            problem.get("retrieval_features", []),
+                            phase="repair" if parent_attempt is not None else "generation")
+                            if stage_skill is not None else None),
                         stage_policy_complete=stage_skill is not None,
                         repair_response=parent_attempt is not None,
                         response_feedback=response_feedback,

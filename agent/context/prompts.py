@@ -13,7 +13,7 @@ from agent.context.observation import (model_additional_diagnostics, model_diagn
 from agent.context.problem import (annotate_referenced_requirements,
                                    focused_requirement_ids, model_problem_view,
                                    requirement_annotation_ids)
-from agent.context.runtime_skills import select_model_rule_packs
+from agent.context.runtime_skills import DomainRuleSelection
 from agent.run.context_metrics import context_manifest, enforce_context_budget
 
 
@@ -171,7 +171,7 @@ def _repair_history_text(history: dict[str, Any]) -> str:
 # 提示词上下文组装：整合题目说明、接口规格、上一轮代码、报错反馈与已晋升指导
 def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                    max_chars: int, *, stage_instructions: str = "",
-                   conditional_rule_packs: tuple[tuple[str, str], ...] = (),
+                   conditional_rule_packs: DomainRuleSelection | None = None,
                    stage_policy_complete: bool = False,
                    repair_response: bool = False,
                    response_feedback: str = "",
@@ -262,8 +262,17 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
     problem_features = (problem_definition or {}).get("retrieval_features", [])
     if not isinstance(problem_features, list):
         raise ValueError("problem retrieval features must be a list")
-    required_rules, matched_conditional, selected_conditional = select_model_rule_packs(
-        conditional_rule_packs, problem_features)
+    if conditional_rule_packs is not None and not isinstance(conditional_rule_packs, DomainRuleSelection):
+        raise ValueError("conditional rule packs must be a retrieved domain Skill selection")
+    if conditional_rule_packs is not None and (
+            frozenset(value.strip().lower() for value in problem_features
+                      if isinstance(value, str) and value.strip()) != frozenset(conditional_rule_packs.features)
+            or conditional_rule_packs.phase != ("repair" if repair_response else "generation")):
+        raise ValueError("Domain Skill retrieval does not belong to this problem and phase")
+    selected_roots = conditional_rule_packs.roots if conditional_rule_packs else ()
+    required_rules, selected_conditional = (conditional_rule_packs.project(selected_roots)
+                                          if conditional_rule_packs else ((), ()))
+    matched_conditional = selected_conditional
     observation_has_diagnostic = bool(observation_view and (
         observation_view["diagnostic_codes"]
         or observation_view["causal_message"]
@@ -650,6 +659,8 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         }
         if required_rules:
             manifest["packing"]["required_rule_pack_ids"] = [pack_id for pack_id, _ in required_rules]
+        if conditional_rule_packs is not None:
+            manifest["packing"]["domain_skills"] = conditional_rule_packs.audit(selected_roots)
         if vivado_records:
             manifest["packing"].update(vivado_diagnostics_available=len(vivado_records),
                                        vivado_diagnostics_included=included_vivado,
@@ -680,10 +691,10 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         # history, guidance, duplicate snippets and conditional packs are absent.
         saved = (include_rejected_response, include_previous_repair,
                  include_source_excerpt, included_diagnostics, selected_conditional,
-                 include_diagnostic_inventory, included_warnings, included_vivado)
+                 include_diagnostic_inventory, included_warnings, included_vivado, selected_roots)
         include_rejected_response = include_previous_repair = include_source_excerpt = False
         include_diagnostic_inventory = False
-        included_diagnostics, selected_conditional = 0, ()
+        included_diagnostics, selected_conditional, selected_roots = 0, (), ()
         included_warnings = included_warnings if warning_review else 0
         included_vivado = (max((index + 1 for index, item in enumerate(vivado_records)
                                if not item.get("stage_summary")
@@ -703,7 +714,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
             included_slang_groups = saved_groups
         (include_rejected_response, include_previous_repair,
          include_source_excerpt, included_diagnostics, selected_conditional,
-         include_diagnostic_inventory, included_warnings, included_vivado) = saved
+         include_diagnostic_inventory, included_warnings, included_vivado, selected_roots) = saved
         output_reserve = min(max(reserved_output_tokens, 1),
                              max(model_context_tokens - essential["estimated_input_tokens"], 1))
         max_context_tokens = min(max_context_tokens or model_context_tokens,
@@ -748,8 +759,9 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
         if included_diagnostics:
             included_diagnostics -= 1
             continue
-        if selected_conditional:
-            selected_conditional = selected_conditional[:-1]
+        if selected_roots:
+            selected_roots = selected_roots[:-1]
+            required_rules, selected_conditional = conditional_rule_packs.project(selected_roots)
             continue
         if warning_review and included_warnings > 1:
             included_warnings -= 1
@@ -786,7 +798,7 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
 
 def messages(prompt: str, interface: str, candidate: str, diagnostic: str,
              max_chars: int, *, stage_instructions: str = "",
-             conditional_rule_packs: tuple[tuple[str, str], ...] = (),
+             conditional_rule_packs: DomainRuleSelection | None = None,
              stage_policy_complete: bool = False,
              repair_response: bool = False,
              response_feedback: str = "",

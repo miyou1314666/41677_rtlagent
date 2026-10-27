@@ -91,6 +91,7 @@ _NEGATION_SCOPE_WORDS = {
     "use", "uses", "using", "used", "add", "adds", "adding", "port", "ports",
     "infer", "infers", "inferred", "include",
     "includes", "included", "require", "requires", "required", "need", "needs",
+    "implement", "implements", "implemented", "implementing",
     "needed", "have", "has", "having", "is", "are",
     "registered", "register", "registers", "rising", "falling", "edge", "edges",
     "bitwise", "logical", "logical-and", "logical-or", "concatenation",
@@ -99,6 +100,9 @@ _NEGATION_SCOPE_WORDS = {
     "memory", "memories", "ram", "rom", "fifo", "fsm", "machine",
     "parameter", "parameters", "parameterized", "saturating", "saturated",
     "modulo", "modulus", "remainder", "absolute", "value", "handshake",
+    "serial", "transmitter", "retry", "retries", "controller", "temporal",
+    "sequence", "detector", "detectors", "handshakes", "fifos", "payload",
+    "transform", "transforms", "of", "signed", "unsigned",
 }
 _LINE_CONTINUATION_WORDS = _NEGATION_WORDS | {
     "use", "uses", "using", "infer", "include", "require", "need", "be",
@@ -161,6 +165,13 @@ _LATCH_REQUIREMENT = (r"\b(?:" + _LATCH_INTENT + _LATCH_MODIFIERS
                       + _LATCH_MODIFIERS + _LATCH_BODY + r")\b")
 
 
+_SAMPLE_WINDOW_PATTERNS = (
+    r"\b(?:moving|sliding)(?:\s+|-)window\b",
+    r"\b(?:maintain|retain|keep|stor)\w*\b[^.;:!?]{0,100}"
+    r"\b(?:most\s+recent|last)\b[^.;:!?]{0,100}\b(?:samples?|values?)\b",
+)
+
+
 # 拆题和查经验使用同一套判断规则，例如都不能把“不要时钟”当成“需要时钟”。
 _FEATURE_PATTERNS = {
     "sequential": (r"\bposedge\b", r"\bnegedge\b", r"\bclock(?:s|ed|ing)?\b",
@@ -186,12 +197,36 @@ _FEATURE_PATTERNS = {
     "two_entry_fifo": (
         r"\btwo(?:\s+|-)entry\b[^.;:!?]{0,120}\bfifo\b",
         r"\bfifo\b[^.;:!?]{0,120}\btwo(?:\s+|-)entry\b"),
+    "fifo_storage": (r"\bfifo\b", r"\bfirst(?:\s+|-)in(?:\s+|-)first(?:\s+|-)out\b"),
+    "sample_window": _SAMPLE_WINDOW_PATTERNS,
+    "sample_history": (*_SAMPLE_WINDOW_PATTERNS, r"\bfir\b",
+                       r"\bfinite(?:\s+|-)impulse(?:\s+|-)response\b",
+                       r"\b(?:sample|tap)\s+history\b"),
     "vector_bitwise_logic": (r"\bbitwise\b",),
     "scalar_logical_logic": (r"\blogical(?:\s+|-)(?:or|and)\b",),
     "vector_packing": (r"\bconcatenat\w*\b", r"\bupper\s+half\b",
                        r"\blower\s+half\b", r"\bbit\s+packing\b",
                        r"\bappend(?:s|ed|ing)?\s+(?:(?:one|a|another|the|current|input|new)\s+){0,2}(?:nibble|byte|field|symbol)s?\b",
-                       r"\b(?:pack|unpack)(?:ed|ing|s)?\s+(?:bits?|fields?)\b"),
+                       r"\b(?:pack|unpack)(?:ed|ing|s)?\s+"
+                       r"(?:(?:the|each|all|sorted|ranked|signed|unsigned|output|result)\s+){0,3}"
+                       r"(?:bits?|fields?|values?|lanes?|indices|indexes|results?)\b"),
+    "bit_permutation": (r"\brotat(?:e|es|ed|ing|ion|ions)\b",),
+    "serial_capture": (
+        r"\bcaptur(?:e|es|ed|ing)\s+"
+        r"(?:(?:an?|the|one|current|incoming|accepted|sampled|complete)\s+|"
+        r"(?:\d+|[a-z]+(?:-[a-z]+)*)[ -]?bits?\s+|"
+        r"(?:msb|lsb)(?:\s+|-)first\s+){0,5}"
+        r"serial\s+(?:bits?|words?|inputs?|data|streams?)\b",
+        r"\b(?:receiv|collect|assembl)\w*\b[^.;:!?]{0,80}"
+        r"\bserial\s+(?:bits?|words?|inputs?|data|streams?)\b",
+        r"\bserial(?:\s+|-)to(?:\s+|-)parallel\b"),
+    "integer_division": (
+        r"\b(?:signed|unsigned)\s+(?:integer\s+)?div(?:ision|ider)\b",
+        r"\binteger\s+div(?:ision|ider)\b", r"\bdivision\s+engine\b",
+        r"\bquotient\s*(?:/|and)\s*remainder\b"),
+    "nearest_even_rounding": (
+        r"\bnearest(?:\s+|-)even(?:\s+rounding)?\b",
+        r"\bties?(?:\s+|-)to(?:\s+|-)even\b"),
     "level_sensitive_storage": (_LATCH_REQUIREMENT,),
     "arithmetic_signedness": (
         r"\bsigned\b", r"\bunsigned\b", r"\barithmetic\b",
@@ -278,6 +313,41 @@ _FEATURE_PATTERNS = {
         r"\b(?:(?:compare\s+(?:the\s+)?|complete\s+when\s+(?:the\s+)?))?"
         r"next\s+elapsed\s+value\s*(?:==\s*|"
         r"(?:would\s+|will\s+)?(?:equals?|reaches?)\s+(?:the\s+)?)timeout_limit\b",),
+    "arbitration": (r"\bpriority\s+(?:encoder|selection|select|arbiter|arbitration)\b",
+                    r"\bone(?:\s+|-)hot\s+(?:result|grant|encod\w*)\b",
+                    r"\bround(?:\s+|-)robin\s+arbitrat\w*\b",
+                    r"\barbitrat(?:e|es|ed|ing|ion)\b", r"\barbiters?\b",
+                    r"\bscan(?:s|ning)?\s+cyclically\b[^.;:!?]{0,100}"
+                    r"\bselect(?:s|ing)?\b"),
+    "event_sampling": (r"\b(?:accept|sample)\w*\b[^.;:!?]{0,80}\bhigh\b",
+                       r"\b(?:rising|falling)(?:\s+|-)edge\s+detect\w*\b",
+                       r"\bprevious\s+(?:input|sample|value)\b"),
+    "first_sample_initialization": (r"\bfirst\s+(?:accepted|valid|enabled)\s+(?:sample|value)\b",),
+    "pulse": (r"\bpulses?\b",),
+    "signed_arithmetic": (r"\bsigned\b", r"\barithmetic\s+right\s+shift\b", r">>>",
+                          r"\bnegative\s+(?:sized\s+)?literal\b"),
+    "write_first_memory": (r"\bwrite(?:\s+|-)first\b",),
+    "asynchronous_reset": (r"\basynchronous(?:\s+active(?:\s+|-)(?:high|low))?\s+reset\b",),
+    "fifo_unmodified_payload": (
+        r"\b(?:store|stores|enqueue|enqueues|capture|captures)\b"
+        r"[^.;:!?]{0,80}\bin_data\b[^.;:!?]{0,40}\b(?:unchanged|unmodified)\b",),
+    "payload_transform": (r"\b(?:payload|data|in_data)\s+transform\w*\b",
+                          r"\btransform\w*\b[^.;:!?]{0,60}\b(?:payload|in_data|data)\b"),
+    "bit_sequence_input": (r"\b(?:serial\s+)?bit\s+(?:stream|input)\b",
+                           r"\b(?:accepted|input|incoming)\s+bits\b", r"\bbit_in\b",
+                           r"\baccepted(?:\s+|-)bits?\b"),
+    "symbol_sequence_input": (r"\b(?:[a-z]|\d+)(?:\s+|-)bit\s+(?:input\s+)?symbols?\b",
+                              r"\bsymbol\s+stream\b", r"\bstream\s+of\s+symbols\b",
+                              r"\baccepted\s+(?:input\s+)?symbols\b"),
+    "sequence_1011": (r"(?:\b|[bB])1011\b",),
+    "retry_gap": (r"\bretry(?:\s+|-)gap\b", r"\bgap\s+(?:phase|state)\b",
+                  r"\bwait\s*/\s*gap\b"),
+    "completed_response": (r"\bcompleted\s+(?:success|failure|response)\b",
+                           r"\b(?:attempt|response)\s+(?:completes?|completed|completion)\b",
+                           r"\battempt_done\b"),
+    "captured_limits": (r"\b(?:latch(?:es|ed|ing)?|captur(?:e|es|ed|ing)|saved|fixed)\b"
+                        r"[^.;:!?]{0,100}\b(?:limits?|max_retries|timeout_limit)\b",
+                        r"\blimits?\b[^.;:!?]{0,100}\b(?:latched|captured|fixed)\b"),
     "parameter_edge_cases": (r"\bparameters?\b", r"\bparameteri[sz](?:e|ed|ation)\b",
                              r"\bnon(?:\s+|-)power(?:\s+|-)of(?:\s+|-)two\b"),
 }
@@ -305,6 +375,11 @@ def decompose_problem(prompt: str, interface: str) -> dict:
     lowered = prompt.lower()
     affirmed = [feature for feature, patterns in _FEATURE_PATTERNS.items()
                 if _has_affirmed_feature(_feature_source(lowered, feature), *patterns)]
+    fifo_ports = {"clk", "in_valid", "in_ready", "in_data", "out_valid", "out_ready", "out_data", "level"}
+    if (ports_complete and fifo_ports.issubset({port["name"] for port in ports})
+            and re.search(r"\boutput\s+logic\s*\[\s*1\s*:\s*0\s*\]\s+level\b",
+                          interface if interface.strip() else prompt)):
+        affirmed.append("fifo_public_level")
     sequential = "sequential" in affirmed
     combinational = "combinational" in affirmed
     classification = "mixed" if sequential and combinational else "sequential" if sequential else "combinational" if combinational else "ambiguous"

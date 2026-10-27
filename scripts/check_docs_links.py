@@ -26,7 +26,10 @@ GUIDES = (
 
 def main():
     errors = []
-    for name in GUIDES:
+    guides = tuple(dict.fromkeys((*GUIDES, "docs/runtime-skill-loading.md",
+                                 *(path.relative_to(ROOT).as_posix()
+                                   for path in sorted((ROOT / "skill").glob("*/SKILL.md"))))))
+    for name in guides:
         path = ROOT / name
         for link in re.findall(r"\]\(([^)]+)\)", path.read_text(encoding="utf-8")):
             target = link.split("#", 1)[0]
@@ -38,7 +41,7 @@ def main():
                 errors.append(f"{name}: {link}")
     for error in errors:
         print(error)
-    print(f"Checked {len(GUIDES)} guides; {len(errors)} broken local links")
+    print(f"Checked {len(guides)} guides; {len(errors)} broken local links")
     return 1 if errors else 0
 
 

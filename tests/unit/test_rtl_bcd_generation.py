@@ -3,7 +3,7 @@
 import unittest
 
 from agent.context.prompts import build_messages
-from agent.context.runtime_skills import RuntimeSkillCatalog, select_conditional_rule_packs
+from agent.context.runtime_skills import RuntimeSkillCatalog
 from agent.solver.stages import decompose_problem
 from agent.tools.rtl import check_bcd_increment_encoding
 from agent.verification.rtl import review_semantics
@@ -122,17 +122,18 @@ end
         self.assertIn("packed_bcd_increment", problem["retrieval_features"])
         catalog = RuntimeSkillCatalog()
         generation = catalog.load("rtl-candidate-generation")
-        selected = select_conditional_rule_packs(
-            generation.conditional_rule_packs, problem["retrieval_features"])[1]
+        selected = catalog.retrieve(problem["retrieval_features"], phase="generation").project()[1]
         self.assertEqual([item[0] for item in selected],
                          ["combinational", "packed_bcd_increment"])
         # Both stages consume the one canonical generation-pack collection.
         for stage in ("rtl-candidate-generation", "rtl-candidate-repair"):
             with self.subTest(stage=stage):
                 bundle = build_messages(
-                    PROMPT, INTERFACE, "", "", 20_000,
+                    PROMPT, INTERFACE, "module TopModule; endmodule" if stage == "rtl-candidate-repair" else "", "", 20_000,
                     stage_instructions=catalog.load(stage).model_instructions,
-                    conditional_rule_packs=generation.conditional_rule_packs,
+                    conditional_rule_packs=catalog.retrieve(problem["retrieval_features"],
+                        phase="repair" if stage == "rtl-candidate-repair" else "generation"),
+                    repair_response=stage == "rtl-candidate-repair",
                     stage_policy_complete=True, problem_definition=problem)
                 self.assertEqual(bundle.conditional_rule_pack_ids,
                                  ("combinational", "packed_bcd_increment"))

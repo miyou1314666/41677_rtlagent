@@ -1,5 +1,7 @@
 # 初版代码生成
 
+当前领域拆分和加载策略见[按需加载设计](../runtime-skill-loading.md)。下文保留各次核对与实测的历史范围。
+
 2026-10-17 前四项复审恢复了队友的完整 `1011` 模块示例和重试非阻塞更新片段，
 分别放回对应条件包，并附带接口、复位、采样、重叠、脉冲和位宽前提。三项新增
 专项包和共享时序基础段沿用现有加载位置。具体取舍见[整合记录](../integration-first-four.md)。
@@ -19,7 +21,7 @@ prompt + ProblemDefinition + DesignGuidance → CandidateAttempt（候选记录�
 - 模型返回一个完整代码围栏，DUT 与辅助模块一起保存为 `candidate.sv`。
 - 程序负责提取代码、计算哈希、去重和归档。
 
-## 当前实现与接入待办
+## 2026-10-19 实现核对（历史）
 
 代码入口：[runtime.py](../../agent/solver/runtime.py)、[runtime_skills.py](../../agent/context/runtime_skills.py)。以下状态依据 2026-10-19 的代码核对。
 

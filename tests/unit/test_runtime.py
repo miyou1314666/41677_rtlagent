@@ -730,9 +730,9 @@ class RuntimeTests(unittest.TestCase):
                 repair_call = json.loads((run / "calls/002.json").read_text())
                 if skills_enabled:
                     self.assertEqual(repair_call["skill_projection"]["reason"],
-                                     "explicit_ansi_redeclaration")
-                    self.assertIn("Declaration/assignment fixes", model.contexts[1][0]["content"])
-                    self.assertIn("removing a holding", model.contexts[1][0]["content"])
+                                     "phase_contract")
+                    self.assertIn("Correct diagnosed declarations and drivers", model.contexts[1][0]["content"])
+                    self.assertNotIn("removing a holding", model.contexts[1][0]["content"])
                     self.assertNotIn("Retry fixes:", model.contexts[1][0]["content"])
                 else:
                     self.assertIsNone(repair_call["skill_projection"])

@@ -1,5 +1,7 @@
 # 候选修复
 
+当前领域拆分和加载策略见[按需加载设计](../runtime-skill-loading.md)。下文保留各次核对与实测的历史范围。
+
 对应 skill：[`rtl-candidate-repair`](../../skill/rtl-candidate-repair/SKILL.md)。[返回流程总览](workflow.md)。
 
 ## 做什么
@@ -17,7 +19,7 @@
 - Only complete candidate source is archived and verified; source diffs are archive metadata.
 - 修复版状态为 repaired，重新经过静态检查和 Vivado。
 
-## 当前实现与接入待办
+## 2026-10-19 实现核对（历史）
 
 代码入口：[runtime.py](../../agent/solver/runtime.py)、[runtime_skills.py](../../agent/context/runtime_skills.py)。以下状态依据 2026-10-19 的代码核对。
 

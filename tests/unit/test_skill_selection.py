@@ -32,23 +32,25 @@ class SkillSelectionTests(unittest.TestCase):
                 "diagnostic": diagnostic, "vivado_version": "2026.1",
                 "stages": [{"name": "compile", "success": False}]}}))
 
-    def test_retained_ansi_diagnostic_selects_local_repair_rules(self):
-        skill = RuntimeSkillCatalog().load("rtl-candidate-repair")
+
+    def test_ansi_diagnostic_preserves_the_complete_repair_contract(self):
+        catalog = RuntimeSkillCatalog()
+        skill = catalog.load("rtl-candidate-repair")
         obs = self.declaration_observation()
         before = deepcopy(obs)
         selected, record = select_model_instructions(
             skill, {}, prompt=PROMPT, interface=INTERFACE, observation=obs)
-        self.assertEqual(record["reason"], "explicit_ansi_redeclaration")
-        self.assertEqual(len(record["omitted_rules"]), 5)
-        self.assertLess(len(selected), len(skill.model_instructions))
-        for retained in ("complete", "Declaration/assignment fixes",
-                         "removing a holding", "Keep the exact top", "leave unrelated logic unchanged",
+        self.assertEqual(record["reason"], "phase_contract")
+        self.assertEqual(record["omitted_rules"], [])
+        self.assertEqual(selected, skill.model_instructions)
+        for retained in ("complete", "Correct diagnosed declarations and drivers",
+                         "Keep the exact top", "leave unrelated logic unchanged",
                          "Review the changed logic"):
             self.assertIn(retained, selected)
-        for omitted in ("Combinational fixes:", "Sequential fixes:", "Retry fixes:",
-                        "Sequence fixes:", "Arithmetic/parameter fixes:"):
-            self.assertNotIn(omitted, selected)
-            self.assertIn(omitted, skill.model_instructions)
+        problem = decompose_problem(PROMPT, INTERFACE)
+        rules = catalog.retrieve(problem["retrieval_features"], phase="repair")
+        self.assertTrue({"retry_controller", "sequence_detector", "sequential"}.isdisjoint(
+            rule.metadata.id for rule in rules.rules))
         self.assertEqual(obs, before)
         self.assertEqual(record["selected_sha256"], hashlib.sha256(selected.encode()).hexdigest())
 
@@ -83,10 +85,9 @@ class SkillSelectionTests(unittest.TestCase):
 
     def test_repair_rule_layout_drift_preserves_full_instructions(self):
         original = RuntimeSkillCatalog().load("rtl-candidate-repair")
-        for text in (original.model_instructions.replace("- Retry fixes:", "- Retry rules:"),
+        for text in (original.model_instructions.replace("Correct diagnosed", "Correct reported"),
                      original.model_instructions + "\n- New rule: keep it.\n",
-                     original.model_instructions.replace("- Declaration/assignment fixes:",
-                                                         "- Declaration rules:")):
+                     original.model_instructions.replace("Review the changed logic", "Review all changed users")):
             skill = replace(original, model_instructions=text)
             selected, record = select_model_instructions(
                 skill, {}, prompt=PROMPT, interface=INTERFACE,
@@ -105,11 +106,9 @@ class SkillSelectionTests(unittest.TestCase):
                                      interface_result, source=source)
             selected, record = select_model_instructions(
                 skill, {}, prompt=PROMPT, interface=INTERFACE, observation=obs)
-            if status == "passed":
-                self.assertEqual(record["reason"], "explicit_ansi_redeclaration")
-            else:
-                self.assertEqual(selected, skill.model_instructions)
-                self.assertEqual(record["omitted_rules"], [])
+            self.assertEqual(record["reason"], "phase_contract")
+            self.assertEqual(selected, skill.model_instructions)
+            self.assertEqual(record["omitted_rules"], [])
 
     def project(self, prompt=PROMPT, interface=INTERFACE, name="rtl-candidate-generation"):
         skill = RuntimeSkillCatalog().load(name)
@@ -117,15 +116,15 @@ class SkillSelectionTests(unittest.TestCase):
             skill, decompose_problem(prompt, interface), prompt=prompt, interface=interface)
         return skill, selected, record
 
-    def test_explicit_combinational_keeps_common_rules_and_cached_skill(self):
+
+    def test_combinational_phase_contract_has_no_unrelated_domain_rules(self):
         skill, selected, record = self.project()
-        self.assertEqual(record["omitted_rules"],
-                         ["event_qualification", "retry_accounting", "sequence_prefix"])
-        self.assertLess(len(selected), len(skill.model_instructions))
-        for text in ("Preserve every required behavior", "Check formula operators",
-                     "Return only one complete", "Declare signals", "Use nonblocking"):
+        self.assertEqual(record["omitted_rules"], [])
+        self.assertEqual(selected, skill.model_instructions)
+        for text in ("Preserve every required behavior", "Return only one complete", "Declare signals"):
             self.assertIn(text, selected)
-        self.assertIn("Give each retry counter", skill.model_instructions)
+        for unrelated in ("Give each retry counter", "accepted prefixes", "Use nonblocking"):
+            self.assertNotIn(unrelated, selected)
         self.assertEqual(record["selected_sha256"], hashlib.sha256(selected.encode()).hexdigest())
 
     def test_ambiguous_conflicting_and_repair_tasks_keep_full_guidance(self):
@@ -145,7 +144,7 @@ class SkillSelectionTests(unittest.TestCase):
     def test_changed_skill_layout_falls_back_instead_of_partially_removing_rules(self):
         skill, _, _ = self.project()
         skill = replace(skill, model_instructions=skill.model_instructions.replace(
-            "Give each retry counter", "Give each retry budget"))
+            "Treat the problem", "Treat the original problem"))
         selected, record = select_model_instructions(skill, {"classification": "combinational"},
                                                     prompt=PROMPT, interface=INTERFACE)
         self.assertEqual(selected, skill.model_instructions)
@@ -165,8 +164,8 @@ class SkillSelectionTests(unittest.TestCase):
                 self.assertEqual(record["messages"], model.contexts[0])
                 if enabled:
                     self.assertEqual(len(projections), 1)
-                    self.assertEqual(record["skill_projection"]["omitted_rules"],
-                                     ["event_qualification", "retry_accounting", "sequence_prefix"])
+                    self.assertEqual(record["skill_projection"]["omitted_rules"], [])
+                    self.assertEqual(record["skill_projection"]["policy"], "phase-core-v2")
                     self.assertNotIn("Give each retry counter", model.contexts[0][0]["content"])
                 else:
                     self.assertIsNone(record["skill_projection"])

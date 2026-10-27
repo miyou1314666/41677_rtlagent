@@ -21,7 +21,9 @@ class CombinedSkillRoutingTests(unittest.TestCase):
         return build_messages(
             prompt, INTERFACE, "module TopModule; endmodule" if repairing else "",
             "", 60000, stage_instructions=stage.model_instructions,
-            conditional_rule_packs=generation.conditional_rule_packs,
+            conditional_rule_packs=catalog.retrieve(
+                decompose_problem(prompt, INTERFACE)["retrieval_features"],
+                phase="repair" if repairing else "generation"),
             stage_policy_complete=True, repair_response=repairing,
             problem_definition=decompose_problem(prompt, INTERFACE),
         )
@@ -40,7 +42,7 @@ class CombinedSkillRoutingTests(unittest.TestCase):
                 system = bundle.messages[0]["content"]
                 self.assertIn("[serial_transmitter]", system)
                 self.assertNotIn("[two_entry_fifo]", system)
-                self.assertLessEqual(len(bundle.conditional_rule_pack_ids), 2)
+                self.assertIn("ready_valid", bundle.conditional_rule_pack_ids)
 
     def test_task_structure_survives_modulo_counter_and_fsm_features(self):
         for specialist, requirement in (
@@ -57,7 +59,7 @@ class CombinedSkillRoutingTests(unittest.TestCase):
                     bundle = self.bundle(prompt, repairing=repairing)
                     self.assertIn(specialist, bundle.conditional_rule_pack_ids)
                     self.assertIn("[" + specialist + "]", bundle.messages[0]["content"])
-                    self.assertLessEqual(len(bundle.conditional_rule_pack_ids), 2)
+                    self.assertGreater(len(bundle.conditional_rule_pack_ids), 2)
                     self.assertIn("[sequential_base]", bundle.messages[0]["content"])
 
     def test_plain_handshake_does_not_imply_two_entry_fifo(self):
@@ -65,7 +67,8 @@ class CombinedSkillRoutingTests(unittest.TestCase):
             "On rising edge of clk, accept data on a valid ready handshake."
         )
         self.assertNotIn("two_entry_fifo", bundle.conditional_rule_pack_ids)
-        self.assertIn("fsm_handshake", bundle.conditional_rule_pack_ids)
+        self.assertIn("ready_valid", bundle.conditional_rule_pack_ids)
+        self.assertNotIn("fsm_handshake", bundle.conditional_rule_pack_ids)
 
     def test_unsigned_port_default_does_not_load_arithmetic_guidance(self):
         for declaration in (
