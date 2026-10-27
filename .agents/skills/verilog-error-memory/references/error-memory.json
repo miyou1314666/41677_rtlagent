@@ -562,16 +562,20 @@
         "SIGKILL",
         "baseline_script_hash_matches_official_contract",
         "Shell/process-group execution is a POSIX contract",
-        "Vivado result inputs do not match the archived candidate"
+        "Vivado result inputs do not match the archived candidate",
+        "CRLF",
+        "test_sequential_pack_distinguishes_reset_event_controls",
+        "test_stateful_specialist_packs_contain_structural_recipes"
       ],
-      "cause": "POSIX shell and process-group tests were run as native Windows processes; Windows checkout also converted the unchanged official baseline to CRLF. Fake worker text files used platform newline translation, violating byte-preservation assertions.",
+      "cause": "POSIX shell and process-group tests were run as native Windows processes; Windows checkout also converted the unchanged official baseline to CRLF. Fake worker text files used platform newline translation, violating byte-preservation assertions. Runtime Skill bodies loaded from raw bytes can likewise retain checkout CRLF, breaking LF-bound prompt content assertions and changing content hashes.",
       "actions": [
         "Identify explicit OS contracts and skip only the unsupported POSIX operations on Windows; execute those assertions on Linux/WSL.",
         "Use sys.executable for platform-independent process exit fixtures and explicit LF for fake worker output.",
         "Enforce baseline.py and shell-script LF in .gitattributes; retain the original exact SHA-256 assertion and verify the Git blob has the same digest.",
-        "When replaying an immutable Runtime candidate through a real verifier in a test, pass its actual Path rather than rewriting its text into another file. Windows newline translation changes raw input identity; preserve the exact candidate/report hash checks."
+        "When replaying an immutable Runtime candidate through a real verifier in a test, pass its actual Path rather than rewriting its text into another file. Windows newline translation changes raw input identity; preserve the exact candidate/report hash checks.",
+        "Apply text eol=lf to runtime Skill Markdown and JSON, including domain instructions and their metadata; normalize the affected checkout bytes to LF without changing content assertions or diagnostic contracts."
       ],
-      "verification": "Verified on 2026-10-05: python -B -m scripts.closeout run completed all 368 software tests on Windows (346 passed, 22 skipped) and Linux/WSL (359 passed, 9 skipped). Real Vivado/bridge tests were not configured; WSL also skipped optional Matplotlib. The final escaped-secret test passed separately on WSL after its fixture was updated. On 2026-10-16, a new public-latch Runtime test initially failed in both Skill modes because its helper rewrote LF candidates to CRLF. Passing the immutable Path directly preserves report binding and both native Vivado2026.1 synthesis/publish checks pass (one test with two subcases,95.926s). Retained log: C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/main-public-latch-intent-real-controls-r2.log",
+      "verification": "Verified on 2026-10-05: python -B -m scripts.closeout run completed all 368 software tests on Windows (346 passed, 22 skipped) and Linux/WSL (359 passed, 9 skipped). Real Vivado/bridge tests were not configured; WSL also skipped optional Matplotlib. The final escaped-secret test passed separately on WSL after its fixture was updated. On 2026-10-16, a new public-latch Runtime test initially failed in both Skill modes because its helper rewrote LF candidates to CRLF. Passing the immutable Path directly preserves report binding and both native Vivado2026.1 synthesis/publish checks pass (one test with two subcases,95.926s). Retained log: C:/Users/16692/AppData/Local/Temp/Fodex-Incidents-20261015-judge-v2-57de05dc72c146aab0034c3d58529693/main-public-latch-intent-real-controls-r2.log On 2026-10-27, the 183-test RTL integration subset retained two runtime domain-Skill LF substring failures on core.autocrlf=true. Extending .gitattributes to runtime Markdown/JSON and normalizing only those checkout newlines restored the same 183 tests (180 passed, 3 platform skips), with the original assertions unchanged. Fresh log: C:/Users/16692/AppData/Local/Temp/fodex-rtl-agent-feedback-728246f2780b4ff0bb406c11fd318f88/verification-20261027T143209-56fcb17e.log. This replay used offline fixtures, not a model or real Vivado.",
       "limitations": "Platform skips are not Windows implementations of POSIX contracts. The2026-10-05 check had no live model or EDA scope; the2026-10-16 replay verifies real DUT-only synthesis and exact report identity, not functional simulation, model quality or official grades."
     },
     {
@@ -1009,7 +1013,7 @@
         "After intentionally retaining updated main fixtures, recompute reviewed seed evidence from the actual retained source files and synchronize only the affected evidence; preserve lesson actions, exact identity validation and unrelated trial lessons.",
         "Rerun the complete software suite and separately audit the retained incidents."
       ],
-      "verification": "Verified on 2026-10-07 after integrating local changes onto e8b150c7: focused 55 tests passed; final software suite ran 922 tests, 895 passed and 27 platform/live-tool tests skipped. Full log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261007-212508\\incidents\\verification-20261007T133334-1609a63b.log On 2026-10-08, after integration onto b00b1bdf and correction of the affected evidence hashes, scripts.closeout run --no-runtime-experience-sync ran 959 tests: 932 passed and 27 skipped. Fresh log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261008\\incidents\\verification-20261008T120208-f09886c0.log On 2026-10-12, installing the exact requirements.txt versions into an isolated temporary PYTHONPATH changed a 22-error ModuleNotFoundError: jsonschema closeout into 1032 passing tests with 27 platform/live-tool skips. Fresh log: C:\\Users\\16692\\AppData\\Local\\Temp\\Fodex-N07-N09-Repair-20261012-6c2c0bb30a89461b93ae673650ef4393\\incidents\\verification-20261012T152555-87eac1e3.log On 2026-10-22, a main-workspace 1206-test closeout retained four fixture-contract issues: two single-result verifier stubs exhausted after the already documented bounded environment retry, an exact wording assertion expected an old synonym, and two unchanged RTL fixtures had CRLF bytes despite eol=lf. Supplying both unavailable outcomes while retaining strict empty publication and asserting two verifier calls, matching the unchanged repair instruction's actual wording, and normalizing only the two fixtures to the declared LF restored all 38 targeted tests in 3.861s. Original assertions, seed actions and candidate/oracle contracts were not relaxed; original and fresh logs: D:/Fodex-Ablation-Runs/main30-all-l3-repair-20261022-cc3aea03/closeout-r1.log and D:/Fodex-Ablation-Runs/main30-all-l3-repair-20261022-cc3aea03/regression-gates-after.log. These are software/fixture checks only.",
+      "verification": "Verified on 2026-10-07 after integrating local changes onto e8b150c7: focused 55 tests passed; final software suite ran 922 tests, 895 passed and 27 platform/live-tool tests skipped. Full log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261007-212508\\incidents\\verification-20261007T133334-1609a63b.log On 2026-10-08, after integration onto b00b1bdf and correction of the affected evidence hashes, scripts.closeout run --no-runtime-experience-sync ran 959 tests: 932 passed and 27 skipped. Fresh log: C:\\Users\\miyou\\AppData\\Local\\Temp\\fodex-main-sync-20261008\\incidents\\verification-20261008T120208-f09886c0.log On 2026-10-12, installing the exact requirements.txt versions into an isolated temporary PYTHONPATH changed a 22-error ModuleNotFoundError: jsonschema closeout into 1032 passing tests with 27 platform/live-tool skips. Fresh log: C:\\Users\\16692\\AppData\\Local\\Temp\\Fodex-N07-N09-Repair-20261012-6c2c0bb30a89461b93ae673650ef4393\\incidents\\verification-20261012T152555-87eac1e3.log On 2026-10-22, a main-workspace 1206-test closeout retained four fixture-contract issues: two single-result verifier stubs exhausted after the already documented bounded environment retry, an exact wording assertion expected an old synonym, and two unchanged RTL fixtures had CRLF bytes despite eol=lf. Supplying both unavailable outcomes while retaining strict empty publication and asserting two verifier calls, matching the unchanged repair instruction's actual wording, and normalizing only the two fixtures to the declared LF restored all 38 targeted tests in 3.861s. Original assertions, seed actions and candidate/oracle contracts were not relaxed; original and fresh logs: D:/Fodex-Ablation-Runs/main30-all-l3-repair-20261022-cc3aea03/closeout-r1.log and D:/Fodex-Ablation-Runs/main30-all-l3-repair-20261022-cc3aea03/regression-gates-after.log. These are software/fixture checks only. On 2026-10-27, an integration closeout ran1498 tests with one ModuleNotFoundError: transformers and111 skips. Installing the exact requirements.txt versions into an isolated temporary dependency directory and passing PYTHONPATH to subprocesses restored all10 official HTTP/startup tests (9 passed,1 Linux skip); no production or test assertions changed. Evidence root: C:/Users/16692/AppData/Local/Temp/fodex-rtl-agent-feedback-728246f2780b4ff0bb406c11fd318f88.",
       "limitations": "Windows Python 3.13 integration evidence only; no real model or real Vivado executed in this synchronization. This does not establish any RTL score improvement."
     },
     {
@@ -1707,15 +1711,17 @@
         "test_feedback_packing",
         "private symbol",
         "slang_feedback_excerpts",
-        "slang_feedback_text"
+        "slang_feedback_text",
+        "_vivado_feedback_text"
       ],
       "cause": "Two incoming feedback tests directly imported private observation helpers, violating the existing module-boundary gate despite their behavioral assertions passing.",
       "actions": [
         "Retain the boundary diagnostics. Test the same behavior through existing public APIs instead of suppressing the checker or exposing private helpers as new production contracts.",
         "Feed the same three overlapping spans through slang_feedback_excerpts and require the exact merged source and diagnostic IDs. Feed the half-open next-line range through slang_feedback_text and assert the exact(0,6) region and original diagnostic text.",
-        "Rerun the feedback tests and complete boundary checker; retain source-hash and immutable-record checks."
+        "Rerun the feedback tests and complete boundary checker; retain source-hash and immutable-record checks.",
+        "For prompt rendering fixtures, inject the public diagnostic-projection result and exercise build_messages; preserve association, numbering, deduplication and context-count assertions without exporting or directly importing the private renderer."
       ],
-      "verification": "2026-10-24: all27 feedback-packing tests pass after switching only the two private-helper tests to public APIs. The unchanged checker accepts186 modules with0 boundary/cycle errors. No production interface, expected interval, diagnostic ID, model request or Vivado execution changed.",
+      "verification": "2026-10-24: all27 feedback-packing tests pass after switching only the two private-helper tests to public APIs. The unchanged checker accepts186 modules with0 boundary/cycle errors. No production interface, expected interval, diagnostic ID, model request or Vivado execution changed. On 2026-10-27, incoming Vivado experience tests imported _vivado_feedback_text directly. Retaining the same projection fixtures and assertions while rendering through public build_messages restored all 11 tests and the unchanged 194-module boundary gate (0 errors). Evidence root: C:/Users/16692/AppData/Local/Temp/fodex-rtl-agent-feedback-728246f2780b4ff0bb406c11fd318f88.",
       "verification_ref": "D:/Fodex-Merge-Backups/rtl-agent-integration-20261024/boundaries-final.log",
       "limitations": "Developer test API usage only; does not establish RTL correctness, native Vivado success or paid-model improvement. No runtime promotion."
     },
@@ -1755,6 +1761,24 @@
       "verification": "2026-10-23: signed-widening-projection.log retains the single stale-field failure. Updating only the derived baseline to8532 makes all71 affected tests pass in0.129s. Generation/repair contexts are7969/7865 under the unchanged8000 cap, while observation savings remain667. A real pyslang elaboration control accepts the projected signed-widening expression for minimum/-1/zero/+1/maximum cases and rejects the low-end-zero-concatenation negative control in0.197s.",
       "verification_ref": "D:/Fodex-Ablation-Runs/hard30-on-all-l3-repair-20261023-6e29c4a1/signed-widening-projection-after.log",
       "limitations": "Measured fixture maintenance only after an independently justified content change. It is not permission to weaken behavior assertions or expand caps, and frontend constant controls do not establish a competition candidate's L3."
+    },
+    {
+      "id": "timeout-fixture-reaps-bounded-cleanup-processes",
+      "stage": "regression testing",
+      "keywords": [
+        "test_timeout_kills_process",
+        "timeout.console.log",
+        "WinError 32",
+        "TemporaryDirectory cleanup"
+      ],
+      "cause": "The executor intentionally bounds termination and reaping by the original command deadline and may retain an unknown return code with cleanup_error. A contract test deleted its Windows temporary directory immediately after that bounded return, racing the terminated probe while its inherited console log handle was still closing. The existing native executor test already owned bounded collection of its probes; this contract fixture omitted that lifecycle step.",
+      "actions": [
+        "Preserve the original timeout, unsuccessful-result and duration assertions; inspect the retained teardown traceback and distinguish fixture cleanup from RTL or executor success.",
+        "Track subprocesses created by the timeout probe and collect them within a finite fixture-owned wait before deleting the temporary directory. Assert that each tracked process has exited; keep production deadlines, cleanup diagnostics and descendant-tree limitations unchanged.",
+        "Rerun the timeout probe repeatedly, the execution/deadline contracts and the complete software closeout; do not suppress PermissionError or skip the failing Windows case."
+      ],
+      "verification": "2026-10-27 Windows Python3.11.9: the 1498-test integration closeout retained one WinError32 teardown error and111 skips. After adding fixture-owned collection, the unchanged timeout probe passes three consecutive invocations; the combined native execution and Vivado deadline subset runs10 tests (9 passed,1 Linux-only skip). No production source or original timeout assertion changed. Fresh log: C:/Users/16692/AppData/Local/Temp/fodex-rtl-agent-feedback-728246f2780b4ff0bb406c11fd318f88/verification-20261027T144220-92fc9bae.log. Final scripts.closeout run --no-runtime-experience-sync with the declared temporary dependency path passes1498 tests (1387 passed,111 conditional skips), with4 resolved incidents and0 pending. Full log: C:/Users/16692/AppData/Local/Temp/fodex-rtl-agent-feedback-728246f2780b4ff0bb406c11fd318f88/verification-20261027T144253-8dd97b0c.log.",
+      "limitations": "Developer timeout-probe lifecycle only. A bounded fixture wait does not extend the production command deadline or prove that taskkill terminated every descendant. No real Vivado or model request was involved."
     }
   ]
 }
