@@ -4,6 +4,7 @@ import os
 import json
 import io
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -97,12 +98,28 @@ class ContractTests(unittest.TestCase):
             self.assertFalse(record["success"])
 
     def test_timeout_kills_process(self):
+        processes = []
+        spawn = subprocess.Popen
+
+        def tracked_spawn(*args, **kwargs):
+            process = spawn(*args, **kwargs)
+            processes.append(process)
+            return process
+
         with tempfile.TemporaryDirectory() as folder:
-            record = run_stage("timeout", sys.executable, ["-c", "__import__('time').sleep(30)"],
-                               Path(folder), 1)
-            self.assertTrue(record["timed_out"])
-            self.assertFalse(record["success"])
-            self.assertLess(record["duration_seconds"], 10)
+            try:
+                with patch("agent.tools.execution.native.subprocess.Popen", side_effect=tracked_spawn):
+                    record = run_stage("timeout", sys.executable, ["-c", "__import__('time').sleep(30)"],
+                                       Path(folder), 1)
+                self.assertTrue(record["timed_out"])
+                self.assertFalse(record["success"])
+                self.assertLess(record["duration_seconds"], 10)
+            finally:
+                # The execution deadline also bounds cleanup. Collect this test's
+                # terminated probes before removing their Windows log files.
+                for process in processes:
+                    process.wait(timeout=2)
+                    self.assertIsNotNone(process.returncode)
 
     def test_stage_warning_summary_is_bounded_while_log_is_retained(self):
         with tempfile.TemporaryDirectory() as folder:
