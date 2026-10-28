@@ -171,10 +171,26 @@
       "id": "packing_mapping",
       "skill": "rtl-field-packing",
       "any_features": [
-        "vector_packing",
-        "bit_permutation",
-        "serial_capture"
+        "vector_packing"
       ],
+      "priority": 60
+    },
+    {
+      "id": "bit_rotation",
+      "skill": "rtl-bit-rotation",
+      "any_features": ["bit_permutation"],
+      "priority": 60
+    },
+    {
+      "id": "indexed_bit_roles",
+      "skill": "rtl-indexed-bit-roles",
+      "any_features": ["indexed_bit_roles"],
+      "priority": 60
+    },
+    {
+      "id": "serial_capture",
+      "skill": "rtl-serial-capture",
+      "any_features": ["serial_capture"],
       "priority": 60
     },
     {

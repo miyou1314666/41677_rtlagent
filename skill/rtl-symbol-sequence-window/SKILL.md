@@ -17,6 +17,11 @@ history-valid threshold. Bit-specific formulas apply only to W=1;
 use the symbol widths above otherwise. No example overrides task-specific
 acceptance, reset, clear, overlap, pulse or output-bit requirements.
 
+Keep the same oldest-to-newest ordering during history fill, steady updates and
+pattern comparison. Either end may hold the newest symbol, but every comparison
+must use that representation consistently. Equivalent state-machine encodings
+need not store an explicit shift window.
+
 
 Count accepted symbols before the current edge; compare only when at least L-1
 previous whole symbols are available. For longest pattern length M, a saturating

@@ -48,12 +48,14 @@ class SkillOptimizationRoutingTests(unittest.TestCase):
                      "Compute a right rotation of the input vector."):
             with self.subTest(text=text):
                 ids = {r.metadata.id for r in self.selected(text).rules}
-                self.assertIn("packing_mapping", ids)
+                self.assertIn("bit_rotation", ids)
+                self.assertNotIn("packing_mapping", ids)
+                self.assertNotIn("serial_capture", ids)
                 self.assertNotIn("fifo_storage", ids)
 
     def test_negated_rotation_does_not_route_bit_mapping(self):
         selection = self.selected("Implement a combinational mux. Do not rotate the input.")
-        self.assertNotIn("packing_mapping", {r.metadata.id for r in selection.rules})
+        self.assertNotIn("bit_rotation", {r.metadata.id for r in selection.rules})
 
 
 if __name__ == "__main__":

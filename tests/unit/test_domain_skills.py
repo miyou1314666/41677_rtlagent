@@ -20,6 +20,28 @@ class DomainSkillTests(unittest.TestCase):
     def setUp(self):
         self.catalog = RuntimeSkillCatalog()
 
+    def test_bit_operation_guidance_is_scoped_in_actual_model_messages(self):
+        cases = (
+            ("Rotate the input left by one bit.", "rotate-left by one",
+             ("slot-width temporary", "MSB-first assembly")),
+            ("Capture serial bits LSB-first and publish the completed word.",
+             "LSB-first uses", ("slot-width temporary", "rotate-left by one")),
+            ("Pack values into padded output slots.", "slot-width temporary",
+             ("MSB-first assembly", "rotate-left by one")),
+            ("flags[0] indicates overflow; flags[2] reports completion.",
+             "specified bit", ("slot-width temporary", "MSB-first assembly", "rotate-left by one")),
+        )
+        for prompt, retained, excluded in cases:
+            for repair in (False, True):
+                with self.subTest(prompt=prompt, repair=repair):
+                    bundle = self.bundle(prompt, repair=repair)
+                    text = "\n".join(message["content"] for message in bundle.messages)
+                    self.assertIn(prompt, text)
+                    self.assertIn(retained, text)
+                    for fragment in excluded:
+                        self.assertNotIn(fragment, text)
+                    self.assertEqual(bundle.manifest["packing"]["domain_skills"]["omitted"], [])
+
     def bundle(self, prompt, *, repair=False, limit=30000, selection=None):
         problem = decompose_problem(prompt, INTERFACE)
         phase = "repair" if repair else "generation"

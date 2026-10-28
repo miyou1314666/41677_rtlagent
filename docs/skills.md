@@ -36,7 +36,7 @@
 生成与模型修复的主文件只投影各自 `Model Instructions` 阶段合同，
 完整文件哈希、SolveState、候选选择和经验处置仍保留在运行归档。
 
-领域知识另拆为 37 项小 Skill，登记在[领域目录](../skill/domain-skills.json)，
+领域知识另拆为 40 项小 Skill，登记在[领域目录](../skill/domain-skills.json)，
 导航见[运行时 Skill 列表](../skill/README.md)。加载器先检索轻量元数据，再按肯定的题目
 特征读取相关正文与依赖；生成和修复共用一个目录和不可变缓存，不重复维护领域规则。
 memory/parameter、FSM/ready-valid、算术子场景、bit/symbol 序列窗口、WAIT/GAP 与

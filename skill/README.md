@@ -46,6 +46,9 @@ dependency closures. See [loading design](../docs/runtime-skill-loading.md).
 | [rtl-signed-arithmetic](rtl-signed-arithmetic/SKILL.md) | Preserve signed overflow, negative literal syntax and arithmetic versus logical shift semantics. |
 | [rtl-counter-boundaries](rtl-counter-boundaries/SKILL.md) | Preserve inclusive count ranges, terminal transitions and task-specified pulses. |
 | [rtl-field-packing](rtl-field-packing/SKILL.md) | Preserve field order and retained pieces across multi-step assembly, restart, abort and publication. |
+| [rtl-bit-rotation](rtl-bit-rotation/SKILL.md) | Preserve explicitly required bit rotation direction and mapping. |
+| [rtl-indexed-bit-roles](rtl-indexed-bit-roles/SKILL.md) | Preserve explicitly indexed event and status bit meanings. |
+| [rtl-serial-capture](rtl-serial-capture/SKILL.md) | Preserve accepted bit order, partial-word assembly and final publication. |
 | [rtl-addressed-memory](rtl-addressed-memory/SKILL.md) | Preserve addressed memory depth, legal reads and writes, read latency and collision semantics. |
 | [rtl-write-first-memory](rtl-write-first-memory/SKILL.md) | Forward write data only for a specified write-first read/write collision contract. |
 | [rtl-parameter-boundaries](rtl-parameter-boundaries/SKILL.md) | Keep widths, declarations and slices legal at parameter one and allowed non-power-of-two values. |

@@ -212,6 +212,9 @@ _FEATURE_PATTERNS = {
                        r"(?:(?:the|each|all|sorted|ranked|signed|unsigned|output|result)\s+){0,3}"
                        r"(?:bits?|fields?|values?|lanes?|indices|indexes|results?)\b"),
     "bit_permutation": (r"\brotat(?:e|es|ed|ing|ion|ions)\b",),
+    "indexed_bit_roles": (
+        r"\b[a-z][a-z0-9_]*\[\s*\d+\s*\]\s+"
+        r"(?:sticks?\s+on|indicates?|reports?|is\s+(?:set|asserted)\s+(?:when|on))\b",),
     "serial_capture": (
         r"\bcaptur(?:e|es|ed|ing)\s+"
         r"(?:(?:an?|the|one|current|incoming|accepted|sampled|complete)\s+|"
@@ -220,7 +223,25 @@ _FEATURE_PATTERNS = {
         r"serial\s+(?:bits?|words?|inputs?|data|streams?)\b",
         r"\b(?:receiv|collect|assembl)\w*\b[^.;:!?]{0,80}"
         r"\bserial\s+(?:bits?|words?|inputs?|data|streams?)\b",
-        r"\bserial(?:\s+|-)to(?:\s+|-)parallel\b"),
+        r"\bserial(?:\s+|-)to(?:\s+|-)parallel\b",
+        # Ordered bit acquisition also describes a receiver without naming a
+        # protocol or saying "serial". Keep acquisition and order in one clause;
+        # parallel word capture followed by transmission is not this operation.
+        r"\b(?:captur|sampl|receiv)(?:e|es|ing)\s+"
+        r"(?!(?:parallel|simultaneous)\b)"
+        r"(?:\d+|[a-z][a-z0-9_]*)\s+"
+        r"(?:(?!(?:parallel|simultaneous)\b)[a-z][a-z0-9_]*\s+){0,2}"
+        r"bits?\s*,?\s*(?:in\s+)?"
+        r"(?:msb|lsb|(?:most|least)[ -]significant[ -]bit)[ -]first\b",
+        # The pronoun binds the appended value to this single-bit sample,
+        # rather than combining unrelated capture and storage descriptions.
+        r"\b(?:captur|sampl|receiv)(?:e|es|ing)\s+(?:one|a|single)\s+"
+        r"(?:[a-z][a-z0-9_]*\s+)?bit\s+"
+        r"(?:from\s+[a-z][a-z0-9_]*\s+)?"
+        r"(?:on\s+(?:each|every)\s+(?:(?:enabled|rising|falling|clock)\s+){0,3}"
+        r"(?:edge|cycle)\s+)?"
+        r"and\s+append\s+(?:it|that\s+bit|the\s+sample)\s+to\s+"
+        r"(?:the\s+)?(?:(?:pending|partial|received|assembled)\s+)?word\b"),
     "integer_division": (
         r"\b(?:signed|unsigned)\s+(?:integer\s+)?div(?:ision|ider)\b",
         r"\binteger\s+div(?:ision|ider)\b", r"\bdivision\s+engine\b",
@@ -274,7 +295,9 @@ _FEATURE_PATTERNS = {
         r"\b(?:address(?:es|ed|ing)?|read(?:s|ing)?|writ(?:e|es|ing|ten)|"
         r"depth|collision|ports?)\b[^.;!?]{0,120}\bmemor(?:y|ies)\b"),
     "finite_state_machine": (r"\bfsm\b", r"\bfinite(?:\s+|-)state(?:\s+|-)machine\b",
-                             r"\bstate(?:\s+|-)machine\b"),
+                             r"\bstate(?:\s+|-)machine\b",
+                             r"\bmachine\s+with\s+(?:named\s+)?states\s+"
+                             r"[a-z][a-z0-9_]*\s*(?:\.\.|,|through\b|to\b)\s*[a-z][a-z0-9_]*\b"),
     "sequence_detector": (
         # Symbol patterns require an explicit temporal input relationship, not
         # just a symbol decoder, parallel comparator or transmitted pattern.
@@ -324,7 +347,11 @@ _FEATURE_PATTERNS = {
                        r"\b(?:rising|falling)(?:\s+|-)edge\s+detect\w*\b",
                        r"\bprevious\s+(?:input|sample|value)\b"),
     "first_sample_initialization": (r"\bfirst\s+(?:accepted|valid|enabled)\s+(?:sample|value)\b",),
-    "pulse": (r"\bpulses?\b",),
+    "pulse": (r"\bpulses?\b",
+              r"\bon\s+(?:every|each)\s+(?:non-reset\s+)?"
+              r"(?:(?:rising|falling|clock)\s+)?edge\s*,\s*"
+              r"(?P<pulse_output>[a-z][a-z0-9_]*)\s+defaults?\s+to\s+(?:zero|0)\b"
+              r"(?=[\s\S]{0,1000}?\bset\s+(?P=pulse_output)\s*=\s*1\b)"),
     "signed_arithmetic": (r"\bsigned\b", r"\barithmetic\s+right\s+shift\b", r">>>",
                           r"\bnegative\s+(?:sized\s+)?literal\b"),
     "write_first_memory": (r"\bwrite(?:\s+|-)first\b",),
@@ -338,6 +365,9 @@ _FEATURE_PATTERNS = {
                            r"\b(?:accepted|input|incoming)\s+bits\b", r"\bbit_in\b",
                            r"\baccepted(?:\s+|-)bits?\b"),
     "symbol_sequence_input": (r"\b(?:[a-z]|\d+)(?:\s+|-)bit\s+(?:input\s+)?symbols?\b",
+                              r"\bsymbols?\s+(?:are|is)\s+(?:an?\s+)?"
+                              r"(?:(?:un)?signed\s+)?"
+                              r"(?:[a-z]|\d+)(?:\s+|-)bit\s+(?:values?|inputs?)\b",
                               r"\bsymbol\s+stream\b", r"\bstream\s+of\s+symbols\b",
                               r"\baccepted\s+(?:input\s+)?symbols\b"),
     "sequence_1011": (r"(?:\b|[bB])1011\b",),
@@ -355,19 +385,81 @@ _FEATURE_PATTERNS = {
 
 
 _UNSIGNED_PORT_DEFAULT = re.compile(
-    r"(?im)^[ \t]*(?:all\s+)?(?:input\s+and\s+output\s+)?ports\s+"
+    r"(?im)(?:^[ \t]*|(?<=[.!?])[ \t]+)(?:all\s+)?(?:input\s+and\s+output\s+)?ports\s+"
     r"(?:are\s+unsigned(?:\s+bit\s+vectors?)?\s+"
     r"(?:unless\s+(?:explicitly\s+(?:stated|specified)\s+otherwise|"
-    r"otherwise\s+(?:stated|specified))|by\s+default)|"
-    r"default\s+to\s+unsigned)[ \t]*\.?[ \t\r]*$"
+    r"otherwise\s+(?:stated|specified)|"
+    r"signed\s+interpretation\s+is\s+(?:explicitly\s+)?(?:stated|specified))|by\s+default)|"
+    r"default\s+to\s+unsigned)[ \t]*(?=\.(?:\s|$)|[\r\n]|$)"
+)
+
+
+_ARITHMETIC_STORAGE_DEFAULT = re.compile(
+    r"\barithmetic\s+stored\s+in\s+(?:an?\s+)?"
+    r"(?:[a-z0-9_]+[ -]bit\s+)?quantity\s+wraps\s+modulo\s+"
+    r"[^,.;:!?]{1,40}?\s+"
+    r"(?P<exception>unless\s+saturation(?:\s+or\s+(?:a\s+)?different\s+modulus)?"
+    r"\s+is\s+(?:explicitly\s+)?(?:stated|specified))(?=\s*(?:[.;!?]|$))"
+)
+
+_RUNTIME_NUMERIC_SELECTION = re.compile(
+    r"\b(?:mode|config(?:uration)?|opcode|instruction|request)\b[^.;!?]{0,160}"
+    r"\b(?:selects?|specif(?:y|ies)|controls?|determines?)\b[^.;!?]{0,100}"
+    r"\b(?:overflow|arithmetic|interpret\w*|operation|signedness)\b"
 )
 
 
 def _feature_source(text: str, feature: str) -> str:
-    """Keep offsets while excluding type-default metadata from arithmetic evidence."""
-    if feature != "arithmetic_signedness":
+    """Mask non-evidence without moving source requirement offsets."""
+    if feature == "pulse":
+        # A per-edge zero default implies a pulse only with an affirmative set
+        # of that same signal. Preserve offsets for requirement attribution.
+        return re.sub(
+            r"\bset\s+[a-z][a-z0-9_]*\s*=\s*1\b",
+            lambda match: " " * len(match[0]) if _negated_feature_occurrence(
+                text, match.start(), match.end()) else match[0], text)
+    if feature not in {"arithmetic_signedness", "signed_arithmetic", "saturating_arithmetic"}:
         return text
-    return _UNSIGNED_PORT_DEFAULT.sub(lambda match: " " * len(match[0]), text)
+
+    def mask_default(match):
+        # A preceding runtime selector makes even convention-like wording
+        # ambiguous. Preserve evidence rather than disable a required check.
+        context = ".".join(re.split(r"[.;!?]", text[:match.start()])[-2:])
+        if _RUNTIME_NUMERIC_SELECTION.search(context):
+            return match[0]
+        group = "exception" if feature == "saturating_arithmetic" else 0
+        start, end = match.start(group) - match.start(), match.end(group) - match.start()
+        return match[0][:start] + " " * (end - start) + match[0][end:]
+
+    # Only explicit port/storage conventions establish document-level defaults.
+    pattern = _ARITHMETIC_STORAGE_DEFAULT if feature == "saturating_arithmetic" else _UNSIGNED_PORT_DEFAULT
+    return pattern.sub(mask_default, text)
+
+
+def _feature_matches(text: str, feature: str, patterns):
+    """Share affirmative evidence between selection and requirement binding."""
+    source = _feature_source(text, feature)
+    for pattern in patterns:
+        for match in re.finditer(pattern, source):
+            if _negated_feature_occurrence(source, match.start(), match.end()):
+                continue
+            if feature == "serial_capture":
+                prefix = re.split(r"[.;:!?]", source[:match.start()])[-1]
+                suffix = re.split(r"[.;:!?]|\b(?:and|but|while|then)\b",
+                                  source[match.end():], maxsplit=1)[0]
+                # An adverb does not turn an explicitly prohibited action into
+                # a requirement. Scope this to acquisition, not other features.
+                if re.search(
+                        r"\b(?:(?:do|does|must|should)\s+not|never)\s+"
+                        r"(?:(?:[a-z]+ly|ever)\s+){0,3}$", prefix):
+                    continue
+                if re.match(r"\s*,?\s*(?:is|are)\s+(?:not\s+(?:required|needed|necessary)|unnecessary|unneeded)\b",
+                            suffix):
+                    continue
+                if (re.search(r"\b(?:in\s+parallel|simultaneously|at\s+once)\b", match[0] + suffix)
+                        or re.search(r"\b(?:in\s+parallel|simultaneously)\s*,?\s*$", prefix)):
+                    continue
+            yield match
 
 
 def decompose_problem(prompt: str, interface: str) -> dict:
@@ -375,7 +467,7 @@ def decompose_problem(prompt: str, interface: str) -> dict:
     top, basis, ports, ports_complete = _interface(prompt, interface)
     lowered = prompt.lower()
     affirmed = [feature for feature, patterns in _FEATURE_PATTERNS.items()
-                if _has_affirmed_feature(_feature_source(lowered, feature), *patterns)]
+                if next(_feature_matches(lowered, feature, patterns), None) is not None]
     fifo_ports = {"clk", "in_valid", "in_ready", "in_data", "out_valid", "out_ready", "out_data", "level"}
     if (ports_complete and fifo_ports.issubset({port["name"] for port in ports})
             and re.search(r"\boutput\s+logic\s*\[\s*1\s*:\s*0\s*\]\s+level\b",
@@ -465,12 +557,10 @@ def _requirement_ids_for_features(problem: dict, features: set[str]) -> list[str
     text = "\n".join(str(item.get("requirement", "")) for item in rows).lower()
     spans = []
     for feature in features:
-        feature_text = _feature_source(text, feature)
         patterns = _FEATURE_PATTERNS.get(feature, tuple(
             r"(?<!\w)" + re.escape(term) + r"(?!\w)" for term in
             (feature, feature.replace("_", " "), feature.replace("-", " "))))
-        spans.extend(match.span() for pattern in patterns for match in re.finditer(pattern, feature_text)
-                     if not _negated_feature_occurrence(feature_text, match.start(), match.end()))
+        spans.extend(match.span() for match in _feature_matches(text, feature, patterns))
     identifiers, offset = [], 0
     for item in rows:
         end = offset + len(str(item.get("requirement", "")))

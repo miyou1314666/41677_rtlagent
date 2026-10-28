@@ -70,14 +70,58 @@ class SecondSkillRevisionRoutingTests(unittest.TestCase):
                      "Implement a serial-to-parallel receiver."):
             for phase in ("generation", "repair"):
                 with self.subTest(text=text, phase=phase):
-                    self.assertIn("packing_mapping", self.ids(text, phase))
+                    self.assertIn("serial_capture", self.ids(text, phase))
+                    self.assertNotIn("packing_mapping", self.ids(text, phase))
+                    self.assertNotIn("bit_rotation", self.ids(text, phase))
 
     def test_parallel_capture_for_transmission_does_not_select_receiver_mapping(self):
         for text in ("Capture a parallel word and transmit serial bits.",
                      "Implement a serial transmitter. Capture the parallel input on start.",
                      "Implement a register. Do not capture an eleven-bit serial word."):
             with self.subTest(text=text):
-                self.assertNotIn("packing_mapping", self.ids(text))
+                self.assertNotIn("serial_capture", self.ids(text))
+
+    def test_ordered_bit_acquisition_without_protocol_keyword(self):
+        for text in (
+            "Each observed falling edge captures one rx bit, MSB first.",
+            "Observed rising transitions capture 15 data bits LSB first, then skip an ACK slot.",
+            "Sample a payload bit in most significant bit-first order on each enabled edge.",
+            "Receive single input bits least significant bit first into the pending word.",
+            "On each observed rising edge capture one rx bit, most-significant-bit first.",
+            "Receive W data bits LSB first and publish the complete word.",
+            "Sample one bit from rx on each rising edge and append it to the pending word.",
+            "Receive a data bit and append that bit to the partial word.",
+            "While not busy, sample one rx bit, MSB first.",
+            "Capture one rx bit, MSB first, and in parallel update the status counter.",
+        ):
+            for phase in ("generation", "repair"):
+                with self.subTest(text=text, phase=phase):
+                    self.assertIn("serial_capture", self.ids(text, phase))
+
+    def test_capture_order_must_describe_the_same_positive_acquisition(self):
+        for text in (
+            "Capture a parallel word and transmit its bits MSB first.",
+            "Capture 8 parallel bits MSB first.",
+            "Capture 8 simultaneous bits LSB first.",
+            "Do not capture one rx bit, MSB first.",
+            "Sample one status bit. Transmit a separate word LSB first.",
+            "Capture one event bit; a separate encoder runs MSB first.",
+            "Capture one rx bit, but transmit one tx bit LSB first.",
+            "Detect the sequence 101 on one input bit and pulse match.",
+            "Do not repeatedly sample one rx bit, MSB first; load the complete parallel word instead.",
+            "Capturing one rx bit, MSB first, is not required. Load a complete parallel word instead.",
+            "Capturing one rx bit, MSB first, is not needed. Load the complete word instead.",
+            "Capture 8 bits MSB first in parallel on one clock edge; all inputs are sampled simultaneously.",
+            "In parallel, capture eight data bits MSB first.",
+            "Capture parallel bits MSB first.",
+            "Never continuously receive W data bits LSB first.",
+            "Sample one bit from rx. Append the separate input byte to the pending word.",
+            "Sample one bit from rx and append a parallel byte to the pending word.",
+            "Do not repeatedly sample one bit from rx and append it to the pending word.",
+        ):
+            for phase in ("generation", "repair"):
+                with self.subTest(text=text, phase=phase):
+                    self.assertNotIn("serial_capture", self.ids(text, phase))
 
     def test_integer_numeric_modes_use_the_same_division_rule(self):
         for text in ("Implement a thirteen-bit unsigned division engine.",

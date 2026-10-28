@@ -29,6 +29,9 @@ For a history window, count accepted input units before the current edge and
 require at least L-1 earlier units for a length-L match. Compute all patterns'
 matches from the current accepted input and old history before updating shared
 state. Register each specified output from its own current match.
+If a counter adds the number of matches, sum the individual match indicators;
+their concatenated output mask is a weighted binary value, not a hit count.
+Use weighted increments only when the specification requires those weights.
 - Overlap allowed: retain the new unit and saturate the accepted-unit count,
   including on hits.
 - Discard after ANY hit: if any match_now is true, clear history AND count on

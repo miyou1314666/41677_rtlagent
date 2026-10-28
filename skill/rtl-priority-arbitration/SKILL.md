@@ -21,6 +21,10 @@ slot=(cursor+offset)%N and requester=order[slot]. Remember the winning SLOT if
 the policy advances within that table; do not store offset or requester as the
 new cursor. Derive accepted transfer, occupancy and pointer updates from the
 same winner. Check a nonzero cursor and a non-identity ordering table.
+When arbitration requires an explicit transfer request, distinguish that request
+from whether the search found a winner; available data alone cannot authorize a
+transfer. Use the current selection for same-edge updates, not the previous
+registered grant.
 
 ## Maintainer Reference
 
