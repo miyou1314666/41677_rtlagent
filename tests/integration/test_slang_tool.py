@@ -19,6 +19,75 @@ from tests.unit import test_runtime as runtime_fixtures
 
 @unittest.skipUnless(os.environ.get("FODEX_TEST_STATIC_PYTHON"), "Real pyslang not configured")
 class SlangToolTests(unittest.TestCase):
+    def test_unsigned_shift_warning_reaches_review_for_different_widths_and_names(self):
+        for width, operand, amount, output in ((7, "sample", "distance", "scaled"),
+                                               (13, "value", "count", "out_word")):
+            with self.subTest(width=width):
+                interface = (f"module TopModule(input [{width - 1}:0] {operand}, "
+                             f"input [2:0] {amount}, output [{width - 1}:0] {output});")
+                source = interface + f"\nassign {output} = {operand} >>> {amount};\nendmodule\n"
+                corrected = source.replace(f"{operand} >>>", f"$signed({operand}) >>>")
+                prompt = (f"Implement {interface} Interpret {operand} as a two's-complement integer. "
+                          f"Return floor({operand} / 2**{amount}), encoded in {width} bits.")
+                checked = self.check(source)
+                self.assertEqual(checked.status, "passed", checked.summary)
+                records = [d for d in checked.evidence["diagnostics"]
+                           if d["code"] == "DiagCode(UnsignedArithShift)"]
+                self.assertEqual(len(records), 1)
+                self.assertEqual(records[0]["severity"], "warning")
+                harness = runtime_fixtures.RuntimeTests(methodName="runTest")
+                self.addCleanup(harness.doCleanups)
+                result, _, model, verified, _ = harness.run_solve(
+                    [source, corrected], [ToolResult("passed", "DUT checks passed")] * 2,
+                    prompt=prompt, interface=interface,
+                    source_checker=partial(check_source, python=os.environ["FODEX_TEST_STATIC_PYTHON"]))
+                self.assertEqual(result["selected_attempt"], 2)
+                self.assertEqual(verified, [source, corrected])
+                self.assertEqual(len(model.contexts), 2)
+                feedback = model.contexts[1][-1]["content"]
+                self.assertIn(records[0]["message"], feedback)
+                self.assertIn("Review guidance (UnsignedArithShift):", feedback)
+                self.assertIn("intentional zero-fill unchanged", feedback)
+
+    def test_intentional_zero_fill_can_return_unchanged_and_logical_shift_needs_no_review(self):
+        interface = "module TopModule(input [8:0] payload, input [2:0] count, output [8:0] shifted);"
+        prompt = f"Implement {interface} Shift payload right by count, filling vacated bits with zeros."
+        for operator, expected_calls in ((">>>", 2), (">>", 1)):
+            with self.subTest(operator=operator):
+                source = interface + f"\nassign shifted = payload {operator} count;\nendmodule\n"
+                harness = runtime_fixtures.RuntimeTests(methodName="runTest")
+                self.addCleanup(harness.doCleanups)
+                result, _, model, verified, _ = harness.run_solve(
+                    [source] * expected_calls, [ToolResult("passed", "DUT checks passed")],
+                    prompt=prompt, interface=interface,
+                    source_checker=partial(check_source, python=os.environ["FODEX_TEST_STATIC_PYTHON"]))
+                self.assertEqual(len(model.contexts), expected_calls)
+                self.assertEqual(result["selected_attempt"], 1)
+                self.assertEqual(verified, [source])
+                if operator == ">>>":
+                    self.assertIn("return Current source unchanged", model.contexts[1][-1]["content"])
+
+    def test_signed_operand_or_explicit_cast_needs_no_unsigned_shift_review(self):
+        for declaration, expression in (("signed ", "payload"), ("", "$signed(payload)")):
+            with self.subTest(declaration=declaration, expression=expression):
+                interface = (f"module TopModule(input {declaration}[10:0] payload, "
+                             "input [2:0] count, output [10:0] shifted);")
+                source = interface + f"\nassign shifted = {expression} >>> count;\nendmodule\n"
+                checked = self.check(source)
+                self.assertEqual(checked.status, "passed", checked.summary)
+                self.assertNotIn("DiagCode(UnsignedArithShift)",
+                                 [d["code"] for d in checked.evidence["diagnostics"]])
+                harness = runtime_fixtures.RuntimeTests(methodName="runTest")
+                self.addCleanup(harness.doCleanups)
+                result, _, model, verified, _ = harness.run_solve(
+                    [source], [ToolResult("passed", "DUT checks passed")],
+                    prompt=f"Implement {interface} Return floor(signed payload / 2**count).",
+                    interface=interface,
+                    source_checker=partial(check_source, python=os.environ["FODEX_TEST_STATIC_PYTHON"]))
+                self.assertEqual(len(model.contexts), 1)
+                self.assertEqual(result["selected_attempt"], 1)
+                self.assertEqual(verified, [source])
+
     def test_single_error_on_multi_statement_line_retains_native_pointer(self):
         source = ("module TopModule(input [7:0] a, input [8:0] b, output p, q);\n"
                   "assign p = a[8]; assign q = b[8];\nendmodule\n")

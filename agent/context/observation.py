@@ -38,15 +38,23 @@ WARNING_REVIEW_GUIDANCE = MappingProxyType({
         "specification mismatch. If the differing types implement the required mapping, keep them unchanged."),
     "DiagCode(ArithOpMismatch)": (
         "Compare both operands' effective widths, signedness and mathematical roles. "
-        "Trace the result for negative, zero and positive inputs. For magnitude-based "
-        "rounding, restore a negative result by arithmetic negation, not by subtracting a "
-        "sign-bit bias. Keep intentionally mixed types unchanged when they implement the "
+        "Trace the result over the specified operand ranges, including boundary values. "
+        "Keep intentionally mixed types unchanged when they implement the "
         "specified range and encoding; do not widen public ports merely to remove a warning."),
+    "DiagCode(UnsignedArithShift)": (
+        "Check the effective type of the left operand of >>>, including any slice, concatenation or cast. "
+        "An unsigned operand shifts in zeros. Compare that behavior with the specified numeric interpretation "
+        "and fill bits. If sign extension is required, correct the operand's interpretation at the shift "
+        "while preserving its specified width and value; a signed destination alone does not make the "
+        "operand signed. Keep intentional zero-fill unchanged. Do not make unrelated signals or public "
+        "ports signed merely to silence the warning."),
     "DiagCode(WidthTruncate)": (
         "Count operand, concatenation and destination widths. Trace discarded high bits and "
         "each accepted field through successive updates to the required published output, "
         "including hold, cancel and restart conditions. Correct only demonstrated loss of "
-        "required bits or fields. Keep intentional truncation unchanged; preserve required "
+        "required bits or fields. A result bounded to the destination range can be narrowed "
+        "without loss; preserve the expression that establishes that bound. "
+        "Keep intentional truncation unchanged; preserve required "
         "widths, reset, priority and timing, and do not widen public ports merely to silence the warning."),
     "DiagCode(UnassignedVariable)": (
         "Find the flagged variable's declaration, reads and intended assignments. "

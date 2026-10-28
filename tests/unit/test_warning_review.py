@@ -5,6 +5,8 @@ import unittest
 
 from agent.context.prompts import build_messages
 from agent.run.context_metrics import ContextBudgetExceeded
+from agent.solver.stages import static_observation
+from agent.tools.types import ToolResult
 
 
 SOURCE = "module TopModule(input a, output y); assign y=a; endmodule\n"
@@ -33,6 +35,28 @@ def bundle(records, codes, *, source=SOURCE, max_chars=100000, **kwargs):
 
 
 class WarningReviewPromptTests(unittest.TestCase):
+    def test_blocking_declaration_error_keeps_auxiliary_warning_advisory(self):
+        digest = hashlib.sha256(SOURCE.encode()).hexdigest()
+        error = {**warning("DiagCode(Redefinition)", message="redefinition of y"),
+                 "severity": "error"}
+        check = ToolResult("failed", "redefinition of y", True, {
+            "tool": "pyslang", "source_sha256": digest,
+            "diagnostic_code": "FODEX-STATIC-SLANG-001",
+            "repair_errors": [{**error, "source_sha256": digest,
+                               "source_spans": [{"start": 0, "end": len(SOURCE)}],
+                               "excerpts": [SOURCE], "required_change": None}],
+            "diagnostics": [error, warning("DiagCode(WidthTruncate)")]})
+        observation = static_observation(
+            "attempt_001", digest, ToolResult("passed", "supported"), None,
+            semantic_results=(("slang", check),), source=SOURCE)
+        text = build_messages(PROMPT, "", SOURCE, "", 60000,
+                              repair_response=True, observation=observation).messages[-1]["content"]
+        self.assertIn("Redefinition", text)
+        self.assertIn("WidthTruncate", text)
+        self.assertIn("Resolve the blocking errors first", text)
+        self.assertNotIn("## Warning review", text)
+        self.assertNotIn("Review guidance (WidthTruncate)", text)
+
     def test_only_matched_type_has_guidance_and_legal_warnings_may_be_kept(self):
         cases = {
             OVERFLOW: ("fits its declared width", "value after truncation", "For a negative value", "-8'sd8"),
@@ -42,9 +66,13 @@ class WarningReviewPromptTests(unittest.TestCase):
                                   "wildcard", "do not delete a required branch"),
             "DiagCode(CaseOutsideRange)": ("selector width", "unreachable", "do not delete a required branch"),
             "DiagCode(CaseTypeMismatch)": ("effective widths", "signedness", "unchanged"),
-            "DiagCode(ArithOpMismatch)": ("mathematical roles", "arithmetic negation", "bias", "unchanged"),
+            "DiagCode(ArithOpMismatch)": ("mathematical roles", "specified operand ranges", "boundary values", "unchanged"),
+            "DiagCode(UnsignedArithShift)": ("effective type of the left operand", "slice, concatenation or cast",
+                                             "signed destination alone", "intentional zero-fill unchanged",
+                                             "Do not make unrelated signals or public ports signed"),
             "DiagCode(WidthTruncate)": ("discarded high bits", "accepted field", "published output",
-                                        "intentional truncation unchanged", "do not widen public ports"),
+                                        "intentional truncation unchanged", "do not widen public ports",
+                                        "preserve the expression that establishes that bound"),
             "DiagCode(UnassignedVariable)": ("reads", "arbitrary initializer"),
             "DiagCode(UndrivenPort)": ("specified output function", "required reset, enable and output timing", "only when the specification requires"),
         }
@@ -61,6 +89,9 @@ class WarningReviewPromptTests(unittest.TestCase):
                 for phrase in phrases:
                     self.assertIn(phrase, text)
                 self.assertNotIn("8'sd-8", text)
+                if code == "DiagCode(ArithOpMismatch)":
+                    self.assertNotIn("magnitude-based", text)
+                    self.assertNotIn("sign-bit bias", text)
                 self.assertLess(text.index("## Warning review"), text.index("Review guidance (" + code[9:-1] + "):"))
                 self.assertLess(text.index("Warning 1"), text.index("Review guidance (" + code[9:-1] + "):"))
 
@@ -99,10 +130,12 @@ class WarningReviewPromptTests(unittest.TestCase):
         self.assertNotIn("Correct the constant or width to match the specified value", text)
 
     def test_stale_evidence_does_not_produce_specialist_instructions(self):
-        text = bundle([warning(OVERFLOW)], [OVERFLOW], source=SOURCE + "\n").messages[-1]["content"]
-        self.assertNotIn("## Warning review", text)
-        self.assertNotIn("Correct the constant or width to match the specified value", text)
-        self.assertNotIn("site_1", text)
+        for code in (OVERFLOW, "DiagCode(UnsignedArithShift)"):
+            with self.subTest(code=code):
+                text = bundle([warning(code)], [code], source=SOURCE + "\n").messages[-1]["content"]
+                self.assertNotIn("## Warning review", text)
+                self.assertNotIn("Review guidance (", text)
+                self.assertNotIn("site_1", text)
 
     def test_large_review_keeps_complete_occurrences_and_only_retained_type_guidance(self):
         records = [warning(OVERFLOW if i < 12 else CONVERSION, i + 1,

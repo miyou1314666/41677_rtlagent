@@ -670,7 +670,10 @@ def build_messages(prompt: str, interface: str, candidate: str, diagnostic: str,
                 warning_text += f"\n{omitted_warnings} warnings omitted for context budget."
             sections.append(("user", "slang_warnings",
                              ("\n## Warning review\n" if warning_review else
-                              "\n## Slang warnings (assess against Original specification)\n")
+                              "\n## Slang warnings (assess against Original specification)\n"
+                              + ("Resolve the blocking errors first. These warnings do not by themselves "
+                                 "require edits; preserve behavior unrelated to the reported errors.\n"
+                                 if slang_errors else ""))
                              + warning_text))
         if include_source_excerpt and repair_focus and not slang_errors:
             excerpts = [([], text) for text in repair_focus["excerpts"]]
