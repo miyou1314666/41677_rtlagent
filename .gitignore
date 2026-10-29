@@ -6,3 +6,18 @@ __pycache__/
 /adapter/
 /.agents/
 /experience-review/
+
+# Deployment credentials and downloaded weights belong outside the repository.
+/env.sh
+/.env
+/.env.*
+/.ssh/
+*.key
+*.pem
+*.gguf
+*.safetensors
+
+# Generated job outputs, logs and training checkpoints are not submission source.
+/outputs/
+/logs/
+/checkpoints/
