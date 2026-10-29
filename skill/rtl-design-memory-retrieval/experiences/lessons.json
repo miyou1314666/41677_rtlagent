@@ -161,7 +161,7 @@
       "promotion": {
         "reviewer": "user-authorized-codex-curator",
         "policy_version": "runtime-experience-policy-v1",
-        "evaluation_ref": "docs/experience-reviews/accepted-event-terminal-update.json"
+        "evaluation_ref": "dataset:web_candidate/test/02/results/data/retests/B-024/data/results/Prob024.independent.json"
       }
     },
     {

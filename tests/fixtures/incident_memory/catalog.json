@@ -1,0 +1,29 @@
+{
+  "lessons": [
+    {
+      "id": "simulation-assertion-failed",
+      "stage": "simulate",
+      "keywords": [
+        "fatal:"
+      ],
+      "cause": "Fixture simulation assertion",
+      "actions": [
+        "Inspect the fixture assertion"
+      ],
+      "verification": "Synthetic incident matching fixture"
+    },
+    {
+      "id": "windows-timeout-wrapper-cleanup",
+      "stage": "preflight",
+      "keywords": [
+        "process cleanup error",
+        "wall clock timeout"
+      ],
+      "cause": "Fixture process cleanup failure",
+      "actions": [
+        "Inspect the fixture cleanup result"
+      ],
+      "verification": "Synthetic incident matching fixture"
+    }
+  ]
+}

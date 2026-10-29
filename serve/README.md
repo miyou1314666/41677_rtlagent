@@ -12,7 +12,7 @@
 推理栈由目标平台镜像或部署环境提供。
 
 使用根目录 Dockerfile 构建时，这些软件依赖和启动文件会一起打包；权重通过
-外部只读挂载提供。构建、设备映射与单题命令见[容器指南](../docs/container.md)。
+外部只读挂载提供。
 
 先按根目录 [README](../README.md) 配置同一个终端中的模型和 Agent 环境变量，再运行：
 
@@ -49,7 +49,7 @@ export AGENT_TMP=/var/tmp EDA_TMP=/var/tmp/eda
 启动命令的总 `--ctx-size` 为 32768；`--reasoning-budget 16384` 是Agent和官方baseline
 共用服务的默认值，Agent每次请求可通过`reasoning_budget_tokens`分配本轮额度。
 单卡，flash attention开启，f16 KV cache，batch/ubatch均为2048，16个CPU线程。
-思考开启、medium；动态预算与验收范围见[模型调用资源分配](../docs/模型调用资源分配算法.md)。
+思考开启、medium。
 本次未改变云端服务；复用已运行服务不会使新参数自动生效。
 
 监管器沿用现有部署的 30,000,000,000 字节停止阈值，每 50 ms 采样分配卡的总显存，

@@ -28,7 +28,7 @@ existing domain skills; they do not add stages or verification policies.
 Domain knowledge is retrieved through the explicit [domain catalog](domain-skills.json)
 only after matching task features. Generation and repair share these sources.
 There is no fixed two-Skill cap; the existing context budget retains complete
-dependency closures. See [loading design](../docs/runtime-skill-loading.md).
+dependency closures.
 
 | Domain Skill | Applies when |
 | --- | --- |

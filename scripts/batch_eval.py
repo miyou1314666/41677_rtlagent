@@ -1560,6 +1560,10 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.timeout_per_task <= 0:
         parser.error("--timeout-per-task must be positive")
+    if (not args.collect_only
+            and os.environ.get("FODEX_VIVADO_BACKEND", "native") != "native"):
+        parser.error("new runs require FODEX_VIVADO_BACKEND=native; "
+                     "use --collect-only to inspect archived runs")
     try:
         judge_results = load_judge_results(args.judge_results)
     except ValueError as exc:

@@ -1,6 +1,7 @@
 """Contract tests plus opt-in real-tool fault injection; no external packages."""
 
 import os
+from functools import partial
 import json
 import io
 from pathlib import Path
@@ -15,7 +16,10 @@ from agent.tools.vivado.flow import discover_tools, read_drc, run_flow, run_stag
 from scripts.incident_memory import consult_error_memory, remember_failure
 
 
-EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "counter"
+INCIDENT_CATALOG = Path(__file__).resolve().parents[1] / "fixtures" / "incident_memory" / "catalog.json"
+
+
+EXAMPLE = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "counter"
 
 
 class CandidateCommandTests(unittest.TestCase):
@@ -158,19 +162,19 @@ class ContractTests(unittest.TestCase):
                       "result_file": str(Path(folder) / "result.json"),
                       "stages": [{"log": str(log), "marker_found": True}]}
             incidents = Path(folder) / "incidents"
-            consult_error_memory(result, incidents_dir=incidents)
+            consult_error_memory(result, catalog_path=INCIDENT_CATALOG, incidents_dir=incidents)
             help_info = result["error_memory"]
             self.assertIn("simulation-assertion-failed", [x["id"] for x in help_info["lessons"]])
             self.assertEqual(help_info["previous_incidents"], [])
             first = help_info["incident"]
-            consult_error_memory(result, incidents_dir=incidents)
+            consult_error_memory(result, catalog_path=INCIDENT_CATALOG, incidents_dir=incidents)
             self.assertEqual(result["error_memory"]["previous_incidents"][0]["path"], first)
 
     def test_unknown_error_stays_unreviewed(self):
         with tempfile.TemporaryDirectory() as folder:
             result = {"success": False, "error": "unknown failure", "result_file": "unused",
                       "stages": []}
-            consult_error_memory(result, incidents_dir=Path(folder))
+            consult_error_memory(result, catalog_path=INCIDENT_CATALOG, incidents_dir=Path(folder))
             self.assertEqual(result["error_memory"]["lessons"], [])
             self.assertEqual(result["error_memory"]["keywords"], ["configuration", "unclassified_failure"])
 
@@ -184,7 +188,7 @@ class ContractTests(unittest.TestCase):
                       "test_context": {"test_id": "fault-injection", "intentional_fault_injection": True},
                       "stages": [{"log": str(log), "timed_out": True,
                                   "cleanup_error": "taskkill returned 1: ERROR: Access denied"}]}
-            consult_error_memory(result, incidents_dir=root / "incidents")
+            consult_error_memory(result, catalog_path=INCIDENT_CATALOG, incidents_dir=root / "incidents")
             incident = json.loads(Path(result["error_memory"]["incident"]).read_text(encoding="utf-8"))
             self.assertIn("windows-timeout-wrapper-cleanup",
                           [lesson["id"] for lesson in result["error_memory"]["lessons"]])
@@ -204,7 +208,9 @@ class RealVivadoTests(unittest.TestCase):
         result = run_flow(**settings)
         result["test_context"] = {"test_id": self.id(),
                                   "intentional_fault_injection": expected_failure}
-        remember_failure(result)
+        with patch("scripts.incident_memory.consult_error_memory",
+                   partial(consult_error_memory, catalog_path=INCIDENT_CATALOG)):
+            remember_failure(result)
         if not result["success"]:
             self.assertIn("error_memory", result, result.get("error_memory_error"))
             self.assertTrue(Path(result["error_memory"]["incident"]).is_file())

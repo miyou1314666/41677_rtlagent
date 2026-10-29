@@ -1,8 +1,7 @@
 # Catalog Review and Mapping
 
 Use this reference when turning a reviewed extraction candidate into an entry
-consumed by design or error retrieval. Preserve the current entry vocabulary and
-the shared [experience policy](../../../docs/runtime-experience-policy.md).
+consumed by design or error retrieval. Preserve the current entry vocabulary.
 
 ## Map Fields by Kind
 

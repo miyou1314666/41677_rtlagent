@@ -40,8 +40,6 @@ Fodex 全链路与题集峰值验收。
 Agent与官方基线读取同一套思考开关和强度声明；Agent逐次分配思考额度，
 不改变共用服务的默认值。`medium`是思考强度请求，不是token硬上限。
 自测台功能已移除，Skill默认开启。上述声明不表示正在运行的云端服务已自动更新。
-算法见[模型调用资源分配](../docs/模型调用资源分配算法.md)；此前无MTP的30题测速保留在
-[历史生成预算记录](../docs/generation-budget.md)。
 
 带 revision 的[权重下载地址](https://modelscope.cn/models/bartowski/Qwen3.8-27B-GGUF/resolve/7120fc91645ec34a0a308f43bf270f78774545e0/Qwen3.8-27B-Q4_K_M.gguf)。
 文件大小与哈希来自已下载模型的校验记录，本次只读核查没有重新扫描 17 GB 权重。
@@ -60,4 +58,3 @@ Agent与官方基线读取同一套思考开关和强度声明；Agent逐次分�
 思考设置。Agent 启动层和基线均读取 manifest 的思考声明；开发时显式环境覆盖只改变
 Agent，对比基线前须与声明一致。Agent 自测台默认关闭、预算默认 900 秒。
 容器配方已写入根目录 Dockerfile，使用上述固定镜像 digest，权重通过外部只读挂载提供。
-实际镜像构建、HTTP 异步接口和本分支在目标平台的完整运行仍待验收，见[容器指南](../docs/container.md)。

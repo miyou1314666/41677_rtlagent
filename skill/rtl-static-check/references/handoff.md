@@ -73,6 +73,4 @@ coordinator checks its remaining budget before making the next call. Static
 eligibility is a result for this candidate, independent of whether another
 attempt remains possible.
 
-The runtime appends archive references outside this logical record. Current
-field mapping and checker limits are described in the
-[project notes](../../../docs/skill-references/rtl-static-check.md).
+The runtime appends archive references outside this logical record.

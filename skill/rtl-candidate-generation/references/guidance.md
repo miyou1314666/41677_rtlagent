@@ -185,10 +185,6 @@ The rules live in independent arithmetic-width, saturation, modular and signed
 Skills registered in [the domain catalog](../../domain-skills.json). The host
 retrieves affirmed feature matches, then loads their bodies and dependencies.
 The whole-call context budget bounds projection without a fixed Skill-count cap.
-This reference
-is maintenance material and is not loaded into model context. The edit adds no retrieved entry:
-catalog promotion still requires the separate evidence review and held-out
-evaluation in the [experience policy](../../../docs/runtime-experience-policy.md).
 
 ## Transformed Operands and Sequence Transitions
 

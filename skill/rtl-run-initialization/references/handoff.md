@@ -79,6 +79,3 @@ observations. A source marked absent has no usable archive reference. The curren
 host records only problem and optional interface sources here, not separate
 behavioral-evidence attachments. Attempt and observation references resolve
 within this run.
-
-Current Python mapping is documented in
-[the integration notes](../../../docs/skill-references/rtl-run-initialization.md).

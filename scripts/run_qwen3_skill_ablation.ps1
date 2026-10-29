@@ -71,7 +71,7 @@ param(
     [switch]$EnableThinking,
     [switch]$ForceKeyPrompt,
     [switch]$UseCurrentModelEnvironment,
-    [ValidateSet('native', 'windows')]
+    [ValidateSet('native')]
     [string]$VivadoBackend = 'native',
     [string]$VivadoRoot,
     [ValidateNotNullOrEmpty()]
@@ -192,33 +192,19 @@ function Assert-OfficialScoringContract {
 
 function Resolve-VivadoRoot {
     param(
-        [Parameter(Mandatory = $true)][ValidateSet('native', 'windows')][string]$Backend,
+        [Parameter(Mandatory = $true)][ValidateSet('native')][string]$Backend,
         [string]$RequestedRoot
     )
 
     $configured = $RequestedRoot
     if ([string]::IsNullOrWhiteSpace($configured)) {
-        $configured = if ($Backend -eq 'windows') {
-            [Environment]::GetEnvironmentVariable('FODEX_WINDOWS_VIVADO_ROOT', 'Process')
-        }
-        else {
-            $nativeRoot = [Environment]::GetEnvironmentVariable('FODEX_VIVADO_ROOT', 'Process')
-            if ([string]::IsNullOrWhiteSpace($nativeRoot)) {
-                [Environment]::GetEnvironmentVariable('XILINX_VIVADO', 'Process')
-            }
-            else {
-                $nativeRoot
-            }
+        $configured = [Environment]::GetEnvironmentVariable('FODEX_VIVADO_ROOT', 'Process')
+        if ([string]::IsNullOrWhiteSpace($configured)) {
+            $configured = [Environment]::GetEnvironmentVariable('XILINX_VIVADO', 'Process')
         }
     }
     if ([string]::IsNullOrWhiteSpace($configured)) {
-        $name = if ($Backend -eq 'windows') {
-            'FODEX_WINDOWS_VIVADO_ROOT'
-        }
-        else {
-            'FODEX_VIVADO_ROOT'
-        }
-        throw "A real Vivado installation is required. Pass -VivadoRoot or set $name."
+        throw "A real Vivado installation is required. Pass -VivadoRoot or set FODEX_VIVADO_ROOT."
     }
     $resolved = [IO.Path]::GetFullPath($configured)
     if (-not (Test-Path -LiteralPath $resolved -PathType Container)) {
@@ -2091,14 +2077,7 @@ print(f"preflight passed for {len(task_dirs)} frozen tasks")
     $env:FODEX_VIVADO_BACKEND = $VivadoBackend
     $effectiveVivadoRoot = Resolve-VivadoRoot -Backend $VivadoBackend `
         -RequestedRoot $VivadoRoot
-    if ($VivadoBackend -eq 'windows') {
-        Remove-Item Env:FODEX_VIVADO_ROOT -ErrorAction SilentlyContinue
-        $env:FODEX_WINDOWS_VIVADO_ROOT = $effectiveVivadoRoot
-    }
-    else {
-        Remove-Item Env:FODEX_WINDOWS_VIVADO_ROOT -ErrorAction SilentlyContinue
-        $env:FODEX_VIVADO_ROOT = $effectiveVivadoRoot
-    }
+    $env:FODEX_VIVADO_ROOT = $effectiveVivadoRoot
     $env:FODEX_REQUIRED_VIVADO_VERSION = $RequiredVivadoVersion
     $env:FODEX_TARGET_PART = $TargetPart
     $env:FODEX_EXPERIENCE_REVIEW_ROOT = $reviewRoot

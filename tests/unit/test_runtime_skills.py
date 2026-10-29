@@ -312,8 +312,8 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 self.assertIn(prompt, bundle.messages[-1]["content"])
 
     def test_mod10_fixed_sample_uses_projected_skill_context(self):
-        prompt = (ROOT / "examples/mod10_pulse/task.md").read_text(encoding="utf-8")
-        source = (ROOT / "examples/mod10_pulse/mod10_pulse.v").read_text(encoding="utf-8")
+        prompt = (ROOT / "tests/fixtures/mod10_pulse/task.md").read_text(encoding="utf-8")
+        source = (ROOT / "tests/fixtures/mod10_pulse/mod10_pulse.v").read_text(encoding="utf-8")
         interface = source.split(");", 1)[0] + ");"
         problem = decompose_problem(prompt, interface)
         self.assertEqual(problem["status"], "ready")

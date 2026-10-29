@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "lessons": [
+    {
+      "id": "rtl-syntax-error",
+      "stage": "compile",
+      "keywords": [
+        "syntax error",
+        "incorrect syntax"
+      ],
+      "cause": "The compiler rejected RTL or testbench syntax; synthesis cannot establish correctness of this input.",
+      "actions": [
+        "Read the first VRFC error and map the staged filename to result.json inputs.",
+        "Fix the original source at the reported location; leave unrelated interface and test expectations unchanged.",
+        "Rerun the entire flow using a fresh work directory."
+      ],
+      "verification": "Fault-injection coverage in agent.test_vivado_agent checks stage blocking. A real Vivado 2026.1 run also reported VRFC 10-4982 near end for a missing semicolon; adding only that semicolon allowed compilation and elaboration."
+    }
+  ]
+}

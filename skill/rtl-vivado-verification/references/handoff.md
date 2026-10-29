@@ -75,6 +75,4 @@ the exact candidate source or diagnostic; absence means unknown, not a match.
 A `passed` result applies
 to this plan and has `cause.owner = none`; failures keep their actual owner.
 
-The runtime appends archive references outside this logical record. Current
-field mapping and verification limits are described in the
-[project notes](../../../docs/skill-references/rtl-vivado-verification.md).
+The runtime appends archive references outside this logical record.

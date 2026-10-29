@@ -1,4 +1,4 @@
-"""Contract of the legacy single-file API after its core-tool migration."""
+"""Contracts of the core single-file Vivado API."""
 
 import os
 from pathlib import Path
@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from adapter import run_vivado
+from agent.tools.vivado.single_file import run_vivado
 from agent.tools.execution.base import ProcessResult
 from agent.tools.vivado import single_file
 

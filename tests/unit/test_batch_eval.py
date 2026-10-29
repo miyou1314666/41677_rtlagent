@@ -21,6 +21,14 @@ from scripts.batch_eval import (aggregate, apply_judge_result,
 
 
 class BatchEvaluationTests(unittest.TestCase):
+    def test_new_run_rejects_removed_backend_before_launch(self):
+        with patch.dict(os.environ, {"FODEX_VIVADO_BACKEND": "windows"}), \
+                patch("scripts.batch_eval.evaluate_task") as evaluate:
+            with self.assertRaises(SystemExit) as caught:
+                batch_main([])
+            self.assertEqual(caught.exception.code, 2)
+            evaluate.assert_not_called()
+
     def tokenizer_manifest(self):
         counter = SimpleNamespace(count=lambda messages: 25, metadata={
             'method': 'local_chat_template', 'model': 'offline-fixture',
