@@ -5,5 +5,4 @@ __pycache__/
 # Local development files, excluded from the submission
 /adapter/
 /.agents/
-/AGENTS.md
 /experience-review/
