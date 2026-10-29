@@ -23,6 +23,8 @@ export FODEX_OFFICIAL_RUN=1
 
 # 定位并切到项目根目录
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$repo_dir/serve/runtime_env.sh"
+fodex_load_platform_env
 cd "$repo_dir"
 
 # 转入 Agent 主模块运行求解任务

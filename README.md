@@ -164,3 +164,9 @@ python3 -B -m unittest discover -s tests -t . -v
 | `scripts/visualize.py`、`scripts/schematic_export.py` | 导出波形、资源统计及原理图 |
 
 各脚本的参数可通过 `python3 -B -m scripts.<模块名> --help` 查看。评测输出、工具工作目录和审核记录应放在仓库外；详细实验数据与附件位置见 [设计报告](REPORT.md)。
+
+## 比赛 HTTP 收题与结果返回
+
+`serve/api.py` 提供官方 `health / solve / jobs` 三个端点，分别用于就绪检查、异步收题和
+轮询取回结果；Agent 与官方 baseline 共用服务。完整部署顺序、`run_api.sh` 启动、
+rc-tunnel 公网暴露和模拟投题客户端见 [投题部署说明](serve/README.md#比赛投题部署顺序)。

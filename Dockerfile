@@ -24,7 +24,7 @@ RUN python3 -c 'import os, sys; assert sys.version_info >= (3, 11), "Python >=3.
 
 COPY requirements.txt ./
 RUN python3 -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt \
-    && python3 -c 'import jsonschema, pyslang; assert pyslang.__version__ == "12.0.0"'
+    && python3 -c 'import pyslang; assert pyslang.__version__ == "12.0.0"'
 
 # Competition source and runtime knowledge only; no contributor workflows,
 # developer adapters, tests, historical runs or downloaded model weights.
@@ -43,7 +43,7 @@ ENV LLM_BACKEND=openai \
     TMPDIR=/var/tmp/fodex/tmp \
     FODEX_EXPERIENCE_REVIEW_ROOT=/var/tmp/fodex/experience-review
 
-RUN chmod +x run.sh run_baseline.sh serve/start.sh serve/llamacpp.sh \
+RUN chmod +x run.sh run_baseline.sh serve/start.sh serve/llamacpp.sh serve/run_api.sh \
     && mkdir -p "$AGENT_TMP" "$EDA_TMP" "$TMPDIR" "$FODEX_EXPERIENCE_REVIEW_ROOT" \
     && python3 -B -m agent.main --help >/dev/null \
     && python3 -B -m serve.api --help >/dev/null \

@@ -11,11 +11,25 @@ import socket
 import time
 
 from agent.models.chat import ChatClient
+from agent.models.token_count import configured_token_counter
+from serve.backend import BackendIdentity
 from agent.bootstrap import verification_backend
 import agent.config as runtime_config
 from serve.health import Readiness
 from serve.processes import enable_subreaper
 from serve.service import ServiceConfig, ServiceError, SolveRequest, SolveService
+
+
+def prepare_client(manifest, environment):
+    """Validate the same client/tokenizer configuration used by task workers."""
+    runtime_config.validate_official_environment(environment, manifest=manifest)
+    if environment.get("LLM_BACKEND", "openai") != "openai":
+        raise ValueError("The official HTTP service requires LLM_BACKEND=openai")
+    runtime_config.limits_from_env(environment, manifest=manifest)
+    client = ChatClient.from_env(environment=environment, generation=manifest.get("generation"))
+    configured_token_counter(client, manifest["context"].get("tokenizer"),
+                             root=runtime_config.MANIFEST_PATH.parent)
+    return client
 
 
 def create_server(config: ServiceConfig, service: SolveService, *, port: int = 7860):
@@ -160,16 +174,18 @@ def main(argv=None):
     if os.name != "posix":
         parser.error("The managed HTTP service requires Linux/WSL; standalone CLI also supports Windows")
     try:
-        runtime_config.validate_official_environment(environment, manifest=manifest)
+        environment["NO_PROXY"] = "127.0.0.1,localhost,::1," + environment.get("NO_PROXY", environment.get("no_proxy", ""))
+        environment["no_proxy"] = environment["NO_PROXY"]
+        client = prepare_client(manifest, environment)
         environment["FODEX_OFFICIAL_RUN"] = "1"
         enable_subreaper()
-        client = ChatClient.from_env(environment=environment, generation=manifest.get("generation"))
         config = ServiceConfig(args.work_root, client.name, os.environ.get("FPGACHINA_TOKEN", ""),
                                environment, max_deadline_s=args.max_deadline_s,
                                response_reserve_s=args.response_reserve_s)
         availability, _, _ = verification_backend(freeze=True)
         service = SolveService(config, health_provider=Readiness(
-            client, args.telemetry_file, availability=availability))
+            client, args.telemetry_file, availability=availability,
+            identity=BackendIdentity.from_manifest(manifest, environment)))
         server = create_server(config, service, port=args.port)
     except ValueError as exc:
         parser.error(str(exc))

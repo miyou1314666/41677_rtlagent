@@ -31,6 +31,8 @@
 set -eo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$HERE/runtime_env.sh"
+fodex_load_platform_env
 LOG_DIR="${SERVE_LOG_DIR:-${AGENT_TMP:-/var/tmp}/serve-logs}"
 MANIFEST_DEFAULTS="$(python3 - "$HERE/../manifest.json" <<'PY'
 import json, sys
@@ -68,6 +70,12 @@ try:
 except (ValueError, KeyError, TypeError, AttributeError):
     ready = False
 sys.exit(0 if ready else 1)' "$MODEL_NAME"
+}
+
+confirm_backend_identity() {
+    curl --noproxy '*' --connect-timeout 2 --max-time 2 -fsS \
+        "http://127.0.0.1:$LLM_PORT/props" 2>/dev/null |
+        python3 -B "$HERE/backend.py" --manifest "$HERE/../manifest.json"
 }
 
 # wait_ready <name> <url> <pid>: poll until <url> answers, the process dies, or
@@ -114,10 +122,12 @@ setsid flock -n "$EDA_TMP/.cleanup.lock" bash -c '
 
 LLM_URL="http://127.0.0.1:$LLM_PORT/v1/models"
 if model_ready "$LLM_URL"; then
+    confirm_backend_identity
     echo "start.sh: llama.cpp already up on $LLM_PORT" >&2
 else
     setsid "$HERE/llamacpp.sh" >"$LOG_DIR/llamacpp.log" 2>&1 </dev/null 9>&- &
     wait_ready llamacpp "$LLM_URL" "$!"
+    confirm_backend_identity
 fi
 
 # --- your own resident processes -------------------------------------------

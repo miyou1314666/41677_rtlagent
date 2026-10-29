@@ -35,7 +35,7 @@ class StartupTests(unittest.TestCase):
         self.executable("python3", f'''#!{sys.executable}
 import json, os, sys
 from pathlib import Path
-if sys.argv[1] in ("-", "-c") or (sys.argv[1] == "-B" and sys.argv[2].endswith("llamacpp.py")):
+if sys.argv[1] in ("-", "-c") or (sys.argv[1] == "-B" and sys.argv[2].endswith(("llamacpp.py", "backend.py"))):
     os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
 Path(os.environ["CAPTURE"]).write_text(json.dumps({{
     "arguments": sys.argv[1:],
@@ -73,6 +73,14 @@ sys.exit(int(os.environ.get("WORKER_EXIT", "0")))
                     "--output", str(self.root / "output with spaces")])
                 self.assertEqual((data["license"], data["flexlm"]), (license_value, timeout))
 
+    def test_api_wrapper_forwards_action_arguments_and_exit_status(self):
+        result = self.run_script(ROOT / "serve/run_api.sh", "start", "--port", "17860",
+                                 "--state-root", "path with spaces", WORKER_EXIT="7")
+        self.assertEqual(result.returncode, 7, result.stderr)
+        args = json.loads((self.root / "capture.json").read_text())["arguments"]
+        self.assertEqual(args, ["-B", "-m", "serve.supervisor", "start", "--port", "17860",
+                                "--state-root", "path with spaces"])
+
     def test_llamacpp_check_matches_deployed_configuration_without_starting(self):
         result = self.run_script(ROOT / "serve/llamacpp.sh", "--check")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -108,10 +116,29 @@ sys.exit(int(os.environ.get("WORKER_EXIT", "0")))
         self.assertIn("Local GGUF is missing or has the wrong size", result.stderr)
         self.assertFalse((self.root / "capture.json").exists())
 
+    def test_platform_environment_uses_only_missing_runtime_paths(self):
+        env_file = self.root / "platform-environment"
+        env_file.write_bytes(b"LD_LIBRARY_PATH=/platform/lib:/other/lib\0"
+                             b"ROCM_PATH=/platform/rocm\0"
+                             b"HIP_PATH=/platform/hip\0"
+                             b"FPGACHINA_TOKEN=must-not-be-inherited\0")
+        script = ('source "$1"; export ROCM_PATH=/explicit/rocm; '
+                  'fodex_load_platform_env "$2"; '
+                  'printf "%s\\n" "$LD_LIBRARY_PATH" "$ROCM_PATH" "$HIP_PATH" '
+                  '"${FPGACHINA_TOKEN-unset}"')
+        result = subprocess.run(["bash", "-c", script, "test", str(ROOT / "serve/runtime_env.sh"),
+                                 str(env_file)], cwd=self.root, env=self.environment,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["/platform/lib:/other/lib", "/explicit/rocm",
+                                                       "/platform/hip", "unset"])
+
     def prepare_start(self, *, fail=False):
         serve = self.root / "serve"
         serve.mkdir()
         shutil.copyfile(ROOT / "serve/start.sh", serve / "start.sh")
+        shutil.copyfile(ROOT / "serve/runtime_env.sh", serve / "runtime_env.sh")
+        shutil.copyfile(ROOT / "serve/backend.py", serve / "backend.py")
         shutil.copyfile(ROOT / "manifest.json", self.root / "manifest.json")
         worker = serve / "llamacpp.sh"
         worker.write_text("#!/bin/bash\nexit 7\n" if fail else
@@ -125,6 +152,12 @@ import json, os, sys
 from pathlib import Path
 if not Path(os.environ["READY_FILE"]).exists():
     sys.exit(7)
+if sys.argv[-1].endswith("/props"):
+    manifest = json.loads(Path({str(ROOT / 'manifest.json')!r}).read_text())
+    print(json.dumps({{"model_path": os.environ.get("SERVED_MODEL_PATH", manifest["model"]["local_path"]),
+                      "model_alias": manifest["model"]["name"], "total_slots": 1,
+                      "default_generation_settings": {{"n_ctx": 32768}}}}))
+    sys.exit(0)
 print(json.dumps({{"data": [{{"id": os.environ.get("SERVED_MODEL", "Qwen3.8-27B-Q4_K_M")}}]}}))
 ''')
         return serve / "start.sh"
@@ -142,6 +175,14 @@ print(json.dumps({{"data": [{{"id": os.environ.get("SERVED_MODEL", "Qwen3.8-27B-
         result = self.run_script(script, SERVED_MODEL="another-model")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("exited during startup", result.stderr)
+
+    def test_start_rejects_same_alias_with_other_weights_without_launching_model(self):
+        script = self.prepare_start()
+        (self.root / "ready").touch()
+        result = self.run_script(script, SERVED_MODEL_PATH="/different/model.gguf")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("model_identity_mismatch", result.stderr)
+        self.assertEqual((self.root / "ready").read_text(), "")
 
 
 if __name__ == "__main__":

@@ -25,9 +25,10 @@ def measure_vram_gb() -> float:
 class Readiness:
     """Sample assigned-card sysfs directly, or use an explicit external monitor file."""
 
-    def __init__(self, client: ChatClient, telemetry_file: Path | None = None, *, availability=None):
+    def __init__(self, client: ChatClient, telemetry_file: Path | None = None, *, availability=None, identity=None):
         self.client, self.telemetry_file = client, telemetry_file
         self.availability = availability
+        self.identity = identity
 
     def __call__(self) -> dict:
         result = {"ready": False, "track": "rtl", "model": self.client.name,
@@ -48,7 +49,7 @@ class Readiness:
             {"Authorization": "Bearer " + self.client.api_key} if self.client.api_key else {})
         request = urllib.request.Request(self.client.base_url.rstrip("/") + "/models", headers=headers)
         try:
-            with urllib.request.build_opener(NoRedirect).open(request, timeout=2) as response:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect).open(request, timeout=2) as response:
                 raw = response.read(100_001)
             if len(raw) > 100_000:
                 return result
@@ -60,6 +61,11 @@ class Readiness:
             if callable(close):
                 close()
             return result
+        if self.identity is not None:
+            reason = self.identity.probe(self.client.base_url)
+            if reason:
+                result["reason"] = reason
+                return result
         result["reason"] = "fresh_gpu_measurement_required"
         try:
             if self.telemetry_file is None:
