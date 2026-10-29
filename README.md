@@ -4,7 +4,7 @@ FPGA 创新设计大赛 AMD RTL 本地智能体设计赛道参赛方案。
 
 Fodex 根据自然语言规格生成 Verilog/SystemVerilog，通过本地模型、运行时 Skill、静态检查和 Vivado 反馈完成多轮修复，最终输出 `solution.v`。方案面向 Linux、AMD GPU 和本地推理环境，模型生成与工具检查共用单题时间预算。
 
-[设计报告](REPORT.md) · [模型与权重](model/MODEL.md) · [服务部署](serve/README.md) · [运行时 Skill](skill/README.md)
+[设计报告](REPORT.md) · [模型与权重](model/MODEL.md) · [服务部署](serve/README.md) · [优化算子](serve/operators/README.md) · [运行时 Skill](skill/README.md)
 
 ## 工作流程
 
@@ -47,6 +47,7 @@ Fodex 根据自然语言规格生成 Verilog/SystemVerilog，通过本地模型�
 | 上下文 | 32768 token，单推理槽 |
 | 思考 | 开启，`medium`，服务默认思考额度上限 16384 token |
 | MTP | 关闭，`mtp_draft=0` |
+| HIP 算子 | `dense-q4-unroll2`，定尺寸 Q4、展开 2 次；Agent 与 baseline 共用 |
 | Agent 预算 | 单题 900 秒，最多 3 轮，动态分配每轮预算 |
 | FPGA 工具与器件 | Vivado 2026.1，`xczu3eg-sbva484-1-e`，native 后端 |
 | 端口 | 本地推理 8000，HTTP 投题 7860 |
@@ -68,6 +69,9 @@ python3 -m pip install -r requirements.txt
 ```
 
 按 [MODEL.md](model/MODEL.md) 中的固定 revision 下载 GGUF 权重，放到 manifest 的 `model.local_path`，并用 `sha256sum` 核对 `model.sha256`。推理后端由平台环境提供，`requirements.txt` 不安装 llama.cpp 或 Vivado。
+
+源码部署另执行 `python3 -B -m serve.operators.build`，离线装配随仓库提供的已验证 HIP
+优化库；Dockerfile 已包含同一步骤。安装和加载检查见[优化算子说明](serve/operators/README.md)。
 
 也可使用仓库中的构建配方：
 

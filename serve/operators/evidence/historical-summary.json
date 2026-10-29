@@ -1,0 +1,211 @@
+{
+  "winner": {
+    "name": "dense2",
+    "unroll": 2
+  },
+  "MTP_for_all_groups": 3,
+  "baseline": {
+    "decode_tps": 59.99551164782329,
+    "request_s_per_3_cases": 89.22153570502996,
+    "calls": 6,
+    "tokens_per_3_cases": 5201.0,
+    "peak_vram_bytes": 21646557184
+  },
+  "optimized": {
+    "decode_tps": 62.25893788108484,
+    "request_s_per_3_cases": 86.1055556749925,
+    "calls": 6,
+    "tokens_per_3_cases": 5201.0,
+    "peak_vram_bytes": 21646512128
+  },
+  "decode_speed_increase_percent": 3.7726592724935504,
+  "request_time_reduction_percent": 3.4924079768577587,
+  "identical_full_output_pairs": 9,
+  "full_requests": 12,
+  "numerical": {
+    "stock": {
+      "elements": 1024000,
+      "failed": 0,
+      "max_abs_error": 0,
+      "peak_vram_bytes": 422608896,
+      "bitwise_equal": true
+    },
+    "fusion": {
+      "elements": 1024000,
+      "failed": 0,
+      "max_abs_error": 0,
+      "peak_vram_bytes": 421134336,
+      "bitwise_equal": true
+    },
+    "dense1": {
+      "elements": 1024000,
+      "failed": 0,
+      "max_abs_error": 0,
+      "peak_vram_bytes": 421335040,
+      "bitwise_equal": true
+    },
+    "dense2": {
+      "elements": 1024000,
+      "failed": 0,
+      "max_abs_error": 0,
+      "peak_vram_bytes": 423227392,
+      "bitwise_equal": true
+    },
+    "dense4": {
+      "elements": 1024000,
+      "failed": 0,
+      "max_abs_error": 0,
+      "peak_vram_bytes": 421335040,
+      "bitwise_equal": true
+    },
+    "dense2-fusion": {
+      "elements": 1024000,
+      "failed": 0,
+      "max_abs_error": 0,
+      "peak_vram_bytes": 421134336,
+      "bitwise_equal": true
+    }
+  },
+  "actual_model_kernel_dispatches": 6549,
+  "actual_model_distinct_specialized_kernels": 15,
+  "screen": [
+    {
+      "spec": {
+        "name": "stock",
+        "stock": true
+      },
+      "decode_tps": 57.18846722373382,
+      "request_s_per_3_cases": 29.27305931225419,
+      "calls": 3,
+      "tokens_per_3_cases": 1536.0,
+      "peak_vram_bytes": 21617311744
+    },
+    {
+      "spec": {
+        "name": "embedding",
+        "stock": true,
+        "embedding": true
+      },
+      "decode_tps": 57.827169565632325,
+      "request_s_per_3_cases": 28.932201175019145,
+      "calls": 3,
+      "tokens_per_3_cases": 1536.0,
+      "peak_vram_bytes": 22334038016
+    },
+    {
+      "spec": {
+        "name": "fusion",
+        "fusion": true
+      },
+      "decode_tps": 56.22704016679295,
+      "request_s_per_3_cases": 29.74770105443895,
+      "calls": 3,
+      "tokens_per_3_cases": 1536.0,
+      "peak_vram_bytes": 21617278976
+    },
+    {
+      "spec": {
+        "name": "dense1",
+        "unroll": 1
+      },
+      "decode_tps": 58.48621648125555,
+      "request_s_per_3_cases": 28.6047659534961,
+      "calls": 3,
+      "tokens_per_3_cases": 1536.0,
+      "peak_vram_bytes": 21617975296
+    },
+    {
+      "spec": {
+        "name": "dense2",
+        "unroll": 2
+      },
+      "decode_tps": 59.90951201650767,
+      "request_s_per_3_cases": 28.085491996258497,
+      "calls": 3,
+      "tokens_per_3_cases": 1536.0,
+      "peak_vram_bytes": 21617983488
+    },
+    {
+      "spec": {
+        "name": "dense4",
+        "unroll": 4
+      },
+      "decode_tps": 56.69216421098006,
+      "request_s_per_3_cases": 29.54190723784268,
+      "calls": 3,
+      "tokens_per_3_cases": 1536.0,
+      "peak_vram_bytes": 21617987584
+    },
+    {
+      "spec": {
+        "name": "dense2-fusion",
+        "unroll": 2,
+        "fusion": true
+      },
+      "decode_tps": 59.13802452303041,
+      "request_s_per_3_cases": 28.438130283728242,
+      "calls": 3,
+      "tokens_per_3_cases": 1536.0,
+      "peak_vram_bytes": 21617287168
+    },
+    {
+      "spec": {
+        "name": "stock-repeat",
+        "stock": true
+      },
+      "decode_tps": 57.28715393308636,
+      "request_s_per_3_cases": 29.269235534593463,
+      "calls": 3,
+      "tokens_per_3_cases": 1536.0,
+      "peak_vram_bytes": 21617299456
+    }
+  ],
+  "validation": [
+    {
+      "spec": {
+        "name": "stock-validation",
+        "stock": true
+      },
+      "decode_tps": 60.1562435173344,
+      "request_s_per_3_cases": 88.99763967096806,
+      "calls": 3,
+      "tokens_per_3_cases": 5201.0,
+      "peak_vram_bytes": 21646557184
+    },
+    {
+      "spec": {
+        "name": "dense2",
+        "unroll": 2
+      },
+      "decode_tps": 62.285552657563855,
+      "request_s_per_3_cases": 86.09795305505395,
+      "calls": 3,
+      "tokens_per_3_cases": 5201.0,
+      "peak_vram_bytes": 21646508032
+    },
+    {
+      "spec": {
+        "name": "dense2",
+        "unroll": 2
+      },
+      "decode_tps": 62.23234584001551,
+      "request_s_per_3_cases": 86.11315829493105,
+      "calls": 3,
+      "tokens_per_3_cases": 5201.0,
+      "peak_vram_bytes": 21646512128
+    },
+    {
+      "spec": {
+        "name": "stock-validation-repeat",
+        "stock": true
+      },
+      "decode_tps": 59.83563641058564,
+      "request_s_per_3_cases": 89.44543173909187,
+      "calls": 3,
+      "tokens_per_3_cases": 5201.0,
+      "peak_vram_bytes": 21646548992
+    }
+  ],
+  "scope": "three public examples, model request timing; no Agent or official scoring benchmark",
+  "formal_scripts_modified": false
+}

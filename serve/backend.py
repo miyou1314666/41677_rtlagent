@@ -64,6 +64,7 @@ class BackendIdentity:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True, type=Path)
+    parser.add_argument("--verify-operator", action="store_true")
     args = parser.parse_args()
     import os
     try:
@@ -73,6 +74,16 @@ def main():
                   BackendIdentity.from_manifest(manifest, os.environ).check(json.loads(raw)))
     except (OSError, ValueError, KeyError, TypeError):
         reason = "model_identity_unavailable"
+    if (not reason and args.verify_operator
+            and (os.environ.get("FODEX_OPERATOR_PROFILE") or
+                 manifest["serving"]["llama_cpp"].get("operator_profile", "stock")) != "stock"):
+        # CLI startup owns local-process provenance; /props cannot identify a HIP library.
+        from serve.operators.runtime import verify_running
+        try:
+            verify_running(manifest, os.environ)
+        except (OSError, ValueError, KeyError) as error:
+            print("start.sh: operator_identity_mismatch: " + str(error), file=sys.stderr)
+            return 1
     if reason:
         print("start.sh: " + reason + "; loaded weights/context must match manifest", file=sys.stderr)
         return 1

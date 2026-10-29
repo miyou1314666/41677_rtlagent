@@ -19,7 +19,11 @@
     "max_output_tokens": 20480,
     "tokenizer": {
       "path": "agent/models/tokenizers/qwen38",
-      "models": ["Qwen3.8-27B-Q4_K_M", "qwen3.8-27b", "Qwen/Qwen3.8-27B"]
+      "models": [
+        "Qwen3.8-27B-Q4_K_M",
+        "qwen3.8-27b",
+        "Qwen/Qwen3.8-27B"
+      ]
     },
     "rope_scaling": null
   },
@@ -39,7 +43,8 @@
     "llama_cpp": {
       "parallel": 1,
       "mtp_draft": 0,
-      "reasoning_budget_tokens": 16384
+      "reasoning_budget_tokens": 16384,
+      "operator_profile": "dense-q4-unroll2"
     }
   },
   "endpoints": {

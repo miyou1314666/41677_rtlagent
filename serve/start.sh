@@ -75,7 +75,7 @@ sys.exit(0 if ready else 1)' "$MODEL_NAME"
 confirm_backend_identity() {
     curl --noproxy '*' --connect-timeout 2 --max-time 2 -fsS \
         "http://127.0.0.1:$LLM_PORT/props" 2>/dev/null |
-        python3 -B "$HERE/backend.py" --manifest "$HERE/../manifest.json"
+        (cd "$HERE/.." && python3 -B -m serve.backend --manifest "$HERE/../manifest.json" --verify-operator)
 }
 
 # wait_ready <name> <url> <pid>: poll until <url> answers, the process dies, or

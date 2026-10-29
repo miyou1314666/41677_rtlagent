@@ -7,6 +7,12 @@
 
 ## 准备与执行
 
+本版本默认使用 `dense-q4-unroll2` 优化 HIP 库。源码部署时，先在仓库根目录执行
+`python3 -B -m serve.operators.build`；Dockerfile 会在构建阶段完成同一离线安装。
+完整源码、固定产物、校验值和对照说明见[优化算子交付](operators/README.md)。
+Agent 与 baseline 共用这份后端；`start.sh` 会检查实际加载的库，拒绝把已有 stock
+服务当成优化服务复用。若仅做 stock 对照，须对整套服务显式设置 `FODEX_OPERATOR_PROFILE=stock`。
+
 需要 Bash、Python 3.11+、curl、`setsid`、`flock`、兼容 GPU 的 llama.cpp/ROCm，
 以及本地 GGUF 权重。项目的 `requirements.txt` 只安装 Agent 软件依赖，不包含 llama.cpp；
 推理栈由目标平台镜像或部署环境提供。

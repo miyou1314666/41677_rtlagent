@@ -34,6 +34,9 @@ COPY serve/ serve/
 COPY model/MODEL.md model/MODEL.md
 COPY run.sh run_baseline.sh baseline.py manifest.json REPORT.md ./
 
+# Install the exact validated HIP artifact offline, without initializing a GPU.
+RUN python3 -B -m serve.operators.build
+
 ENV LLM_BACKEND=openai \
     FODEX_VIVADO_BACKEND=native \
     FODEX_REQUIRED_VIVADO_VERSION=2026.1 \

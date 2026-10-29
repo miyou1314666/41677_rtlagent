@@ -1,0 +1,25 @@
+{
+  "actual_model_specialized_kernel_execution": true,
+  "winner": {
+    "name": "dense2",
+    "unroll": 2
+  },
+  "kernel_counts": {
+    "void fodex_dense_q4<5120, 12288, 2, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 30,
+    "void fodex_dense_q4<5120, 17408, 2, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 220,
+    "void fodex_dense_q4<17408, 5120, 2, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 120,
+    "void fodex_dense_q4<5120, 6144, 2, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 70,
+    "void fodex_dense_q4<5120, 10240, 2, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 72,
+    "void fodex_dense_q4<5120, 17408, 4, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 2530,
+    "void fodex_dense_q4<5120, 10240, 4, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 828,
+    "void fodex_dense_q4<17408, 5120, 4, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 1380,
+    "void fodex_dense_q4<5120, 6144, 4, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 805,
+    "void fodex_dense_q4<5120, 12288, 4, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 345,
+    "void fodex_dense_q4<5120, 17408, 1, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 16,
+    "void fodex_dense_q4<5120, 17408, 1, 2, true>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 47,
+    "void fodex_dense_q4<5120, 6144, 1, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 35,
+    "void fodex_dense_q4<5120, 10240, 1, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 36,
+    "void fodex_dense_q4<5120, 12288, 1, 2, false>(block_q4_K const*, block_q4_K const*, block_q8_1 const*, float*)": 15
+  },
+  "diagnostic_only_no_timing_comparison": true
+}

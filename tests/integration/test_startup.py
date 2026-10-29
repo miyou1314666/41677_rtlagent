@@ -35,7 +35,9 @@ class StartupTests(unittest.TestCase):
         self.executable("python3", f'''#!{sys.executable}
 import json, os, sys
 from pathlib import Path
-if sys.argv[1] in ("-", "-c") or (sys.argv[1] == "-B" and sys.argv[2].endswith(("llamacpp.py", "backend.py"))):
+if (sys.argv[1] in ("-", "-c") or
+    (sys.argv[1] == "-B" and sys.argv[2].endswith(("llamacpp.py", "backend.py"))) or
+    sys.argv[1:4] in (["-B", "-m", "serve.backend"], ["-B", "-m", "serve.llamacpp"])):
     os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
 Path(os.environ["CAPTURE"]).write_text(json.dumps({{
     "arguments": sys.argv[1:],
@@ -86,7 +88,8 @@ sys.exit(int(os.environ.get("WORKER_EXIT", "0")))
         self.assertEqual(result.returncode, 0, result.stderr)
         configuration = json.loads(result.stdout)
         arguments = configuration["command"]
-        self.assertEqual(arguments[0], "/opt/llamacpp/llama-server")
+        self.assertEqual(arguments[0], str(ROOT / "serve/operators/runtime/llama-server"))
+        self.assertEqual(configuration["operator"]["profile"], "dense-q4-unroll2")
         for option, expected in (("--alias", "Qwen3.8-27B-Q4_K_M"),
                                  ("--host", "127.0.0.1"), ("--port", "8000"),
                                  ("--ctx-size", "32768"), ("--parallel", "1"),
@@ -100,7 +103,8 @@ sys.exit(int(os.environ.get("WORKER_EXIT", "0")))
         weights = self.root / "weights with spaces.gguf"
         result = self.run_script(ROOT / "serve/llamacpp.sh", "--check", "--parallel", "1",
                                  MODEL=str(weights), MODEL_NAME="trial-model", MAX_LEN="24576",
-                                 PORT="8123", LLAMA_SERVER="/opt/custom/llama-server")
+                                 PORT="8123", LLAMA_SERVER="/opt/custom/llama-server",
+                                 FODEX_OPERATOR_PROFILE="stock")
         self.assertEqual(result.returncode, 0, result.stderr)
         configuration = json.loads(result.stdout)
         arguments = configuration["command"]
@@ -134,6 +138,8 @@ sys.exit(int(os.environ.get("WORKER_EXIT", "0")))
                                                        "/platform/hip", "unset"])
 
     def prepare_start(self, *, fail=False):
+        # This fixture has a fake model process; live HIP provenance is tested separately.
+        self.environment["FODEX_OPERATOR_PROFILE"] = "stock"
         serve = self.root / "serve"
         serve.mkdir()
         shutil.copyfile(ROOT / "serve/start.sh", serve / "start.sh")

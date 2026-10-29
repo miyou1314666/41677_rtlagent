@@ -21,3 +21,6 @@ __pycache__/
 /outputs/
 /logs/
 /checkpoints/
+
+# Generated operator runtime; shipped source and pinned artifacts remain included.
+/serve/operators/runtime/
