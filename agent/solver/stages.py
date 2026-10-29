@@ -5,7 +5,8 @@ import json
 import re
 
 from agent.context.guidance import (DEFAULT_GUIDANCE_CONTEXT_CHARS,
-                                    select_guidance_prefix)
+                                    select_guidance_prefix, slang_diagnostic_key,
+                                    vivado_diagnostic_key)
 from agent.context.problem import focused_requirement_ids
 from agent.solver.requirements import source_requirements
 from agent.verification.rtl import code_tokens, interface_ports
@@ -91,6 +92,7 @@ _NEGATION_SCOPE_WORDS = {
     "use", "uses", "using", "used", "add", "adds", "adding", "port", "ports",
     "infer", "infers", "inferred", "include",
     "includes", "included", "require", "requires", "required", "need", "needs",
+    "implement", "implements", "implemented", "implementing",
     "needed", "have", "has", "having", "is", "are",
     "registered", "register", "registers", "rising", "falling", "edge", "edges",
     "bitwise", "logical", "logical-and", "logical-or", "concatenation",
@@ -99,6 +101,9 @@ _NEGATION_SCOPE_WORDS = {
     "memory", "memories", "ram", "rom", "fifo", "fsm", "machine",
     "parameter", "parameters", "parameterized", "saturating", "saturated",
     "modulo", "modulus", "remainder", "absolute", "value", "handshake",
+    "serial", "transmitter", "retry", "retries", "controller", "temporal",
+    "sequence", "detector", "detectors", "handshakes", "fifos", "payload",
+    "transform", "transforms", "of", "signed", "unsigned",
 }
 _LINE_CONTINUATION_WORDS = _NEGATION_WORDS | {
     "use", "uses", "using", "infer", "include", "require", "need", "be",
@@ -161,6 +166,13 @@ _LATCH_REQUIREMENT = (r"\b(?:" + _LATCH_INTENT + _LATCH_MODIFIERS
                       + _LATCH_MODIFIERS + _LATCH_BODY + r")\b")
 
 
+_SAMPLE_WINDOW_PATTERNS = (
+    r"\b(?:moving|sliding)(?:\s+|-)window\b",
+    r"\b(?:maintain|retain|keep|stor)\w*\b[^.;:!?]{0,100}"
+    r"\b(?:most\s+recent|last)\b[^.;:!?]{0,100}\b(?:samples?|values?)\b",
+)
+
+
 # 拆题和查经验使用同一套判断规则，例如都不能把“不要时钟”当成“需要时钟”。
 _FEATURE_PATTERNS = {
     "sequential": (r"\bposedge\b", r"\bnegedge\b", r"\bclock(?:s|ed|ing)?\b",
@@ -186,11 +198,57 @@ _FEATURE_PATTERNS = {
     "two_entry_fifo": (
         r"\btwo(?:\s+|-)entry\b[^.;:!?]{0,120}\bfifo\b",
         r"\bfifo\b[^.;:!?]{0,120}\btwo(?:\s+|-)entry\b"),
+    "fifo_storage": (r"\bfifo\b", r"\bfirst(?:\s+|-)in(?:\s+|-)first(?:\s+|-)out\b"),
+    "sample_window": _SAMPLE_WINDOW_PATTERNS,
+    "sample_history": (*_SAMPLE_WINDOW_PATTERNS, r"\bfir\b",
+                       r"\bfinite(?:\s+|-)impulse(?:\s+|-)response\b",
+                       r"\b(?:sample|tap)\s+history\b"),
     "vector_bitwise_logic": (r"\bbitwise\b",),
     "scalar_logical_logic": (r"\blogical(?:\s+|-)(?:or|and)\b",),
     "vector_packing": (r"\bconcatenat\w*\b", r"\bupper\s+half\b",
                        r"\blower\s+half\b", r"\bbit\s+packing\b",
-                       r"\b(?:pack|unpack)(?:ed|ing|s)?\s+(?:bits?|fields?)\b"),
+                       r"\bappend(?:s|ed|ing)?\s+(?:(?:one|a|another|the|current|input|new)\s+){0,2}(?:nibble|byte|field|symbol)s?\b",
+                       r"\b(?:pack|unpack)(?:ed|ing|s)?\s+"
+                       r"(?:(?:the|each|all|sorted|ranked|signed|unsigned|output|result)\s+){0,3}"
+                       r"(?:bits?|fields?|values?|lanes?|indices|indexes|results?)\b"),
+    "bit_permutation": (r"\brotat(?:e|es|ed|ing|ion|ions)\b",),
+    "indexed_bit_roles": (
+        r"\b[a-z][a-z0-9_]*\[\s*\d+\s*\]\s+"
+        r"(?:sticks?\s+on|indicates?|reports?|is\s+(?:set|asserted)\s+(?:when|on))\b",),
+    "serial_capture": (
+        r"\bcaptur(?:e|es|ed|ing)\s+"
+        r"(?:(?:an?|the|one|current|incoming|accepted|sampled|complete)\s+|"
+        r"(?:\d+|[a-z]+(?:-[a-z]+)*)[ -]?bits?\s+|"
+        r"(?:msb|lsb)(?:\s+|-)first\s+){0,5}"
+        r"serial\s+(?:bits?|words?|inputs?|data|streams?)\b",
+        r"\b(?:receiv|collect|assembl)\w*\b[^.;:!?]{0,80}"
+        r"\bserial\s+(?:bits?|words?|inputs?|data|streams?)\b",
+        r"\bserial(?:\s+|-)to(?:\s+|-)parallel\b",
+        # Ordered bit acquisition also describes a receiver without naming a
+        # protocol or saying "serial". Keep acquisition and order in one clause;
+        # parallel word capture followed by transmission is not this operation.
+        r"\b(?:captur|sampl|receiv)(?:e|es|ing)\s+"
+        r"(?!(?:parallel|simultaneous)\b)"
+        r"(?:\d+|[a-z][a-z0-9_]*)\s+"
+        r"(?:(?!(?:parallel|simultaneous)\b)[a-z][a-z0-9_]*\s+){0,2}"
+        r"bits?\s*,?\s*(?:in\s+)?"
+        r"(?:msb|lsb|(?:most|least)[ -]significant[ -]bit)[ -]first\b",
+        # The pronoun binds the appended value to this single-bit sample,
+        # rather than combining unrelated capture and storage descriptions.
+        r"\b(?:captur|sampl|receiv)(?:e|es|ing)\s+(?:one|a|single)\s+"
+        r"(?:[a-z][a-z0-9_]*\s+)?bit\s+"
+        r"(?:from\s+[a-z][a-z0-9_]*\s+)?"
+        r"(?:on\s+(?:each|every)\s+(?:(?:enabled|rising|falling|clock)\s+){0,3}"
+        r"(?:edge|cycle)\s+)?"
+        r"and\s+append\s+(?:it|that\s+bit|the\s+sample)\s+to\s+"
+        r"(?:the\s+)?(?:(?:pending|partial|received|assembled)\s+)?word\b"),
+    "integer_division": (
+        r"\b(?:signed|unsigned)\s+(?:integer\s+)?div(?:ision|ider)\b",
+        r"\binteger\s+div(?:ision|ider)\b", r"\bdivision\s+engine\b",
+        r"\bquotient\s*(?:/|and)\s*remainder\b"),
+    "nearest_even_rounding": (
+        r"\bnearest(?:\s+|-)even(?:\s+rounding)?\b",
+        r"\bties?(?:\s+|-)to(?:\s+|-)even\b"),
     "level_sensitive_storage": (_LATCH_REQUIREMENT,),
     "arithmetic_signedness": (
         r"\bsigned\b", r"\bunsigned\b", r"\barithmetic\b",
@@ -237,7 +295,9 @@ _FEATURE_PATTERNS = {
         r"\b(?:address(?:es|ed|ing)?|read(?:s|ing)?|writ(?:e|es|ing|ten)|"
         r"depth|collision|ports?)\b[^.;!?]{0,120}\bmemor(?:y|ies)\b"),
     "finite_state_machine": (r"\bfsm\b", r"\bfinite(?:\s+|-)state(?:\s+|-)machine\b",
-                             r"\bstate(?:\s+|-)machine\b"),
+                             r"\bstate(?:\s+|-)machine\b",
+                             r"\bmachine\s+with\s+(?:named\s+)?states\s+"
+                             r"[a-z][a-z0-9_]*\s*(?:\.\.|,|through\b|to\b)\s*[a-z][a-z0-9_]*\b"),
     "sequence_detector": (
         # Symbol patterns require an explicit temporal input relationship, not
         # just a symbol decoder, parallel comparator or transmitted pattern.
@@ -277,9 +337,129 @@ _FEATURE_PATTERNS = {
         r"\b(?:(?:compare\s+(?:the\s+)?|complete\s+when\s+(?:the\s+)?))?"
         r"next\s+elapsed\s+value\s*(?:==\s*|"
         r"(?:would\s+|will\s+)?(?:equals?|reaches?)\s+(?:the\s+)?)timeout_limit\b",),
+    "arbitration": (r"\bpriority\s+(?:encoder|selection|select|arbiter|arbitration)\b",
+                    r"\bone(?:\s+|-)hot\s+(?:result|grant|encod\w*)\b",
+                    r"\bround(?:\s+|-)robin\s+arbitrat\w*\b",
+                    r"\barbitrat(?:e|es|ed|ing|ion)\b", r"\barbiters?\b",
+                    r"\bscan(?:s|ning)?\s+cyclically\b[^.;:!?]{0,100}"
+                    r"\bselect(?:s|ing)?\b"),
+    "event_sampling": (r"\b(?:accept|sample)\w*\b[^.;:!?]{0,80}\bhigh\b",
+                       r"\b(?:rising|falling)(?:\s+|-)edge\s+detect\w*\b",
+                       r"\bprevious\s+(?:input|sample|value)\b"),
+    "first_sample_initialization": (r"\bfirst\s+(?:accepted|valid|enabled)\s+(?:sample|value)\b",),
+    "pulse": (r"\bpulses?\b",
+              r"\bon\s+(?:every|each)\s+(?:non-reset\s+)?"
+              r"(?:(?:rising|falling|clock)\s+)?edge\s*,\s*"
+              r"(?P<pulse_output>[a-z][a-z0-9_]*)\s+defaults?\s+to\s+(?:zero|0)\b"
+              r"(?=[\s\S]{0,1000}?\bset\s+(?P=pulse_output)\s*=\s*1\b)"),
+    "signed_arithmetic": (r"\bsigned\b", r"\barithmetic\s+right\s+shift\b", r">>>",
+                          r"\bnegative\s+(?:sized\s+)?literal\b"),
+    "write_first_memory": (r"\bwrite(?:\s+|-)first\b",),
+    "asynchronous_reset": (r"\basynchronous(?:\s+active(?:\s+|-)(?:high|low))?\s+reset\b",),
+    "fifo_unmodified_payload": (
+        r"\b(?:store|stores|enqueue|enqueues|capture|captures)\b"
+        r"[^.;:!?]{0,80}\bin_data\b[^.;:!?]{0,40}\b(?:unchanged|unmodified)\b",),
+    "payload_transform": (r"\b(?:payload|data|in_data)\s+transform\w*\b",
+                          r"\btransform\w*\b[^.;:!?]{0,60}\b(?:payload|in_data|data)\b"),
+    "bit_sequence_input": (r"\b(?:serial\s+)?bit\s+(?:stream|input)\b",
+                           r"\b(?:accepted|input|incoming)\s+bits\b", r"\bbit_in\b",
+                           r"\baccepted(?:\s+|-)bits?\b"),
+    "symbol_sequence_input": (r"\b(?:[a-z]|\d+)(?:\s+|-)bit\s+(?:input\s+)?symbols?\b",
+                              r"\bsymbols?\s+(?:are|is)\s+(?:an?\s+)?"
+                              r"(?:(?:un)?signed\s+)?"
+                              r"(?:[a-z]|\d+)(?:\s+|-)bit\s+(?:values?|inputs?)\b",
+                              r"\bsymbol\s+stream\b", r"\bstream\s+of\s+symbols\b",
+                              r"\baccepted\s+(?:input\s+)?symbols\b"),
+    "sequence_1011": (r"(?:\b|[bB])1011\b",),
+    "retry_gap": (r"\bretry(?:\s+|-)gap\b", r"\bgap\s+(?:phase|state)\b",
+                  r"\bwait\s*/\s*gap\b"),
+    "completed_response": (r"\bcompleted\s+(?:success|failure|response)\b",
+                           r"\b(?:attempt|response)\s+(?:completes?|completed|completion)\b",
+                           r"\battempt_done\b"),
+    "captured_limits": (r"\b(?:latch(?:es|ed|ing)?|captur(?:e|es|ed|ing)|saved|fixed)\b"
+                        r"[^.;:!?]{0,100}\b(?:limits?|max_retries|timeout_limit)\b",
+                        r"\blimits?\b[^.;:!?]{0,100}\b(?:latched|captured|fixed)\b"),
     "parameter_edge_cases": (r"\bparameters?\b", r"\bparameteri[sz](?:e|ed|ation)\b",
                              r"\bnon(?:\s+|-)power(?:\s+|-)of(?:\s+|-)two\b"),
 }
+
+
+_UNSIGNED_PORT_DEFAULT = re.compile(
+    r"(?im)(?:^[ \t]*|(?<=[.!?])[ \t]+)(?:all\s+)?(?:input\s+and\s+output\s+)?ports\s+"
+    r"(?:are\s+unsigned(?:\s+bit\s+vectors?)?\s+"
+    r"(?:unless\s+(?:explicitly\s+(?:stated|specified)\s+otherwise|"
+    r"otherwise\s+(?:stated|specified)|"
+    r"signed\s+interpretation\s+is\s+(?:explicitly\s+)?(?:stated|specified))|by\s+default)|"
+    r"default\s+to\s+unsigned)[ \t]*(?=\.(?:\s|$)|[\r\n]|$)"
+)
+
+
+_ARITHMETIC_STORAGE_DEFAULT = re.compile(
+    r"\barithmetic\s+stored\s+in\s+(?:an?\s+)?"
+    r"(?:[a-z0-9_]+[ -]bit\s+)?quantity\s+wraps\s+modulo\s+"
+    r"[^,.;:!?]{1,40}?\s+"
+    r"(?P<exception>unless\s+saturation(?:\s+or\s+(?:a\s+)?different\s+modulus)?"
+    r"\s+is\s+(?:explicitly\s+)?(?:stated|specified))(?=\s*(?:[.;!?]|$))"
+)
+
+_RUNTIME_NUMERIC_SELECTION = re.compile(
+    r"\b(?:mode|config(?:uration)?|opcode|instruction|request)\b[^.;!?]{0,160}"
+    r"\b(?:selects?|specif(?:y|ies)|controls?|determines?)\b[^.;!?]{0,100}"
+    r"\b(?:overflow|arithmetic|interpret\w*|operation|signedness)\b"
+)
+
+
+def _feature_source(text: str, feature: str) -> str:
+    """Mask non-evidence without moving source requirement offsets."""
+    if feature == "pulse":
+        # A per-edge zero default implies a pulse only with an affirmative set
+        # of that same signal. Preserve offsets for requirement attribution.
+        return re.sub(
+            r"\bset\s+[a-z][a-z0-9_]*\s*=\s*1\b",
+            lambda match: " " * len(match[0]) if _negated_feature_occurrence(
+                text, match.start(), match.end()) else match[0], text)
+    if feature not in {"arithmetic_signedness", "signed_arithmetic", "saturating_arithmetic"}:
+        return text
+
+    def mask_default(match):
+        # A preceding runtime selector makes even convention-like wording
+        # ambiguous. Preserve evidence rather than disable a required check.
+        context = ".".join(re.split(r"[.;!?]", text[:match.start()])[-2:])
+        if _RUNTIME_NUMERIC_SELECTION.search(context):
+            return match[0]
+        group = "exception" if feature == "saturating_arithmetic" else 0
+        start, end = match.start(group) - match.start(), match.end(group) - match.start()
+        return match[0][:start] + " " * (end - start) + match[0][end:]
+
+    # Only explicit port/storage conventions establish document-level defaults.
+    pattern = _ARITHMETIC_STORAGE_DEFAULT if feature == "saturating_arithmetic" else _UNSIGNED_PORT_DEFAULT
+    return pattern.sub(mask_default, text)
+
+
+def _feature_matches(text: str, feature: str, patterns):
+    """Share affirmative evidence between selection and requirement binding."""
+    source = _feature_source(text, feature)
+    for pattern in patterns:
+        for match in re.finditer(pattern, source):
+            if _negated_feature_occurrence(source, match.start(), match.end()):
+                continue
+            if feature == "serial_capture":
+                prefix = re.split(r"[.;:!?]", source[:match.start()])[-1]
+                suffix = re.split(r"[.;:!?]|\b(?:and|but|while|then)\b",
+                                  source[match.end():], maxsplit=1)[0]
+                # An adverb does not turn an explicitly prohibited action into
+                # a requirement. Scope this to acquisition, not other features.
+                if re.search(
+                        r"\b(?:(?:do|does|must|should)\s+not|never)\s+"
+                        r"(?:(?:[a-z]+ly|ever)\s+){0,3}$", prefix):
+                    continue
+                if re.match(r"\s*,?\s*(?:is|are)\s+(?:not\s+(?:required|needed|necessary)|unnecessary|unneeded)\b",
+                            suffix):
+                    continue
+                if (re.search(r"\b(?:in\s+parallel|simultaneously|at\s+once)\b", match[0] + suffix)
+                        or re.search(r"\b(?:in\s+parallel|simultaneously)\s*,?\s*$", prefix)):
+                    continue
+            yield match
 
 
 def decompose_problem(prompt: str, interface: str) -> dict:
@@ -287,7 +467,12 @@ def decompose_problem(prompt: str, interface: str) -> dict:
     top, basis, ports, ports_complete = _interface(prompt, interface)
     lowered = prompt.lower()
     affirmed = [feature for feature, patterns in _FEATURE_PATTERNS.items()
-                if _has_affirmed_feature(lowered, *patterns)]
+                if next(_feature_matches(lowered, feature, patterns), None) is not None]
+    fifo_ports = {"clk", "in_valid", "in_ready", "in_data", "out_valid", "out_ready", "out_data", "level"}
+    if (ports_complete and fifo_ports.issubset({port["name"] for port in ports})
+            and re.search(r"\boutput\s+logic\s*\[\s*1\s*:\s*0\s*\]\s+level\b",
+                          interface if interface.strip() else prompt)):
+        affirmed.append("fifo_public_level")
     sequential = "sequential" in affirmed
     combinational = "combinational" in affirmed
     classification = "mixed" if sequential and combinational else "sequential" if sequential else "combinational" if combinational else "ambiguous"
@@ -375,8 +560,7 @@ def _requirement_ids_for_features(problem: dict, features: set[str]) -> list[str
         patterns = _FEATURE_PATTERNS.get(feature, tuple(
             r"(?<!\w)" + re.escape(term) + r"(?!\w)" for term in
             (feature, feature.replace("_", " "), feature.replace("-", " "))))
-        spans.extend(match.span() for pattern in patterns for match in re.finditer(pattern, text)
-                     if not _negated_feature_occurrence(text, match.start(), match.end()))
+        spans.extend(match.span() for match in _feature_matches(text, feature, patterns))
     identifiers, offset = [], 0
     for item in rows:
         end = offset + len(str(item.get("requirement", "")))
@@ -459,6 +643,11 @@ def design_guidance(problem: dict, catalog: dict, snapshot: dict, limit: int = 2
             continue
         required = _normalized_terms(lesson.get("preconditions", []))
         if not required.issubset(features):
+            rejected["precondition_mismatch"] += 1
+            continue
+        patterns = lesson.get("required_patterns", [])
+        if any(not any(_has_affirmed_feature(row.get("requirement", "").lower(), pattern)
+                       for row in problem.get("requirements", [])) for pattern in patterns):
             rejected["precondition_mismatch"] += 1
             continue
         lesson_features = _normalized_terms(lesson.get("features", []))
@@ -605,8 +794,6 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
         owner = "tool"
     elif category == "rtl" and result.status == "failed":
         owner = "candidate"
-    elif result.status == "unknown" and status_message.startswith("Frozen testbench needs review;"):
-        owner = "testbench"
     elif (result.status == "unknown"
           and structured.get("failure_kind") == "unexplained_command_failure"):
         owner = "tool"
@@ -643,8 +830,7 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
                        if any(stage.get("name") == name and stage.get("success") for stage in report.get("stages", []))]
     if plan_id is None:
         plan = {"top": report.get("top"), "part": report.get("part"),
-                "stages": [item.get("name") for item in report.get("stages", [])],
-                "testbench_origin": result.evidence.get("testbench_origin", "absent")}
+                "stages": [item.get("name") for item in report.get("stages", [])]}
         plan_id = "sha256:" + hashlib.sha256(json.dumps(
             plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
     return {"schema_version": 1, "attempt_id": attempt_id,
@@ -659,6 +845,7 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
             "execution_state": ("timed_out" if stopped else "cleanup_failed" if cleanup_failed else
                                 classification.get("execution_state", "completed")),
             "issues": issues,
+            "vivado_diagnostics": report.get("diagnostics", []),
             "stages": stages,
             "diagnostic": {"summary": diagnostic,
                            "source_ref": structured.get("source_ref"),
@@ -675,7 +862,6 @@ def verification_observation(attempt_id: str, candidate_hash: str, result,
             "scope": {"established": established,
                       "not_established": [item for item in ("functional_behavior", "timing_closure", "bitstream", "hardware")
                                           if item not in established],
-                      "testbench_origin": result.evidence.get("testbench_origin", "absent"),
                       "coverage_status": result.evidence.get("coverage", "absent"),
                       "timing_closure": report.get("timing_closure", "not_verified"),
                       "bitstream_ready": bool(report.get("bitstream_ready", False))},
@@ -709,6 +895,10 @@ def _merge_error_guidance(items: list[dict]) -> list[dict]:
         for field in ("memory_ids", "match_basis", "applies_to_requirement_ids",
                       "limitations", "verification_scope"):
             existing[field] = list(dict.fromkeys([*existing[field], *item[field]]))
+        for field in ("slang_diagnostic_keys", "vivado_diagnostic_keys"):
+            if field in existing or field in item:
+                existing[field] = list(dict.fromkeys([
+                    *existing.get(field, []), *item.get(field, [])]))
     for number, item in enumerate(merged, 1):
         item["guidance_id"] = f"EG{number}"
         item.pop("match_conditions", None)
@@ -825,6 +1015,39 @@ def error_guidance(observation: dict, problem: dict, catalog: dict,
                     field: sorted(_normalized_terms(conditions.get(field, [])))
                     for field in ("stages", "tools", "tool_versions", "languages",
                                   "rtl_constructs")}}
+        if stage == "static":
+            keys = []
+            for gate in observation.get("gates", []):
+                evidence = gate.get("evidence") or {}
+                if (gate.get("status") != "failed"
+                        or evidence.get("diagnostic_code") != "FODEX-STATIC-SLANG-001"):
+                    continue
+                for error in evidence.get("repair_errors", []):
+                    if not isinstance(error, dict):
+                        continue
+                    native_text = (str(error.get("compiler_diagnostic", "")) + "\n"
+                                   + f"pyslang {error.get('code', '')}: {error.get('message', '')}")
+                    if (str(error.get("code", "")).lower() in matching_codes
+                            or any(phrase.lower() in native_text.lower()
+                                   for phrase in matching_phrases)):
+                        keys.append(slang_diagnostic_key(error))
+            if keys:
+                item["slang_diagnostic_keys"] = list(dict.fromkeys(keys))
+        elif tool == "vivado":
+            digest = str(observation.get("candidate_hash", "")).removeprefix("sha256:")
+            keys = []
+            for record in observation.get("vivado_diagnostics", []):
+                if (not isinstance(record, dict) or record.get("stage") != stage
+                        or record.get("severity") not in ("error", "fatal")
+                        or not digest or record.get("source_sha256") != digest):
+                    continue
+                codes = _normalized_terms(record.get("diagnostic_codes", []))
+                message = str(record.get("message", "")).lower()
+                if (codes.intersection(matching_codes)
+                        or any(phrase.lower() in message for phrase in matching_phrases)):
+                    keys.append(vivado_diagnostic_key(record))
+            if keys:
+                item["vivado_diagnostic_keys"] = list(dict.fromkeys(keys))
         diagnostic_rank = 2 if matching_codes else 1
         phrase_specificity = max((len(phrase) for phrase in matching_phrases), default=0)
         scope_specificity = len(required_constructs) + bool(required_versions)
@@ -976,7 +1199,7 @@ def _error_experience_candidate(problem: dict, attempts: list[dict],
                                   "Use the retained diagnostic location to bound the source change",
                                   "Rerun the complete configured verification plan"],
         "counterindications_or_avoid_when": [
-            "failure is owned by the testbench, tool, environment, license or cancellation",
+            "failure is owned by the tool, environment, license or cancellation",
             "repair changes checks or the public interface"],
         "limitations": ["Candidate wording is not promoted knowledge",
                         "Evidence supports only the recorded verification scope",

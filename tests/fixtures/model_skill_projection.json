@@ -3,38 +3,38 @@
   "purpose": "mod10_runtime_skill_projection_regression",
   "skills": {
     "rtl-candidate-generation": {
-      "full_skill_chars": 30267,
-      "full_skill_sha256": "sha256:aad7d98f92349566cb3ce522bbcf52d0b99dbd468ccb09aaada89a586a6b5db7",
-      "model_instructions_chars": 1794,
-      "context_total_chars": 7840,
+      "full_skill_chars": 2592,
+      "full_skill_sha256": "sha256:9b1d5c6722bb286510c359fa800668d30aa7d1648e3142a2ce94331d84a99432",
+      "model_instructions_chars": 729,
+      "context_total_chars": 7380,
       "context_sections": {
-        "system_policy": 615,
-        "stage_skill": 1854,
-        "required_stage_skill": 557,
-        "conditional_stage_skill": 1958,
-        "output_format": 1418,
+        "system_policy": 1058,
+        "stage_skill": 789,
+        "required_stage_skill": 1580,
+        "conditional_stage_skill": 1248,
+        "output_format": 1267,
         "original_specification": 770,
         "explicit_interface": 211,
         "request_task": 457
       }
     },
     "rtl-candidate-repair": {
-      "full_skill_chars": 4495,
-      "full_skill_sha256": "sha256:d81e8d6b7c841c8ac386cd71ecc8f8f1c6b9f0de786287fc44206da579489da4",
-      "model_instructions_chars": 1206,
-      "context_total_chars": 7736,
+      "full_skill_chars": 4046,
+      "full_skill_sha256": "sha256:53779dcf57ba93e5ae39ecd4d76e5ac9cd87f8b6302ced76bb9f806d1fd7a1b1",
+      "model_instructions_chars": 896,
+      "context_total_chars": 8280,
       "context_sections": {
-        "system_policy": 615,
-        "stage_skill": 1266,
-        "required_stage_skill": 557,
-        "conditional_stage_skill": 1958,
-        "output_format": 1418,
+        "system_policy": 1058,
+        "stage_skill": 956,
+        "required_stage_skill": 1580,
+        "conditional_stage_skill": 1248,
+        "output_format": 1403,
         "original_specification": 775,
         "explicit_interface": 211,
-        "previous_candidate": 660,
+        "previous_candidate": 773,
         "candidate_observation": 276
       },
-      "pre_observation_projection_context_chars": 8403,
+      "pre_observation_projection_context_chars": 8947,
       "observation_projection_saved_chars": 667
     }
   }

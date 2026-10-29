@@ -18,32 +18,23 @@ pipelines, priority and required behavior.
 Never alter constraints, tests or expectations. Environment, license
 and board-configuration failures are not RTL repair evidence.
 
-- Declaration/assignment fixes: correct diagnosed declarations or drivers;
-  removing a holding must not admit start.
-- Combinational fixes: preserve order; changing a
-  temporary does not recompute earlier expressions.
-- Sequential fixes: preserve edge, reset, hold, pulse, enable and latency.
-- Retry fixes: preserve counter meaning and exactly `1+R` attempts, including
-  `R=0`.
-- Sequence fixes: preserve prefixes and overlap; check
-  missing, reordered and repeated tokens.
-- Arithmetic/parameter fixes: preserve widths, signs and bounds.
+Correct diagnosed declarations and drivers while preserving all required behavior.
 
 Review the changed logic and users; the host rechecks it. Return the complete
 corrected DUT and all required helper modules in one `verilog` fence.
+Trace simultaneous controls and numeric boundaries; syntax repairs must preserve
+equations, accepted events, pulse clearing and old/new-value choices.
 
 ## Maintainer Reference
 
-The loader hashes this complete UTF-8 Skill file for runtime identity and archives
-that full-file hash. Only the body of `Model Instructions` is the repair Skill's
-constant projection. Feature-matched RTL domain rules are reused from candidate
-generation's canonical conditional packs, capped at two for the candidate chain,
-and matched ErrorGuidance arrives through error-memory retrieval; neither is
-duplicated here. For an explicitly bound ANSI redeclaration observation, the
-conservative selector keeps the declaration bullet and removes the other five
-repair bullets. This audience and maintenance section are excluded. The context
-manifest separately hashes the exact core and pack projections and records
-selected pack IDs.
+The host hashes this complete file and projects only its repair contract.
+Task-relevant RTL knowledge is retrieved from the same
+[domain catalog](../domain-skills.json) used by generation, without duplicating
+domain rules here. Candidate-bound ErrorGuidance still uses error-memory retrieval.
+Rules are ranked by relevance and packed as complete dependency closures under
+the existing context budget. The request manifest records source identities,
+matched and loaded rules, final projections and budget omissions.
+This maintenance text and linked references are excluded from model context.
 
 The coordinator admits repair only for a candidate-owned, actionable, retryable
 failure with remaining time and attempt budget. It first admits a pure declaration

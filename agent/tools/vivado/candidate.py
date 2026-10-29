@@ -34,10 +34,10 @@ _LOCATION_PATTERNS = (
         r'\s+Line\s+(?P<line>\d+)\b', re.I),
     re.compile(
         r"\[(?P<file>(?:[A-Za-z]:)?[^\[\]\r\n]+?\."
-        r"(?:sv|svh|v|vh|xdc|tcl)):(?P<line>\d+)(?::\d+)?\]", re.I),
+        r"(?:sv|svh|v|vh|xdc|tcl)):(?P<line>\d+)(?::(?P<column>\d+))?\]", re.I),
     re.compile(
         r"(?:^|[\s\[(])(?P<file>(?:[A-Za-z]:)?[^\s\[\]():]+?\."
-        r"(?:sv|svh|v|vh|xdc|tcl)):(?P<line>\d+)(?::\d+)?", re.I),
+        r"(?:sv|svh|v|vh|xdc|tcl)):(?P<line>\d+)(?::(?P<column>\d+))?", re.I),
     re.compile(
         r"(?:^|[\s\[])(?P<file>(?:[A-Za-z]:)?[^\s\[\]():]+?\."
         r"(?:sv|svh|v|vh|xdc|tcl))\((?P<line>\d+)\)", re.I),
@@ -53,8 +53,12 @@ def _location_from_line(line: str) -> dict | None:
     for pattern in _LOCATION_PATTERNS:
         match = pattern.search(line)
         if match:
-            return {"file": match.group("file").strip(" '\""),
-                    "line": int(match.group("line"))}
+            location = {"file": match.group("file").strip(" '\""),
+                        "line": int(match.group("line"))}
+            column = match.groupdict().get("column")
+            if column is not None and int(column) > 0:
+                location["column"] = int(column)
+            return location
     return None
 
 
@@ -129,6 +133,62 @@ def _primary_record(lines: list[str], primary: int, limit: int) -> dict:
             "diagnostic_codes": _unique(_DIAGNOSTIC_CODE.findall(lines[primary])),
             "location": location, "expected": expected, "actual": actual,
             "log_lines": [index + 1 for index in indices], "truncated": truncated}
+
+
+def diagnostic_messages(log: str, stage: str | None) -> list[dict]:
+    """Retain native messages and explicit continuations, without choosing causes."""
+    lines = log.splitlines()
+    caught = _tcl_diagnostic_index(lines, stage)
+    messages = []
+    current = None
+    for index, line in enumerate(lines):
+        text = line.strip()
+        severity = re.match(r"^(ERROR|FATAL|CRITICAL WARNING|WARNING|NOTE)\s*:", text, re.I)
+        body = re.sub(r"^(?:" + severity[1] + r"\s*:\s*)+", "", text, flags=re.I) if severity else text
+        code = _DIAGNOSTIC_CODE.match(body)
+        codes = [code[0]] if code else []
+        note = re.match(r"^(?:NOTE|expected|actual|got|time|iteration|process|scope|file|line)\s*[:=]",
+                        text, re.I)
+        if current is not None and note and not codes:
+            detail = {"message": text, "location": _location_from_line(text)}
+            current["notes"].append(detail)
+            if (current["location"] is None and re.match(r"file\s*:", text, re.I)
+                    and not any(re.match(r"NOTE\s*:", item["message"], re.I)
+                                for item in current["notes"])):
+                current["location"] = detail["location"]
+        elif severity or index == caught:
+            level = severity.group(1).lower().replace(" ", "_") if severity else "error"
+            current = {"stage": stage, "severity": level,
+                       "diagnostic_codes": codes, "message": text,
+                       "location": _location_from_line(text), "notes": [],
+                       "log_lines": [index + 1]}
+            messages.append(current)
+        elif (current is not None and text and line[:1].isspace() and not codes
+              and not re.match(r"(?:INFO\s*:|FODEX_|#|while executing|invoked from within)",
+                               text, re.I)):
+            detail = current["notes"][-1] if current["notes"] else current
+            detail["message"] += "\n" + line.rstrip()
+            if detail["location"] is None:
+                detail["location"] = _location_from_line(text)
+        else:
+            current = None
+    # A repeated message with different notes or locations is a distinct record.
+    unique = {}
+    for message in messages:
+        notes = []
+        for note in message["notes"]:
+            if note not in notes:
+                notes.append(note)
+        message["notes"] = notes
+        identity = {name: value for name, value in message.items() if name != "log_lines"}
+        identity["message"] = re.sub(r"^(?:" + message["severity"].replace("_", " ") + r"\s*:\s*)+",
+                                     "", message["message"], flags=re.I)
+        key = json.dumps(identity, sort_keys=True)
+        if key in unique:
+            unique[key]["log_lines"].extend(message["log_lines"])
+        else:
+            unique[key] = message
+    return list(unique.values())
 
 
 def _tcl_diagnostic_index(lines: list[str], stage: str | None) -> int | None:
@@ -322,13 +382,31 @@ def _candidate_compile_diagnostic(details: dict, staged_source: Path) -> bool:
             or not any(re.fullmatch(r"\[(?:VRFC|XSIM)\s+\d+-\d+\]", code, re.I)
                        for code in primary.get("diagnostic_codes", []))):
         return False
-    diagnostic_source = Path(filename)
-    if not diagnostic_source.is_absolute():
-        diagnostic_source = staged_source.parent / diagnostic_source
+    return _candidate_location(location, staged_source)
+
+
+def _candidate_location(location: dict | None, staged_source: Path) -> bool:
+    if not location:
+        return False
+    filename, line = location.get("file"), location.get("line")
+    if not filename or type(line) is not int or line <= 0:
+        return False
+    path = Path(filename)
+    if not path.is_absolute():
+        path = staged_source.parent / path
     try:
-        return diagnostic_source.resolve() == staged_source.resolve()
+        return path.resolve() == staged_source.resolve()
     except (OSError, ValueError):
         return False
+
+
+def _bind_source_location(record: dict, staged_source: Path, source: str | None) -> None:
+    """Bind only physical lines of the exact staged input, never a basename match."""
+    location = record.get("location")
+    if (source is not None and _candidate_location(location, staged_source)
+            and location["line"] <= len(re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", source))
+            and not re.search(r"`line(?![A-Za-z0-9_$])", code_tokens(source))):
+        record["source_sha256"] = hashlib.sha256(source.encode("utf-8")).hexdigest()
 
 
 def _rtl_failure_evidence(log: str, stage: str, staged_source: Path,
@@ -351,10 +429,6 @@ def _rtl_failure_evidence(log: str, stage: str, staged_source: Path,
         r"|undefined system (?:function|task)|is not declared)\b", re.I)
     lines = log.splitlines()
     caught = _tcl_diagnostic_index(lines, stage)
-    source_lines = (re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", source)
-                    if source is not None else [])
-    source_location_reliable = source is not None and not re.search(
-        r"`line(?![A-Za-z0-9_$])", code_tokens(source))
     evidence = []
     for index, line in enumerate(lines):
         if not (ERROR_LINE.search(line) or index == caught) or not coded.match(line.strip()):
@@ -362,24 +436,13 @@ def _rtl_failure_evidence(log: str, stage: str, staged_source: Path,
         primary = _primary_record(lines, index, 2000)
         location = primary.get("location")
         if location:
-            filename, number = location.get("file"), location.get("line")
-            if not filename or not isinstance(number, int) or number <= 0:
-                continue
-            path = Path(filename)
-            if not path.is_absolute():
-                path = staged_source.parent / path
-            try:
-                if path.resolve() != staged_source.resolve():
-                    continue
-            except (OSError, ValueError):
+            if not _candidate_location(location, staged_source):
                 continue
         elif not unlocated_hdl.search(line):
             continue
         issue = {"owner": "candidate", "kind": "rtl_diagnostic", **primary}
-        if (source is not None and source_location_reliable and location
-                and not isinstance(location.get("line"), bool)
-                and location["line"] <= len(source_lines)):
-            issue["source_sha256"] = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        _bind_source_location(issue, staged_source, source)
+        if "source_sha256" in issue:
             if (not evidence and stage == "compile"
                     and re.search(r"\bsyntax error\b", primary["summary"], re.I)):
                 detail = assignment_scope_feedback(source, location["line"])
@@ -423,7 +486,7 @@ def verify_candidate(source: Path, *, top: str, timeout: float, part: str = PART
     deadline = time.monotonic() + timeout
     tools = capability.evidence["tools"]
     records = []
-    report = {"schema_version": 1, "success": False, "stages": records,
+    report = {"schema_version": 1, "success": False, "stages": records, "diagnostics": [],
               "current_stage": "preflight", "part": part, "top": top,
               "workdir": str(work), "result_file": str(work / "result.json"),
               "inputs": [{"role": "rtl", "path": str(source), "staged": "solution.sv",
@@ -504,6 +567,12 @@ exit 0
         except OSError:
             return finish("unavailable", f"Cannot launch {executable}; inspect installation")
         log = Path(result.log).read_text(encoding="utf-8", errors="replace")
+        if name in {"compile", "elaborate", "synthesize"}:
+            messages = diagnostic_messages(log, name)
+            for message in messages:
+                for detail in [message, *message["notes"]]:
+                    _bind_source_location(detail, work / "solution.sv", code)
+            report["diagnostics"].extend(messages)
         marker_ok = marker is None or marker in [line.strip() for line in log.splitlines()]
         artifacts_ok = all((work / item).is_file() and (work / item).stat().st_size for item in artifacts)
         resource_error = tcl_resource_error(log, name)
@@ -561,15 +630,22 @@ exit 0
             diagnostic, shortened = _shorten_line(diagnostic, 2000)
             details["truncated"] = details.get("truncated", False) or shortened
             details["summary"] = diagnostic
+            # Recorded Vivado timing-database exception, not an RTL diagnosis.
+            # Require the native wrapper and exact inner signature together.
+            internal_exception = name == "synthesize" and bool(re.search(
+                r"^ERROR:\s+\[Timing 38-244\]\s+Caught exception 'ERROR:\s+"
+                r"\[Common 17-49\]\s+Internal Data Exception: HDDMProto::readMessage failed\b",
+                log, re.M))
             environment = (name == "preflight" or result.timed_out or result.cleanup_error
                            or license_error or file_error or resource_error
-                           or process_failure or not has_error)
+                           or process_failure or internal_exception or not has_error)
             rtl_issues = _rtl_failure_evidence(log, name, work / "solution.sv", source=code)
             execution_issues = []
             for kind, present in (
                     ("preflight", name == "preflight"),
                     ("license", license_error),
                     ("filesystem", file_error or resource_error),
+                    ("internal_exception", internal_exception),
                     ("process_termination", process_failure),
                     ("cleanup", result.cleanup_error)):
                 if present:

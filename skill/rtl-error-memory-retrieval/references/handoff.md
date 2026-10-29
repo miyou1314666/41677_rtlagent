@@ -88,6 +88,3 @@ never turn an ineligible lesson into a match.
 The runtime freezes and reads the catalogs and records selected IDs. Retrieval
 selects only promoted error lessons; it does not write experience entries or
 revise the observation's failure ownership.
-
-The implementation mapping and remaining limits are listed in the
-[project notes](../../../docs/skill-references/rtl-error-memory-retrieval.md).

@@ -3,9 +3,10 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 
 from agent.tools.execution.native import execute
-from agent.tools.rtl import source_excerpt_span
+from agent.tools.rtl import code_tokens, source_excerpt_span
 from agent.tools.types import ToolResult
 
 
@@ -61,6 +62,13 @@ def check_source(source: Path, *, top: str, timeout: float, python: str) -> Tool
     if not errors:
         return ToolResult("passed", "pyslang compilation and analysis completed; "
                           f"{len(records)} advisory diagnostics retained", evidence=evidence)
+    clean = code_tokens(code)
+    negative_literals = tuple(re.finditer(
+        r"(?<![\w$])(?P<bits>\d{1,4})\s*'\s*s\s*d\s*-\s*(?P<digits>\d[\d_]{0,31})(?![\w$])",
+        clean, re.I))
+    bare_signed = tuple(re.finditer(
+        r"(?:\bbegin|;)\s*(?P<declaration>signed\s*\[\s*\d{1,4}\s*:\s*\d{1,4}\s*\]"
+        r"\s+[A-Za-z_$][A-Za-z0-9_$]*)(?=\s*(?:=|;))", clean))
     details, seen = [], set()
     all_spans, all_excerpts = [], []
     for error in errors:
@@ -87,17 +95,43 @@ def check_source(source: Path, *, top: str, timeout: float, python: str) -> Tool
         name = error.get("identifier")
         if (error["code"] == "DiagCode(AssignToNet)" and error.get("output_net") is True
                 and isinstance(name, str) and name and error.get("declaration_offset") is not None):
-            instruction = (f"Output '{name}' is declared as a net and is the target of the reported "
-                           "procedural assignment, which slang rejects. Use Original specification to determine "
-                           "the required behavior and output timing, then correct the declaration or assignment "
-                           "to implement that behavior.")
+            instruction = (f"For reported output '{name}', choose a legal assignment form for the required behavior:\n"
+                           "- Procedural assignment: declare a variable. Scalar example: "
+                           "`output logic y; always_comb y = a;`.\n"
+                           "- Continuous assignment: keep a net. Scalar example: "
+                           "`output wire y; assign y = a;`.\n"
+                           "Keep clocked, reset-dependent or state-holding logic in its process and correct "
+                           "the target declaration. Use the port names, widths and behavior required by Original specification.")
         elif error["code"] == "DiagCode(UndeclaredIdentifier)":
-            instruction = ("Compare the reported identifier with the ports in Original specification and "
-                           "the declarations in Current source. If it is a misspelled reference to an existing "
-                           "object, replace that reference with the declared name. Add a declaration only "
+            instruction = ("Check the reported name against the ports in Original specification and "
+                           "the declarations in Current source. "
+                           "Correct misspelled references to existing objects. For a genuinely missing object, "
+                           "add a declaration only "
                            "when the specification and existing logic require a distinct object; determine "
                            "its width, type and driver from those requirements. Do not invent a new input "
                            "or replace the identifier with a constant to silence this error.")
+        elif error["code"] == "DiagCode(ExpectedVectorDigits)" and type(error.get("offset")) is int:
+            literal = next((match for match in negative_literals
+                            if match.start() <= error["offset"] < match.end()), None)
+            if literal is not None:
+                canonical = f"-{literal['bits']}'sd{literal['digits']}"
+                instruction = (
+                    "Place unary minus before the complete signed decimal literal: "
+                    f"use `{canonical}` for `{code[literal.start():literal.end()]}`. "
+                    "Preserve its numeric value, width and signedness; do not change arithmetic "
+                    "or clamping bounds or substitute a different binary pattern merely to fix syntax. "
+                    "If the value does not fit that width, resolve its representation from Original "
+                    "specification rather than arbitrarily widening a public port.")
+        elif error["code"] == "DiagCode(ExpectedStatement)" and type(error.get("offset")) is int:
+            declaration = next((match for match in bare_signed
+                                if match.start("declaration") <= error["offset"] < match.end("declaration")), None)
+            if declaration is not None:
+                instruction = (
+                    "`signed` is a qualifier, not a standalone variable datatype at this statement. "
+                    "Use an explicit type such as `logic signed` before the existing packed range; "
+                    "preserve that range and all numeric expressions. Recompute input-dependent values "
+                    "with explicit per-evaluation assignments, not one-time variable initialization. "
+                    "Keep unrelated behavior, arithmetic bounds and public ports unchanged.")
         details.append({"code": error["code"], "message": error["message"],
                         "source_sha256": digest, "source_spans": spans, "excerpts": excerpts,
                         "required_change": instruction,

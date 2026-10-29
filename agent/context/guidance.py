@@ -5,6 +5,20 @@ from __future__ import annotations
 import json
 
 
+def slang_diagnostic_key(record: dict) -> str:
+    """Identify a diagnostic in its immutable candidate source, without display IDs."""
+    return json.dumps([record.get(field) for field in
+                       ("source_sha256", "code", "offset", "message")],
+                      ensure_ascii=False, separators=(",", ":"))
+
+
+def vivado_diagnostic_key(record: dict) -> str:
+    """Keep the native diagnostic identity through projection and display ordering."""
+    return json.dumps([record.get(field) for field in
+                       ("source_sha256", "stage", "diagnostic_codes", "message", "location")],
+                      sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
 DEFAULT_GUIDANCE_CONTEXT_CHARS = 4_000
 
 _DESIGN_FIELDS = (

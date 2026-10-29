@@ -26,7 +26,7 @@ def code_tokens(text: str) -> str:
     Callers needing string contents (such as a simulation pass marker) must
     inspect those separately. Never use this view as the archived RTL source.
     """
-    return re.sub(r'"(?:\\[\s\S]|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/|\\[^\s]+',
+    return re.sub(r'"(?:\\[\s\S]|[^"\\])*(?:"|$)|//[^\r\n]*|/\*[\s\S]*?(?:\*/|$)|\\[^\s]+',
                   lambda match: re.sub(r"[^\r\n]", " ", match[0]), text)
 
 
@@ -2627,6 +2627,56 @@ def check_uncommitted_next_state(code: str, features=()) -> ToolResult | None:
          "location": {"file": "candidate.sv", "line": line}})
 
 
+def check_required_pulse_activity(code: str, prompt: str, top: str,
+                                  features=()) -> ToolResult | None:
+    """Reject explicitly named default-zero pulses with only zero/hold writers."""
+    if "sequential" not in set(features or ()):
+        return None
+    text = " ".join(prompt.split())
+    if re.search(r"\b(?:modes?|optional)\b", text, re.I):
+        return None
+    ports = module_ports(code, top)
+    if ports is None:
+        return None
+    names = {match[1] for match in re.finditer(r"\bpulses?\s+(" + IDENT + r")\b", text, re.I)
+             if match[1] in ports and ports[match[1]].direction == "output" and ports[match[1]].width == 1
+             and _affirmed(text, r"\bpulses?\s+" + re.escape(match[1]) + r"\b")
+             and _affirmed(text, r"\b" + re.escape(match[1]) + r"\s+defaults\s+to\s+(?:zero|0)\b")}
+    if not names or re.search(r"\binitial\b", code_tokens(code)):
+        return None
+    view = _process_view(code, top)
+    if view is None:
+        return None
+    clean, _, header, leaves = view
+    event = re.fullmatch(r"\s*always(?:_ff)?\s*@\s*\(\s*(?:posedge|negedge)\s+("
+                         + IDENT + r")\s*\)\s*begin\s*", header)
+    if (event is None or event[1] not in ports or ports[event[1]].direction != "input"
+            or ports[event[1]].width != 1):
+        return None
+    zero = re.compile(r"(?:0|'0|\d+\s*'\s*[sS]?\s*[bBoOdDhH]\s*0+(?:_0+)*)")
+    failures = []
+    for name in sorted(names):
+        writes = [item for _, assignments in leaves for item in assignments
+                  if re.search(r"\b" + re.escape(name) + r"\b", item[0])]
+        if (not writes or any(lhs != name or op != "<=" or
+                              (rhs.strip() != name and not zero.fullmatch(rhs.strip()))
+                              for lhs, op, rhs, _ in writes)):
+            continue
+        resets = [position for _, _, rhs, position in writes if zero.fullmatch(rhs.strip())]
+        if resets:
+            failures.append((name, min(resets)))
+    if not failures:
+        return ToolResult("passed", "No proven zero-only owner of an explicitly required pulse")
+    return _failure(clean, min(position for _, position in failures),
+                    "FODEX-STATIC-UNASSERTED-PULSE-001",
+                    "The named default-zero pulse output(s) "
+                    + ", ".join(f"`{name}`" for name, _ in failures)
+                    + " are only assigned zero or their own held value in the sole supported clocked owner; "
+                    "the required assertion cannot appear from the cleared state. Implement the specified "
+                    "completion assertion while preserving default clear, reset, priority and payload behavior. "
+                    "Do not add ports or weaken the required completion condition.")
+
+
 def check_one_cycle_done_pulse_clear(code: str, prompt: str,
                                      top: str) -> ToolResult | None:
     """Reject two proven ways an explicitly one-cycle done pulse cannot behave."""
@@ -3052,6 +3102,125 @@ def check_handshake_timeout_busy_hold(code: str, prompt: str,
                     {"diagnostic_code": "FODEX-STATIC-TIMEOUT-BUSY-HOLD-001",
                      "location": {"file": "candidate.sv", "line": line}})
     return ToolResult("passed", "No unconditional waiting-state busy clear was found")
+
+
+def check_append_field_retention(code: str, prompt: str, top: str,
+                                 features=()) -> ToolResult | None:
+    """Reject two closed, single-register append representations that lose fields.
+
+    This is not general packing/dataflow verification. Require an affirmative
+    named 3..8-field word contract, literal widths, one clocked process, a
+    high-aligned first-field seed, and no unknown writes/aliases. Either keeping
+    the upper slice forever overwrites/discards intermediate fields, or shifting
+    the lower slice discards the high-aligned first field on the first append.
+    """
+    if "sequential" not in set(features or ()) or re.search(
+            r"\b(?:modes?|optional|example)\b", prompt, re.I):
+        return None
+    clean = module_code_view(code, top)
+    ports = module_ports(code, top)
+    if clean is None or ports is None or re.search(r"\binitial\b", clean):
+        return None
+    processes = tuple(_procedural_processes(clean))
+    if len(processes) != 1:
+        return None
+    process_start, _, body_start, process_end = processes[0]
+    header = re.fullmatch(r"always(?:_ff)?\s*@\s*\(\s*posedge\s+(" + IDENT
+                          + r")\s*\)\s*begin\s*", clean[process_start:body_start])
+    if header is None or header[1] not in ports or ports[header[1]].width != 1:
+        return None
+    if ports[header[1]].direction != "input":
+        return None
+    count_words = {3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
+    declarations = tuple(re.finditer(
+        r"\b(?:logic|reg)\s*\[\s*(?P<high>\d+)\s*:\s*0\s*\]\s*"
+        r"(?P<state>" + IDENT + r")\s*;", clean))
+    zero = r"(?:0|'0|\d+\s*'\s*[bBoOdDhH]\s*0+)"
+    for field, field_port in ports.items():
+        if field_port.direction != "input" or field_port.signed:
+            continue
+        if not _affirmed(prompt, r"\bappends?\s+(?:one|a)\s+" + re.escape(field) + r"\b"):
+            continue
+        width = field_port.width
+        for word, word_port in ports.items():
+            if word_port.direction != "output" or word_port.signed:
+                continue
+            count, remainder = divmod(word_port.width, width)
+            if remainder or count not in count_words or word_port.packed_range != (word_port.width - 1, 0):
+                continue
+            contract = (r"\b(?:" + str(count) + "|" + count_words[count] + r")[\s-]+"
+                        + re.escape(field) + r"\s+" + re.escape(word) + r"\b")
+            if not _affirmed(prompt, contract):
+                continue
+            total = word_port.width
+            for declaration in declarations:
+                state = declaration["state"]
+                if state in ports or int(declaration["high"]) != total - 1:
+                    continue
+                target = r"(?P<target>" + re.escape(state) + "|" + re.escape(word) + r")"
+                writes = tuple(re.finditer(
+                    r"\b" + target + r"(?P<part>(?:\s*\[[^\[\]]+\])*)\s*"
+                    r"(?P<op><=|=(?!=))\s*(?P<rhs>[^;]+);", clean))
+                if (not writes or any(write["part"].strip() or write["op"] != "<="
+                        or not (body_start <= write.start() < write.end() <= process_end)
+                        for write in writes)):
+                    continue
+                state_writes = [write for write in writes if write["target"] == state]
+                word_writes = [write for write in writes if write["target"] == word]
+                seed = (r"\{\s*" + re.escape(field) + r"\s*,\s*" + str(total - width)
+                        + r"\s*'\s*[bBoOdDhH]\s*0+\s*\}")
+                if not any(re.fullmatch(seed, write["rhs"].strip()) for write in state_writes):
+                    continue
+                # Closed data dependencies only. Other reads might save fields
+                # elsewhere or constrain input values as a reset/event/control.
+                masked = list(clean)
+                public_header = re.search(_top_declaration(top) + r"\s*\(.*?\)\s*;", clean, re.S)
+                if public_header is None:
+                    continue
+                for start, end in [declaration.span(), public_header.span(),
+                                   *(write.span() for write in writes)]:
+                    masked[start:end] = " " * (end - start)
+                if re.search(r"\b(?:" + re.escape(state) + "|" + re.escape(field)
+                             + r")\b", "".join(masked)):
+                    continue
+                for retained, cause in (
+                        ((total - 1, width), "intermediate"),
+                        ((total - width - 1, 0), "first")):
+                    append = (r"\{\s*" + re.escape(state) + r"\s*\[\s*"
+                              + str(retained[0]) + r"\s*:\s*" + str(retained[1])
+                              + r"\s*\]\s*,\s*" + re.escape(field) + r"\s*\}")
+                    if not any(re.fullmatch(append, write["rhs"].strip()) for write in state_writes):
+                        continue
+                    if any(not re.fullmatch(r"(?:" + zero + "|" + re.escape(state)
+                                            + "|" + seed + "|" + append + ")", write["rhs"].strip())
+                           for write in state_writes):
+                        continue
+                    publications = [write for write in word_writes
+                                    if re.fullmatch(append, write["rhs"].strip())]
+                    if not publications or any(not re.fullmatch(
+                            r"(?:" + zero + "|" + re.escape(word) + "|" + append + ")",
+                            write["rhs"].strip()) for write in word_writes):
+                        continue
+                    line = clean.count("\n", 0, publications[0].start()) + 1
+                    detail = (
+                        f"`{state}` keeps the same upper {total - width} bits while "
+                        f"replacing its low {width} bits, and `{word}` also omits those "
+                        "low bits. Intermediate accepted fields never reach publication"
+                        if cause == "intermediate" else
+                        f"`{state}` seeds the first field in its high {width} bits, "
+                        f"but each append/publication keeps only [{retained[0]}:0]. "
+                        "The first accepted field is discarded by the first append")
+                    return ToolResult(
+                        "failed", detail + ". The explicit " + str(count) + "-field "
+                        f"`{word}` contract requires every accepted field. Use one "
+                        "consistent shifting representation or distinct destination "
+                        "slices; preserve field order, hold, reset, restart, abort "
+                        "priority and the specified completion edge.", True,
+                        {"diagnostic_code": "FODEX-STATIC-APPEND-FIELD-LOSS-001",
+                         "location": {"file": "candidate.sv", "line": line},
+                         "accumulator": state, "output": word, "field": field,
+                         "field_width": width, "word_width": total, "lost_field": cause})
+    return ToolResult("passed", "No supported closed append-field loss was found")
 
 
 def check_serial_transmitter_progress(code: str, prompt: str,
@@ -3511,6 +3680,106 @@ def _failure(clean, position, code, message):
     return ToolResult('failed', message, True,
                       {'diagnostic_code': code,
                        'location': {'file': 'candidate.sv', 'line': line}})
+
+
+def check_delayed_public_valid(code, prompt, top, features=()):
+    """Find a current-edge valid assertion against an explicit delayed bubble contract.
+
+    Only unconditional, named edge-n/edge-n+k sentences, scalar input paths and
+    one simple synchronous process are supported. This is not a latency proof.
+    """
+    if not ({'sequential', 'pipeline', 'mixed'} & set(features or ())):
+        return None
+    text = ' '.join(prompt.split())
+    clock_contract = re.findall(r'\b(rising|falling)[- ]edge\s+updates\b', text, re.I)
+    if len(clock_contract) != 1 or re.search(r'\bmodes?\b', text, re.I):
+        return None
+    clock_edge = 'posedge' if clock_contract[0].lower() == 'rising' else 'negedge'
+    contract_pattern = (
+        r"^(?:An?|Each)\s+(?P<accept>" + IDENT + r")\s+sample\s+at\s+edge\s+"
+        r"(?P<edge>[A-Za-z])\s+produces\b.{0,240}?\bwith\s+(?P<valid>" + IDENT
+        + r")\s*=\s*1\b.{0,80}?\bat\s+edge\s+(?P=edge)\s*\+\s*(?P<delay>[1-9]\d*)\b")
+    sentences = [part.strip() for part in re.split(r'[.;!?]', text)]
+    contracts = [match for sentence in sentences
+                 if not re.search(r"\b(?:not|never|without|example|instead|if|when|unless|except)\b", sentence, re.I)
+                 and (match := re.search(contract_pattern, sentence, re.I))]
+    if len(contracts) != 1:
+        return None
+    contract = contracts[0]
+    accept, valid, edge, delay = (contract[key] for key in ('accept', 'valid', 'edge', 'delay'))
+    bubble_pattern = (r"^(?:An?|Each)\s+input\s+bubble\s+at\s+edge\s+" + re.escape(edge)
+                      + r"\s+produces\s+" + re.escape(valid) + r"\s*=\s*0\b.{0,160}?"
+                      r"\bat\s+edge\s+" + re.escape(edge) + r"\s*\+\s*" + re.escape(delay) + r"\b")
+    if not any(re.search(bubble_pattern, sentence, re.I)
+               and not re.search(r"\b(?:not|never|without|example|if|when|unless|except)\b", sentence, re.I)
+               for sentence in sentences):
+        return None
+    polarity = re.findall(r'\bactive[- ](high|low)\s+synchronous\s+reset\b', text, re.I)
+    ports = module_ports(code, top)
+    if ports is None or len(polarity) != 1:
+        return None
+    if (accept not in ports or ports[accept].direction != 'input' or ports[accept].width != 1
+            or valid not in ports or ports[valid].direction != 'output' or ports[valid].width != 1):
+        return None
+    resets = [name for name, port in ports.items() if port.direction == 'input'
+              and port.width == 1 and re.fullmatch(r'(?:rst|reset)(?:_n)?', name, re.I)]
+    if len(resets) != 1:
+        return None
+    reset, active = resets[0], polarity[0].lower() == 'high'
+    scoped = module_code_view(code, top)
+    if scoped is None:
+        return None
+    processes = tuple(_procedural_processes(scoped))
+    if len(processes) != 1:
+        return None
+    # Internal data helpers cannot drive scalar ports or the event clock. Supported
+    # branch paths depend only on input ports, not these helpers. Mask simple helper
+    # initializers/assigns only here; the shared process reader stays conservative.
+    prefix_end = processes[0][0]
+    prefix = scoped[:prefix_end]
+    event_names = set(re.findall(r'\b(?:posedge|negedge)\s+(' + IDENT + r')', scoped[prefix_end:]))
+    wire_pattern = (r'\bwire\s+(?:signed\s+)?(?:\[\s*\d+\s*:\s*\d+\s*\]\s*)?'
+                    r'(?P<name>' + IDENT + r')\s*=\s*(?P<rhs>[^;=]+);')
+    def mask_internal_data(match):
+        if (match['name'] in ports or match['name'] in event_names
+                or re.search(r',\s*' + IDENT + r'\s*$', match['rhs'])):
+            return match[0]
+        return re.sub(r'[^\r\n]', ' ', match[0])
+    assign_pattern = r'\bassign\s+(?P<name>' + IDENT + r')\s*=\s*(?P<rhs>[^;=]+);'
+    masked_prefix = re.sub(wire_pattern, mask_internal_data, prefix)
+    masked_prefix = re.sub(assign_pattern, mask_internal_data, masked_prefix)
+    masked = masked_prefix + scoped[prefix_end:]
+    view = _process_view(masked, top)
+    if view is None:
+        return None
+    clean, _, header, leaves = view
+    if not re.fullmatch(r'\s*always(?:_ff)?\s*@\s*\(\s*' + clock_edge + r'\s+'
+                        + IDENT + r'\s*\)\s*begin\s*', header):
+        return None
+    for conditions, assignments in leaves:
+        if not _scalar_path(conditions, ports):
+            continue
+        values = {}
+        for condition, truth in conditions:
+            atom = re.fullmatch(r'\s*(!?)\s*(' + IDENT + r')\s*', condition)
+            values[atom[2]] = truth != bool(atom[1])
+        if values.get(reset) != (not active) or values.get(accept) is False:
+            continue
+        writes = [item for item in assignments if item[0] == valid]
+        if not writes or writes[-1][1] != '<=':
+            continue
+        _, _, rhs, position = writes[-1]
+        rhs = rhs.strip()
+        if rhs != accept and not re.fullmatch(r"(?:1|'1|\d+'[bBdDhH]0*1)", rhs):
+            continue
+        return _failure(
+            clean, position, 'FODEX-STATIC-DELAYED-VALID-CURRENT-001',
+            f"`{valid}` can assert from current `{accept}` at the sampling edge, "
+            f"but the explicit edge {edge}+{delay} contract and delayed bubble-zero rule "
+            "require the preceding sample's result instead. Retain the required pipeline "
+            "boundary for both payload and valid, including bubbles and reset flushing; "
+            "do not change the arithmetic, interface or unrelated behavior.")
+    return ToolResult('passed', 'No proven current-edge assertion against the delayed-valid contract')
 
 
 def check_gray_uses_new_binary(code, prompt, top, features=()):

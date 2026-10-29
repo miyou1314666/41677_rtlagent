@@ -3,6 +3,8 @@
 import hashlib
 import unittest
 
+from tests.prompt_assertions import assert_numbered_source
+
 from agent.context.prompts import build_messages, infer_top
 from agent.run.context_metrics import ContextBudgetExceeded
 
@@ -11,24 +13,45 @@ SPEC = "Implement ActualTop: output result is the inverse of input data."
 INTERFACE = "module ActualTop(input wire data, output wire result);"
 PARENT = (INTERFACE + '\nlocalparam NOTE = "// literal /* text */";\n'
           "assign result = data;\nendmodule\n")
+NUMBERING_RULE = ("- Current source uses 'line | code' for diagnostic references only. "
+                  "Return complete RTL without line numbers or these display prefixes.\n")
 
 
 class OutputFormatTests(unittest.TestCase):
+    def test_sample_edge_contract_is_shared_without_changing_full_source_format(self):
+        sections = []
+        for skills in ("", "Preserve the specified latency."):
+            for repair in (False, True):
+                request = self.request(stage_instructions=skills, repair_response=repair)
+                system = request.messages[0]["content"]
+                self.assertIn("sampling edge n, not n+1", system)
+                self.assertIn("align data, valid and bubbles", system)
+                self.assertIn("Trace fields across updates to required outputs or discard", system)
+                self.assertIn(SPEC, request.messages[1]["content"])
+                sections.append(next(s["sha256"] for s in request.manifest["sections"]
+                                     if s["name"] == "system_policy"))
+        self.assertEqual(len(set(sections)), 1)
+
     def request(self, *, stage_instructions="", max_chars=20_000, **options):
         return build_messages(
             SPEC, INTERFACE, PARENT if options.get("repair_response") else "",
             "", max_chars, stage_instructions=stage_instructions, **options)
 
     def test_explicit_archived_contract_is_shared_and_real_inputs_are_preserved(self):
-        formats = []
+        formats = {False: set(), True: set()}
         for options in ({}, {"repair_response": True},
                         {"repair_response": True, "response_feedback": "patch context mismatch"}):
             for skill in ("", "Preserve the specified reset and latency."):
                 with self.subTest(options=options, skill=bool(skill)):
                     bundle = self.request(stage_instructions=skill, **options)
                     system, user = (m["content"] for m in bundle.messages)
+                    if options:
+                        self.assertIn(NUMBERING_RULE, system)
+                    else:
+                        self.assertNotIn(NUMBERING_RULE, system)
                     if not skill:
-                        self.assertEqual(system, self.request().messages[0]["content"])
+                        self.assertEqual(system.replace(NUMBERING_RULE, ""),
+                                         self.request().messages[0]["content"])
                     self.assertIn("Do not generate // line comments or /* ... */ block comments", system)
                     self.assertIn("These markers inside string literals are not comments.", system)
                     self.assertIn("placeholders, TODOs or ellipses", system)
@@ -42,10 +65,11 @@ class OutputFormatTests(unittest.TestCase):
                     self.assertIn(INTERFACE, user)
                     self.assertEqual(infer_top(SPEC, INTERFACE), "ActualTop")
                     if options:
-                        self.assertEqual(user.count(PARENT), 1)
-                    formats.append(next(s["sha256"] for s in bundle.manifest["sections"]
-                                        if s["name"] == "output_format"))
-        self.assertEqual(len(set(formats)), 1)
+                        assert_numbered_source(self, user, PARENT)
+                    formats[bool(options)].add(next(s["sha256"] for s in bundle.manifest["sections"]
+                                                    if s["name"] == "output_format"))
+        self.assertEqual([len(group) for group in formats.values()], [1, 1])
+        self.assertNotEqual(formats[False], formats[True])
 
     def test_duplicate_recovery_uses_the_same_explicit_full_source_contract(self):
         digest = "sha256:" + hashlib.sha256(PARENT.encode()).hexdigest()
@@ -61,13 +85,16 @@ class OutputFormatTests(unittest.TestCase):
                                           "parent_attempt_id": "attempt_002", "parent_candidate_hash": digest,
                                           "repeated_attempt_id": ident, "repeated_candidate_hash": repeated_hash,
                                           "observation_ref": ref})
-                self.assertEqual(bundle.messages[0], self.request().messages[0])
-                self.assertIn(PARENT, bundle.messages[1]["content"])
+                self.assertIn(NUMBERING_RULE, bundle.messages[0]["content"])
+                self.assertEqual(bundle.messages[0]["content"].replace(NUMBERING_RULE, ""),
+                                 self.request().messages[0]["content"])
+                assert_numbered_source(self, bundle.messages[1]["content"], PARENT)
                 self.assertIn("output does not invert input", bundle.messages[1]["content"])
 
     def test_repair_requires_complete_source_without_patch_instructions(self):
         system = self.request(repair_response=True).messages[0]["content"]
-        self.assertEqual(system, self.request().messages[0]["content"])
+        self.assertIn(NUMBERING_RULE, system)
+        self.assertEqual(system.replace(NUMBERING_RULE, ""), self.request().messages[0]["content"])
         self.assertIn("Return ONLY one complete verilog code fence", system)
         for text in ("```diff", "--- previous.sv", "@@ -", "Hunk line counts"):
             self.assertNotIn(text, system)

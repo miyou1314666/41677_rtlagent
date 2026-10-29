@@ -3,6 +3,10 @@
 import json
 from pathlib import Path
 import unittest
+from dataclasses import replace
+from tests.domain_fixtures import rule_selection
+
+from tests.prompt_assertions import assert_numbered_source
 
 from agent.context.observation import (compare_repair_progress, model_additional_diagnostics,
                                        model_observation_view,
@@ -86,7 +90,11 @@ class PromptContextTests(unittest.TestCase):
         initial = build_messages(PROMPT, "", "", "", 20000)
         repair = build_messages(PROMPT, "", "module Demo; endmodule\n", "", 20000,
                                 repair_response=True)
-        self.assertEqual(initial.messages[0], repair.messages[0])
+        numbering_rule = ("- Current source uses 'line | code' for diagnostic references only. "
+                          "Return complete RTL without line numbers or these display prefixes.\n")
+        self.assertIn(numbering_rule, repair.messages[0]["content"])
+        self.assertEqual(initial.messages[0]["content"],
+                         repair.messages[0]["content"].replace(numbering_rule, ""))
         self.assertNotIn("```diff", repair.messages[0]["content"])
         self.assertNotIn("@@ -", repair.messages[0]["content"])
 
@@ -121,12 +129,12 @@ class PromptContextTests(unittest.TestCase):
                                     repair_response=True, observation=observation,
                                     stage_instructions=skill, response_feedback="hunk context mismatch")
             system, user = (m["content"] for m in bundle.messages)
-            self.assertIn("Correct the interface differences", user)
+            self.assertIn("Correct each interface difference", user)
             self.assertIn("was rejected and was not applied", user)
             self.assertIn("Use Current source as the repair base", user)
             self.assertLess(user.index("## Current source"), user.index("## Current check"))
             self.assertLess(user.index("## Current check"), user.index("## Task"))
-            self.assertEqual(user.count(parent), 1)
+            assert_numbered_source(self, user, parent)
             self.assertEqual(user.count("Missing output tick"), 1)
             self.assertIn("ONLY one complete verilog code fence", system)
             self.assertNotIn("--- previous.sv", system)
@@ -172,7 +180,7 @@ class PromptContextTests(unittest.TestCase):
                                     observation=current, repair_response=True)
             self.assertIn("resolve the primary error in Current check", bundle.messages[-1]["content"])
             self.assertNotIn("Start at line", bundle.messages[-1]["content"])
-            self.assertEqual(bundle.messages[-1]["content"].count(candidate), 1)
+            assert_numbered_source(self, bundle.messages[-1]["content"], candidate)
             self.assertIn(observation["diagnostic"]["summary"], bundle.messages[-1]["content"])
         for changes in ({"outcome": "unknown"}, {"outcome": "passed"},
                         {"cause": {"owner": "environment", "actionable": True}},
@@ -215,7 +223,9 @@ class PromptContextTests(unittest.TestCase):
                         self.assertIn("Use Message" if summary else "Use Codes", task)
                         self.assertIn("Leave declarations and statements unrelated to the reported error unchanged", task)
                         self.assertIn("clock edge, reset polarity and priority, branch order, operand widths", task)
-                        self.assertIn("Do not delete a required assignment or move it outside its process", task)
+                        self.assertIn("Restructure assignments when needed", task)
+                        self.assertIn("preserve their required update conditions and priority", task)
+                        self.assertNotIn("Do not delete a required assignment or move it outside its process", task)
                         self.assertNotIn("related declarations", task)
                         self.assertNotIn("type conversion", task)
                         self.assertNotIn("Start at line", task)
@@ -224,7 +234,7 @@ class PromptContextTests(unittest.TestCase):
                         self.assertNotIn("- File:", content)
                         if summary:
                             self.assertEqual(content.count(summary), 1)
-                        self.assertEqual(content.count(parent), 1)
+                        assert_numbered_source(self, content, parent)
                         self.assertIn(PROMPT, content)
                         self.assertEqual(json.dumps(observation, sort_keys=True), before)
 
@@ -315,7 +325,7 @@ class PromptContextTests(unittest.TestCase):
         self.assertEqual(main["requirement_ids"], ["R2"])
         bundle = build_messages(PROMPT, "", "module Demo; endmodule\n", "", 20000,
                                 observation=observation, repair_response=True)
-        self.assertNotIn("Correct the interface differences", bundle.messages[-1]["content"])
+        self.assertNotIn("Correct each interface difference", bundle.messages[-1]["content"])
         extra = self.additional_payload(bundle)["diagnostics"]
         self.assertEqual(len(extra), 1)
         self.assertEqual(extra[0]["message"], "Missing port y")
@@ -487,7 +497,6 @@ class PromptContextTests(unittest.TestCase):
                    {"producer": {}}, {"producer": {"tool": "vivado", "version": "unknown"}},
                    {"producer": {"tool": "vivado", "version": "2025.1"}},
                    {"purpose": "interface_diagnostics"},
-                   {"scope": {"testbench_origin": "generated"}},
                    {"diagnostic": {}}, {"stages": []})
         for change in changes:
             with self.subTest(change=change):
@@ -1126,108 +1135,98 @@ class PromptContextTests(unittest.TestCase):
         self.assertEqual(system_section["sha256"], repair_system_section["sha256"])
         self.assertEqual(system_section["sha256"], repair_skill_system_section["sha256"])
 
-    def test_sequential_foundation_survives_two_specialists_and_repair(self):
+
+    def test_sequential_foundation_survives_multiple_domains_and_repair(self):
         from agent.context.runtime_skills import RuntimeSkillCatalog
         catalog = RuntimeSkillCatalog()
-        generation = catalog.load("rtl-candidate-generation")
-        packs = generation.conditional_rule_packs
-        foundation = dict(packs)["sequential_base"]
-        self.assertNotIn(foundation.strip(), dict(packs)["sequential"])
+        foundation = catalog.load("rtl-sequential-state").model_instructions
         for features, expected in (
                 (["sequential", "arithmetic_signedness", "memory_parameter"],
-                 ("arithmetic_signedness", "memory_parameter")),
+                 {"arithmetic_signedness", "memory_parameter"}),
                 (["sequential", "arithmetic_signedness", "modulo_arithmetic", "counter_rollover"],
-                 ("arithmetic_signedness", "counter")),
-                (["mixed"], ("combinational", "sequential")),
-                (["pipeline"], ("sequential",))):
+                 {"arithmetic_signedness", "modulo_arithmetic", "counter"}),
+                (["mixed"], {"combinational"}),
+                (["pipeline"], set())):
             for repair in (False, True):
                 with self.subTest(features=features, repair=repair):
-                    stage = catalog.load("rtl-candidate-repair") if repair else generation
-                    bundle = build_messages("Implement the specified circuit.", "",
-                                            "module Demo; endmodule" if repair else "", "", 20000,
-                                            repair_response=repair, stage_instructions=stage.model_instructions,
-                                            conditional_rule_packs=packs,
-                                            problem_definition={**PROBLEM, "retrieval_features": features})
+                    stage = catalog.load("rtl-candidate-repair" if repair else "rtl-candidate-generation")
+                    bundle = build_messages(
+                        "Implement the specified circuit.", "", "module Demo; endmodule" if repair else "",
+                        "", 20000, repair_response=repair, stage_instructions=stage.model_instructions,
+                        conditional_rule_packs=catalog.retrieve(features, phase="repair" if repair else "generation"),
+                        problem_definition={**PROBLEM, "retrieval_features": features})
                     system = bundle.messages[0]["content"]
                     self.assertEqual(system.count(foundation.strip()), 1)
                     self.assertIn("When a previous-cycle value", system)
-                    self.assertEqual(bundle.conditional_rule_pack_ids, expected)
-                    self.assertEqual(bundle.manifest["packing"]["required_rule_pack_ids"],
-                                     ["sequential_base"])
+                    self.assertEqual(set(bundle.conditional_rule_pack_ids), expected)
+                    self.assertEqual(bundle.manifest["packing"]["required_rule_pack_ids"], ["sequential_base"])
+
 
     def test_sequential_foundation_is_absent_for_combinational_unknown_and_skill_off(self):
         from agent.context.runtime_skills import RuntimeSkillCatalog
-        generation = RuntimeSkillCatalog().load("rtl-candidate-generation")
-        for features, packs in ((["combinational"], generation.conditional_rule_packs),
-                                ([], generation.conditional_rule_packs),
-                                (["reset"], generation.conditional_rule_packs),
-                                (["level_sensitive_storage"], generation.conditional_rule_packs),
-                                (["sequential"], ())):
-            with self.subTest(features=features, enabled=bool(packs)):
-                bundle = build_messages("Implement the circuit.", "", "", "", 20000,
-                                        conditional_rule_packs=packs,
-                                        problem_definition={**PROBLEM, "retrieval_features": features})
+        catalog = RuntimeSkillCatalog()
+        for features, enabled in ((["combinational"], True), ([], True), (["reset"], True),
+                                  (["level_sensitive_storage"], True), (["sequential"], False)):
+            with self.subTest(features=features, enabled=enabled):
+                bundle = build_messages(
+                    "Implement the circuit.", "", "", "", 20000,
+                    conditional_rule_packs=catalog.retrieve(features, phase="generation") if enabled else None,
+                    problem_definition={**PROBLEM, "retrieval_features": features})
                 self.assertNotIn("[sequential_base]", bundle.messages[0]["content"])
                 self.assertNotIn("required_rule_pack_ids", bundle.manifest["packing"])
 
+
     def test_specialists_yield_to_foundation_without_truncating_instructions(self):
-        packs = (("sequential_base", "Preserve the specified register stages.\n"),
-                 ("arithmetic_signedness", "Size operands.\n" * 50),
-                 ("memory_parameter", "Preserve memory timing.\n" * 50))
-        kwargs = {"problem_definition": {**PROBLEM, "retrieval_features": [
-            "sequential", "arithmetic_signedness", "memory_parameter"]}}
+        features = ["sequential", "arithmetic_signedness", "memory_parameter"]
+        selection = rule_selection((
+            ("sequential_base", "Preserve the specified register stages.\n"),
+            ("arithmetic_signedness", "Size operands.\n" * 50),
+            ("memory_parameter", "Preserve memory timing.\n" * 50)),
+            features, required=("sequential_base",))
+        kwargs = {"problem_definition": {**PROBLEM, "retrieval_features": features}}
         args = ("Implement the circuit.", "", "", "")
-        base = build_messages(*args, 20000, conditional_rule_packs=packs[:1], **kwargs)
+        base = build_messages(*args, 20000, conditional_rule_packs=replace(selection, roots=()), **kwargs)
         for budget in ({"max_chars": base.manifest["total_chars"]},
-                       {"max_chars": 20000, "max_context_tokens": base.manifest[
-                           "estimated_input_tokens"]}):
+                       {"max_chars": 20000, "max_context_tokens": base.manifest["estimated_input_tokens"]}):
             with self.subTest(budget=budget):
-                packed = build_messages(*args, **budget, conditional_rule_packs=packs, **kwargs)
+                packed = build_messages(*args, **budget, conditional_rule_packs=selection, **kwargs)
                 self.assertEqual(packed.messages, base.messages)
                 self.assertEqual(packed.conditional_rule_pack_ids, ())
                 self.assertEqual(packed.manifest["packing"]["conditional_rule_packs_dropped"], 2)
         with self.assertRaises(ContextBudgetExceeded):
             build_messages(*args, base.manifest["total_chars"] - 1,
-                           conditional_rule_packs=packs, **kwargs)
+                           conditional_rule_packs=selection, **kwargs)
 
-    def test_generation_injects_at_most_two_ranked_conditional_rule_packs(self):
-        packs = (
+
+    def test_generation_projects_all_retrieved_rules_when_they_fit(self):
+        features = ["combinational", "counter_rollover", "memory_parameter"]
+        selection = rule_selection((
             ("combinational", "Complete every output path.\n"),
             ("counter", "Check the terminal rollover.\n"),
-            ("memory_parameter", "Preserve collision behavior.\n"),
-        )
-        problem = {**PROBLEM, "retrieval_features": [
-            "combinational", "counter_rollover", "memory_parameter"]}
+            ("memory_parameter", "Preserve collision behavior.\n")), features)
         bundle = build_messages(
-            PROMPT, "", "", "", 20_000,
+            PROMPT, "", "", "", 20000,
             stage_instructions="Keep the interface and return complete RTL.",
-            conditional_rule_packs=packs,
-            stage_policy_complete=True,
-            problem_definition=problem,
-        )
-
-        self.assertEqual(bundle.conditional_rule_pack_ids,
-                         ("counter", "memory_parameter"))
-        self.assertEqual(bundle.manifest["packing"]["conditional_rule_pack_ids"],
-                         ["counter", "memory_parameter"])
+            conditional_rule_packs=selection, stage_policy_complete=True,
+            problem_definition={**PROBLEM, "retrieval_features": features})
+        expected = ("combinational", "counter", "memory_parameter")
+        self.assertEqual(bundle.conditional_rule_pack_ids, expected)
+        self.assertEqual(bundle.manifest["packing"]["conditional_rule_pack_ids"], list(expected))
         self.assertEqual(bundle.manifest["packing"]["conditional_rule_packs_matched"], 3)
-        self.assertEqual(bundle.manifest["packing"]["conditional_rule_packs_dropped"], 1)
-        names = [section["name"] for section in bundle.manifest["sections"]]
-        self.assertIn("conditional_stage_skill", names)
+        self.assertEqual(bundle.manifest["packing"]["conditional_rule_packs_dropped"], 0)
+        self.assertIn("conditional_stage_skill", [section["name"] for section in bundle.manifest["sections"]])
         system = bundle.messages[0]["content"]
         self.assertIn("[counter] Check the terminal rollover.", system)
         self.assertIn("[memory_parameter] Preserve collision behavior.", system)
-        self.assertNotIn("Complete every output path", system)
+        self.assertIn("Complete every output path", system)
 
-    def test_generation_omits_conditional_section_without_matching_feature(self):
+
+    def test_generation_omits_conditional_section_for_an_empty_retrieval(self):
         bundle = build_messages(
-            PROMPT, "", "", "", 20_000,
+            PROMPT, "", "", "", 20000,
             stage_instructions="Keep the interface and return complete RTL.",
-            conditional_rule_packs=(("latch", "Check transparency.\n"),),
-            stage_policy_complete=True,
-            problem_definition=PROBLEM,
-        )
-
+            conditional_rule_packs=rule_selection((), PROBLEM.get("retrieval_features", [])),
+            stage_policy_complete=True, problem_definition=PROBLEM)
         self.assertEqual(bundle.conditional_rule_pack_ids, ())
         self.assertNotIn("conditional_stage_skill", [
             section["name"] for section in bundle.manifest["sections"]])

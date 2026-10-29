@@ -86,6 +86,14 @@ def validate_catalog_entry(entry: dict, *, expected_kind: str | None = None) -> 
     _text(promotion.get("policy_version"), f"{identifier}.promotion.policy_version")
     _text(promotion.get("evaluation_ref"), f"{identifier}.promotion.evaluation_ref")
 
+    patterns = entry.get("required_patterns", [])
+    _text_list(patterns, f"{identifier}.required_patterns")
+    for pattern in patterns:
+        try:
+            re.compile(pattern)
+        except re.error as error:
+            raise ExperienceCatalogError(f"{identifier}: invalid required pattern") from error
+
     if kind == "design_pattern":
         _text_list(entry.get("features"), f"{identifier}.features", nonempty=True)
         _text_list(entry.get("preconditions"), f"{identifier}.preconditions")

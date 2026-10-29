@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""End-to-end bridge benchmark: LLM bounded repair -> official VerilogEval
-testbench -> real Windows Vivado full flow, with retained evidence per task.
+"""End-to-end dataset benchmark: LLM bounded repair -> official VerilogEval
+testbench -> native Vivado full flow, with retained evidence per task.
 
 Pipeline per problem (problems/verilog-eval/dataset_spec-to-rtl):
 1. stage prompt only (reference solutions and original testbenches are never
    shown to the solver);
-2. ./run.sh solves with FODEX_VIVADO_BACKEND=windows, so every candidate check
-   is a real DUT-only preflight/compile/elaborate(/synth) through the WSL ->
-   Windows Vivado bridge, with bounded repair rounds fed by actual tool logs;
+2. ./run.sh solves with FODEX_VIVADO_BACKEND=native, so every candidate check
+   is a real DUT-only preflight/compile/elaborate(/synth) through the native Vivado backend, with bounded repair rounds fed by actual tool logs;
 3. once the candidate passed, the official testbench is adapted with a derived
    verdict marker (FODEX_TB_PASS emitted from the testbench's own mismatch
    counters; the checking logic itself is untouched) and the full flow runs
-   xsim simulation and xczu3eg synthesis over the bridge. The dataset's
+   xsim simulation and xczu3eg synthesis through the native backend. The dataset's
    RefModule golden model joins the simulation side only (VerilogEval's own
    judge design); the solver never sees it in its task directory;
 4. all raw evidence (traces, logs, WDB, DCP, reports) is archived under
@@ -450,9 +449,8 @@ def main(argv=None) -> int:
     parser.add_argument("--report-dir", type=Path, default=None)
     args = parser.parse_args(argv)
 
-    if os.environ.get("FODEX_VIVADO_BACKEND") != "windows":
-        print("[bench] note: FODEX_VIVADO_BACKEND is not 'windows'; "
-              "checks will run on the native backend", flush=True)
+    if os.environ.get("FODEX_VIVADO_BACKEND", "native") != "native":
+        parser.error("this submission supports only FODEX_VIVADO_BACKEND=native")
 
     problems = discover_problems(args.dataset_dir, args.filter, args.max_tasks)
     run_root = args.output_root / args.run_id
@@ -464,9 +462,7 @@ def main(argv=None) -> int:
         "backend": os.environ.get("FODEX_VIVADO_BACKEND"),
         "model": environment['MODEL_NAME'],
         "llm_base_url": environment['LLM_BASE_URL'],
-        "windows_vivado_root": os.environ.get("FODEX_WINDOWS_VIVADO_ROOT"),
         "part": args.part, "top": args.top, "tb_top": args.tb_top,
-        "selftest": "removed",
         "solve_timeout_s": args.solve_timeout, "stage_timeout_s": args.stage_timeout,
         "total_timeout_s": args.total_timeout,
     }, ensure_ascii=False, indent=2))

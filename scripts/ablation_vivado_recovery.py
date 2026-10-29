@@ -219,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expected-version", default="2026.1")
     parser.add_argument("--part", default="xczu3eg-sbva484-1-e")
     parser.add_argument("--timeout", type=float, default=180.0)
-    parser.add_argument("--backend", choices=("native", "windows"), default="native")
+    parser.add_argument("--backend", choices=("native",), default="native")
     parser.add_argument("--vivado-root", type=Path)
     parser.add_argument("--scratch", type=Path)
     parser.add_argument("--result", type=Path)
@@ -228,10 +228,6 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--timeout must be positive")
     verifier = verify_candidate
     scratch = args.scratch.resolve() if args.scratch else None
-    if args.backend == "windows":
-        from adapter.windows.bridge import verify_candidate as windows_verify_candidate
-        verifier = windows_verify_candidate
-        scratch = None
     result = recover_arm(
         arm_root=args.arm_root.resolve(strict=True),
         task_ids=list(dict.fromkeys(args.task_id)),

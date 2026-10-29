@@ -78,6 +78,4 @@ its selection record.
 The current solver selects the first passing configured plan and can fall back
 to the first creation-order static-passing attempt with no failed verification
 outcome under an explicit host flag. It does not perform a richer cross-candidate
-comparison. The
-[project notes](../../../docs/skill-references/rtl-candidate-selection.md)
-explain the current implementation and remaining integration work.
+comparison.

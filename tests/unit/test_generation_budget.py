@@ -1,6 +1,7 @@
 """Deterministic generation budget tests; no provider or real tool calls."""
 
 import os
+from dataclasses import replace
 import json
 from pathlib import Path
 import unittest
@@ -16,6 +17,12 @@ from agent.verification.base import ToolResult
 from tests.unit import test_runtime as fixture
 
 
+def fixture_context_headroom(messages):
+    """Independent byte-fallback oracle for this tokenizer-free fixture."""
+    return 32768 - sum(len(message['content'].encode('utf-8')) + 128
+                       for message in messages)
+
+
 class GenerationBudgetTests(unittest.TestCase):
     def test_context_assembly_time_does_not_extend_model_phase(self):
         clock, requests = [100.0], []
@@ -28,7 +35,7 @@ class GenerationBudgetTests(unittest.TestCase):
 
         def call(model, messages, **kwargs):
             requests.append(kwargs['timeout'])
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
 
         runner = fixture.RuntimeTests()
         self.addCleanup(runner.doCleanups)
@@ -46,18 +53,19 @@ class GenerationBudgetTests(unittest.TestCase):
         def call(model, messages, **kwargs):
             requests.append(kwargs)
             clock[0] += 600
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
 
         runner = fixture.RuntimeTests()
         self.addCleanup(runner.doCleanups)
         with patch.dict(os.environ, {}, clear=True), \
                 patch('agent.solver.runtime.time.monotonic', side_effect=lambda: clock[0]), \
                 patch.object(fixture.SequenceModel, 'complete', call):
-            result, _, _, checks, _ = runner.run_solve(
+            result, _, model, checks, _ = runner.run_solve(
                 [fixture.GOOD], [ToolResult('passed', 'checked')], limits=limits_from_env())
         self.assertEqual(len(requests), 1)
-        self.assertEqual(requests[0]['timeout'], 805)
-        self.assertEqual(requests[0]['max_tokens'], 20480)
+        self.assertEqual(requests[0]['timeout'], 895)
+        self.assertEqual(requests[0]['max_tokens'], fixture_context_headroom(model.contexts[0]))
+        self.assertEqual(requests[0]['thinking_budget'], 16384)
         self.assertEqual(checks, [fixture.GOOD])
         self.assertEqual(result['stop_reason'], 'checks_passed')
 
@@ -70,7 +78,7 @@ class GenerationBudgetTests(unittest.TestCase):
         def call(model, messages, **kwargs):
             estimated_input = sum(len(m['content'].encode('utf-8')) + 128 for m in messages)
             requests.append((estimated_input, kwargs['max_tokens']))
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
 
         with patch.object(fixture.SequenceModel, 'complete', call):
             result, _, _, _, _ = runner.run_solve(
@@ -93,7 +101,7 @@ class GenerationBudgetTests(unittest.TestCase):
         self.assertTrue(any(row['tool'] == 'llm_context' and row['event'] == 'rejected'
                             for row in trace))
 
-    def test_non_mtp_profile_bounds_first_generation_repair_and_verification(self):
+    def test_dynamic_profile_bounds_first_generation_repair_and_verification(self):
         clock = [100.0]
         requests = []
         complete = fixture.SequenceModel.complete
@@ -101,7 +109,7 @@ class GenerationBudgetTests(unittest.TestCase):
         def call(model, messages, **kwargs):
             requests.append(kwargs)
             clock[0] += 500 if len(requests) == 1 else 20
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
 
         runner = fixture.RuntimeTests()
         self.addCleanup(runner.doCleanups)
@@ -109,18 +117,23 @@ class GenerationBudgetTests(unittest.TestCase):
                 patch('agent.solver.runtime.time.monotonic', side_effect=lambda: clock[0]), \
                 patch.object(fixture.SequenceModel, 'complete', call):
             limits = limits_from_env()
-            result, root, _, _, trace = runner.run_solve(
+            result, root, model, _, trace = runner.run_solve(
                 [fixture.BAD, fixture.GOOD], [ToolResult('passed', 'checked')], limits=limits)
-        self.assertEqual([(r['timeout'], r['max_tokens']) for r in requests],
-                         [(805, 20480), (305, 7700)])
+        self.assertEqual([r['timeout'] for r in requests], [895, 395])
+        for number, request in enumerate(requests, 1):
+            record = json.loads((Path(result['archive']) / f'calls/{number:03d}.json').read_text())
+            self.assertEqual(request['max_tokens'],
+                             32768 - record['context_manifest']['estimated_input_tokens'])
+        self.assertEqual(record['context_manifest']['generation_budget']['estimated_generation_tokens'], (395 - 71) * 50)
         self.assertEqual(result['stop_reason'], 'checks_passed')
         first = json.loads((Path(result['archive']) / 'calls/001.json').read_text())
-        self.assertEqual(first['max_tokens'], 20480)
+        first_headroom = fixture_context_headroom(model.contexts[0])
+        self.assertEqual(first['max_tokens'], first_headroom)
         plan = json.loads((Path(result['archive']) /
                            'attempts/attempt_002/verification-plan.json').read_text())
-        self.assertEqual(plan['total_timeout'], 90)
+        self.assertEqual(plan['total_timeout'], 375)
         self.assertEqual(next(row['max_tokens'] for row in trace
-                              if row['tool'] == 'llm' and row['event'] == 'result'), 20480)
+                              if row['tool'] == 'llm' and row['event'] == 'result'), first_headroom)
 
     def test_initial_format_retries_share_the_same_phase_deadline(self):
         clock = [100.0]
@@ -130,7 +143,7 @@ class GenerationBudgetTests(unittest.TestCase):
         def call(model, messages, **kwargs):
             requests.append(kwargs)
             clock[0] += 500 if len(requests) == 1 else 1
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
 
         runner = fixture.RuntimeTests()
         self.addCleanup(runner.doCleanups)
@@ -140,11 +153,15 @@ class GenerationBudgetTests(unittest.TestCase):
             result, _, _, _, _ = runner.run_solve(
                 ['not a candidate', fixture.GOOD], [ToolResult('passed', 'checked')],
                 limits=limits_from_env())
-        self.assertEqual([(r['timeout'], r['max_tokens']) for r in requests],
-                         [(805, 20480), (305, 7700)])
+        self.assertEqual([r['timeout'] for r in requests], [895, 395])
+        for number, request in enumerate(requests, 1):
+            record = json.loads((Path(result['archive']) / f'calls/{number:03d}.json').read_text())
+            self.assertEqual(request['max_tokens'],
+                             32768 - record['context_manifest']['estimated_input_tokens'])
+        self.assertEqual(record['context_manifest']['generation_budget']['estimated_generation_tokens'], (395 - 71) * 50)
         self.assertEqual(result['stop_reason'], 'checks_passed')
 
-    def test_verification_cap_and_measured_cost_preserve_a_repair_window(self):
+    def test_verification_uses_remaining_time_and_repair_deducts_actual_cost(self):
         clock = [100.0]
         requests, checks = [], []
         complete, emit, runtime = fixture.SequenceModel.complete, Events.emit, fixture.Runtime
@@ -152,7 +169,7 @@ class GenerationBudgetTests(unittest.TestCase):
         def call(model, messages, **kwargs):
             requests.append(kwargs)
             clock[0] += 450 if len(requests) == 1 else 10
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
 
         def slow_start(events, tool, event, **fields):
             value = emit(events, tool, event, **fields)
@@ -179,8 +196,12 @@ class GenerationBudgetTests(unittest.TestCase):
                 [fixture.GOOD, repaired],
                 [ToolResult('failed', 'ERROR: [Synth 8-1] invalid RTL', True),
                  ToolResult('passed', 'checked')], limits=limits_from_env())
-        self.assertEqual(checks, [87, 87])
-        self.assertEqual((requests[1]['timeout'], requests[1]['max_tokens']), (272, 6776))
+        self.assertEqual(checks, [442, 349])
+        self.assertEqual(requests[1]['timeout'], 362)
+        record = json.loads((Path(result['archive']) / 'calls/002.json').read_text())
+        self.assertEqual(requests[1]['max_tokens'],
+                         32768 - record['context_manifest']['estimated_input_tokens'])
+        self.assertEqual(record['context_manifest']['generation_budget']['estimated_generation_tokens'], (362 - 80) * 50)
         self.assertLess(clock[0], 995)
         self.assertEqual(result['stop_reason'], 'checks_passed')
 
@@ -190,16 +211,18 @@ class GenerationBudgetTests(unittest.TestCase):
 
         def call(model, messages, **kwargs):
             requests.append(kwargs)
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
 
         runner = fixture.RuntimeTests()
         self.addCleanup(runner.doCleanups)
         with patch.dict(os.environ, {}, clear=True), \
                 patch('agent.solver.runtime.time.monotonic', return_value=100), \
                 patch.object(fixture.SequenceModel, 'complete', call):
-            runner.run_solve([fixture.GOOD], [ToolResult('passed', 'checked')],
-                             limits=limits_from_env(), hard_deadline=550)
-        self.assertEqual((requests[0]['timeout'], requests[0]['max_tokens']), (355, 9100))
+            _, _, model, _, _ = runner.run_solve(
+                [fixture.GOOD], [ToolResult('passed', 'checked')],
+                limits=limits_from_env(), hard_deadline=550)
+        self.assertEqual((requests[0]['timeout'], requests[0]['max_tokens']),
+                         (445, fixture_context_headroom(model.contexts[0])))
 
     def test_output_allowance_obeys_time_context_and_explicit_maximum(self):
         limits = Limits(max_tokens=20480, decode_tokens_per_s=28,
@@ -246,7 +269,7 @@ class GenerationBudgetTests(unittest.TestCase):
         complete = fixture.SequenceModel.complete
         def call(model, messages, **kwargs):
             observed.append(kwargs.pop('thinking_budget', None))
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
         runner = fixture.RuntimeTests()
         self.addCleanup(runner.doCleanups)
         with patch.object(fixture.SequenceModel, 'complete', call):
@@ -271,7 +294,7 @@ class GenerationBudgetTests(unittest.TestCase):
 
         def call(model, messages, **kwargs):
             observed.append(kwargs.pop('thinking_budget', None))
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
 
         runner = fixture.RuntimeTests()
         self.addCleanup(runner.doCleanups)
@@ -300,7 +323,7 @@ class GenerationBudgetTests(unittest.TestCase):
         def call(model, messages, **kwargs):
             budgets.append(kwargs['timeout'])
             clock[0] += 10
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
 
         def slow_check(*args, **kwargs):
             clock[0] += 60
@@ -332,7 +355,7 @@ class GenerationBudgetTests(unittest.TestCase):
 
         def call(model, messages, **kwargs):
             budgets.append(kwargs['timeout'])
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
 
         runner = fixture.RuntimeTests()
         self.addCleanup(runner.doCleanups)
@@ -350,7 +373,7 @@ class GenerationBudgetTests(unittest.TestCase):
         def call(model, messages, **kwargs):
             budgets.append(kwargs['timeout'])
             clock[0] += 10
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
         runner = fixture.RuntimeTests()
         self.addCleanup(runner.doCleanups)
         with patch('agent.solver.runtime.time.monotonic', side_effect=lambda: clock[0]), \
@@ -386,7 +409,7 @@ class GenerationBudgetTests(unittest.TestCase):
 
         def call(model, messages, **kwargs):
             budgets.append(kwargs["timeout"])
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
 
         runner = fixture.RuntimeTests()
         self.addCleanup(runner.doCleanups)
@@ -435,7 +458,7 @@ class GenerationBudgetTests(unittest.TestCase):
         def model_call(model, messages, **kwargs):
             budgets.append(kwargs["timeout"])
             clock[0] += 10
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
         runner = fixture.RuntimeTests()
         self.addCleanup(runner.doCleanups)
         with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \
@@ -453,7 +476,7 @@ class GenerationBudgetTests(unittest.TestCase):
         def slow_call(model, messages, **kwargs):
             # Deliberately late backend response: cannot grant another model call.
             clock[0] += 260
-            return complete(model, messages, **kwargs)
+            return replace(complete(model, messages, **kwargs), tokens_out=None)
         runner = fixture.RuntimeTests()
         self.addCleanup(runner.doCleanups)
         with patch("agent.solver.runtime.time.monotonic", side_effect=lambda: clock[0]), \

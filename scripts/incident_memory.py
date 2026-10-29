@@ -11,15 +11,16 @@ import uuid
 from scripts.artifact_io import atomic_write_text
 
 
-DEFAULT_CATALOG = (Path(__file__).resolve().parents[1]
-                   / ".agents/skills/verilog-error-memory/references/error-memory.json")
+# Optional reviewed developer catalog; fault recording works without one.
+DEFAULT_CATALOG = os.environ.get("FODEX_INCIDENT_CATALOG") or None
 DEFAULT_INCIDENTS = Path(os.environ.get("FODEX_INCIDENTS_DIR", Path(tempfile.gettempdir()) / "fodex-incidents"))
 
 
 def consult_error_memory(result, catalog_path=DEFAULT_CATALOG, incidents_dir=DEFAULT_INCIDENTS):
     if result["success"]:
         return
-    catalog = json.loads(Path(catalog_path).read_text(encoding="utf-8"))
+    catalog = (json.loads(Path(catalog_path).read_text(encoding="utf-8"))
+               if catalog_path is not None else {"lessons": []})
     stage = result.get("current_stage", "configuration")
     text = result.get("error", "")
     if result["stages"]:
@@ -70,7 +71,7 @@ def consult_error_memory(result, catalog_path=DEFAULT_CATALOG, incidents_dir=DEF
     if result.get("test_context"):
         incident["test_context"] = result["test_context"]
     atomic_write_text(path, json.dumps(incident, indent=2, ensure_ascii=False) + "\n")
-    result["error_memory"] = {"catalog": str(catalog_path), "incident": str(path),
+    result["error_memory"] = {"catalog": str(catalog_path) if catalog_path is not None else None, "incident": str(path),
                               "keywords": keywords, "lessons": lessons,
                               "previous_incidents": previous[:5]}
 

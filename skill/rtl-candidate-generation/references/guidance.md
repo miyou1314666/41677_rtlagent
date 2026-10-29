@@ -181,13 +181,10 @@ Small independent review cases, with six-bit outputs:
 | Saturate signed subtraction to -32 through 31 | -32 - 1 = -33 | -32 |
 | Wrap an unsigned result modulo 64 | 62 + 3 = 65 | 1 |
 
-The rule lives in generation's `arithmetic_signedness` pack under
-`Conditional Model Instructions` and is eligible only when the host detects a
-matching affirmed problem feature. The host sends at most two specialist packs
-per candidate chain. This reference
-is maintenance material and is not loaded into model context. The edit adds no retrieved entry:
-catalog promotion still requires the separate evidence review and held-out
-evaluation in the [experience policy](../../../docs/runtime-experience-policy.md).
+The rules live in independent arithmetic-width, saturation, modular and signed
+Skills registered in [the domain catalog](../../domain-skills.json). The host
+retrieves affirmed feature matches, then loads their bodies and dependencies.
+The whole-call context budget bounds projection without a fixed Skill-count cap.
 
 ## Transformed Operands and Sequence Transitions
 
@@ -248,7 +245,8 @@ history in this example. A task requiring a nonoverlapping detector or a locked
 post-match state must retain that different behavior. These examples are review
 oracles, not benchmark answers, simulated RTL, or evidence of model improvement.
 
-The concise conditional checks live in both stages' `Model Instructions`.
+The concise checks live in canonical combinational and sequence-domain Skills
+used by both generation and repair.
 This reference remains maintainer-only; no error-catalog entry is automatically
 promoted, and no extra selftest, model call, or verification claim is introduced.
 

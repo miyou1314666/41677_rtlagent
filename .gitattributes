@@ -4,8 +4,8 @@
 # adapter 只在验证 RTL 时处理 RTL 文件的换行，不能解决这里的仓库文件问题。
 
 # 防止 Git 转换换行后，Skill 的内容校验和长度检查出现差异。
-skill/rtl-candidate-generation/SKILL.md text eol=lf
-skill/rtl-candidate-repair/SKILL.md text eol=lf
+skill/**/*.md text eol=lf
+skill/**/*.json text eol=lf
 
 # 防止 Git 只改了换行符，就导致“官方 baseline 文件未被修改”的校验失败。
 baseline.py text eol=lf

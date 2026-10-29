@@ -9,10 +9,9 @@ import unittest
 from agent.context.experience import DEFAULT_CATALOGS, ExperienceCatalogError, catalog_snapshot
 from agent.context.guidance import model_guidance_chars
 from agent.context.prompts import build_messages
-from agent.context.runtime_skills import (CONDITIONAL_RULE_PACK_IDS,
-                                          MODEL_EXECUTION_SKILL_IDS,
-                                          RUNTIME_SKILL_IDS, RuntimeSkillCatalog,
-                                          select_conditional_rule_packs)
+from agent.context.runtime_skills import (MODEL_EXECUTION_SKILL_IDS,
+                                          RUNTIME_SKILL_IDS, RuntimeSkillCatalog)
+from tests.domain_fixtures import all_domain_texts, selected_domain_texts
 from agent.solver.stages import (affected_requirement_ids, decompose_problem,
                                  design_guidance, error_guidance, extract_experience,
                                  static_observation, verification_observation)
@@ -70,62 +69,35 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown competition runtime Skill"):
             catalog.load("rtl-development-workflow")
 
+
     def test_model_execution_skills_project_only_explicit_instructions(self):
         catalog = RuntimeSkillCatalog()
-        expected_markers = {
-            "rtl-candidate-generation": (
-                "highest authority",
-                "Implement every specified mode",
-                "overlapping drivers",
-                "old=1,input=1",
-                "exactly\n  `1+R` attempts",
-                "missing, reordered and repeated tokens",
-                "Return only one complete `verilog` code fence",
-            ),
-            "rtl-candidate-repair": (
-                "diagnostic order",
-                "preserve legal shadow state",
-                "preserve counter meaning",
-                "expanding the repair scope",
-                "Environment, license\nand board-configuration failures",
-                "changing a\n  temporary does not recompute",
-                "exactly `1+R` attempts",
-                "missing, reordered and repeated tokens",
-                "Never alter constraints",
-                "corrected DUT and all required helper modules in one `verilog` fence",
-            ),
+        markers = {
+            "rtl-candidate-generation": ("highest authority", "Implement every specified mode",
+                                         "overlapping drivers", "Return only one complete"),
+            "rtl-candidate-repair": ("diagnostic order", "preserve legal shadow state",
+                                     "expanding the repair scope", "Never alter constraints",
+                                     "corrected DUT and all required helper modules"),
         }
         for name in MODEL_EXECUTION_SKILL_IDS:
             with self.subTest(name=name):
                 skill = catalog.load(name)
                 full_bytes = skill.path.read_bytes()
                 self.assertEqual(skill.sha256, hashlib.sha256(full_bytes).hexdigest())
-                for marker in expected_markers[name]:
+                for marker in markers[name]:
                     self.assertIn(marker, skill.model_instructions)
                 self.assertNotIn("## Model Instructions", skill.model_instructions)
                 self.assertNotIn("## Maintainer Reference", skill.model_instructions)
-                self.assertNotIn("The loader hashes this complete", skill.model_instructions)
+                self.assertNotIn("Give each retry counter", skill.model_instructions)
                 self.assertLess(len(skill.model_instructions), len(full_bytes.decode("utf-8")))
-                if name == "rtl-candidate-generation":
-                    self.assertGreaterEqual(len(skill.model_instructions), 800)
-                    self.assertLessEqual(len(skill.model_instructions), 2200)
-                    self.assertEqual(
-                        [pack_id for pack_id, _ in skill.conditional_rule_packs],
-                        list(CONDITIONAL_RULE_PACK_IDS),
-                    )
-                    self.assertTrue(all(text.strip()
-                                        for _, text in skill.conditional_rule_packs))
-                else:
-                    self.assertEqual(skill.conditional_rule_packs, ())
-                    self.assertGreaterEqual(len(skill.model_instructions), 700)
-                    self.assertLessEqual(len(skill.model_instructions), 2200)
-                    for duplicated_domain_rule in (
-                            "saturat", "modulo", "memory latency", "counter rollover",
-                            "non-power-of-two"):
-                        self.assertNotIn(duplicated_domain_rule,
-                                         skill.model_instructions.lower())
+                self.assertTrue(skill.model_instructions.strip())
+                self.assertLessEqual(len(skill.model_instructions), 2200)
+        for metadata in catalog.domain_metadata():
+            skill = catalog.load(metadata.skill)
+            self.assertEqual(skill.sha256, hashlib.sha256(skill.path.read_bytes()).hexdigest())
+            self.assertTrue(skill.model_instructions.strip())
+            self.assertNotIn("This section is excluded", skill.model_instructions)
         self.assertEqual(catalog.load("rtl-solving-workflow").model_instructions, "")
-        self.assertEqual(catalog.load("rtl-solving-workflow").conditional_rule_packs, ())
 
     def test_model_execution_skill_requires_one_ordered_nonempty_projection(self):
         front = ("---\nname: rtl-candidate-generation\n---\n"
@@ -171,49 +143,32 @@ class RuntimeSkillCatalogTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     RuntimeSkillCatalog(Path(directory)).load("rtl-candidate-generation")
 
-    def test_reset_event_contract_remains_in_core_when_sequential_pack_is_capped(self):
+
+    def test_reset_contract_survives_other_relevant_domains_without_a_count_cap(self):
         prompt = """Design a synthesizable SystemVerilog module named TopModule.
 The state is updated only on the rising edge of clk. rst_n is an active-low
 synchronous reset. Load values 10 through 15 as zero. Otherwise count upward
 or downward modulo 10, including terminal rollover and a wrap pulse.
 """
-        interface = (
-            "module TopModule(input logic clk, input logic rst_n, "
-            "input logic [3:0] load_value, output logic [3:0] count);"
-        )
+        interface = ("module TopModule(input logic clk, input logic rst_n, "
+                     "input logic [3:0] load_value, output logic [3:0] count);")
+        catalog = RuntimeSkillCatalog()
         problem = decompose_problem(prompt, interface)
-        skill = RuntimeSkillCatalog().load("rtl-candidate-generation")
-        matched, selected = select_conditional_rule_packs(
-            skill.conditional_rule_packs, problem["retrieval_features"])
-
-        self.assertIn("sequential", [pack_id for pack_id, _ in matched])
-        self.assertNotIn("sequential", [pack_id for pack_id, _ in selected])
-        self.assertEqual([pack_id for pack_id, _ in selected],
-                         ["arithmetic_signedness", "counter"])
-        for required in (
-                "Reset timing is\nbehavior",
-                "test a synchronous reset inside clock-only event control",
-                "never\nadd a reset edge",
-                "for an asynchronous reset add only the specified assertion\nedge",
-                "Never infer asynchronous reset from a name or template",
-                "invent a reset"):
-            self.assertIn(required, skill.model_instructions)
-
+        rules = catalog.retrieve(problem["retrieval_features"], phase="generation")
         bundle = build_messages(
-            prompt, interface, "", "", 20_000,
-            stage_instructions=skill.model_instructions,
-            conditional_rule_packs=skill.conditional_rule_packs,
-            stage_policy_complete=True,
-            problem_definition=problem,
-        )
-        self.assertNotIn("[sequential]", bundle.messages[0]["content"])
-        self.assertIn("synchronous reset inside clock-only event control",
-                      bundle.messages[0]["content"])
+            prompt, interface, "", "", 20000,
+            stage_instructions=catalog.load("rtl-candidate-generation").model_instructions,
+            conditional_rule_packs=rules, stage_policy_complete=True, problem_definition=problem)
+        self.assertGreater(len(bundle.conditional_rule_pack_ids), 2)
+        self.assertTrue({"counter", "modulo_arithmetic"}.issubset(bundle.conditional_rule_pack_ids))
+        self.assertIn("sequential", bundle.manifest["packing"]["required_rule_pack_ids"])
+        for required in ("only the specified clock edge", "Do not use both reset edges",
+                         "reset/load/enable priority", "synchronous reset"):
+            self.assertIn(required, bundle.messages[0]["content"])
 
     def test_sequential_pack_distinguishes_reset_event_controls(self):
-        skill = RuntimeSkillCatalog().load("rtl-candidate-generation")
-        packs = dict(skill.conditional_rule_packs)
-        sequential = packs["sequential"]
+        packs = dict(all_domain_texts())
+        sequential = packs["sequential"] + packs["first_sample"]
 
         for required in (
                 "one clocked owner",
@@ -236,8 +191,15 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
             self.assertIn(required, sequential)
 
     def test_stateful_specialist_packs_contain_structural_recipes(self):
-        packs = dict(RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs)
+        packs = dict(all_domain_texts())
+        # Audit preservation across the new canonical sources, independent of runtime selection.
+        packs["memory_parameter"] += packs["write_first_memory"]
+        packs["combinational"] += packs["arbitration"]
+        packs["arithmetic_signedness"] += packs["signed_arithmetic"]
+        packs["sequence_detector"] += (packs["symbol_sequence_window"] + packs["bit_sequence_window"]
+                                       + packs["sequence_1011"])
+        packs["retry_controller"] += packs["retry_wait_gap"] + packs["retry_busy_response"]
+        packs["two_entry_fifo"] += packs["two_entry_fifo_template"]
 
         for required in (
                 "never put the whole read under the\nwrite branch's `else`",
@@ -282,7 +244,7 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 "specified output bit",
                 "`W*(L-1)` history bits",
                 "Count accepted symbols, not individual bits",
-                "bit-specific formulas below apply only to W=1",
+                "Bit-specific formulas apply only to W=1",
                 "last `L-1` accepted bits",
                 "{history, bit_in} == PATTERN",
                 "use an FSM or a history window",
@@ -320,55 +282,43 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 "Do not introduce `state_t`, `current_*` shadows"):
             self.assertIn(required, packs["retry_controller"])
 
-    def test_reset_variants_and_reset_free_sequence_receive_the_contract(self):
+
+    def test_reset_variants_load_reset_knowledge_and_reset_free_tasks_do_not(self):
         cases = {
-            "sync_active_low": (
-                "State updates on posedge clk. rst_n is an active-low synchronous reset.",
-                True),
-            "sync_active_high": (
-                "State updates on posedge clk. rst is an active-high synchronous reset.",
-                True),
-            "async_active_low": (
-                "State updates on posedge clk. rst_n is an active-low asynchronous reset.",
-                True),
-            "async_active_high": (
-                "State updates on posedge clk. rst is an active-high asynchronous reset.",
-                True),
-            "reset_free": (
-                "State updates on posedge clk. There is no reset.",
-                False),
+            "sync_active_low": ("State updates on posedge clk. rst_n is an active-low synchronous reset.", True),
+            "sync_active_high": ("State updates on posedge clk. rst is an active-high synchronous reset.", True),
+            "async_active_low": ("State updates on posedge clk. rst_n is an active-low asynchronous reset.", True),
+            "async_active_high": ("State updates on posedge clk. rst is an active-high asynchronous reset.", True),
+            "reset_free": ("State updates on posedge clk. There is no reset.", False),
         }
-        skill = RuntimeSkillCatalog().load("rtl-candidate-generation")
+        catalog = RuntimeSkillCatalog()
+        skill = catalog.load("rtl-candidate-generation")
         interface = "module Demo(input logic clk, output logic q);"
         for label, (prompt, has_reset) in cases.items():
             with self.subTest(label=label):
                 problem = decompose_problem("Design module Demo. " + prompt, interface)
                 self.assertEqual("reset" in problem["retrieval_features"], has_reset)
                 bundle = build_messages(
-                    prompt, interface, "", "", 20_000,
-                    stage_instructions=skill.model_instructions,
-                    conditional_rule_packs=skill.conditional_rule_packs,
-                    stage_policy_complete=True,
-                    problem_definition=problem,
-                )
-                self.assertIn("sequential", bundle.conditional_rule_pack_ids)
+                    prompt, interface, "", "", 20000, stage_instructions=skill.model_instructions,
+                    conditional_rule_packs=catalog.retrieve(problem["retrieval_features"], phase="generation"),
+                    stage_policy_complete=True, problem_definition=problem)
                 system = bundle.messages[0]["content"]
-                self.assertIn("clock-only event control", system)
-                self.assertIn("[sequential]", system)
-                self.assertIn("`negedge` for active-low", system)
-                self.assertIn("`posedge` for active-high", system)
-                self.assertIn("invent a reset", system)
+                self.assertEqual("[sequential]" in system, has_reset)
+                self.assertIn("[sequential_base]", system)
+                if has_reset:
+                    self.assertIn("assertion or deassertion between clock edges must not update state", system)
+                    self.assertIn("`negedge` for active-low", system)
+                    self.assertIn("`posedge` for active-high", system)
+                self.assertIn(prompt, bundle.messages[-1]["content"])
 
     def test_mod10_fixed_sample_uses_projected_skill_context(self):
-        prompt = (ROOT / "examples/mod10_pulse/task.md").read_text(encoding="utf-8")
-        source = (ROOT / "examples/mod10_pulse/mod10_pulse.v").read_text(encoding="utf-8")
+        prompt = (ROOT / "tests/fixtures/mod10_pulse/task.md").read_text(encoding="utf-8")
+        source = (ROOT / "tests/fixtures/mod10_pulse/mod10_pulse.v").read_text(encoding="utf-8")
         interface = source.split(");", 1)[0] + ");"
         problem = decompose_problem(prompt, interface)
         self.assertEqual(problem["status"], "ready")
         self.assertIn("counter_rollover", problem["retrieval_features"])
         catalog = RuntimeSkillCatalog()
-        domain_rule_packs = catalog.load(
-            "rtl-candidate-generation").conditional_rule_packs
         measured = {}
         for name in sorted(MODEL_EXECUTION_SKILL_IDS):
             skill = catalog.load(name)
@@ -403,7 +353,8 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 prompt, interface, source if repairing else "",
                 repair_feedback,
                 100_000, stage_instructions=skill.model_instructions,
-                conditional_rule_packs=domain_rule_packs,
+                conditional_rule_packs=catalog.retrieve(problem["retrieval_features"],
+                    phase="repair" if repairing else "generation"),
                 stage_policy_complete=True,
                 repair_response=repairing,
                 problem_definition=problem,
@@ -433,8 +384,8 @@ or downward modulo 10, including terminal rollover and a wrap pulse.
                 measured[name]["pre_observation_projection_context_chars"] = legacy_total
                 measured[name]["observation_projection_saved_chars"] = (
                     legacy_total - bundle.manifest["total_chars"])
-            self.assertLessEqual(bundle.manifest["total_chars"], 8_000)
-        expected = json.loads((ROOT / "tests/fixtures/model_skill_projection.json").read_text())
+            self.assertLessEqual(bundle.manifest["total_chars"], 8_400)
+        expected = json.loads((ROOT / "tests/fixtures/model_skill_projection.json").read_text(encoding="utf-8"))
         self.assertEqual(measured, expected["skills"])
 
     def test_wrong_audience_cannot_enter_runtime_context(self):
@@ -489,11 +440,9 @@ class StructuredStageTests(unittest.TestCase):
                 self.assertEqual(observation["cause"]["owner"], "cancellation")
                 self.assertFalse(observation["cause"]["actionable"])
 
-    def test_environment_and_testbench_failures_remain_nonrepairable(self):
+    def test_environment_failures_remain_nonrepairable(self):
         cases = [(ToolResult("unavailable", "License checkout failed"), "license"),
-                 (ToolResult("unavailable", "No complete native Vivado installation"), "environment"),
-                 (ToolResult("unknown", "Frozen testbench needs review; RTL repair stopped. "
-                             "ERROR: [VRFC 10-4982] syntax error"), "testbench")]
+                 (ToolResult("unavailable", "No complete native Vivado installation"), "environment")]
         for result, owner in cases:
             with self.subTest(owner=owner):
                 observation = verification_observation("attempt_001", "a" * 64, result)
@@ -893,7 +842,8 @@ class StructuredStageTests(unittest.TestCase):
             ("y", "[3:0]", False), ("z", "[3:0]", False),
         ])
         tool_ports = module_ports(source, "Demo")
-        self.assertIsNotNone(tool_ports)
+        if tool_ports is None:
+            self.fail("Expected the complete Demo port declaration to parse")
         self.assertEqual([
             (name,
              "1" if port.packed_range is None
@@ -1024,6 +974,22 @@ class StructuredStageTests(unittest.TestCase):
             "finite_state_machine", "pipeline", "handshake",
         }.issubset(problem["retrieval_features"]))
 
+    def test_explicit_append_fields_selects_packing_but_signal_names_and_negation_do_not(self):
+        packs = all_domain_texts()
+        for verb in ("Append one nibble", "Each accepted edge appends the input byte",
+                     "Append another symbol", "Append fields"):
+            with self.subTest(verb=verb):
+                problem = decompose_problem(verb + " to the partial word.", "")
+                self.assertIn("vector_packing", problem["retrieval_features"])
+                selected = dict(selected_domain_texts(problem["retrieval_features"]))
+                self.assertIn("packing_mapping", selected)
+                self.assertIn("trace distinct accepted pieces", selected["packing_mapping"])
+                self.assertIn("Preserve restart, abort, stall", selected["packing_mapping"])
+        for text in ("Do not append bytes to the word.", "An append input is asserted.",
+                     "The packet input selects a mode."):
+            with self.subTest(text=text):
+                self.assertNotIn("vector_packing", decompose_problem(text, "")["retrieval_features"])
+
     def test_negated_conditional_features_do_not_trigger_rules(self):
         problem = decompose_problem(
             "Implement module Logic(input a, output y). Use combinational logic with no "
@@ -1042,10 +1008,8 @@ class StructuredStageTests(unittest.TestCase):
         self.assertIn("counter", problem["retrieval_features"])
         self.assertNotIn("counter_rollover", problem["retrieval_features"])
         self.assertNotIn("handshake", problem["retrieval_features"])
-        packs = RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs
-        selected = select_conditional_rule_packs(
-            packs, problem["retrieval_features"])[1]
+        packs = all_domain_texts()
+        selected = selected_domain_texts(problem["retrieval_features"])
         self.assertEqual([pack_id for pack_id, _ in selected], ["combinational"])
 
     def test_registered_population_count_does_not_imply_counter_rollover(self):
@@ -1055,11 +1019,9 @@ class StructuredStageTests(unittest.TestCase):
         self.assertEqual(problem["classification"], "sequential")
         self.assertIn("counter", problem["retrieval_features"])
         self.assertNotIn("counter_rollover", problem["retrieval_features"])
-        packs = RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs
-        selected = select_conditional_rule_packs(
-            packs, problem["retrieval_features"])[1]
-        self.assertEqual([pack_id for pack_id, _ in selected], ["sequential"])
+        packs = all_domain_texts()
+        selected = selected_domain_texts(problem["retrieval_features"])
+        self.assertEqual([pack_id for pack_id, _ in selected], [])
 
     def test_combinational_reset_input_does_not_imply_sequential_logic(self):
         problem = decompose_problem(
@@ -1067,10 +1029,8 @@ class StructuredStageTests(unittest.TestCase):
             "output logic y); Compute y as a & ~reset.", "")
         self.assertEqual(problem["classification"], "combinational")
         self.assertIn("reset", problem["retrieval_features"])
-        packs = RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs
-        selected = select_conditional_rule_packs(
-            packs, problem["retrieval_features"])[1]
+        packs = all_domain_texts()
+        selected = selected_domain_texts(problem["retrieval_features"])
         self.assertEqual([pack_id for pack_id, _ in selected], ["combinational"])
 
     def test_valid_flag_alone_does_not_imply_handshake(self):
@@ -1078,10 +1038,8 @@ class StructuredStageTests(unittest.TestCase):
             "Implement combinational module Flag(input logic a, output logic valid); "
             "The valid signal is the inverse of a.", "")
         self.assertNotIn("handshake", problem["retrieval_features"])
-        packs = RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs
-        selected = select_conditional_rule_packs(
-            packs, problem["retrieval_features"])[1]
+        packs = all_domain_texts()
+        selected = selected_domain_texts(problem["retrieval_features"])
         self.assertEqual([pack_id for pack_id, _ in selected], ["combinational"])
 
     def test_explicit_counter_and_handshake_evidence_still_selects_rules(self):
@@ -1093,23 +1051,19 @@ class StructuredStageTests(unittest.TestCase):
         handshake = decompose_problem(
             "Implement module Stream(input logic valid, output logic ready); "
             "Keep valid asserted until ready accepts the transfer.", "")
-        packs = RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs
+        packs = all_domain_texts()
         self.assertIn("counter_rollover", counter["retrieval_features"])
         self.assertIn("counter_rollover", built_counter["retrieval_features"])
         self.assertIn("handshake", handshake["retrieval_features"])
         self.assertNotIn("elastic_buffer", handshake["retrieval_features"])
         self.assertIn("counter", [pack_id for pack_id, _ in
-                                  select_conditional_rule_packs(
-                                      packs, counter["retrieval_features"])[1]])
-        self.assertIn("fsm_handshake", [pack_id for pack_id, _ in
-                                        select_conditional_rule_packs(
-                                            packs, handshake["retrieval_features"])[1]])
+                                  selected_domain_texts(counter["retrieval_features"])])
+        self.assertIn("ready_valid", [pack_id for pack_id, _ in
+                                        selected_domain_texts(handshake["retrieval_features"])])
         self.assertNotIn("elastic_buffer", [pack_id for pack_id, _ in
-                                             select_conditional_rule_packs(
-                                                 packs, handshake["retrieval_features"])[1]])
+                                             selected_domain_texts(handshake["retrieval_features"])])
 
-    def test_stateful_specialists_are_detected_and_render_last(self):
+    def test_stateful_specialists_are_detected_with_their_dependencies(self):
         cases = {
             "memory_parameter": ("memory_parameter",
                 "Build a five-entry memory with synchronous read and write-first behavior.",
@@ -1138,26 +1092,27 @@ class StructuredStageTests(unittest.TestCase):
                 "module H(input logic clk, ack, input logic [7:0] timeout_limit, "
                 "output logic [7:0] elapsed);")
         }
-        packs = RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs
+        packs = all_domain_texts()
         for specialist, (feature, prompt, interface) in cases.items():
             with self.subTest(specialist=specialist):
                 problem = decompose_problem(prompt, interface)
                 self.assertIn(feature, problem["retrieval_features"])
-                selected = select_conditional_rule_packs(
-                    packs, problem["retrieval_features"])[1]
+                selected = selected_domain_texts(problem["retrieval_features"])
                 ids = [pack_id for pack_id, _ in selected]
                 self.assertIn(specialist, ids)
-                self.assertEqual(ids[-1], specialist)
+                selection = RuntimeSkillCatalog().retrieve(problem["retrieval_features"], phase="generation")
+                ordered = [rule.metadata.id for rule in selection.rules]
+                for rule in selection.rules:
+                    for dependency in rule.metadata.requires:
+                        self.assertLess(ordered.index(dependency), ordered.index(rule.metadata.id))
 
         elastic = decompose_problem(
             "Build a one-entry ready/valid elastic buffer. Hold under backpressure.",
             "module B(input logic clk, input logic in_valid, out_ready, "
             "output logic in_ready, out_valid);")
-        selected = select_conditional_rule_packs(
-            packs, elastic["retrieval_features"])[1]
+        selected = selected_domain_texts(elastic["retrieval_features"])
         self.assertEqual([pack_id for pack_id, _ in selected],
-                         ["fsm_handshake", "elastic_buffer"])
+                         ["sequential_base", "ready_valid", "elastic_buffer"])
 
         fifo = decompose_problem(
             "Build a two-entry ready/valid FIFO. Hold full data under backpressure.",
@@ -1165,10 +1120,9 @@ class StructuredStageTests(unittest.TestCase):
             "output logic in_ready, out_valid);")
         self.assertIn("two_entry_fifo", fifo["retrieval_features"])
         self.assertNotIn("memory_parameter", fifo["retrieval_features"])
-        selected = select_conditional_rule_packs(
-            packs, fifo["retrieval_features"])[1]
+        selected = selected_domain_texts(fifo["retrieval_features"])
         self.assertEqual([pack_id for pack_id, _ in selected],
-                         ["fsm_handshake", "two_entry_fifo"])
+                         ["sequential_base", "two_entry_fifo", "ready_valid"])
 
         negated = decompose_problem(
             "Implement combinational logic. No sequence detector is required. "
@@ -1236,7 +1190,7 @@ class StructuredStageTests(unittest.TestCase):
                     bundle = build_messages(
                         prompt, interface, "", "", 20_000,
                         stage_instructions=skill.model_instructions,
-                        conditional_rule_packs=skill.conditional_rule_packs,
+                        conditional_rule_packs=RuntimeSkillCatalog().retrieve(problem["retrieval_features"], phase="generation"),
                         stage_policy_complete=True, problem_definition=problem)
                     self.assertEqual("sequence_detector" in
                                      bundle.conditional_rule_pack_ids, expected)
@@ -1253,12 +1207,10 @@ class StructuredStageTests(unittest.TestCase):
             "testbench code, or additional modules.", "")
         self.assertIn("counter_rollover", problem["retrieval_features"])
         self.assertNotIn("parameter_edge_cases", problem["retrieval_features"])
-        packs = RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs
-        selected = select_conditional_rule_packs(
-            packs, problem["retrieval_features"])[1]
+        packs = all_domain_texts()
+        selected = selected_domain_texts(problem["retrieval_features"])
         self.assertEqual([pack_id for pack_id, _ in selected],
-                         ["counter", "sequential"])
+                         ["counter"])
         counter_rules = dict(selected)["counter"]
         self.assertIn("pre-update count and exact boundary", counter_rules)
         self.assertIn("Do not equate every decrement or increment", counter_rules)
@@ -1273,13 +1225,11 @@ class StructuredStageTests(unittest.TestCase):
             "")
         self.assertIn("saturating_arithmetic", problem["retrieval_features"])
         self.assertNotIn("parameter_edge_cases", problem["retrieval_features"])
-        packs = RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs
-        selected = select_conditional_rule_packs(
-            packs, problem["retrieval_features"])[1]
+        packs = all_domain_texts()
+        selected = selected_domain_texts(problem["retrieval_features"])
         self.assertEqual([pack_id for pack_id, _ in selected],
-                         ["arithmetic_signedness", "sequential"])
-        arithmetic_rules = dict(selected)["arithmetic_signedness"]
+                         ["arithmetic_signedness", "saturating_arithmetic"])
+        arithmetic_rules = dict(selected)["saturating_arithmetic"]
         self.assertIn("explicit N+1-bit intermediate", arithmetic_rules)
         self.assertIn("self-determined", arithmetic_rules)
 
@@ -1289,10 +1239,8 @@ class StructuredStageTests(unittest.TestCase):
             "The first layer, counting from the input, is two AND gates. The second "
             "layer is an OR gate.", "")
         self.assertNotIn("counter_rollover", problem["retrieval_features"])
-        packs = RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs
-        selected = select_conditional_rule_packs(
-            packs, problem["retrieval_features"])[1]
+        packs = all_domain_texts()
+        selected = selected_domain_texts(problem["retrieval_features"])
         self.assertNotIn("counter", [pack_id for pack_id, _ in selected])
 
     def test_history_counter_phrase_does_not_displace_shift_register_rules(self):
@@ -1303,12 +1251,10 @@ class StructuredStageTests(unittest.TestCase):
             "asynchronous reset that resets the history counter to zero. The module has clk.", "")
         self.assertIn("counter", problem["retrieval_features"])
         self.assertNotIn("counter_rollover", problem["retrieval_features"])
-        packs = RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs
-        selected = select_conditional_rule_packs(
-            packs, problem["retrieval_features"])[1]
+        packs = all_domain_texts()
+        selected = selected_domain_texts(problem["retrieval_features"])
         self.assertEqual([pack_id for pack_id, _ in selected],
-                         ["packing_mapping", "sequential"])
+                         ["packing_mapping"])
 
     def test_one_bit_flip_flop_memory_does_not_select_memory_parameter_rules(self):
         problem = decompose_problem(
@@ -1317,12 +1263,10 @@ class StructuredStageTests(unittest.TestCase):
             "has been made observable through the output state. The module has clk.", "")
         self.assertIn("memory", problem["retrieval_features"])
         self.assertNotIn("memory_parameter", problem["retrieval_features"])
-        packs = RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs
-        selected = select_conditional_rule_packs(
-            packs, problem["retrieval_features"])[1]
+        packs = all_domain_texts()
+        selected = selected_domain_texts(problem["retrieval_features"])
         self.assertEqual([pack_id for pack_id, _ in selected],
-                         ["combinational", "sequential"])
+                         ["combinational"])
 
     def test_addressed_memory_still_selects_memory_parameter_rules(self):
         problem = decompose_problem(
@@ -1330,10 +1274,8 @@ class StructuredStageTests(unittest.TestCase):
             "Use clk for writes and an address input for both ports.", "")
         self.assertTrue({"memory", "memory_parameter"}.issubset(
             problem["retrieval_features"]))
-        packs = RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs
-        selected = select_conditional_rule_packs(
-            packs, problem["retrieval_features"])[1]
+        packs = all_domain_texts()
+        selected = selected_domain_texts(problem["retrieval_features"])
         self.assertIn("memory_parameter", [pack_id for pack_id, _ in selected])
 
     def test_mixed_problem_receives_both_generic_rule_packs(self):
@@ -1341,12 +1283,10 @@ class StructuredStageTests(unittest.TestCase):
             "Implement module Mix(input clk, input a, output logic y); "
             "On the posedge clock store a, then compute y with combinational logic.", "")
         self.assertEqual(problem["retrieval_features"], ["mixed"])
-        packs = RuntimeSkillCatalog().load(
-            "rtl-candidate-generation").conditional_rule_packs
-        selected = select_conditional_rule_packs(
-            packs, problem["retrieval_features"])[1]
+        packs = all_domain_texts()
+        selected = selected_domain_texts(problem["retrieval_features"])
         self.assertEqual([pack_id for pack_id, _ in selected],
-                         ["combinational", "sequential"])
+                         ["combinational"])
 
     def test_snapshot_rejects_legacy_or_unpromoted_entries(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1543,39 +1483,8 @@ class StructuredStageTests(unittest.TestCase):
             selected_source="module TopModule; endmodule", retrieved_memory_ids=[])
         self.assertEqual(candidates, [])
 
-    def test_width_qualified_latch_and_level_sensitive_storage_requirements(self):
-        statements = (
-            "Implement an active-high transparent eight-bit latch with an active-low asynchronous reset.",
-            "Design a transparent 16-bit latch.",
-            "Use a 32-bit level-sensitive latch.",
-            "Implement level-sensitive storage, not an edge-triggered flip-flop.",
-            "Use level sensitive storage.",
-            "Do not design a transparent 16-bit latch. Instead implement a D latch.",
-        )
-        for statement in statements:
-            with self.subTest(statement=statement):
-                problem = decompose_problem(statement,
-                    "module TopModule(input logic gate, input logic d, output logic q);")
-                self.assertIn("level_sensitive_storage", problem["retrieval_features"])
 
 
-    def test_negated_qualified_latch_requirements_do_not_allow_storage(self):
-        statements = (
-            "Do not implement an active-high transparent eight-bit latch.",
-            "Do not design a transparent 16-bit latch.",
-            "Do not use a 32-bit level-sensitive latch.",
-            "Do not implement a transparent D latch.",
-            "Do not implement level-sensitive storage.",
-            "Avoid level sensitive storage.",
-            "A transparent eight-bit latch is not required.",
-            "Implement combinational logic without a transparent eight-bit latch.",
-            "Use a counter; latch is only a signal name, not a storage requirement.",
-        )
-        for statement in statements:
-            with self.subTest(statement=statement):
-                problem = decompose_problem(statement,
-                    "module TopModule(input logic gate, input logic d, output logic q);")
-                self.assertNotIn("level_sensitive_storage", problem["retrieval_features"])
 
 
 

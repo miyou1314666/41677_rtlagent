@@ -1,0 +1,12 @@
+{
+  "description": "Diagnostic excerpt from retained Vivado 2026.1 Prob046 result; progress output omitted. No RTL or testbench included.",
+  "source": "132-set2-linter-skilloff/Prob046/attempt_001/verification/vivado-result.json",
+  "source_report_sha256": "443183a14209bc6e1ddb5f63799731fc14ea1fa1c2396d5ec8895bbb0a718665",
+  "lines": [
+    "ERROR: [Timing 38-244] Caught exception 'ERROR: [Common 17-49] Internal Data Exception: HDDMProto::readMessage failed",
+    "ERROR: ERROR: [Timing 38-17] An error was encountered initializing the timing graph. Analysis will not be performed.",
+    "ERROR: [Timing 38-17] An error was encountered initializing the timing graph. Analysis will not be performed.",
+    "while executing",
+    "\"write_checkpoint -force synthesized.dcp\""
+  ]
+}

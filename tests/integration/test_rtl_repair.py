@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from agent.models.base import Completion
 from agent.run.artifacts import RunArtifacts
@@ -12,6 +13,7 @@ from agent.run.events import Events
 from agent.run.workspace import Workspace
 from agent.solver.runtime import Limits, Runtime
 from agent.verification.base import ToolResult
+from tests.prompt_assertions import assert_numbered_source
 
 
 SOURCE = ("module TopModule(input clk, input [7:0] d, output [7:0] q);\n"
@@ -40,6 +42,36 @@ class RecordingModel:
 
 
 class RepairRuntimeTests(unittest.TestCase):
+    def test_tool_repair_requires_time_to_reverify(self):
+        original_runtime = Runtime
+        for elapsed, expected_checks in ((100, 2), (880, 1)):
+            with self.subTest(elapsed=elapsed):
+                clock = [100.0]
+                checks = []
+
+                def build(model, verifier, limits, **kwargs):
+                    def verify(source, **options):
+                        checks.append(options['timeout'])
+                        result = verifier(source, **options)
+                        if len(checks) == 1:
+                            clock[0] += elapsed
+                        return result
+                    return original_runtime(model, verify, limits, **kwargs)
+
+                with patch(__name__ + '.Runtime', side_effect=build), \
+                        patch('agent.solver.runtime.time.monotonic', side_effect=lambda: clock[0]):
+                    result, output, _, model, _, _ = self.solve(
+                        [SOURCE], [('compile', MISSING), (None, 'checked')],
+                        limits=Limits(dynamic_budget=True, decode_tokens_per_s=50,
+                                      model_context_tokens=32768, verification_reserve_s=71),
+                        allow_unverified=True)
+                self.assertEqual(len(checks), expected_checks)
+                self.assertEqual(len(model.calls), 1)
+                self.assertEqual(output.read('solution.v'),
+                                 CORRECT if expected_checks == 2 else SOURCE)
+                if expected_checks == 1:
+                    self.assertEqual(result['stop_reason'], 'repair_budget_exhausted')
+
     def solve(self, replies, outcomes, *, rounds=3, skills_enabled=False,
               deadline_s=360, allow_unverified=False, limits=None, interface=INTERFACE,
               source_checker=None):
@@ -212,7 +244,7 @@ class RepairRuntimeTests(unittest.TestCase):
         self.assertEqual(result['selected_attempt'], 3)
         self.assertEqual(calls, [SOURCE, CORRECT, repaired])
         self.assertEqual(len(model.calls), 2)
-        self.assertIn(CORRECT, model.calls[1][0][-1]['content'])
+        assert_numbered_source(self, model.calls[1][0][-1]['content'], CORRECT)
         child = json.loads((archive.path /
             'attempts/attempt_003/candidate-attempt.json').read_text())
         self.assertEqual(child['repair']['method'], 'model')
@@ -269,9 +301,9 @@ class RepairRuntimeTests(unittest.TestCase):
         self.assertEqual(result['selected_attempt'], 2)
         self.assertIn('ONLY one complete verilog code fence', model.calls[1][0][0]['content'])
         self.assertIn('ONLY one complete verilog code fence', model.calls[2][0][0]['content'])
-        self.assertIn(source, model.calls[2][0][-1]['content'])
+        assert_numbered_source(self, model.calls[2][0][-1]['content'], source)
         recovery = model.calls[2][0][-1]['content']
-        self.assertIn(SYNTAX, recovery)
+        self.assertIn('#### Error 1: ' + SYNTAX.removeprefix('ERROR: '), recovery)
         self.assertIn('was rejected and was not applied', recovery)
         self.assertIn('Return the complete corrected RTL', recovery)
         self.assertEqual(len(archive.summary['attempts']), 2)

@@ -1,7 +1,5 @@
 """Organize core RTL text checks for candidate review."""
 
-import re
-
 from agent.tools import rtl
 from agent.tools.rtl import code_tokens
 
@@ -9,15 +7,6 @@ from agent.tools.rtl import code_tokens
 def interface_ports(source: str, top: str):
     """Expose the shared, bounded public-interface reader to the solver."""
     return rtl.interface_ports(source, top)
-
-
-# 纯文本快速完整性检查：验证 module 声明合法性与 module/endmodule 数量闭合平衡
-def complete_module_text(code: str) -> bool:
-    # 注释或字符串里出现的 module/endmodule 不算模块，先排除它们再计数。
-    clean = code_tokens(code)
-    return bool(re.search(r"\bmodule\s+" + rtl.IDENT, clean) and
-                re.match(r"(?:module\b|package\b|`timescale\b|`default_nettype\b)", clean.lstrip()) and
-                len(re.findall(r"\bmodule\b", clean)) == len(re.findall(r"\bendmodule\b", clean)))
 
 
 # 候选代码分级初审：先执行独立性检查（禁主机操作），通过后再比对端口一致性
@@ -50,6 +39,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=(), source_re
          rtl.check_uncommitted_next_state(code, features)),
         ("one_cycle_done_pulse_clear",
          rtl.check_one_cycle_done_pulse_clear(code, prompt, top)),
+        ("required_pulse_activity",
+         rtl.check_required_pulse_activity(code, prompt, top, features)),
         ("handshake_timeout_progress",
          rtl.check_handshake_timeout_progress(code, prompt, top)),
         ("handshake_timeout_busy_hold",
@@ -58,6 +49,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=(), source_re
          rtl.check_handshake_timeout_limit_use(code, prompt, top)),
         ("serial_transmitter_progress",
          rtl.check_serial_transmitter_progress(code, prompt, top)),
+        ("append_field_retention",
+         rtl.check_append_field_retention(code, prompt, top, features)),
         ("reset_event_control",
          rtl.check_reset_event_control(code, prompt, top, features)),
         ("cleared_output_values",
@@ -69,6 +62,8 @@ def review_semantics(code: str, prompt: str, top: str, *, features=(), source_re
              code, prompt, top, features)),
         ("same_edge_next_shadow",
          rtl.check_same_edge_next_shadow(code, prompt, top, features)),
+        ("delayed_public_valid",
+         rtl.check_delayed_public_valid(code, prompt, top, features)),
         ("priority_selection_encoding",
          rtl.check_priority_selection_encoding(code, prompt, top, features)),
         ("bcd_increment_encoding",

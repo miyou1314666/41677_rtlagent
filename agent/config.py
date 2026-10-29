@@ -28,10 +28,6 @@ def resolve_environment(environment=None, *, manifest: dict | None = None) -> di
     """Explicit environment > checked-in manifest. Do not mutate either input."""
     declared = load_manifest() if manifest is None else manifest
     supplied = dict(os.environ if environment is None else environment)
-    # Accept a legacy off value from old launchers, but never silently run a
-    # different workflow when an old configuration requests the removed feature.
-    if supplied.pop("AGENT_SELFTEST", "off") != "off":
-        raise ValueError("AGENT_SELFTEST has been removed; remove the self-test setting")
     try:
         defaults = {
             "MODEL_NAME": declared["model"]["name"],
@@ -112,17 +108,25 @@ def limits_from_env(environment=None, *, manifest=None) -> Limits:
     budget = declared['agent'].get('budget', {})
     if not isinstance(budget, dict):
         raise ValueError('manifest.agent.budget must be an object')
+    dynamic = supplied.get('AGENT_DYNAMIC_BUDGET', str(budget.get('dynamic_budget', False))).lower()
+    if dynamic not in ('true', 'false', 'on', 'off', '1', '0'):
+        raise ValueError('AGENT_DYNAMIC_BUDGET must be a boolean')
+    dynamic = dynamic in ('true', 'on', '1')
     # Scale only manifest defaults for shorter requests. Do not freeze these
     # defaults into the service environment before the request deadline is known.
     scale = min(float(resolved['AGENT_DEADLINE_S']) / float(declared['agent']['deadline_s']), 1)
 
     def setting(name, field, fallback, *, seconds=False):
         default = budget.get(field, fallback)
-        if seconds and field in budget:
+        if seconds and field in budget and not dynamic:
             default = float(default) * scale
         return float(supplied.get(name, default))
 
     return Limits(rounds=int(resolved["AGENT_MAX_ROUNDS"]),
+                  dynamic_budget=dynamic,
+                  initial_output_tokens=int(supplied.get('AGENT_INITIAL_OUTPUT_TOKENS', budget.get('initial_output_tokens', 8192))),
+                  repair_output_growth=setting('AGENT_REPAIR_OUTPUT_GROWTH', 'repair_output_growth', 1.25),
+                  repair_output_margin=int(supplied.get('AGENT_REPAIR_OUTPUT_MARGIN', budget.get('repair_output_margin', 512))),
                   deadline_s=float(resolved["AGENT_DEADLINE_S"]),
                   reserve_s=float(supplied.get("AGENT_RESERVE_S", "5")),
                   initial_timeout_s=setting('AGENT_INITIAL_TIMEOUT_S', 'initial_timeout_s', 0, seconds=True),

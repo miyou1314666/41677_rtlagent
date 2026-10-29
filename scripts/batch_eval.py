@@ -218,16 +218,21 @@ def build_experiment_contract(tasks: list[Path], runner: Path, timeout: float,
             "stream": model.stream,
             "reasoning_effort": model.reasoning_effort,
             "thinking_budget": model.thinking_budget,
+            "thinking_budget_field": model.thinking_budget_field,
             "chat_template_kwargs": model.chat_template_kwargs,
             "declared_serving": manifest['serving'],
             "enable_thinking": enable_thinking,
             "thinking_format": thinking_format,
         },
         "budgets": {
+            "dynamic_budget": limits.dynamic_budget,
+            "initial_output_tokens": limits.initial_output_tokens,
+            "repair_output_growth": limits.repair_output_growth,
+            "repair_output_margin": limits.repair_output_margin,
             "max_rounds": limits.rounds,
             "agent_deadline_s": limits.deadline_s,
             "reserve_s": limits.reserve_s,
-            "max_output_tokens": limits.max_tokens,
+            "max_output_tokens": None if limits.dynamic_budget else limits.max_tokens,
             "context_chars": limits.context_chars,
             "context_tokens": limits.context_tokens,
             "guidance_chars": limits.guidance_chars,
@@ -244,7 +249,6 @@ def build_experiment_contract(tasks: list[Path], runner: Path, timeout: float,
             "repair_thinking_budget": limits.repair_thinking_budget,
             "timeout_per_task_s": timeout,
         },
-        "selftest": "removed",
         "vivado": {
             "backend": _configured(environment, "FODEX_VIVADO_BACKEND", "native"),
             "required_version": _configured(
@@ -401,7 +405,7 @@ def parse_trace(trace_path: Path) -> dict:
         if tool == "agent" and name == "started":
             runtime_configuration = {
                 key: event.get(key) for key in (
-                    "model", "limits", "skills_enabled", "selftest_mode",
+                    "model", "limits", "skills_enabled",
                     "allow_unverified", "verifier_identity", "workflow_skill")
                 if key in event
             }
@@ -1172,7 +1176,7 @@ def aggregate(records: list[dict], meta: dict) -> dict:
             if isinstance(model, str) and model:
                 model_names.add(model)
             profile = {key: configuration.get(key) for key in (
-                "model", "limits", "selftest_mode", "allow_unverified",
+                "model", "limits", "allow_unverified",
                 "verifier_identity")}
             if profile not in runtime_profiles:
                 runtime_profiles.append(profile)
@@ -1391,7 +1395,7 @@ def render_markdown(summary: dict) -> str:
         f"- Generated: {summary['generated_at']}",
         f"- Runner: `{summary['runner']}`",
         f"- Tasks dir: `{summary['tasks_dir']}`  Filter: `{fmt(summary.get('filter'))}`",
-        f"- Model: `{fmt(summary.get('model'))}`  Selftest: `{fmt(summary.get('selftest'))}`",
+        f"- Model: `{fmt(summary.get('model'))}`",
         f"- Experiment contract: `{fmt(contract.get('contract_sha256'))}`  "
         f"Skill: `{fmt(skill.get('mode'))}` / `{fmt(skill.get('content_sha256'))}`",
         "",
@@ -1556,6 +1560,10 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.timeout_per_task <= 0:
         parser.error("--timeout-per-task must be positive")
+    if (not args.collect_only
+            and os.environ.get("FODEX_VIVADO_BACKEND", "native") != "native"):
+        parser.error("new runs require FODEX_VIVADO_BACKEND=native; "
+                     "use --collect-only to inspect archived runs")
     try:
         judge_results = load_judge_results(args.judge_results)
     except ValueError as exc:
@@ -1573,7 +1581,6 @@ def main(argv=None) -> int:
         "timeout_per_task_s": args.timeout_per_task,
         "model": os.environ.get("MODEL_NAME"),
         "llm_base_url": os.environ.get("LLM_BASE_URL"),
-        "selftest": "removed",
         "experience_review_root": (str(args.experience_review_root)
                                    if args.experience_review_root else None),
     }
@@ -1605,7 +1612,6 @@ def main(argv=None) -> int:
                 tasks, runner, args.timeout_per_task, dict(os.environ),
                 strict=args.strict_experiment)
             meta['model'] = meta['experiment_contract']['model']['name']
-            meta['selftest'] = meta['experiment_contract']['selftest']
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
         if args.compare_summary:

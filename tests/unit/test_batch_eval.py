@@ -21,6 +21,14 @@ from scripts.batch_eval import (aggregate, apply_judge_result,
 
 
 class BatchEvaluationTests(unittest.TestCase):
+    def test_new_run_rejects_removed_backend_before_launch(self):
+        with patch.dict(os.environ, {"FODEX_VIVADO_BACKEND": "windows"}), \
+                patch("scripts.batch_eval.evaluate_task") as evaluate:
+            with self.assertRaises(SystemExit) as caught:
+                batch_main([])
+            self.assertEqual(caught.exception.code, 2)
+            evaluate.assert_not_called()
+
     def tokenizer_manifest(self):
         counter = SimpleNamespace(count=lambda messages: 25, metadata={
             'method': 'local_chat_template', 'model': 'offline-fixture',
@@ -96,9 +104,17 @@ class BatchEvaluationTests(unittest.TestCase):
                          {'parallel': 1, 'mtp_draft': 0, 'reasoning_budget_tokens': 16384})
         self.assertEqual(contract['budgets']['agent_deadline_s'], 900)
         self.assertEqual(contract['budgets']['initial_timeout_s'], 0)
-        self.assertEqual(contract['budgets']['max_output_tokens'], 20480)
-        self.assertEqual(contract['budgets']['verification_timeout_s'], 90)
-        self.assertEqual(contract['selftest'], 'removed')
+        self.assertIsNone(contract['budgets']['max_output_tokens'])
+        self.assertEqual(contract['budgets']['verification_timeout_s'], 0)
+        self.assertTrue(contract['budgets']['dynamic_budget'])
+        self.assertEqual(contract['budgets']['initial_output_tokens'], 8192)
+        self.assertEqual(contract['budgets']['repair_output_growth'], 1.25)
+        self.assertEqual(contract['budgets']['repair_output_margin'], 512)
+        self.assertEqual(contract['model']['thinking_budget_field'], 'reasoning_budget_tokens')
+        legacy = build_experiment_contract(
+            [task], runner, 930, {'AGENT_DYNAMIC_BUDGET': 'off'})
+        self.assertFalse(legacy['budgets']['dynamic_budget'])
+        self.assertEqual(legacy['budgets']['max_output_tokens'], 20480)
 
     def test_sampling_and_phase_changes_are_frozen_for_comparison(self):
         task = self.root / 'task'
@@ -301,7 +317,6 @@ class BatchEvaluationTests(unittest.TestCase):
             "tasks": {"set_sha256": "tasks"},
             "model": {"name": "m", "temperature": 0.0},
             "budgets": {"max_rounds": 3},
-            "selftest": "off",
             "vivado": {"required_version": "2026.1", "part": "p"},
             "runtime": {"runner_sha256": "runner"},
             "skill": {"mode": "off", "content_sha256": "skill", "file_count": 2},
@@ -334,7 +349,7 @@ class BatchEvaluationTests(unittest.TestCase):
             "MODEL_NAME": "model-v1", "FODEX_MODEL_SERVICE_VERSION": "svc-v1",
             "LLM_BASE_URL": "https://model.example/v1", "LLM_BACKEND": "openai",
             "LLM_ENABLE_THINKING": "on", "LLM_THINKING_FORMAT": "top_level",
-            "AGENT_SKILLS": "off", "AGENT_SELFTEST": "off",
+            "AGENT_SKILLS": "off",
             "AGENT_MAX_ROUNDS": "3", "AGENT_DEADLINE_S": "360",
             "AGENT_RESERVE_S": "5", "AGENT_VERIFICATION_RESERVE_S": "30",
             "AGENT_MAX_TOKENS": "8192",
@@ -379,7 +394,7 @@ class BatchEvaluationTests(unittest.TestCase):
             "MODEL_NAME": "model-v1", "FODEX_MODEL_SERVICE_VERSION": "svc-v1",
             "LLM_BASE_URL": "https://model.example/v1", "LLM_BACKEND": "openai",
             "LLM_ENABLE_THINKING": "on", "LLM_THINKING_FORMAT": "top_level",
-            "AGENT_SKILLS": "off", "AGENT_SELFTEST": "off",
+            "AGENT_SKILLS": "off",
             "AGENT_MAX_ROUNDS": "3", "AGENT_DEADLINE_S": "360",
             "AGENT_RESERVE_S": "5", "AGENT_VERIFICATION_RESERVE_S": "30",
             "AGENT_MAX_TOKENS": "8192",
@@ -417,7 +432,7 @@ class BatchEvaluationTests(unittest.TestCase):
     def test_summary_comparison_keeps_official_formula_scores_separate(self):
         contract = {
             "schema_version": 1, "tasks": {"set_sha256": "tasks"},
-            "model": {"name": "m"}, "budgets": {}, "selftest": "off",
+            "model": {"name": "m"}, "budgets": {},
             "vivado": {}, "runtime": {},
             "skill": {"mode": "off", "content_sha256": "same"},
             "contract_sha256": "left",

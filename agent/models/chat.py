@@ -171,6 +171,7 @@ class ChatClient:
     min_p: float | None = None
     chat_template_kwargs: dict = field(default_factory=dict)
     reasoning_effort: str | None = None
+    thinking_budget_field: str = "thinking_budget"
 
     def __post_init__(self):
         if (not isinstance(self.chat_template_kwargs, dict)
@@ -205,6 +206,8 @@ class ChatClient:
         if self.thinking_format not in ("chat_template_kwargs", "top_level"):
             raise ValueError(
                 "LLM_THINKING_FORMAT must be chat_template_kwargs or top_level")
+        if self.thinking_budget_field not in ("thinking_budget", "reasoning_budget_tokens"):
+            raise ValueError("Unsupported thinking budget field")
         if self.thinking_budget is not None:
             if (type(self.thinking_budget) is not int or self.thinking_budget <= 0
                     or self.enable_thinking is not True):
@@ -236,8 +239,11 @@ class ChatClient:
                    enable_thinking=enabled,
                    thinking_format=environment.get(
                        "LLM_THINKING_FORMAT", "chat_template_kwargs").strip().lower(),
-                   stream=_optional_boolean_from_env("LLM_STREAM", environment) or False,
+                   stream=(_optional_boolean_from_env("LLM_STREAM", environment)
+                           if "LLM_STREAM" in environment else generation.get('stream', False)),
                    thinking_budget=int(budget) if budget is not None else None,
+                   thinking_budget_field=environment.get('LLM_THINKING_BUDGET_FIELD',
+                                                         generation.get('thinking_budget_field', 'thinking_budget')),
                    temperature=float(environment.get("LLM_TEMPERATURE", "0")),
                    top_p=float(environment.get("LLM_TOP_P", "1")),
                    top_k=int(environment["LLM_TOP_K"]) if "LLM_TOP_K" in environment else None,
@@ -247,7 +253,8 @@ class ChatClient:
     # 发送 HTTP POST 请求执行推理并解析返回结果
     def complete(self, messages, *, timeout, max_tokens, thinking_budget=None):
         budget = self.thinking_budget if thinking_budget is None else thinking_budget
-        if budget is not None and (type(budget) is not int or budget <= 0
+        minimum_budget = 0 if self.thinking_budget_field == "reasoning_budget_tokens" else 1
+        if budget is not None and (type(budget) is not int or budget < minimum_budget
                                    or self.enable_thinking is not True):
             raise ValueError("thinking_budget requires a positive integer and enable_thinking=True")
         if not math.isfinite(timeout) or timeout <= 0:
@@ -272,7 +279,7 @@ class ChatClient:
         if self.reasoning_effort is not None:
             payload["reasoning_effort"] = self.reasoning_effort
         if budget is not None:
-            payload["thinking_budget"] = budget
+            payload[self.thinking_budget_field] = budget
         headers = {"Content-Type": "application/json", "User-Agent": "FodexAgent/1.0"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"

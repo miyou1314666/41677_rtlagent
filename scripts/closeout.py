@@ -42,7 +42,8 @@ def audit(incidents_dir=DEFAULT_INCIDENTS, catalog_path=DEFAULT_CATALOG,
               "archived_failures": 0}
     incidents_dir = Path(incidents_dir)
     try:
-        catalog = json.loads(Path(catalog_path).read_text(encoding="utf-8"))
+        catalog = (json.loads(Path(catalog_path).read_text(encoding="utf-8"))
+                   if catalog_path is not None else {"lessons": []})
         lessons = {item["id"]: item for item in catalog["lessons"]}
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return [f"shared catalog cannot be read: {exc}"], counts
@@ -161,7 +162,8 @@ def main(argv=None):
     parser.add_argument("action", choices=("run", "check"),
                         help="run tests then audit, or audit existing records only")
     parser.add_argument("--incidents-dir", type=Path, default=DEFAULT_INCIDENTS)
-    parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
+    parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG,
+                        help="reviewed incident catalog; required to validate resolved lessons")
     parser.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS)
     parser.add_argument("--runtime-error-seeds", type=Path,
                         default=DEFAULT_REVIEWED_ERROR_SEEDS)

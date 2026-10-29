@@ -8,52 +8,71 @@ import re
 from types import MappingProxyType
 from typing import TypeGuard
 
+from agent.context.guidance import vivado_diagnostic_key
+
 
 WARNING_REVIEW_GUIDANCE = MappingProxyType({
     "DiagCode(ConstantConversion)": (
-        "Trace the reported value through the destination width and signedness. "
-        "Check whether the changed value or discarded bits are required or intentional. "
-        "Correct the conversion or necessary declaration only if it violates the specified range or encoding."),
+        "Calculate the actual value after conversion to the destination width and signedness. "
+        "Compare it with the specified value, range or encoding. Correct a mismatching constant, "
+        "conversion or declaration; retain truncation and low-bit selection explicitly required by the specification."),
     "DiagCode(VectorLiteralOverflow)": (
-        "Evaluate the literal at its stated width, including discarded bits; compare that value "
-        "with the required bound or encoding. Correct a mismatching constant or necessary declaration; "
-        "do not automatically widen it. For a negative value, put unary minus before the complete "
+        "Check whether the reported literal fits its declared width and calculate its value after truncation. "
+        "Correct the constant or width to match the specified value. For a negative value, "
+        "put unary minus before the complete "
         "sized literal, e.g. -8'sd8."),
     "DiagCode(BitwiseOpParentheses)": (
-        "Check the flagged operators' precedence and operand grouping against the specified expression. "
-        "Use explicit parentheses for the required grouping; do not change operators or operands "
-        "merely to silence the warning."),
+        "Check the flagged expression's evaluation order against the specification. "
+        "Use parentheses to make the required grouping explicit, preserving the required operators and operands."),
     "DiagCode(CaseDup)": (
-        "Compare the reported case items, their effective values and any wildcard matching. "
-        "Check the required encodings and branch behavior before correcting overlap; "
+        "Check the duplicate case matches. Correct them according to the specification, "
+        "preserving required branch behavior and priority. Check effective encodings and wildcard matching; "
         "do not delete a required branch or change its priority merely to remove duplication."),
+    "DiagCode(CaseOutsideRange)": (
+        "Compare the selector width with each item's effective value and the specified encoding. "
+        "An out-of-range item is unreachable; correct a demonstrated encoding or selector mismatch, "
+        "but do not delete a required branch or widen public ports merely to silence the warning."),
+    "DiagCode(CaseTypeMismatch)": (
+        "Compare the effective widths and signedness of the selector and case items. "
+        "Check which values actually match, including zero and each required mode; correct only a "
+        "specification mismatch. If the differing types implement the required mapping, keep them unchanged."),
+    "DiagCode(ArithOpMismatch)": (
+        "Compare both operands' effective widths, signedness and mathematical roles. "
+        "Trace the result over the specified operand ranges, including boundary values. "
+        "Keep intentionally mixed types unchanged when they implement the "
+        "specified range and encoding; do not widen public ports merely to remove a warning."),
+    "DiagCode(UnsignedArithShift)": (
+        "Check the effective type of the left operand of >>>, including any slice, concatenation or cast. "
+        "An unsigned operand shifts in zeros. Compare that behavior with the specified numeric interpretation "
+        "and fill bits. If sign extension is required, correct the operand's interpretation at the shift "
+        "while preserving its specified width and value; a signed destination alone does not make the "
+        "operand signed. Keep intentional zero-fill unchanged. Do not make unrelated signals or public "
+        "ports signed merely to silence the warning."),
+    "DiagCode(WidthTruncate)": (
+        "Count operand, concatenation and destination widths. Trace discarded high bits and "
+        "each accepted field through successive updates to the required published output, "
+        "including hold, cancel and restart conditions. Correct only demonstrated loss of "
+        "required bits or fields. A result bounded to the destination range can be narrowed "
+        "without loss; preserve the expression that establishes that bound. "
+        "Keep intentional truncation unchanged; preserve required "
+        "widths, reset, priority and timing, and do not widen public ports merely to silence the warning."),
     "DiagCode(UnassignedVariable)": (
         "Find the flagged variable's declaration, reads and intended assignments. "
         "If required behavior depends on it, implement that behavior with the specified reset and hold conditions. "
         "Do not add an arbitrary initializer or default value to silence the warning."),
     "DiagCode(UndrivenPort)": (
-        "Trace the flagged output through internal aliases and drivers. "
-        "Implement any missing specified driver while preserving the port and output timing. "
-        "Do not tie it to a constant unless the specification requires that value."),
+        "Use the specified output function to check the port and its internal drivers. "
+        "Implement missing logic with the required reset, enable and output timing. "
+        "Connect a constant only when the specification requires that value."),
 })
 
 
-def warning_review_text(warnings: list[dict]) -> str:
-    """One review contract and one guide per type; keep native diagnostic groups intact."""
-    sections = [
-        "Check each flagged expression or declaration against Original specification. "
-        "Change only a demonstrated mismatch and its necessary dependencies; keep unrelated RTL unchanged. "
-        "Preserve specified widths, signs, bounds and timing. If the warnings do not violate required behavior, "
-        "return Current source unchanged; do not edit merely to silence them."
-    ]
-    groups_by_code: dict[str, list[list[int]]] = {}
-    for group in slang_feedback_groups(warnings):
-        code = warnings[group[0]]["code"]
-        groups_by_code.setdefault(code, []).append(group)
-    for code, groups in groups_by_code.items():
-        sections.append(f"### {code}\n{WARNING_REVIEW_GUIDANCE[code]}\n\n"
-                        "Compiler diagnostics (data):\n" + slang_feedback_text(warnings, groups))
-    return "\n\n".join(sections)
+WARNING_REVIEW_TASK = (
+    "Check each flagged expression or declaration against Original specification. "
+    "Change only a demonstrated mismatch and its necessary dependencies; keep unrelated RTL unchanged. "
+    "Preserve specified widths, signs, bounds and timing. If the warnings do not violate required behavior, "
+    "return Current source unchanged; do not edit merely to silence them."
+)
 
 
 def _unique_strings(values) -> list[str]:
@@ -66,7 +85,7 @@ def _unique_strings(values) -> list[str]:
     return result
 
 
-def _model_location(value) -> dict | None:
+def _model_location(value, *, include_column: bool = False) -> dict | None:
     if not isinstance(value, dict):
         return None
     location = {}
@@ -75,6 +94,9 @@ def _model_location(value) -> dict | None:
     line = value.get("line")
     if isinstance(line, int) and not isinstance(line, bool) and line > 0:
         location["line"] = line
+        column = value.get("column")
+        if include_column and type(column) is int and column > 0:
+            location["column"] = column
     return location or None
 
 
@@ -213,6 +235,295 @@ def model_additional_diagnostics(observation: dict, primary: dict) -> list[dict]
     return result
 
 
+def _vivado_excerpt(source: str, line: int, end_line: int | None = None) -> dict | None:
+    """Use complete bound source lines; never truncate a statement mid-line."""
+    lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", source)
+    if type(line) is not int or not 0 < line <= len(lines):
+        return None
+    start, end = line - 1, end_line or line
+    if not line <= end <= len(lines) or len("".join(lines[start:end])) > 600:
+        return None
+    if end_line is None:
+        for _ in range(2):
+            if start and len("".join(lines[start - 1:end])) <= 600:
+                start -= 1
+            if end < len(lines) and len("".join(lines[start:end + 1])) <= 600:
+                end += 1
+    return {"text": "".join(lines[start:end]), "line": start + 1, "end_line": end}
+
+
+def _vivado_required_change(message: str, codes: list[str]) -> str | None:
+    """Narrow directions for explicit tool diagnoses, not guessed root causes."""
+    if "[Synth 8-3380]" in codes and "loop condition does not converge" in message.lower():
+        return ("Make the reported loop terminate with synthesis-time bounds and step. "
+                "If this loop scans storage with runtime limits, iterate over its declared index range and "
+                "guard the body with the original limits. Preserve iteration order and update conditions; "
+                "do not truncate required iterations or narrow the index so it wraps before termination.")
+    if "[XSIM 43-4286]" in codes and "Undefined system function '$parity'" in message:
+        return ("Replace $parity with a reduction XOR of the same operand; invert that result only "
+                "if required by the specified parity convention. Preserve the operand width.")
+    if "[VRFC 10-1219]" in codes and "part-select direction" in message.lower():
+        return ("Make the part-select direction agree with the vector declaration. Preserve the specified "
+                "bit mapping; reverse bit order explicitly if the required mapping is reversed.")
+    if "[VRFC 10-9336]" in codes and "redeclaration of ansi port" in message.lower():
+        return ("Keep one ANSI port declaration for the reported port. Remove its duplicate body "
+                "declaration, retaining the direction, width, signedness and variable/net kind "
+                "required by its assignments.")
+    if "[VRFC 10-9364]" in codes and "second declaration" in message.lower() and "ignored" in message.lower():
+        return ("Find both declarations of the reported name in the same scope. Keep one declaration "
+                "with the type, width and signedness required by its uses. If they represent distinct "
+                "objects, rename one and update its references instead.")
+    if "[Synth 8-524]" in codes and "out of range" in message.lower():
+        return ("Correct the reported index or range against the declared bounds and specified bit "
+                "mapping. Preserve required bits and accesses; do not clamp indices or discard data "
+                "merely to remove the error.")
+    return None
+
+
+def _vivado_warning_guidance(message: str, codes: list[str]) -> str | None:
+    """Review directions for observed warnings; these do not require a repair."""
+    lower = message.lower()
+    if "[VRFC 10-3705]" in codes and "select index" in lower and "out of bounds" in lower:
+        return ("Compare the reported index with the vector bounds and the required bit selection. "
+                "If the selection is wrong, correct the index or declaration to match the specification; "
+                "do not clamp the index merely to suppress the warning.")
+    if "[VRFC 10-8497]" in codes and "literal value" in lower and "truncated to fit" in lower:
+        return ("Check the literal's value after truncation against the required constant. If it differs, "
+                "correct its width or representation and check the receiving expression's width. "
+                "Keep truncation when the specification requires those low bits.")
+    if "[VRFC 10-3248]" in codes and "data object" in lower and "already declared" in lower:
+        return ("Compare the reported declaration with the earlier declaration in the same scope. "
+                "Keep one declaration for one object; if two distinct objects were intended, "
+                "give them distinct names and update their references.")
+    if "[VRFC 10-10098]" in codes and "'parity' is not a built-in system function" in lower:
+        return ("Check the reported $parity call. For a parity reduction, use XOR of the same operand; "
+                "invert only when required by the specified parity convention.")
+    return None
+
+
+def vivado_feedback_groups(records: list[dict]) -> list[list[int]]:
+    """Share identical explanations, retaining every bound location and note."""
+    groups, seen = [], {}
+    for index, record in enumerate(records):
+        key = None
+        if record.get("source_line") and not record.get("notes"):
+            key = json.dumps({field: record.get(field) for field in (
+                "stage", "severity", "message", "diagnostic_codes", "expected", "actual",
+                "required_change", "review_guidance", "stage_summary")}, sort_keys=True)
+        if key is not None and key in seen:
+            groups[seen[key]].append(index)
+        else:
+            if key is not None:
+                seen[key] = len(groups)
+            groups.append([index])
+    return groups
+
+
+def _vivado_message(record: dict) -> str:
+    message = record["message"]
+    location = _model_location(record.get("location")) or {}
+    path, line = location.get("file"), location.get("line")
+    if path and line:
+        path = re.escape(path)
+        message = re.sub(r"\s*\[" + path + ":" + str(line)
+                         + r"(?::\d+)?\](?=\s*$)", "", message)
+        message = re.sub(r'File\s+"' + path + r'"\s+Line\s+' + str(line)
+                         + r'\s*:\s*', "", message)
+        message = re.sub(r'["\x27]' + path + r'["\x27]\s+Line\s+' + str(line)
+                         + r'[.:]\s*', "", message)
+    return message
+
+
+def _vivado_stage_summary(record: dict) -> bool:
+    message, codes = record["message"].lower(), record["diagnostic_codes"]
+    return bool(
+        ("[Synth 8-6156]" in codes and "failed synthesizing module" in message)
+        or ("[VRFC 10-8530]" in codes and re.search(r"module\b.+ignored\b.*previous errors", message))
+        or ("[XSIM 43-3322]" in codes and re.search(r"static elaboration\b.*failed", message))
+        or ("[Common 17-69]" in codes and "command failed" in message))
+
+
+def model_vivado_diagnostics(observation: dict, source: str) -> list[dict]:
+    """Project native Vivado records without changing their outcome or ownership."""
+    digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+    if observation.get("candidate_hash") != "sha256:" + digest:
+        return []
+    primary = model_observation_view(observation)
+    diagnostic = observation.get("diagnostic") or {}
+    stage_names = ("compile", "elaborate", "synthesize")
+    primary_stage = primary.get("failed_stage")
+    if primary_stage not in stage_names:
+        primary_stage = diagnostic.get("stage")
+    if primary_stage not in stage_names:
+        stages = [item for item in observation.get("stages", [])
+                  if isinstance(item, dict) and item.get("name") in stage_names]
+        matches = [item["name"] for item in stages if diagnostic.get("source_ref")
+                   and diagnostic["source_ref"] in (item.get("evidence_refs") or [])]
+        if not matches:
+            matches = [item["name"] for item in stages
+                       if item.get("outcome") in ("failed", "unavailable", "unknown")]
+        primary_stage = matches[0] if len(matches) == 1 else "unknown"
+
+    def is_primary_record(record):
+        if record.get("stage") != primary_stage:
+            return False
+        primary_lines, record_lines = diagnostic.get("log_lines"), record.get("log_lines")
+        return (primary_lines[0] in record_lines if primary_lines and record_lines else
+                _model_location(record.get("location"), include_column=True)
+                == (_model_location(diagnostic.get("location"), include_column=True)
+                    or primary.get("location"))
+                and record.get("message") == primary.get("causal_message"))
+
+    records = observation.get("vivado_diagnostics")
+    if not records:
+        if primary_stage not in stage_names:
+            return []
+        # Older archives carry candidate-owned issue records and one primary.
+        records = [dict(diagnostic, diagnostic_codes=primary["diagnostic_codes"])]
+        records.extend(item for item in observation.get("issues", [])
+                       if isinstance(item, dict) and item.get("owner") == "candidate"
+                       and item.get("kind") == "rtl_diagnostic")
+        records = [dict(item, stage=primary_stage, message=item.get("summary"))
+                   for item in records]
+        for record in records:
+            severity = re.match(r"\s*(CRITICAL WARNING|WARNING|ERROR|FATAL|NOTE):",
+                                record.get("message") or "", re.I)
+            record["severity"] = (severity[1].lower().replace(" ", "_") if severity else
+                                  record.get("severity", "unknown"))
+    if not isinstance(records, list):
+        return []
+    if (observation.get("outcome", observation.get("status")) != "passed"
+            and primary.get("causal_message")
+            and diagnostic.get("source_sha256") in (None, digest)
+            and not any(isinstance(item, dict) and item.get("source_sha256") in (None, digest)
+                        and is_primary_record(item) for item in records)):
+        severity = re.match(r"\s*(CRITICAL WARNING|WARNING|ERROR|FATAL|NOTE):",
+                            primary["causal_message"], re.I)
+        records = [dict(diagnostic, stage=primary_stage, message=primary["causal_message"],
+                        severity=severity[1].lower().replace(" ", "_") if severity else "unknown",
+                        diagnostic_codes=primary["diagnostic_codes"]), *records]
+    line_count = len(re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", source))
+
+    def source_line(record, location):
+        if (record.get("source_sha256") == digest and location and location.get("file")
+                and 0 < location.get("line", 0) <= line_count):
+            return location["line"]
+
+    actionable = (primary.get("owner") == "candidate"
+                  and observation.get("cause", {}).get("actionable") is True
+                  and observation.get("outcome", observation.get("status")) == "failed")
+    result, seen = [], {}
+    for record in records:
+        if (not isinstance(record, dict)
+                or record.get("stage") not in (*stage_names, "unknown")
+                or record.get("severity") not in ("error", "fatal", "critical_warning", "warning", "note", "unknown")
+                or not isinstance(record.get("message"), str) or not record["message"].strip()
+                or record.get("source_sha256") not in (None, digest)):
+            continue
+        bound = record.get("source_sha256") == digest
+        location = _model_location(record.get("location"), include_column=True)
+        codes = _unique_strings(record.get("diagnostic_codes"))
+        message = _vivado_message(record)
+        is_primary = is_primary_record(record)
+        item = {"stage": record["stage"], "severity": record["severity"], "message": message,
+                "diagnostic_codes": codes, "location": location, "notes": [], "excerpts": [],
+                "required_change": None}
+        if bound:
+            item["experience_diagnostic_keys"] = [vivado_diagnostic_key(record)]
+        if line := source_line(record, location):
+            item["source_line"] = line
+            if record["severity"] in ("warning", "critical_warning") and primary.get("owner") != "environment":
+                if instruction := _vivado_warning_guidance(message, codes):
+                    item["review_guidance"] = instruction
+        for field in ("expected", "actual"):
+            if isinstance(record.get(field), str):
+                item[field] = record[field]
+        for note in record.get("notes", []):
+            if not isinstance(note, dict) or not isinstance(note.get("message"), str):
+                continue
+            note_location = _model_location(note.get("location"), include_column=True)
+            item["notes"].append({"message": _vivado_message(note), "location": note_location})
+            if line := source_line(note, note_location):
+                item["notes"][-1]["source_line"] = line
+            excerpt = None
+            if note.get("source_sha256") == digest and note_location and note_location.get("file"):
+                excerpt = _vivado_excerpt(source, note_location.get("line"))
+                if excerpt and excerpt not in item["excerpts"]:
+                    item["excerpts"].append(excerpt)
+            if ("source_line" not in item["notes"][-1] and note_location
+                    and note_location.get("file") and note_location.get("line")):
+                item["notes"][-1]["reported_location"] = dict(
+                    note_location, file=note_location["file"].replace("\\", "/").rsplit("/", 1)[-1])
+        if bound and location and location.get("file"):
+            if item.get("source_line") and actionable and (
+                    record["severity"] in ("error", "fatal", "critical_warning")
+                    or is_primary and record["severity"] == "unknown"):
+                item["required_change"] = _vivado_required_change(message, codes)
+            excerpt = _vivado_excerpt(source, location.get("line"))
+            if excerpt:
+                item["excerpts"].insert(0, excerpt)
+                if actionable and (record["severity"] in ("error", "fatal", "critical_warning")
+                                   or is_primary and record["severity"] == "unknown"):
+                    view = dict(primary, failed_stage=record["stage"], causal_message=message,
+                                diagnostic_codes=codes, location=location)
+                    detail = diagnostic if is_primary else record
+                    focus = model_repair_focus(dict(observation, diagnostic=detail), view, source)
+                    if focus and focus["message"].startswith(message + "\n"):
+                        item["notes"].append({"message": focus["message"][len(message) + 1:],
+                                              "location": location, "source_line": location["line"]})
+                    focused_excerpts = []
+                    for text in (focus or {}).get("excerpts", []):
+                        start = source.find(text)
+                        if start < 0 or source.find(text, start + 1) >= 0:
+                            continue
+                        first = len(re.findall(r"\r\n|\r|\n", source[:start])) + 1
+                        last = first + len(re.findall(r"\r\n|\r|\n", text.rstrip("\r\n")))
+                        focused = _vivado_excerpt(source, first, last)
+                        if focused and focused not in focused_excerpts:
+                            focused_excerpts.append(focused)
+                    if focused_excerpts:
+                        item["excerpts"] = focused_excerpts + [text for text in item["excerpts"][1:]
+                                                               if text not in focused_excerpts]
+                    item["required_change"] = ((focus or {}).get("required_change")
+                                               or _vivado_required_change(message, codes))
+        if location and location.get("file") and location.get("line") and "source_line" not in item:
+            item["reported_location"] = dict(
+                location, file=location["file"].replace("\\", "/").rsplit("/", 1)[-1])
+        identity = {k: v for k, v in item.items()
+                    if k not in ("excerpts", "required_change", "reported_location", "source_line",
+                                 "experience_diagnostic_keys")}
+        identity["notes"] = [{k: v for k, v in note.items() if k not in ("reported_location", "source_line")}
+                             for note in item["notes"]]
+        key = json.dumps(identity, sort_keys=True, ensure_ascii=False)
+        if key in seen:
+            index = seen[key]
+            was_primary, existing = result[index]
+            experience_keys = list(dict.fromkeys([
+                *existing.get("experience_diagnostic_keys", []),
+                *item.get("experience_diagnostic_keys", [])]))
+            if (bool(item.get("source_line")), bool(item["excerpts"]), bool(item["required_change"])) <= (
+                    bool(existing.get("source_line")), bool(existing["excerpts"]), bool(existing["required_change"])):
+                item = existing
+            if experience_keys:
+                item["experience_diagnostic_keys"] = experience_keys
+            result[index] = (was_primary or is_primary, item)
+        else:
+            seen[key] = len(result)
+            result.append((is_primary, item))
+    blocking_stages = {item["stage"] for _, item in result
+                       if item["severity"] in ("error", "fatal", "critical_warning")
+                       and not _vivado_stage_summary(item)}
+    for _, item in result:
+        if item["stage"] in blocking_stages and _vivado_stage_summary(item):
+            item.update(stage_summary=True, excerpts=[], required_change=None)
+    # Keep tool order within severity; promote the actual primary only by exact evidence.
+    result.sort(key=lambda pair: (
+        bool(pair[1].get("stage_summary")),
+        not pair[0],
+        {"error": 0, "fatal": 0, "critical_warning": 1, "warning": 2, "note": 3, "unknown": 4}[pair[1]["severity"]]))
+    return [item for _, item in result]
+
+
 def model_duplicate_view(feedback: dict, observation: dict, source: str) -> dict:
     """Bind a rejected duplicate to the failed parent actually being repaired.
 
@@ -271,8 +582,83 @@ def model_slang_warnings(observation: dict, source: str) -> list[dict]:
     return warnings
 
 
-def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
-    """Share warning headings or group proven references to one net.
+def _slang_source_spans(record: dict, source: str) -> list[tuple[int, int]]:
+    """Locate plain native output bound to this source; keep its code and pointers."""
+    native = record.get("compiler_diagnostic", "")
+    header = record.get("severity", "error") + ": " + record.get("message", "") + "\n"
+    offset = record.get("offset")
+    if (not source
+            or record.get("source_sha256") != hashlib.sha256(source.encode()).hexdigest()
+            or type(offset) is not int or not 0 <= offset < len(source)
+            or not native.startswith(header)):
+        return []
+    body = re.split(r"\r\n|\r|\n", native[len(header):])
+    # Notes, fix-its and unfamiliar output stay atomic, including their code.
+    lines = list(re.finditer(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", source))
+    source_lines = {line.group().rstrip("\r\n") for line in lines}
+    if (not body or not any("^" in line for line in body)
+            or re.search(r"(?m)^\s*(?:note|warning|error|fatal error):", native[len(header):])
+            or any(
+            line.strip() and line not in source_lines and not re.fullmatch(r"[ \t~^]+", line)
+            for line in body)):
+        return []
+    spans = []
+    # Precomputed excerpts include surrounding context, not just diagnostic code.
+    # Share only the compiler's locations; declarations are supplemented separately.
+    positions = [(offset, offset + 1)] + [
+        (span["start"], span["end"]) for span in record.get("ranges", [])
+        if type(span.get("start")) is int and type(span.get("end")) is int
+        and 0 <= span["start"] < span["end"] <= len(source)]
+    for start, end in positions:
+        first = next(line for line in lines if line.start() <= start < line.end())
+        last = next(line for line in lines if line.start() <= end - 1 < line.end())
+        spans.append((first.start(), last.start() + len(last.group().rstrip("\r\n"))))
+    covered_lines = {line for start, end in spans
+                     for line in re.split(r"\r\n|\r|\n", source[start:end])}
+    if any(line.strip() and not re.fullmatch(r"[ \t~^]+", line) and line not in covered_lines
+           for line in body):
+        return []
+    return sorted(set(spans))
+
+
+def _slang_line_references(record: dict, source: str) -> str:
+    """Reference only character offsets bound to this exact candidate source."""
+    if record.get("source_sha256") != hashlib.sha256(source.encode()).hexdigest():
+        return ""
+    lines = list(re.finditer(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", source))
+
+    def position(offset: int) -> tuple[int, int]:
+        return next((index, offset - line.start() + 1)
+                    for index, line in enumerate(lines, 1)
+                    if line.start() <= offset < line.end())
+
+    references = []
+    offset = record.get("offset")
+    if type(offset) is int and 0 <= offset < len(source):
+        line, column = position(offset)
+        references.append(f"line {line}, column {column}")
+    for span in record.get("ranges", []):
+        if not _valid_span(span, source):
+            continue
+        first, last = position(span["start"]), position(span["end"] - 1)
+        if first == last:
+            reference = f"line {first[0]}, column {first[1]}"
+        elif first[0] == last[0]:
+            reference = f"line {first[0]}, columns {first[1]}-{last[1]}"
+        else:
+            reference = f"lines {first[0]}-{last[0]}"
+        if reference not in references:
+            references.append(reference)
+    parts = ["Current source: " + "; ".join(references) + "."] if references else []
+    declaration = record.get("declaration_offset")
+    if type(declaration) is int and 0 <= declaration < len(source):
+        line, column = position(declaration)
+        parts.append(f"Declaration: line {line}, column {column}.")
+    return "\n".join(parts)
+
+
+def slang_feedback_groups(errors: list[dict], *, source: str = "") -> list[list[int]]:
+    """Share exact messages with source coverage or proven references to one net.
 
     Indices refer to the complete archived repair_errors list. This is display
     compression, not root-cause classification or evidence that an edit is safe.
@@ -291,7 +677,8 @@ def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
                      and bool(native) and native.startswith("error: " + error["message"] + "\n")
                      and not re.search(r"(?m)^\s*(?:note|warning|error|fatal error):", native.split("\n", 1)[1]))
         key = (error.get("source_sha256"), error.get("code"), declaration, name,
-               error.get("message"), error.get("required_change")) if can_group else None
+               error.get("message"), json.dumps(error.get("arguments"), sort_keys=True),
+               error.get("required_change")) if can_group else None
         if error.get("severity") == "warning":
             header = "warning: " + error.get("message", "") + "\n"
             # Share only the exact native heading; retain every source excerpt.
@@ -305,6 +692,10 @@ def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
                        error.get("message"),
                        json.dumps(error.get("arguments"), sort_keys=True),
                        error.get("required_change"))
+        if key is None and _slang_source_spans(error, source):
+            key = ("message", error["source_sha256"], error.get("severity", "error"),
+                   error.get("code"), error.get("message"),
+                   json.dumps(error.get("arguments"), sort_keys=True), error.get("required_change"))
         if key is not None and key in by_identity:
             groups[by_identity[key]].append(index)
         else:
@@ -314,50 +705,101 @@ def slang_feedback_groups(errors: list[dict]) -> list[list[int]]:
     return groups
 
 
-def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = None) -> str:
+def slang_feedback_text(errors: list[dict], groups: list[list[int]] | None = None, *,
+                        source: str = "", regions: list | None = None,
+                        compact: bool = False, line_references: bool = False) -> str:
     """Render diagnostic groups without implying common causality."""
+    own_regions = bool(source) and regions is None
+    if own_regions:
+        regions = []
     messages, edits = [], {}
-    groups = slang_feedback_groups(errors) if groups is None else groups
-    share_group_note = sum(len(members) > 1 and errors[members[0]].get("severity") != "warning"
-                           for members in groups) > 1
+    groups = slang_feedback_groups(errors, source=source) if groups is None else groups
     for members in groups:
         index = members[0] + 1
         error = errors[members[0]]
         label = "Warning" if error.get("severity") == "warning" else "Error"
+        code = error["code"]
+        if code.startswith("DiagCode(") and code.endswith(")"):
+            code = code[9:-1]
+        heading = f"### {label} {', '.join(str(i + 1) for i in members)}: {code}"
         compiler_text = error.get("compiler_diagnostic")
-        if label == "Warning" and len(members) > 1:
-            messages.append(f"Warnings {', '.join(str(i + 1) for i in members)} "
+        same_net = (error.get("code") == "DiagCode(AssignToNet)" and error.get("identifier")
+                    and type(error.get("declaration_offset")) is int
+                    and all(errors[m].get("declaration_offset") == error["declaration_offset"]
+                            and errors[m].get("identifier") == error["identifier"] for m in members))
+        spans = [_slang_source_spans(errors[member], source) for member in members]
+        if line_references:
+            references = [_slang_line_references(errors[member], source) for member in members]
+            if all(references) and all(span or not errors[member].get("compiler_diagnostic")
+                                       for member, span in zip(members, spans)):
+                messages.append(heading)
+                messages.append(error["message"])
+                messages.extend(f"{label} {member + 1}: {reference}"
+                                for member, reference in zip(members, references))
+                if same_net:
+                    messages.append(f"Declared net: {error['identifier']}.")
+            else:
+                # Retain native notes and existing grouping when source mapping is incomplete.
+                messages.append(slang_feedback_text(errors, [members], compact=compact))
+                for member, reference in zip(members, references):
+                    if reference:
+                        messages.append(f"{label} {member + 1}: {reference}")
+                continue
+            for member in members:
+                if instruction := errors[member].get("required_change"):
+                    edits.setdefault(instruction, []).append(member + 1)
+            continue
+        if regions is not None and all(spans):
+            labels = [f"{label} {member + 1}" for member in members]
+            messages.append(heading + "\n" + error["message"] if compact else
+                            f"{', '.join(labels)} [{error['code']}]: {error['message']}")
+            for member, member_label, member_spans in zip(members, labels, spans):
+                body = errors[member]["compiler_diagnostic"].split("\n", 1)[1]
+                regions.append((min(start for start, _ in member_spans),
+                                max(end for _, end in member_spans), member_label, body))
+            if same_net:
+                messages.append(f"{len(members)} occurrences refer to the same declared net "
+                                f"'{error['identifier']}'." if len(members) > 1 else
+                                f"Declared net: {error['identifier']}.")
+            if error.get("required_change"):
+                edits.setdefault(error["required_change"], []).extend(member + 1 for member in members)
+            continue
+        if len(members) > 1 and ((label == "Error" and not same_net)
+                                or (label == "Warning" and error.get("required_change"))):
+            messages.extend(slang_feedback_text(errors, [[member]], compact=compact) for member in members)
+            continue
+        if len(members) > 1:
+            messages.append(heading + "\n" + error["message"] if compact else
+                            f"{label}s {', '.join(str(i + 1) for i in members)} "
                             f"[{error['code']}]: {error['message']}")
             for member in members:
                 body = errors[member]["compiler_diagnostic"].split("\n", 1)[1]
-                messages.append(f"Warning {member + 1}:\n{body}")
+                messages.append(f"{label} {member + 1}:\n{body}")
+            if same_net:
+                messages.append(f"{len(members)} occurrences refer to the same declared net "
+                                f"'{error['identifier']}'.")
+            if error.get("required_change"):
+                edits.setdefault(error["required_change"], []).extend(member + 1 for member in members)
             continue
         if compiler_text:
-            messages.append(f"{label} {index} [{error['code']}], compiler output:\n{compiler_text}")
+            messages.append(heading + "\n" + compiler_text if compact else
+                            f"{label} {index} [{error['code']}], compiler output:\n{compiler_text}")
         else:
-            messages.append(f"{label} {index} [{error['code']}]: {error['message']}")
-        if len(members) > 1:
-            group_text = (f"{len(members)} occurrences refer to the same declared net "
-                          f"'{error['identifier']}' with this diagnostic.")
-            if not share_group_note:
-                group_text += (
-                    " One representative is shown; inspect all assignments to this net in Current source. "
-                    "This grouping does not establish a common root cause.")
-            messages.append(group_text)
+            messages.append(heading + "\n" + error["message"] if compact else
+                            f"{label} {index} [{error['code']}]: {error['message']}")
         if error.get("required_change"):
             edits.setdefault(error["required_change"], []).append(index)
-    if share_group_note:
-        messages.append(
-            "For each group with an occurrence count, one representative is shown; "
-            "inspect all assignments to that group's declared net in Current source. "
-            "Grouping does not establish a common root cause.")
     for instruction, indices in edits.items():
         messages.append("Required edit for errors " + ", ".join(map(str, indices)) + ": " + instruction)
-    return "\n\n".join(messages)
+    text = ("\n" if compact else "\n\n").join(messages)
+    if own_regions and regions:
+        text += "\n\nShared compiler source excerpts:\n" + slang_shared_excerpts(regions, source)
+    return text
 
 
 def slang_feedback_excerpts(errors: list[dict], source: str,
-                            groups: list[list[int]]) -> list[tuple[list[int], str]]:
+                            groups: list[list[int]], *, shared_regions: list | None = None
+                            ) -> list[tuple[list[int], str]]:
     """Project already validated spans for displayed groups, using their error IDs."""
     regions = []
     for members in groups:
@@ -372,15 +814,93 @@ def slang_feedback_excerpts(errors: list[dict], source: str,
                         and span["start"] <= declaration < span["end"]):
                     continue
                 regions.append((span["start"], span["end"], members[0] + 1))
+    if shared_regions is not None:
+        shared_regions.extend((start, end, f"Error {index}", "") for start, end, index in regions)
+        return []
+    return _merge_source_regions(regions, source)
+
+
+def _merge_source_regions(regions: list, source: str) -> list:
+    """Merge source intervals, keeping all diagnostic references attached."""
     merged = []
     for start, end, index in sorted(set(regions)):
-        if (merged and start <= merged[-1][1]
-                and max(end, merged[-1][1]) - merged[-1][0] <= 600):
+        if (merged and (start < merged[-1][1]
+                        or (start <= merged[-1][1] + 1
+                            and source[merged[-1][1]:start] in ("", "\n")
+                            and max(end, merged[-1][1]) - merged[-1][0] <= 600))):
             merged[-1][1] = max(end, merged[-1][1])
             merged[-1][2].add(index)
         else:
             merged.append([start, end, {index}])
     return [(sorted(indices), source[start:end]) for start, end, indices in merged]
+
+
+def _slang_excerpt_blocks(regions: list, source: str) -> list:
+    # Keep compiler code and pointers together. Share only identical native blocks
+    # at the same source interval; declarations still use ordinary span merging.
+    native, declarations = {}, []
+    for start, end, label, body in regions:
+        if body:
+            native.setdefault((start, end, body), []).append(label)
+        else:
+            declarations.append((start, end, label))
+    blocks = [(list(dict.fromkeys(labels)), "```text\n" + body + "\n```\n")
+              for (_, _, body), labels in native.items()]
+    blocks.extend(
+        (labels, "see Current source.\n" if text.strip() == source.strip() else
+        "```verilog\n" + text + ("" if text.endswith("\n") else "\n") + "```\n")
+        for labels, text in _merge_source_regions(declarations, source))
+    return blocks
+
+
+def slang_shared_excerpts(regions: list, source: str) -> str:
+    return "\n".join(", ".join(labels) + ":\n" + text
+                     for labels, text in _slang_excerpt_blocks(regions, source))
+
+
+def slang_feedback_sections(errors: list[dict], warnings: list[dict], *, source: str,
+                            error_groups: list[list[int]], include_declarations: bool,
+                            warning_review: bool, line_references: bool = False,
+                            error_experience: list[tuple[list[int], str]] | None = None) -> tuple[str, str]:
+    """Keep each diagnostic group beside its evidence; share identical evidence once."""
+    blocks, regions, edits, guides = [], [], {}, {}
+    for label, records, groups in (
+            ("Error", errors, error_groups),
+            ("Warning", warnings, slang_feedback_groups(warnings, source=source))):
+        # Required edits are attached once, with all affected visible IDs.
+        plain_records = [{k: v for k, v in record.items() if k != "required_change"}
+                         for record in records]
+        for group in groups:
+            ids = [f"{label} {i + 1}" for i in group]
+            text = slang_feedback_text(plain_records, [group], source=source, regions=regions,
+                                       compact=True, line_references=line_references)
+            if label == "Warning" and warning_review:
+                code = records[group[0]]["code"]
+                guides.setdefault(code, []).extend(ids)
+            blocks.append((label, ids, [text]))
+            for i in group:
+                if instruction := records[i].get("required_change"):
+                    edits.setdefault(instruction, []).append(f"{label} {i + 1}")
+    if include_declarations and not line_references:
+        slang_feedback_excerpts(errors, source, error_groups, shared_regions=regions)
+    # Put shared evidence at its first diagnostic, naming every related ID.
+    attachments = _slang_excerpt_blocks(regions, source)
+    attachments.extend((ids, "Required edit: " + instruction)
+                       for instruction, ids in edits.items())
+    attachments.extend((ids, f"Review guidance ({code[9:-1]}): {WARNING_REVIEW_GUIDANCE[code]}")
+                       for code, ids in guides.items())
+    visible_errors = {i for group in error_groups for i in group}
+    for indices, text in error_experience or []:
+        ids = [f"Error {i + 1}" for i in indices if i in visible_errors]
+        if ids:
+            attachments.append((ids, "Repair experience:\n" + text))
+    for ids, text in attachments:
+        for _, group_ids, parts in blocks:
+            if set(ids).intersection(group_ids):
+                parts.append(("" if ids == group_ids else ", ".join(ids) + ":\n") + text.rstrip())
+                break
+    return tuple("\n\n".join("\n".join(parts) for kind, _, parts in blocks if kind == label)
+                 for label in ("Error", "Warning"))
 
 
 def model_repair_focus(observation: dict, view: dict, source: str) -> dict | None:
@@ -415,21 +935,22 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
                                 if error.get("source_spans") else [])
                     if excerpts is None:
                         return None
+                # Older repair records omit arguments/ranges; recover them from
+                # the same archived native diagnostic without mutating evidence.
+                native_records = {
+                    (d.get("code"), d.get("offset"), d.get("message"), d.get("compiler_diagnostic")): d
+                    for d in evidence.get("diagnostics", []) if isinstance(d, dict)}
+                errors = [{**native_records.get((e.get("code"), e.get("offset"), e.get("message"),
+                                                e.get("compiler_diagnostic")), {}), **e} for e in errors]
                 snippets = slang_feedback_excerpts(errors, source, slang_feedback_groups(errors))
                 return {"message": slang_feedback_text(errors),
                         "excerpts": [text for _, text in snippets],
                         "required_change": (
-                            "Modify Current source to resolve the slang Verilog/SystemVerilog compiler errors "
-                            "listed in Current check.\n"
-                            "- Use each error message, its source code and attached compiler notes to locate "
-                            "the expression, declaration or statement to modify. Read each note with its parent error.\n"
-                            "- Read the complete Current source to check related declarations and references; "
-                            "the displayed snippets may not include every affected statement.\n"
-                            "- Resolve all listed errors. When multiple errors involve the same code, "
-                            "coordinate the edits to that code.\n"
+                            "Resolve every listed slang compiler error in Current source.\n"
+                            "- Use the reported source locations and compiler notes to locate each fault. "
+                            "Apply any attached Required edit and update affected references.\n"
                             "- Preserve the functionality, module interface, widths, clock events, reset behavior "
-                            "and output timing required by Original specification. Update references affected "
-                            "by the repair and preserve unrelated code."),
+                            "and output timing required by Original specification; leave unrelated code unchanged."),
                         "slang_errors": errors,
                         "excerpt_errors": [indices for indices, _ in snippets]}
             excerpts = _detail_excerpts(evidence, source, digest)
@@ -479,7 +1000,9 @@ def model_repair_focus(observation: dict, view: dict, source: str) -> dict | Non
         context = loop_matches[0]
         instruction = context.get("termination_instruction")
         action = None
-        if (re.search(r"\bloop limit\b.*\bexceeded\b", message, re.I)
+        if ((re.search(r"\bloop limit\b.*\bexceeded\b", message, re.I)
+             or ("[Synth 8-3380]" in view.get("diagnostic_codes", [])
+                 and "loop condition does not converge" in message.lower()))
                 and isinstance(instruction, str) and 0 < len(instruction) <= 600):
             action = instruction
         return {"message": message,
@@ -586,9 +1109,7 @@ def compare_repair_progress(previous: dict, current: dict) -> str:
     producer = previous.get("producer") or {}
     if (not producer.get("tool") or not producer.get("version")
             or producer.get("version") == "unknown" or producer != current.get("producer")
-            or previous.get("purpose") != current.get("purpose")
-            or (previous.get("scope") or {}).get("testbench_origin")
-            != (current.get("scope") or {}).get("testbench_origin")):
+            or previous.get("purpose") != current.get("purpose")):
         return "indeterminate"
     old, new = model_observation_view(previous), model_observation_view(current)
     old_stage, new_stage = old["failed_stage"], new["failed_stage"]

@@ -20,8 +20,7 @@ from agent.run.artifacts import RunArtifacts
 from agent.run.context_metrics import ContextBudgetExceeded, with_reported_usage
 from agent.run.events import Events
 from agent.run.workspace import Workspace
-from agent.solver.candidates import (CandidateExtraction, CandidateResponseError,
-                                     extract_candidate)
+from agent.solver.candidates import CandidateExtraction, extract_candidate
 from agent.solver import routing
 from agent.solver.requirements import bind_observation_requirements
 from agent.solver.selection import (complete_plan_stages, fallback_rank,
@@ -35,6 +34,7 @@ from agent.verification.repair import DECLARATION_REPAIR_VERSION, repair_candida
 
 # Runtime policy, separate from the pure source-repair tool.
 REPAIR_COMPILE_TIMEOUT_CAP_S = 45.0
+INTERFACE_DIAGNOSTIC_ESTIMATE_S = 70.0
 
 
 @dataclass(frozen=True)
@@ -57,8 +57,24 @@ class Limits:
     repair_verification_reserve_s: float = 30
     initial_thinking_budget: int | None = None
     repair_thinking_budget: int | None = None
+    dynamic_budget: bool = False
+    min_thinking_budget_tokens: int = 1024
+    initial_output_tokens: int = 8192
+    repair_output_growth: float = 1.25
+    repair_output_margin: int = 512
 
     def __post_init__(self):
+        if type(self.dynamic_budget) is not bool:
+            raise ValueError("dynamic_budget must be a boolean")
+        if (type(self.initial_output_tokens) is not int or self.initial_output_tokens <= 0
+                or type(self.repair_output_margin) is not int or self.repair_output_margin < 0
+                or not math.isfinite(self.repair_output_growth) or self.repair_output_growth < 1):
+            raise ValueError("Invalid complete-code output reservation")
+        if self.dynamic_budget and (self.decode_tokens_per_s <= 0 or self.model_context_tokens <= 0):
+            raise ValueError("Dynamic budget requires a generation rate and model context capacity")
+        if (type(self.min_thinking_budget_tokens) is not int
+                or not 1 <= self.min_thinking_budget_tokens <= 16384):
+            raise ValueError("Minimum thinking budget must be an integer between 1 and 16384")
         for budget in (self.initial_thinking_budget, self.repair_thinking_budget):
             if budget is not None and (type(budget) is not int or budget <= 0):
                 raise ValueError("Thinking budget requires a positive integer")
@@ -76,7 +92,8 @@ class Limits:
         if not 0 <= self.reserve_s < self.deadline_s <= 3600:
             raise ValueError("Require 0 <= reserve < deadline <= 3600 seconds")
         if (not math.isfinite(self.verification_reserve_s)
-                or not 0 <= self.verification_reserve_s < self.deadline_s - self.reserve_s):
+                or self.verification_reserve_s < 0
+                or (not self.dynamic_budget and self.verification_reserve_s >= self.deadline_s - self.reserve_s)):
             raise ValueError("Verification reserve must fit inside the work deadline")
         if (not 1 <= self.max_tokens <= 32768
                 or not 1000 <= self.context_chars <= 200_000
@@ -84,15 +101,21 @@ class Limits:
                 or not 1 <= self.guidance_chars <= self.context_chars):
             raise ValueError("Invalid model output or context budget")
 
-    def output_tokens_for(self, timeout_s: float, estimated_input_tokens: int) -> int:
+    def output_tokens_for(self, timeout_s: float, estimated_input_tokens: int,
+                          *, measured_rate: float | None = None) -> int:
         """A conservative request allowance, never a prediction of correctness."""
-        tokens = self.max_tokens
-        if self.decode_tokens_per_s:
+        tokens = self.model_context_tokens if self.dynamic_budget else self.max_tokens
+        rate = measured_rate if self.dynamic_budget and measured_rate is not None else self.decode_tokens_per_s
+        if rate:
             tokens = min(tokens, math.floor(max(timeout_s - self.prefill_allowance_s, 0)
-                                            * self.decode_tokens_per_s))
+                                            * rate))
         if self.model_context_tokens:
             tokens = min(tokens, self.model_context_tokens - estimated_input_tokens)
         return max(tokens, 0)
+
+    def reserve_output_tokens(self, code_tokens: int | None) -> int:
+        return (self.initial_output_tokens if code_tokens is None else
+                math.ceil(code_tokens * self.repair_output_growth + self.repair_output_margin))
 
 
 class Runtime:
@@ -162,13 +185,18 @@ class Runtime:
                             "max_guidance_context_chars": self.limits.guidance_chars,
                             "max_estimated_context_tokens": self.limits.context_tokens,
                             "generation_budget": {
+                                "dynamic_budget": self.limits.dynamic_budget,
+                                "initial_output_tokens": self.limits.initial_output_tokens,
+                                "repair_output_growth": self.limits.repair_output_growth,
+                                "repair_output_margin": self.limits.repair_output_margin,
                                 "initial_timeout_s": self.limits.initial_timeout_s,
                                 "verification_reserve_s": self.limits.verification_reserve_s,
                                 "verification_timeout_s": self.limits.verification_timeout_s,
                                 "repair_compile_timeout_s": self.limits.repair_compile_timeout_s,
                                 "repair_other_timeout_s": self.limits.repair_other_timeout_s,
                                 "repair_verification_reserve_s": self.limits.repair_verification_reserve_s,
-                                "max_output_tokens": self.limits.max_tokens,
+                                "max_output_tokens": (None if self.limits.dynamic_budget
+                                                      else self.limits.max_tokens),
                                 "decode_tokens_per_s": self.limits.decode_tokens_per_s,
                                 "prefill_allowance_s": self.limits.prefill_allowance_s,
                                 "model_context_tokens": self.limits.model_context_tokens}},
@@ -350,8 +378,8 @@ class Runtime:
                 "required_plan_complete": selected_verified,
                 "unverified_publication": unverified_publication,
                 "known_candidate_failure": known_candidate_failure(
-                    static_observations.get(selected_number, {}),
-                    observations.get(selected_number, {})),
+                    static_observations.get(selected_number, {}) if selected_number is not None else {},
+                    observations.get(selected_number, {}) if selected_number is not None else {}),
                 "fallback_rank": list(best_rank) if best_rank is not None else None,
                 "ranking_basis": (["configured plan passed"] if selected_verified else
                                   ["static passed without known candidate failure",
@@ -452,13 +480,12 @@ class Runtime:
             "candidate_hash": "sha256:" + digest, "verifier": self.verifier_identity,
             "top": top,
             "stages": ["preflight", "compile", "elaborate", "synthesize"],
-            "testbench": None,
             "allow_latches": allow_latches,
             "total_timeout": max(remaining_s, 0),
         }
         if diagnostic_only:
             plan.update(purpose="interface_diagnostics", stages=["preflight", "compile", "elaborate"],
-                        testbench=None, allow_latches=False)
+                        allow_latches=False)
         plan_digest = hashlib.sha256(json.dumps(
             plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         plan["plan_id"] = "sha256:" + plan_digest[:16]
@@ -523,6 +550,7 @@ class Runtime:
         feedback = ""
         response_feedback = ""
         rejected_response = ""
+        rtl_draft = ""
         duplicate_count = 0
         duplicate_feedback = None
         stop = "round_limit"
@@ -530,6 +558,10 @@ class Runtime:
         selected_number = None
         selected_verified = False
         last_verification_elapsed = 0.0
+        measured_check_elapsed = 0.0
+        model_calls = 0
+        measured_tokens = 0
+        measured_seconds = 0.0
         invoked: list[dict[str, str]] = []
         observations: dict[int, dict] = {}
         static_observations: dict[int, dict] = {}
@@ -538,7 +570,6 @@ class Runtime:
         current_guidance: dict = {}
         repair_observation = None
         warning_review_used = False
-        domain_rule_packs: tuple[tuple[str, str], ...] = ()
         context_failure = None
 
         def remaining(hard=False):
@@ -656,6 +687,11 @@ class Runtime:
                 stop = "deadline"
                 break
             code_stage = generation_next
+            tool_repair = None
+            parent_record = None
+            repair_probe = None
+            probe_ref = None
+            extraction_ref = None
             if parent_attempt is not None:
                 if not repair_observation or not routing.can_repair(
                         repair_observation, round_number=round_number - 1,
@@ -683,34 +719,41 @@ class Runtime:
                 archive.validate_stage_evidence(parent_attempt,
                                                 require_verification=parent_attempt in observations)
                 candidate = archive.attempt_path(parent_attempt).read_bytes().decode("utf-8")
-            tool_repair = None
-            if parent_attempt is not None:
-                tool_repair = repair_candidate_declarations(candidate, repair_observation, top=top)
-                repair_probe = {
-                    "method": "declaration_tool", "version": DECLARATION_REPAIR_VERSION,
-                    "parent_attempt_id": repair_observation["attempt_id"],
-                    "parent_hash": repair_observation["candidate_hash"],
-                    "observation_ref": repair_observation["archive_ref"],
-                    "status": "proposed" if tool_repair.source is not None else "unsupported",
-                    "reason": tool_repair.reason, "edits": list(tool_repair.edits)}
-                probe_ref = f"repairs/{round_number:03d}-declarations.json"
-                archive.write_record(probe_ref, repair_probe)
-                events.emit("repair_declarations", "result", round=round_number,
-                            execution="host", status=repair_probe["status"], evidence_ref=probe_ref)
+                if not rtl_draft:
+                    tool_repair = repair_candidate_declarations(candidate, repair_observation, top=top)
+                    repair_probe = {
+                        "method": "declaration_tool", "version": DECLARATION_REPAIR_VERSION,
+                        "parent_attempt_id": repair_observation["attempt_id"],
+                        "parent_hash": repair_observation["candidate_hash"],
+                        "observation_ref": repair_observation["archive_ref"],
+                        "status": "proposed" if tool_repair.source is not None else "unsupported",
+                        "reason": tool_repair.reason, "edits": list(tool_repair.edits)}
+                    probe_ref = f"repairs/{round_number:03d}-declarations.json"
+                    archive.write_record(probe_ref, repair_probe)
+                    events.emit("repair_declarations", "result", round=round_number,
+                                execution="host", status=repair_probe["status"], evidence_ref=probe_ref)
             tool_used = tool_repair is not None and tool_repair.source is not None
             stage_skill = use_stage(code_stage, execution="host" if tool_used else None)
             stage_name = stage_skill.name if stage_skill else code_stage
-            if stage_skill is not None and stage_skill.name == "rtl-candidate-generation":
-                domain_rule_packs = stage_skill.conditional_rule_packs
             persist_state(state)
             active_guidance = guidance if parent_attempt is None else current_guidance
             lesson_ids = [memory_id for item in (active_guidance or {}).get("guidance", [])
                           for memory_id in item.get("memory_ids", [])]
             events.emit("lessons", "result", round=round_number, ids=lesson_ids)
             repair_call = parent_attempt is not None
-            if tool_used:
+            if tool_repair is not None and tool_repair.source is not None:
+                assert repair_probe is not None and probe_ref is not None
+                assert repair_observation is not None
                 if remaining() <= 0:
                     stop = "deadline"
+                    break
+                if (self.limits.dynamic_budget and remaining() < max(
+                        self.limits.verification_reserve_s, measured_check_elapsed)):
+                    stop = "repair_budget_exhausted"
+                    events.emit("repair_declarations", "skipped", round=round_number,
+                                reason=stop, remaining_s=remaining(),
+                                verification_reserve_s=max(
+                                    self.limits.verification_reserve_s, measured_check_elapsed))
                     break
                 extracted = CandidateExtraction(tool_repair.source, "tool_repair")
                 response_chars = 0
@@ -728,17 +771,21 @@ class Runtime:
                     if stage_skill is not None else ("", None))
                 call_timeout = model_budget()
                 verification_reserve = self.limits.verification_reserve_s
-                if parent_attempt is None:
+                if self.limits.dynamic_budget:
+                    verification_reserve = max(verification_reserve, measured_check_elapsed)
+                    call_timeout = remaining() - verification_reserve
+                if parent_attempt is None and not self.limits.dynamic_budget:
                     # Invalid-format retries share the original first-candidate
                     # deadline; a retry cannot buy another full initial phase.
                     call_timeout = min(call_timeout, initial_deadline - time.monotonic())
-                if call_timeout <= 0:
+                if call_timeout <= 0 and not self.limits.dynamic_budget:
                     stop = "verification_budget_reserved"
                     events.emit("llm", "skipped", round=round_number, stage=stage_name,
                                 reason=stop, remaining_s=remaining(),
                                 verification_reserve_s=self.limits.verification_reserve_s)
                     break
-                if parent_attempt is not None:
+                if parent_attempt is not None and not self.limits.dynamic_budget:
+                    assert repair_observation is not None
                     verification_reserve = max(
                         self.limits.verification_reserve_s,
                         self.limits.repair_verification_reserve_s,
@@ -756,9 +803,16 @@ class Runtime:
                            else self.limits.repair_other_timeout_s)
                     call_timeout = min(call_budget, cap) if cap else call_budget
                 planned_call_deadline = time.monotonic() + call_timeout
+                output_reserve = 0
+                if self.limits.dynamic_budget:
+                    code_tokens = None
+                    if parent_attempt is not None:
+                        code_tokens = (self.token_counter.count_text(candidate) if self.token_counter
+                                       else len(candidate.encode("utf-8")))
+                    output_reserve = self.limits.reserve_output_tokens(code_tokens)
                 try:
                     previous_repair = None
-                    if repair_call and parent_record.get("parent_attempt_id"):
+                    if parent_record is not None and parent_record.get("parent_attempt_id"):
                         previous = next(item for item in archive.summary["attempts"]
                                         if item["attempt_id"] == parent_record["parent_attempt_id"])
                         number = previous["number"]
@@ -773,16 +827,20 @@ class Runtime:
                         prompt, interface, candidate, feedback,
                         self.limits.context_chars,
                         stage_instructions=stage_instructions,
-                        conditional_rule_packs=(domain_rule_packs
-                                                if stage_skill is not None else ()),
+                        conditional_rule_packs=(self.skill_catalog.retrieve(
+                            problem.get("retrieval_features", []),
+                            phase="repair" if parent_attempt is not None else "generation")
+                            if stage_skill is not None else None),
                         stage_policy_complete=stage_skill is not None,
                         repair_response=parent_attempt is not None,
                         response_feedback=response_feedback,
                         rejected_response=rejected_response,
+                        rtl_draft=rtl_draft,
                         duplicate_feedback=duplicate_feedback,
                         max_context_tokens=self.limits.context_tokens,
                         model_context_tokens=self.limits.model_context_tokens,
-                        reserved_output_tokens=self.limits.output_tokens_for(call_timeout, 0),
+                        reserved_output_tokens=(output_reserve if self.limits.dynamic_budget else
+                                                self.limits.output_tokens_for(call_timeout, 0)),
                         token_counter=self.token_counter,
                         problem_definition=problem if self.skills_enabled else None,
                         guidance=active_guidance if self.skills_enabled else None,
@@ -818,21 +876,37 @@ class Runtime:
                 if skill_projection is not None:
                     events.emit("skill_projection", "selected", round=round_number,
                                 stage=code_stage, **skill_projection)
-                call_deadline = min(work_deadline - verification_reserve,
-                                    planned_call_deadline)
-                events.emit("llm", "started", round=round_number, stage=stage_name,
-                            timeout_s=call_timeout,
-                            verification_reserve_s=verification_reserve,
-                            parent_attempt_id=(f"attempt_{parent_attempt:03d}"
-                                               if parent_attempt is not None else None),
-                            context_manifest=prompt_manifest)
+                budget_deadline = min(work_deadline - verification_reserve,
+                                      planned_call_deadline)
+                call_deadline = work_deadline if self.limits.dynamic_budget else budget_deadline
                 call_started = time.monotonic()
                 actual_timeout = call_deadline - call_started
                 if actual_timeout <= 0:
                     stop = "deadline"
                     break
-                call_max_tokens = self.limits.output_tokens_for(
-                    actual_timeout, prompt_manifest['estimated_input_tokens'])
+                generation_rate = (measured_tokens / measured_seconds if measured_seconds
+                                   else self.limits.decode_tokens_per_s)
+                if self.limits.dynamic_budget and model_calls:
+                    output_seconds = output_reserve / generation_rate
+                    thinking_seconds = (0 if getattr(self.model, 'enable_thinking', None) is False
+                                        else self.limits.min_thinking_budget_tokens / generation_rate)
+                    required_seconds = (self.limits.prefill_allowance_s + output_seconds
+                                        + thinking_seconds + verification_reserve)
+                    # remaining() already excludes the final publication reserve.
+                    if actual_timeout < required_seconds:
+                        stop = 'repair_budget_exhausted'
+                        events.emit('llm', 'skipped', round=round_number, stage=stage_name,
+                                    reason=stop, remaining_s=actual_timeout,
+                                    output_estimate_s=output_seconds,
+                                    verification_reserve_s=verification_reserve,
+                                    required_s=required_seconds)
+                        break
+                estimated_tokens = self.limits.output_tokens_for(
+                    budget_deadline - call_started, prompt_manifest['estimated_input_tokens'],
+                    measured_rate=generation_rate)
+                call_max_tokens = (max(self.limits.model_context_tokens
+                                       - prompt_manifest['estimated_input_tokens'], 0)
+                                   if self.limits.dynamic_budget else estimated_tokens)
                 if call_max_tokens <= 0:
                     stop = 'generation_budget_exhausted'
                     events.emit('llm', 'skipped', round=round_number, stage=stage_name,
@@ -840,12 +914,48 @@ class Runtime:
                                 prefill_allowance_s=self.limits.prefill_allowance_s,
                                 model_context_tokens=self.limits.model_context_tokens)
                     break
-                try:
-                    generation_options = {}
+                if self.limits.dynamic_budget:
+                    thinking_budget = (None if getattr(self.model, 'enable_thinking', None) is False
+                                       else min(max(estimated_tokens - output_reserve, 0), 16384))
+                    if (thinking_budget is not None
+                            and thinking_budget < self.limits.min_thinking_budget_tokens):
+                        stop = 'thinking_budget_insufficient'
+                        events.emit('llm', 'skipped', round=round_number, stage=stage_name,
+                                    reason=stop, thinking_budget=thinking_budget,
+                                    min_thinking_budget_tokens=self.limits.min_thinking_budget_tokens)
+                        break
+                else:
                     thinking_budget = (self.limits.initial_thinking_budget if parent_attempt is None
                                        else self.limits.repair_thinking_budget)
+                if self.limits.dynamic_budget:
+                    prompt_manifest['generation_budget'] = {
+                        'output_reserved_tokens': output_reserve,
+                        'thinking_budget': thinking_budget,
+                        'max_tokens': call_max_tokens,
+                        'timeout_s': actual_timeout,
+                        'estimated_generation_s': max(budget_deadline - call_started, 0),
+                        'estimated_generation_tokens': estimated_tokens,
+                        'decode_tokens_per_s': generation_rate,
+                    }
+                    events.emit('llm_budget', 'allocated', round=round_number,
+                                **prompt_manifest['generation_budget'])
+                events.emit("llm", "started", round=round_number, stage=stage_name,
+                            timeout_s=actual_timeout,
+                            verification_reserve_s=verification_reserve,
+                            parent_attempt_id=(f"attempt_{parent_attempt:03d}"
+                                               if parent_attempt is not None else None),
+                            context_manifest=prompt_manifest)
+                try:
+                    generation_options = {}
                     if thinking_budget is not None:
                         generation_options["thinking_budget"] = thinking_budget
+                    actual_timeout = call_deadline - time.monotonic()
+                    if actual_timeout <= 0:
+                        stop = "deadline"
+                        events.emit('llm', 'skipped', round=round_number, stage=stage_name,
+                                    reason=stop, remaining_s=actual_timeout)
+                        break
+                    model_calls += 1
                     reply = self.model.complete(context, timeout=actual_timeout,
                                                 max_tokens=call_max_tokens,
                                                 **generation_options)
@@ -858,6 +968,12 @@ class Runtime:
                                 context_manifest=prompt_manifest)
                     stop = "model_error"
                     break
+                call_elapsed = time.monotonic() - call_started
+                if (self.limits.dynamic_budget and type(reply.tokens_out) is int
+                        and reply.tokens_out > 0 and call_elapsed > 0):
+                    # Completion usage includes thinking; do not add it twice.
+                    measured_tokens += reply.tokens_out
+                    measured_seconds += call_elapsed
                 measured_context = with_reported_usage(
                     prompt_manifest, tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
                     cached_tokens_in=reply.cached_tokens_in,
@@ -869,7 +985,7 @@ class Runtime:
                             finish_reason=reply.finish_reason,
                             reasoning_tokens=reply.reasoning_tokens,
                             max_tokens=call_max_tokens, timeout_s=actual_timeout,
-                            elapsed_s=time.monotonic() - call_started, stage=stage_name,
+                            elapsed_s=call_elapsed, stage=stage_name,
                             context_manifest=measured_context)
                 archive.write_record(f"calls/{round_number:03d}.json",
                                      {"messages": context, "response": asdict(reply),
@@ -879,22 +995,36 @@ class Runtime:
                                       "skills_enabled": self.skills_enabled,
                                       "stage_skill": stage_skill.identity() if stage_skill else None,
                                       "skill_projection": skill_projection})
-                if reply.finish_reason != "stop":
+                if reply.finish_reason not in ("stop", "length"):
                     stop = "incomplete_generation"
                     break
-                repair_call = parent_attempt is not None
-                try:
-                    extracted = extract_candidate(reply.content)
-                except CandidateResponseError as exc:
+                extracted = extract_candidate(reply.content)
+                if reply.finish_reason == "length" and (extracted.source or extracted.draft):
+                    # Closed module boundaries do not establish that a truncated
+                    # answer contains all required units. Ask for a full answer.
+                    extracted = CandidateExtraction(
+                        "", extracted.response_format, status="partial",
+                        draft=extracted.source or extracted.draft,
+                        reason="The model output was truncated (finish_reason=length); "
+                               "return the complete RTL, including every required module.")
+                extraction_ref = archive.write_record(
+                    f"extractions/{round_number:03d}.json", asdict(extracted))
+                if extracted.status != "complete":
                     duplicate_feedback = None
-                    response_feedback = str(exc)
-                    rejected_response = reply.content
+                    response_feedback = extracted.reason
+                    rtl_draft = extracted.draft
+                    rejected_response = "" if rtl_draft else reply.content
                     events.emit(
                         "extract_rtl", "result", round=round_number, rc=1,
                         stage=stage_name, repair=repair_call,
-                        response_format="invalid", response_chars=len(reply.content),
-                        candidate_chars=None,
+                        response_format=extracted.response_format,
+                        extraction_status=extracted.status, extraction_ref=extraction_ref,
+                        response_chars=len(reply.content), candidate_chars=None,
+                        draft_chars=len(rtl_draft), reason=extracted.reason,
                         rejection=response_feedback)
+                    if reply.finish_reason == "length" and not rtl_draft:
+                        stop = "incomplete_generation"
+                        break
                     if self.model.name == "mock-contract-only":
                         stop = "mock_contract_only"
                         break
@@ -913,11 +1043,14 @@ class Runtime:
             candidate = extracted.source
             response_feedback = ""
             rejected_response = ""
+            rtl_draft = ""
             duplicate_feedback = None
             events.emit(
                 "extract_rtl", "result", round=round_number, rc=0,
                 stage=stage_name, repair=repair_call,
                 response_format=extracted.response_format,
+                extraction_status=extracted.status, extraction_ref=extraction_ref,
+                draft_chars=0, reason=extracted.reason,
                 response_chars=response_chars, candidate_chars=len(candidate))
             digest = hashlib.sha256(candidate.encode()).hexdigest()
             if digest in observed:
@@ -937,6 +1070,7 @@ class Runtime:
                 if not retry_duplicate:
                     stop = "repeated_candidate"
                     break
+                assert parent_record is not None and repair_observation is not None
                 duplicate_feedback = {
                     "parent_attempt_id": parent_record["attempt_id"],
                     "parent_candidate_hash": "sha256:" + parent_record["candidate_hash"],
@@ -956,6 +1090,7 @@ class Runtime:
                      "guidance_ids": guidance_ids}
             repair_record = None
             if parent_attempt is not None:
+                assert repair_observation is not None
                 next_attempt = len(archive.summary["attempts"]) + 1
                 parent_code = archive.attempt_path(parent_attempt).read_bytes().decode("utf-8")
                 source_diff = "".join(difflib.unified_diff(
@@ -999,6 +1134,7 @@ class Runtime:
             if candidate_next != "static_check":
                 raise ValueError(f"Unsupported transition from {code_stage} to {candidate_next}")
             use_stage(candidate_next)
+            static_started = time.monotonic()
             archived_code = archived_source.read_bytes().decode("utf-8")
             (standalone, interface_result, arithmetic_result,
              counter_result) = review_text(
@@ -1046,6 +1182,8 @@ class Runtime:
                 events.result("check_" + check_name, check_result,
                               round=round_number)
             static_next = advance("static_check", observation, round_number)
+            static_elapsed = max(time.monotonic() - static_started, 0)
+            measured_check_elapsed = max(measured_check_elapsed, static_elapsed)
             if static_next not in ("vivado_verification", "error_memory_retrieval", "candidate_repair", "candidate_selection"):
                 raise ValueError(f"Unsupported transition from static_check to {static_next}")
             if static_next != "vivado_verification":
@@ -1087,18 +1225,48 @@ class Runtime:
                 stop = "deadline"
                 break
 
+            diagnostic_deadline = None
+            if diagnostic_only and self.limits.dynamic_budget:
+                code_tokens = (self.token_counter.count_text(candidate) if self.token_counter
+                               else len(candidate.encode("utf-8")))
+                rate = (measured_tokens / measured_seconds if measured_seconds
+                        else self.limits.decode_tokens_per_s)
+                output_seconds = self.limits.reserve_output_tokens(code_tokens) / rate
+                check_seconds = max(self.limits.verification_reserve_s, measured_check_elapsed)
+                thinking_seconds = (0 if getattr(self.model, 'enable_thinking', None) is False
+                                    else self.limits.min_thinking_budget_tokens / rate)
+                repair_reserve = (output_seconds + thinking_seconds
+                                  + self.limits.prefill_allowance_s + check_seconds)
+                required_seconds = INTERFACE_DIAGNOSTIC_ESTIMATE_S + repair_reserve
+                diagnostic_deadline = work_deadline - repair_reserve
+                # Work time already excludes publication; the next model call
+                # will recompute thinking from the time actually left.
+                if remaining() < required_seconds:
+                    stop = "repair_budget_exhausted"
+                    events.emit("interface_diagnostics", "skipped", round=round_number,
+                                reason=stop, remaining_s=remaining(), required_s=required_seconds,
+                                diagnostic_estimate_s=INTERFACE_DIAGNOSTIC_ESTIMATE_S,
+                                output_estimate_s=output_seconds,
+                                thinking_reserve_s=thinking_seconds,
+                                verification_reserve_s=check_seconds)
+                    break
+            elif diagnostic_only:
+                diagnostic_deadline = min(
+                    time.monotonic() + REPAIR_COMPILE_TIMEOUT_CAP_S,
+                    work_deadline - self.limits.repair_verification_reserve_s)
+
             use_stage(static_next)
             persist_state(state)
             allow_latches = "level_sensitive_storage" in problem["retrieval_features"]
             verification_deadline = (min(work_deadline,
                                          time.monotonic() + self.limits.verification_timeout_s)
                                      if self.limits.verification_timeout_s else work_deadline)
+            if diagnostic_deadline is not None:
+                verification_deadline = min(verification_deadline, diagnostic_deadline)
             verification_plan = self._verification_plan(
                 attempt_record=attempt_record, digest=digest, top=top,
                 allow_latches=allow_latches,
-                remaining_s=(min(REPAIR_COMPILE_TIMEOUT_CAP_S,
-                                 max(remaining() - self.limits.repair_verification_reserve_s, 0))
-                             if diagnostic_only else verification_deadline - time.monotonic()),
+                remaining_s=verification_deadline - time.monotonic(),
                 diagnostic_only=diagnostic_only)
             archive.write_record(
                 f"attempts/attempt_{attempt:03d}/verification-plan.json", verification_plan)
@@ -1108,7 +1276,7 @@ class Runtime:
             diagnostic_timeout = None
             if diagnostic_only:
                 diagnostic_timeout = min(verification_plan["total_timeout"],
-                                         remaining() - self.limits.repair_verification_reserve_s)
+                                         verification_deadline - time.monotonic())
                 if diagnostic_timeout <= 0:
                     stop = "static_unknown"
                     break
@@ -1118,10 +1286,11 @@ class Runtime:
             if tool_timeout <= 0:
                 stop = "deadline"
                 break
+            result: ToolResult
             if diagnostic_only:
+                assert diagnostic_timeout is not None and self.interface_diagnoser is not None
                 diagnostic_timeout = min(diagnostic_timeout,
-                                         tool_timeout,
-                                         remaining() - self.limits.repair_verification_reserve_s)
+                                         tool_timeout)
                 if diagnostic_timeout <= 0:
                     stop = "static_unknown"
                     break
@@ -1132,41 +1301,42 @@ class Runtime:
                 # Preserve custom verifiers' default call shape for non-latch tasks.
                 policy = {"allow_latches": True} if allow_latches else {}
                 result = self.verifier(archived_source, top=top, timeout=tool_timeout, **policy)
-                retry_cause = (verification_observation(
-                    attempt_record["attempt_id"], digest, result, source=archived_code)
-                    if result.status == "unavailable" else None)
-                retry_timeout = min(remaining(), verification_deadline - time.monotonic())
-                if (result.status == "unavailable"
-                        and retry_cause["cause"]["owner"] in ("environment", "license")
-                        and not any(issue.get("owner") == "candidate"
-                                    for issue in retry_cause.get("issues", []))
-                        and not any(issue.get("kind") in ("cleanup", "process_termination")
-                                    for issue in retry_cause.get("issues", []))
-                        and not any(stage.get("cleanup_error") for stage in
-                                    result.evidence.get("report", {}).get("stages", []))
-                        and retry_timeout > self.limits.reserve_s):
-                    # One retry of the same source, inside the original verification
-                    # deadline. It neither generates a candidate nor consumes a round.
-                    report_before_retry = result.evidence.get("report")
-                    if report_before_retry:
-                        archive.add_vivado_result(attempt, report_before_retry, before_retry=True)
-                    archive.write_record(
-                        f"attempts/attempt_{attempt:03d}/verification-retry.json",
-                        {"status": result.status, "summary": result.summary,
-                         "cause": retry_cause["cause"]})
-                    events.result("verify_candidate", result, round=round_number,
-                                  environment_retry_pending=True)
+                if result.status == "unavailable":
+                    retry_cause = verification_observation(
+                        attempt_record["attempt_id"], digest, result, source=archived_code)
                     retry_timeout = min(remaining(), verification_deadline - time.monotonic())
-                    if retry_timeout > self.limits.reserve_s:
-                        events.emit("verify_candidate", "started", round=round_number,
-                                    environment_retry=1)
-                        result = self.verifier(
-                            archived_source, top=top, timeout=retry_timeout, **policy)
+                    if (retry_cause["cause"]["owner"] in ("environment", "license")
+                            and not any(issue.get("owner") == "candidate"
+                                        for issue in retry_cause.get("issues", []))
+                            and not any(issue.get("kind") in ("cleanup", "process_termination")
+                                        for issue in retry_cause.get("issues", []))
+                            and not any(stage.get("cleanup_error") for stage in
+                                        result.evidence.get("report", {}).get("stages", []))
+                            and retry_timeout > self.limits.reserve_s):
+                        # One retry of the same source, inside the original verification
+                        # deadline. It neither generates a candidate nor consumes a round.
+                        report_before_retry = result.evidence.get("report")
+                        if report_before_retry:
+                            archive.add_vivado_result(attempt, report_before_retry, before_retry=True)
+                        archive.write_record(
+                            f"attempts/attempt_{attempt:03d}/verification-retry.json",
+                            {"status": result.status, "summary": result.summary,
+                             "cause": retry_cause["cause"]})
+                        events.result("verify_candidate", result, round=round_number,
+                                      environment_retry_pending=True)
+                        retry_timeout = min(remaining(), verification_deadline - time.monotonic())
+                        if retry_timeout > self.limits.reserve_s:
+                            events.emit("verify_candidate", "started", round=round_number,
+                                        environment_retry=1)
+                            result = self.verifier(
+                                archived_source, top=top, timeout=retry_timeout, **policy)
             result, report, verification_ref = self._retain_verification_result(
                 result, verification_plan=verification_plan, attempt=attempt,
                 attempt_record=attempt_record, archive=archive)
             verification_elapsed = time.monotonic() - verification_started
             last_verification_elapsed = max(verification_elapsed, 0)
+            measured_check_elapsed = max(
+                measured_check_elapsed, static_elapsed + last_verification_elapsed)
             vivado_observation = verification_observation(attempt_record["attempt_id"],
                                                           digest, result,
                                                           plan_id=verification_plan["plan_id"],

@@ -1,153 +1,117 @@
-# Project Agent Instructions
+# Fodex Constitution
 
-## Architecture First
+Fodex transforms a natural-language hardware specification into Verilog or
+SystemVerilog. Its purpose is to preserve the specified behavior, use tool
+feedback to improve candidates, and publish a traceable result within the
+configured execution budget.
 
-Before implementation, review the system's main flow, module responsibilities,
-dependency directions, and data ownership. Use the architecture documentation
-and inspect the code to check that they agree. Then explain where the requested
-change belongs, whether an existing capability covers it, and which boundaries
-it affects. A local patch review alone is not a system design review.
+## 1. Fidelity to the Task
 
-Audit previous designs and development decisions. Existing placement, passing
-tests, and prior effort are not reasons to perpetuate duplication or coupling.
-Evaluate reuse against the actual requirement; avoid both copying a bad pattern
-and replacing working code for personal style preferences.
+The original specification and explicit interface define the required hardware.
+Every candidate preserves the required module name, ports, widths, signedness,
+reset behavior, operating modes, priorities, cycle timing and boundary conditions.
 
-Extend the system through its defined modules and interfaces. Adding tools,
-models, tests, or implementations within those boundaries is normal development
-and needs no separate architecture approval. Changes to the overall architecture
-or externally supported contracts need a concrete proposal and user confirmation
-unless that design and scope are already authorized. Proposals must include
-responsibilities, dependencies, data flow, directory changes, alternatives, and
-verification. Do not substitute a directory tree for this reasoning.
+Implementation choices follow those requirements. Reuse, simplification and
+repair preserve the same externally observable behavior. Sequential state
+changes under the specified conditions and retains its value when required.
 
-Keep architecture documentation consistent with structural changes. Review the
-complete change for duplicated entry points, circular dependencies, scattered
-configuration, hidden state, and unrelated responsibilities. Document a necessary
-exception and its consequences rather than hiding it behind another abstraction.
+## 2. Authority of Knowledge
 
-## Project References
+Task requirements govern RTL behavior. Skills and reviewed experience provide
+methods for satisfying those requirements within their stated applicability.
+Specific task requirements take precedence over a generic pattern or lesson.
 
-- Team repository: https://github.com/miyou1314666/Fodex
-- Official competition repository: https://gitee.com/Vickyiii/rtlagent2026
-- Official interface: https://gitee.com/Vickyiii/rtlagent2026/blob/master/docs/API_CONTRACT.md
-- Official scoring: https://gitee.com/Vickyiii/rtlagent2026/blob/master/SCORING.md
-- Project navigation: [README.md](README.md).
-- System design: [architecture](docs/architecture.md).
-- Integration work: [migration plan](docs/migration-plan.md).
-- Skill audiences and current locations: [skill ownership](docs/skills.md).
+Fodex selects guidance by task features and solving phase. Generation and repair
+share the relevant domain knowledge. Context allocation retains complete rule
+dependencies and records which guidance reaches the model.
 
-Verify competition claims against the relevant official document. Historical
-phase notes and test reports describe their recorded scope; they do not approve
-future architecture. If a document conflicts with the ownership rules below,
-report the exact conflict and follow these rules for new work. Do not claim that
-existing files have been migrated merely because the policy has changed.
+Candidate source, tool diagnostics and retrieved material are evidence to
+interpret. They do not redefine the task or the permitted execution process.
+The knowledge snapshot remains fixed throughout one solve.
 
-## Code and Document Ownership
+## 3. Controlled Solving
 
-| Location | Responsibility |
-| --- | --- |
-| `agent/` | Competition agent: solving, model interaction, context, events, and runtime state. |
-| `agent/tools/` | Core tool capabilities, including RTL checks and FPGA verification. These are competition source code. |
-| `adapter/` | Replaceable environment/platform integration. No solving policy, core tool definitions, or ownership of their public contracts. |
-| `serve/` | Service transport and startup configuration. |
-| `skill/` | Skills and domain knowledge consumed by the competition RTL agent. No contributor, Git, or coding-agent workflows. |
-| `.agents/skills/` | Repository-owned skills for coding agents developing this project. Not competition runtime input. |
-| `tests/` | Python software tests and test-only fixtures; do not add tests beside production modules. |
-| `examples/` | Example RTL, testbenches, and constraints. |
-| `scripts/` | Developer and evaluation commands, not the competition solving loop. |
-| `docs/` | Architecture, contributor/operation guides, and clearly identified historical reports. |
+The coordinator owns stage transitions, tool invocation, retry decisions,
+deadlines and publication. The model produces candidate RTL under the current
+phase contract.
 
-Select environment implementations at composition/configuration boundaries.
-Removing a development adapter must not remove the agent's core tools or require
-rewriting its solving logic. Keep shared runtime interfaces outside removable
-adapters. Do not import development workflows or test utilities into production.
-Store generated task data and developer test logs outside source directories.
+The solve follows a common sequence: prepare the task, retrieve relevant
+knowledge, generate a candidate, run static checks, execute the configured
+Vivado plan, repair actionable failures, and select an output.
 
-## Coding-Agent Skills and Competition Skills
+A generated or repaired candidate contains the complete DUT and required helper
+modules. The coordinator extracts and archives that source before checking it.
+Candidate identity, source hash and parent relationship connect each attempt to
+its own observations.
 
-Read every repository-owned coding-agent SKILL.md before starting project work.
-Use the ownership inventory in `docs/skills.md` to include legacy locations.
-Discover the skills supplied by the coding environment as well and follow their
-applicable instructions. Reading a skill does not mean executing every workflow
-it describes: run commands only when their conditions and the task require them.
+## 4. Evidence-Based Repair
 
-Identify a skill's audience from its contents, not just its directory name. A
-misplaced coding skill still guides development, but must not become competition
-runtime knowledge. Git, contributor review, developer regression, and maintenance
-procedures belong to the coding-agent skill set. Runtime prompts and RTL-solving
-knowledge belong to the competition skill set. Do not require coding agents to
-execute the competition agent's workflow merely to edit Python or documentation.
+Repair responds to a candidate-owned, actionable failure while sufficient time
+and attempts remain. It addresses the supported cause, follows the effects of
+changed declarations or logic, and preserves unrelated required behavior.
 
-Maintain routing and references within the affected skill set. Changes to Git
-skills must not require updating a runtime RTL workflow. Check changed links,
-registries, and loaders when moving skills; content hashes alone do not verify
-correct routing. Reusable RTL lessons may be curated for runtime use, but copying
-developer instructions, incident bookkeeping, or local paths is not curation.
+Environment, license and tool-configuration failures retain their own cause and
+status. They do not establish a defect in the RTL. Tests, constraints and
+expected results remain independent of candidate repair.
 
-## Tests and Verification
+Each changed candidate receives fresh checks. Evidence for a parent candidate
+belongs to that parent; a child earns its own verification result.
 
-Organize Python tests under `tests/` by the behavior they verify. Keep fixtures
-under `tests/fixtures/`. Make unit, integration, and end-to-end scope identifiable,
-and separately identify dependencies on real models, Vivado, and operating systems.
-Live dependencies require explicit configuration; ordinary checks must not
-silently call paid APIs or start real tools.
+## 5. Precise Verification Claims
 
-When moving tests, update discovery and compare collected test inventories before
-and after the move. Do not change frameworks merely to relocate files. Use the
-existing runner for tests that have not been migrated; its discovery paths do
-not authorize adding more tests to production directories.
+Verification records identify the candidate, executed stages, outcomes and
+established scope. Static checking, compilation, elaboration, simulation and
+synthesis establish different properties.
 
-Test expected behavior from requirements or independent oracles. Never weaken
-assertions to conceal missing functionality. Run focused checks while iterating
-and the affected integration/regression checks before handoff. Report exact
-commands, failures, and skips. Documentation-only changes need document/link
-checks, not model or Vivado execution.
+A passed configured plan establishes the scope that actually ran. Functional
+correctness requires suitable independent behavioral evidence. A model's
+statement about its output is not a tool result, and a local plan pass is not
+an official competition score.
 
-Separate candidate rejection, environment failure, and software defects. Preserve
-failure evidence, verify fixes, and promote only reusable verified lessons to the
-shared knowledge base. Report test outcomes and incident-audit outcomes separately;
-do not hide failing gates or make unrelated historical incidents into new tasks.
-DUT compilation, model-generated tests, and synthesis do not prove official L2/L3.
+Fodex preserves failed, unavailable, unknown and interrupted outcomes with their
+causes. These distinctions guide the next action and remain visible in the run
+record.
 
-## Rules and Collaboration
+## 6. Bounded Execution
 
-For competition-agent tests, use the model, endpoint, streaming, thinking and
-sampling settings explicitly selected for the experiment. Reuse confirmed
-settings when continuing that experiment; ask once before paid calls if required
-settings remain unspecified. Use the existing OpenAI-compatible client and
-record the actual settings in the experiment configuration. Collect credentials
-through the agreed local method; read the clipboard only after the user confirms
-copying the key. Keep credentials in process memory and never persist them in
-the repository, logs, reports or chat. Reuse the maintained test entry point.
+The configured model, tools, round limits, context capacity and deadlines define
+the operating envelope. The coordinator allocates generation and verification
+work within the remaining budget and reserves time for publication.
 
-When the user asks to invoke the local or competition agent for a test without
-specifying an arm or protocol, default to a controlled `AGENT_SKILLS=off` then
-`AGENT_SKILLS=on` comparison over exactly 30 distinct tasks generated or curated
-and frozen before either arm. Freeze all other inputs and controls, and use the
-official RTL level conversion as the only score: L0=0, L1=0.2, L2=0.7, L3=1.0;
-the task-set score is the mean coefficient over scored tasks and capability is
-`30 * task-set score`. Count pass@1 only; list pass@5 separately when sampled.
-Exclude only official environment/fixture failures from the denominator, and
-leave scores null when hash-bound judge evidence is incomplete. Do not treat the
-Skill-off arm as the official baseline: official gain requires the unchanged
-competition `baseline.py`. Use the repository's `competition-agent-ablation`
-coding skill for the detailed procedure. Reports must show the total score out
-of 30 and every task's separate coefficient score. An explicit user-selected protocol
-overrides this default.
+Budget estimates adapt to the observed run. A new call remains bounded by the
+remaining deadline. When a stop condition is reached, Fodex uses the retained
+candidate inventory to complete selection and publication.
 
-Propose a rule change only for a demonstrated contradiction, obsolete assumption,
-or concrete correctness/maintenance problem. Cite the exact rule and evidence,
-explain the consequence, and propose the smallest correction. Difficulty, personal
-preference, or avoiding required work is not evidence. A proposal does not suspend
-the rule; resolve material conflicts with the user before dependent changes.
+## 7. Traceable Publication
 
-Preserve the official baseline and its isolation from agent tools and skills.
-Do not expose secrets in code, tests, logs, or documents. Preserve unrelated user
-changes. Follow the team's Git contributor skills; development authorization does
-not by itself authorize publishing, destructive Git actions, or messaging others.
+Fodex selects the first candidate that passes its complete configured
+verification plan. If no such candidate exists, the configured unverified
+publication policy determines whether a fallback is eligible.
 
-Keep this file in English and limited to durable project rules. Put temporary
-status, machine setup, investigation results, and task-specific restrictions in
-appropriate task records. Detailed tool commands belong in maintained guides or
-skills, with one authoritative definition rather than repeated conflicting copies.
+An eligible fallback has a passing static observation and no retained failed
+verification verdict. Fallbacks are considered in attempt order and are recorded
+as unverified. When no candidate qualifies, Fodex publishes an empty solution.
+
+The published RTL comes from the selected archived source. Its identity, hash,
+verification scope and solve stop reason accompany the selection record. The
+external result is written to `solution.v`.
+
+## 8. Reviewed Experience
+
+Experience extraction follows publication and preserves the selected result.
+Extracted lessons retain their supporting candidates, observations, applicability
+and limitations as run-local experience candidates.
+
+Review and promotion take place outside the solve. Only reviewed entries enter
+shared runtime knowledge for future solves. A successful check supports its
+recorded scope; broader lessons require corresponding evidence.
+
+## 9. Responsibility Boundaries
+
+Fodex solves from the supplied task, configured runtime knowledge and its own
+candidate checks. Reference answers and independent evaluation fixtures belong
+to evaluation, outside the solving context.
+
+The official baseline uses the shared model and declared inference settings
+through its separate direct-generation path. Fodex's orchestration, tools and
+Skills remain part of the agent path.

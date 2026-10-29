@@ -12,6 +12,7 @@ from agent.tools.rtl import (
 )
 from agent.tools.types import ToolResult
 from agent.verification.rtl import review_semantics
+from tests.prompt_assertions import assert_numbered_source
 
 
 BCD_PROMPT = ('Treat bcd[7:4] and bcd[3:0] as decimal tens and ones. '
@@ -214,7 +215,7 @@ class IndependentSemanticsTests(unittest.TestCase):
         messages = build_messages(BCD_PROMPT, '', source, '', 20000,
                                   repair_response=True, observation=observation).messages
         self.assertIn('BCD-BINARY-INCREMENT', messages[-1]['content'])
-        self.assertIn(source, messages[-1]['content'])
+        assert_numbered_source(self, messages[-1]['content'], source)
 
 
 if __name__ == '__main__':
