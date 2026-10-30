@@ -96,12 +96,13 @@ sys.exit(int(os.environ.get("WORKER_EXIT", "0")))
                                  ("--reasoning-budget", "16384")):
             self.assertEqual(arguments[arguments.index(option) + 1], expected)
         self.assertEqual(configuration["context_per_slot"], 32768)
-        self.assertNotIn("--spec-type", arguments)
+        self.assertEqual(arguments[arguments.index("--spec-type") + 1], "draft-mtp")
+        self.assertEqual(arguments[arguments.index("--spec-draft-n-max") + 1], "3")
         self.assertFalse((self.root / "runtime").exists())
 
     def test_llamacpp_check_preserves_explicit_paths_and_trial_configuration(self):
         weights = self.root / "weights with spaces.gguf"
-        result = self.run_script(ROOT / "serve/llamacpp.sh", "--check", "--parallel", "1",
+        result = self.run_script(ROOT / "serve/llamacpp.sh", "--check", "--parallel", "1", "--mtp-draft", "0",
                                  MODEL=str(weights), MODEL_NAME="trial-model", MAX_LEN="24576",
                                  PORT="8123", LLAMA_SERVER="/opt/custom/llama-server",
                                  FODEX_OPERATOR_PROFILE="stock")
@@ -109,6 +110,8 @@ sys.exit(int(os.environ.get("WORKER_EXIT", "0")))
         configuration = json.loads(result.stdout)
         arguments = configuration["command"]
         self.assertEqual(arguments[0], "/opt/custom/llama-server")
+        self.assertNotIn("--spec-type", arguments)
+        self.assertNotIn("--spec-draft-n-max", arguments)
         for option, expected in (("--model", str(weights)), ("--alias", "trial-model"),
                                  ("--port", "8123"), ("--ctx-size", "24576")):
             self.assertEqual(arguments[arguments.index(option) + 1], expected)

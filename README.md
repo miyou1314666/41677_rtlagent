@@ -46,7 +46,7 @@ Fodex 根据自然语言规格生成 Verilog/SystemVerilog，通过本地模型�
 | 推理后端 | llama.cpp ROCm，OpenAI 兼容接口 |
 | 上下文 | 32768 token，单推理槽 |
 | 思考 | 开启，`medium`，服务默认思考额度上限 16384 token |
-| MTP | 关闭，`mtp_draft=0` |
+| MTP | 开启，`mtp_draft=3` |
 | HIP 算子 | `dense-q4-unroll2`，定尺寸 Q4、展开 2 次；Agent 与 baseline 共用 |
 | Agent 预算 | 单题 900 秒，最多 3 轮，动态分配每轮预算 |
 | FPGA 工具与器件 | Vivado 2026.1，`xczu3eg-sbva484-1-e`，native 后端 |
@@ -73,7 +73,7 @@ python3 -m pip install -r requirements.txt
 源码部署另执行 `python3 -B -m serve.operators.build`，离线装配随仓库提供的已验证 HIP
 优化库；Dockerfile 已包含同一步骤。安装和加载检查见[优化算子说明](serve/operators/README.md)。
 
-也可使用仓库中的构建配方：
+容器重建退路由赛事方在平台内部使用以下构建配方：
 
 ```bash
 docker build -t fodex:submission .
@@ -87,7 +87,9 @@ Dockerfile 使用固定的基础镜像 digest。运行容器时需按平台要�
 export LLM_BACKEND=openai
 export LLM_BASE_URL=http://127.0.0.1:8000/v1
 export MODEL_NAME="$(python3 -c 'import json; print(json.load(open("manifest.json"))["model"]["name"])')"
-export LLAMA_SERVER=/opt/llamacpp/llama-server
+unset LLAMA_SERVER
+export NO_PROXY="127.0.0.1,localhost,::1,${NO_PROXY:-${no_proxy:-}}"
+export no_proxy="$NO_PROXY"
 export FODEX_VIVADO_BACKEND=native
 export AGENT_TMP=/var/tmp/fodex
 export EDA_TMP=/var/tmp/eda

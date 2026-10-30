@@ -1,6 +1,5 @@
-# Reuse the exact platform image supplied for the current cloud instance.
-# Override BASE_IMAGE explicitly when validating a different platform image.
-ARG BASE_IMAGE=10.5.10.12:1808/radeon-cloud-global/fpgachina-rtlhls@sha256:a7cf627e11708e8a6dcd9de689ff934f7b450b79369ebc7bb0217e8b54d81e56
+# Use the official base image for organizer-side reconstruction.
+ARG BASE_IMAGE=fpgachina-rtlhls@sha256:a7cf627e11708e8a6dcd9de689ff934f7b450b79369ebc7bb0217e8b54d81e56
 FROM ${BASE_IMAGE}
 
 USER root
@@ -38,6 +37,8 @@ COPY run.sh run_baseline.sh baseline.py manifest.json REPORT.md ./
 RUN python3 -B -m serve.operators.build
 
 ENV LLM_BACKEND=openai \
+    NO_PROXY=127.0.0.1,localhost,::1 \
+    no_proxy=127.0.0.1,localhost,::1 \
     FODEX_VIVADO_BACKEND=native \
     FODEX_REQUIRED_VIVADO_VERSION=2026.1 \
     FODEX_TARGET_PART=xczu3eg-sbva484-1-e \
@@ -55,5 +56,4 @@ RUN chmod +x run.sh run_baseline.sh serve/start.sh serve/llamacpp.sh serve/run_a
 # The GGUF at manifest.model.local_path must be mounted before startup.
 # Resident processes start only via serve/start.sh, separately from run.sh.
 EXPOSE 7860
-ENTRYPOINT []
 CMD ["/bin/bash"]

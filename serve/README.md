@@ -7,11 +7,8 @@
 
 ## 准备与执行
 
-本版本默认使用 `dense-q4-unroll2` 优化 HIP 库。源码部署时，先在仓库根目录执行
-`python3 -B -m serve.operators.build`；Dockerfile 会在构建阶段完成同一离线安装。
-完整源码、固定产物、校验值和对照说明见[优化算子交付](operators/README.md)。
-Agent 与 baseline 共用这份后端；`start.sh` 会检查实际加载的库，拒绝把已有 stock
-服务当成优化服务复用。若仅做 stock 对照，须对整套服务显式设置 `FODEX_OPERATOR_PROFILE=stock`。
+默认使用 `dense-q4-unroll2`。源码部署先执行 `python3 -B -m serve.operators.build`；
+Dockerfile 已包含此步骤。详见[算子安装说明](operators/README.md)。
 
 需要 Bash、Python 3.11+、curl、`setsid`、`flock`、兼容 GPU 的 llama.cpp/ROCm，
 以及本地 GGUF 权重。项目的 `requirements.txt` 只安装 Agent 软件依赖，不包含 llama.cpp；
@@ -25,7 +22,9 @@ Agent 与 baseline 共用这份后端；`start.sh` 会检查实际加载的库�
 ```sh
 export PATH=/opt/python/bin:$PATH
 export MODEL=/workspace/models/qwen3.8-27b-q4_k_m/Qwen3.8-27B-Q4_K_M.gguf
-export LLAMA_SERVER=/opt/llamacpp/llama-server
+unset LLAMA_SERVER
+export NO_PROXY="127.0.0.1,localhost,::1,${NO_PROXY:-${no_proxy:-}}"
+export no_proxy="$NO_PROXY"
 export AGENT_TMP=/var/tmp EDA_TMP=/var/tmp/eda
 ./serve/llamacpp.sh --check
 ./serve/start.sh
@@ -39,7 +38,7 @@ export AGENT_TMP=/var/tmp EDA_TMP=/var/tmp/eda
 | 环境变量 | 默认值或作用 |
 | --- | --- |
 | `MODEL` | manifest 的 `model.local_path`，必须是已存在、大小匹配的 GGUF 文件 |
-| `LLAMA_SERVER` | `/opt/llamacpp/llama-server` |
+| `LLAMA_SERVER` | 默认不设置，由 manifest 选择已安装的优化 runtime |
 | `FODEX_PYTHON` | `python3`，可改为目标平台的 `/opt/python/bin/python` |
 | `MODEL_NAME` | manifest 的模型名，也是 `/v1/models` 返回的模型标识 |
 | `PORT` | manifest 的推理端口，当前为 `8000` |
@@ -51,7 +50,7 @@ export AGENT_TMP=/var/tmp EDA_TMP=/var/tmp/eda
 
 覆盖模型名、端口或上下文长度时，同步更新 manifest、Agent 的端点与模型变量，
 以及部署文档。`llamacpp.sh` 的 `--context-per-slot`、`--parallel` 和 `--mtp-draft`
-可用于显式试验；正式运行须与 manifest 一致。本地新配置为每槽 32768、单槽、关闭 MTP，
+可用于显式试验；正式运行须与 manifest 一致。当前配置为每槽 32768、单槽、MTP draft=3，
 启动命令的总 `--ctx-size` 为 32768；`--reasoning-budget 16384` 是Agent和官方baseline
 共用服务的默认值，Agent每次请求可通过`reasoning_budget_tokens`分配本轮额度。
 单卡，flash attention开启，f16 KV cache，batch/ubatch均为2048，16个CPU线程。
