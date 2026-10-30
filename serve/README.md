@@ -7,6 +7,9 @@
 
 ## 准备与执行
 
+默认使用 `dense-q4-unroll2`。源码部署先执行 `python3 -B -m serve.operators.build`；
+Dockerfile 已包含此步骤。详见[算子安装说明](operators/README.md)。
+
 需要 Bash、Python 3.11+、curl、`setsid`、`flock`、兼容 GPU 的 llama.cpp/ROCm，
 以及本地 GGUF 权重。项目的 `requirements.txt` 只安装 Agent 软件依赖，不包含 llama.cpp；
 推理栈由目标平台镜像或部署环境提供。
@@ -19,7 +22,9 @@
 ```sh
 export PATH=/opt/python/bin:$PATH
 export MODEL=/workspace/models/qwen3.8-27b-q4_k_m/Qwen3.8-27B-Q4_K_M.gguf
-export LLAMA_SERVER=/opt/llamacpp/llama-server
+unset LLAMA_SERVER
+export NO_PROXY="127.0.0.1,localhost,::1,${NO_PROXY:-${no_proxy:-}}"
+export no_proxy="$NO_PROXY"
 export AGENT_TMP=/var/tmp EDA_TMP=/var/tmp/eda
 ./serve/llamacpp.sh --check
 ./serve/start.sh
@@ -33,7 +38,7 @@ export AGENT_TMP=/var/tmp EDA_TMP=/var/tmp/eda
 | 环境变量 | 默认值或作用 |
 | --- | --- |
 | `MODEL` | manifest 的 `model.local_path`，必须是已存在、大小匹配的 GGUF 文件 |
-| `LLAMA_SERVER` | `/opt/llamacpp/llama-server` |
+| `LLAMA_SERVER` | 默认不设置，由 manifest 选择已安装的优化 runtime |
 | `FODEX_PYTHON` | `python3`，可改为目标平台的 `/opt/python/bin/python` |
 | `MODEL_NAME` | manifest 的模型名，也是 `/v1/models` 返回的模型标识 |
 | `PORT` | manifest 的推理端口，当前为 `8000` |
@@ -45,7 +50,7 @@ export AGENT_TMP=/var/tmp EDA_TMP=/var/tmp/eda
 
 覆盖模型名、端口或上下文长度时，同步更新 manifest、Agent 的端点与模型变量，
 以及部署文档。`llamacpp.sh` 的 `--context-per-slot`、`--parallel` 和 `--mtp-draft`
-可用于显式试验；正式运行须与 manifest 一致。本地新配置为每槽 32768、单槽、关闭 MTP，
+可用于显式试验；正式运行须与 manifest 一致。当前配置为每槽 32768、单槽、MTP draft=3，
 启动命令的总 `--ctx-size` 为 32768；`--reasoning-budget 16384` 是Agent和官方baseline
 共用服务的默认值，Agent每次请求可通过`reasoning_budget_tokens`分配本轮额度。
 单卡，flash attention开启，f16 KV cache，batch/ubatch均为2048，16个CPU线程。
@@ -87,7 +92,7 @@ rocBLAS 库目录。需要调整后端命令时编辑 `llamacpp.py`，不要修�
 先运行 `start.sh`，再从安全设置了 `FPGACHINA_TOKEN` 的同一终端执行：
 
 ```sh
-python3 -B -m serve.api --port 7860
+./serve/run_api.sh start
 ```
 
 服务只绑定 `127.0.0.1`，向平台暴露 7860，不暴露推理端口。所有接口均要求
@@ -124,3 +129,56 @@ HTTP 经根目录 shell 入口启动单题，沿用 `run.sh` 的授权默认值�
 不要将工作根指向源码、NFS 或内存盘。
 
 本地模拟模型、协议及进程回收验证不能替代真实镜像构建、GPU/Vivado 和公网隧道验收。
+
+## 比赛投题部署顺序
+
+1. 在云端同一终端设置 `FPGACHINA_TOKEN`，可从持久盘的环境文件加载。令牌不放进仓库。
+2. 启动共享推理服务，再启动投题 API：
+
+```sh
+export PATH=/opt/python/bin:$PATH
+export AGENT_TMP=/var/tmp/fodex EDA_TMP=/var/tmp/eda
+./serve/start.sh
+./serve/run_api.sh start
+./serve/run_api.sh status
+```
+
+`run_api.sh start` 在后台分离运行，退出 SSH 后仍保持服务；`stop` 停止投题服务，
+`status` 检查当前状态。它使用 `FODEX_PYTHON`（默认 `python3`），可用 `API_PORT`
+或 `--port` 指定端口。API 退出后清理其任务子进程，并在约 1 秒后重新启动 API；
+重新就绪还包括启动检查耗时。任务状态与 nonce 映射不跨重启恢复，不自动重投失败题目。
+开端口前校验现有 Agent 预算与离线 tokenizer，沿用 main 的模型、思考设置和求解逻辑。
+启动与健康检查还通过 llama.cpp `/props` 核对实际权重路径、每槽上下文与并发数。
+
+3. 本地无令牌健康检查应返回 401；带令牌应返回 `ready=true`、`track=rtl`：
+
+```sh
+curl --noproxy '*' -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7860/v1/health
+curl --noproxy '*' -H "Authorization: Bearer $FPGACHINA_TOKEN" http://127.0.0.1:7860/v1/health
+```
+
+4. 确认本地就绪后，再安装并建立平台公网隧道：
+
+```sh
+/var/run/secrets/frp-self-service/install
+env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+    "$HOME/.local/bin/rc-tunnel" expose --port 7860
+"$HOME/.local/bin/rc-tunnel" status
+grep -E '^\s*serverAddr' "$HOME/.local/state/rc-tunnel/frpc.toml"
+```
+
+status 须为 `active`。平台连续约一分钟探测不到本地端口时会收回隧道；
+启动顺序与后台监管用于保持该端口在线。按已收到的平台通知，serverAddr 应为 `rc-tun-cn.anruicloud.com`。
+公网网址以当前 status 的 URL 为准；重新 expose 可能改变网址。只暴露投题端口 7860。
+
+5. 在自己的电脑安全设置同一个令牌和 `PUBLIC_URL`，从外部检查健康，或模拟官方投题：
+
+```sh
+python scripts/submission_smoke.py --base-url "$PUBLIC_URL" --out /path/to/new-health-check
+python scripts/submission_smoke.py --base-url "$PUBLIC_URL" \
+    --task tests/fixtures/submission_smoke --out /path/to/new-posting-check
+```
+
+第二条依次提交 agent 和 baseline，并核对 202、nonce 去重、轮询完成、返回代码与 JSONL
+trace。`interface` 使用空串，接口来自题面。结果由官方轮询 `GET /v1/jobs/<job_id>` 取走。
+该客户端检验投题协议，不给生成代码评定官方功能等级。

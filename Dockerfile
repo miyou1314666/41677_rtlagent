@@ -1,6 +1,5 @@
-# Reuse the exact platform image supplied for the current cloud instance.
-# Override BASE_IMAGE explicitly when validating a different platform image.
-ARG BASE_IMAGE=10.5.10.12:1808/radeon-cloud-global/fpgachina-rtlhls@sha256:a7cf627e11708e8a6dcd9de689ff934f7b450b79369ebc7bb0217e8b54d81e56
+# Use the official base image for organizer-side reconstruction.
+ARG BASE_IMAGE=fpgachina-rtlhls@sha256:a7cf627e11708e8a6dcd9de689ff934f7b450b79369ebc7bb0217e8b54d81e56
 FROM ${BASE_IMAGE}
 
 USER root
@@ -24,7 +23,7 @@ RUN python3 -c 'import os, sys; assert sys.version_info >= (3, 11), "Python >=3.
 
 COPY requirements.txt ./
 RUN python3 -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt \
-    && python3 -c 'import jsonschema, pyslang; assert pyslang.__version__ == "12.0.0"'
+    && python3 -c 'import pyslang; assert pyslang.__version__ == "12.0.0"'
 
 # Competition source and runtime knowledge only; no contributor workflows,
 # developer adapters, tests, historical runs or downloaded model weights.
@@ -34,7 +33,12 @@ COPY serve/ serve/
 COPY model/MODEL.md model/MODEL.md
 COPY run.sh run_baseline.sh baseline.py manifest.json REPORT.md ./
 
+# Install the exact validated HIP artifact offline, without initializing a GPU.
+RUN python3 -B -m serve.operators.build
+
 ENV LLM_BACKEND=openai \
+    NO_PROXY=127.0.0.1,localhost,::1 \
+    no_proxy=127.0.0.1,localhost,::1 \
     FODEX_VIVADO_BACKEND=native \
     FODEX_REQUIRED_VIVADO_VERSION=2026.1 \
     FODEX_TARGET_PART=xczu3eg-sbva484-1-e \
@@ -43,7 +47,7 @@ ENV LLM_BACKEND=openai \
     TMPDIR=/var/tmp/fodex/tmp \
     FODEX_EXPERIENCE_REVIEW_ROOT=/var/tmp/fodex/experience-review
 
-RUN chmod +x run.sh run_baseline.sh serve/start.sh serve/llamacpp.sh \
+RUN chmod +x run.sh run_baseline.sh serve/start.sh serve/llamacpp.sh serve/run_api.sh \
     && mkdir -p "$AGENT_TMP" "$EDA_TMP" "$TMPDIR" "$FODEX_EXPERIENCE_REVIEW_ROOT" \
     && python3 -B -m agent.main --help >/dev/null \
     && python3 -B -m serve.api --help >/dev/null \
@@ -52,5 +56,4 @@ RUN chmod +x run.sh run_baseline.sh serve/start.sh serve/llamacpp.sh \
 # The GGUF at manifest.model.local_path must be mounted before startup.
 # Resident processes start only via serve/start.sh, separately from run.sh.
 EXPOSE 7860
-ENTRYPOINT []
 CMD ["/bin/bash"]

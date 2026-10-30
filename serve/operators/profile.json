@@ -1,0 +1,24 @@
+{
+  "changes": [
+    {
+      "source": "src/ggml-cuda/mmvq.cu",
+      "original_sha256": "d4c70f68ab79d463fd6fd52cac66a62e915858397ba4b2b7f658a7fbf13121f3",
+      "candidate_sha256": "3a2159c2b9d18d3f270dae59f3dd0d56651248eaad7a67f8fd7589c8004a4ba4"
+    },
+    {
+      "source": "src/ggml-cuda/ggml-cuda.cu",
+      "original_sha256": "359ae36ee17b4c64d466960460280c7f9ce410e031fca69e53a7db49d637b91e",
+      "candidate_sha256": "1a8f9a713c3a6c13fccd13f8106828eed6749536a45bd3ea2d4c318522b69e29"
+    }
+  ],
+  "profile": "dense-q4-unroll2",
+  "llama_cpp": "f114f91",
+  "ggml_version": "0.23.0",
+  "source_archive_sha256": "f2de488ad42c4ad91638ec228ba3be9dfc1300ffc4e3932ed6401e0545603da3",
+  "target": "gfx1100",
+  "unroll": 2,
+  "new_batch_fusion": false,
+  "historical_hip_sha256": "64a23479cf8ba7a1dd330f75acf16be3351c766be10fa4d3773d8dd1a3b58267",
+  "prebuilt_archive_sha256": "f1360bc9c0bc09455e81d36b0717ef3910770fb4ea4fbf98b292a425f4005e62",
+  "base_server_sha256": "290708d22f8b495d36b8aedd0afb0cdc081c415548f855e6a950a75dd742ad97"
+}

@@ -4,7 +4,7 @@ FPGA 创新设计大赛 AMD RTL 本地智能体设计赛道参赛方案。
 
 Fodex 根据自然语言规格生成 Verilog/SystemVerilog，通过本地模型、运行时 Skill、静态检查和 Vivado 反馈完成多轮修复，最终输出 `solution.v`。方案面向 Linux、AMD GPU 和本地推理环境，模型生成与工具检查共用单题时间预算。
 
-[设计报告](REPORT.md) · [模型与权重](model/MODEL.md) · [服务部署](serve/README.md) · [运行时 Skill](skill/README.md)
+[设计报告](REPORT.md) · [模型与权重](model/MODEL.md) · [服务部署](serve/README.md) · [优化算子](serve/operators/README.md) · [运行时 Skill](skill/README.md)
 
 ## 工作流程
 
@@ -46,7 +46,8 @@ Fodex 根据自然语言规格生成 Verilog/SystemVerilog，通过本地模型�
 | 推理后端 | llama.cpp ROCm，OpenAI 兼容接口 |
 | 上下文 | 32768 token，单推理槽 |
 | 思考 | 开启，`medium`，服务默认思考额度上限 16384 token |
-| MTP | 关闭，`mtp_draft=0` |
+| MTP | 开启，`mtp_draft=3` |
+| HIP 算子 | `dense-q4-unroll2`，定尺寸 Q4、展开 2 次；Agent 与 baseline 共用 |
 | Agent 预算 | 单题 900 秒，最多 3 轮，动态分配每轮预算 |
 | FPGA 工具与器件 | Vivado 2026.1，`xczu3eg-sbva484-1-e`，native 后端 |
 | 端口 | 本地推理 8000，HTTP 投题 7860 |
@@ -69,7 +70,10 @@ python3 -m pip install -r requirements.txt
 
 按 [MODEL.md](model/MODEL.md) 中的固定 revision 下载 GGUF 权重，放到 manifest 的 `model.local_path`，并用 `sha256sum` 核对 `model.sha256`。推理后端由平台环境提供，`requirements.txt` 不安装 llama.cpp 或 Vivado。
 
-也可使用仓库中的构建配方：
+源码部署另执行 `python3 -B -m serve.operators.build`，离线装配随仓库提供的已验证 HIP
+优化库；Dockerfile 已包含同一步骤。安装和加载检查见[优化算子说明](serve/operators/README.md)。
+
+容器重建退路由赛事方在平台内部使用以下构建配方：
 
 ```bash
 docker build -t fodex:submission .
@@ -83,7 +87,9 @@ Dockerfile 使用固定的基础镜像 digest。运行容器时需按平台要�
 export LLM_BACKEND=openai
 export LLM_BASE_URL=http://127.0.0.1:8000/v1
 export MODEL_NAME="$(python3 -c 'import json; print(json.load(open("manifest.json"))["model"]["name"])')"
-export LLAMA_SERVER=/opt/llamacpp/llama-server
+unset LLAMA_SERVER
+export NO_PROXY="127.0.0.1,localhost,::1,${NO_PROXY:-${no_proxy:-}}"
+export no_proxy="$NO_PROXY"
 export FODEX_VIVADO_BACKEND=native
 export AGENT_TMP=/var/tmp/fodex
 export EDA_TMP=/var/tmp/eda
@@ -164,3 +170,9 @@ python3 -B -m unittest discover -s tests -t . -v
 | `scripts/visualize.py`、`scripts/schematic_export.py` | 导出波形、资源统计及原理图 |
 
 各脚本的参数可通过 `python3 -B -m scripts.<模块名> --help` 查看。评测输出、工具工作目录和审核记录应放在仓库外；详细实验数据与附件位置见 [设计报告](REPORT.md)。
+
+## 比赛 HTTP 收题与结果返回
+
+`serve/api.py` 提供官方 `health / solve / jobs` 三个端点，分别用于就绪检查、异步收题和
+轮询取回结果；Agent 与官方 baseline 共用服务。完整部署顺序、`run_api.sh` 启动、
+rc-tunnel 公网暴露和模拟投题客户端见 [投题部署说明](serve/README.md#比赛投题部署顺序)。

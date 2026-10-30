@@ -14,6 +14,8 @@ import sys
 import sysconfig
 import time
 
+from serve.operators.runtime import configure_environment, select
+
 manifest_path = Path(__file__).resolve().parents[1] / 'manifest.json'
 manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
 serving = manifest['serving']
@@ -43,7 +45,8 @@ runtime = Path(os.environ.get('LLAMA_RUNTIME_DIR',
 model = Path(os.environ.get('MODEL', manifest['model']['local_path']))
 budget = 30_000_000_000
 limit = 32_000_000_000
-command = [os.environ.get('LLAMA_SERVER', '/opt/llamacpp/llama-server'), '--model', str(model),
+server, operator = select(manifest, os.environ)
+command = [server, '--model', str(model),
            '--alias', os.environ.get('MODEL_NAME', manifest['model']['name']),
            '--host', '127.0.0.1', '--port', str(os.environ.get('PORT', serving['port'])),
            '--n-gpu-layers', '999', '--ctx-size', str(args.context_per_slot * args.parallel), '--parallel', str(args.parallel),
@@ -55,7 +58,7 @@ if args.reasoning_budget >= 0:
     command += ['--reasoning-budget', str(args.reasoning_budget)]
 if args.mtp_draft:
     command += ['--spec-type', 'draft-mtp', '--spec-draft-n-max', str(args.mtp_draft)]
-configuration = {'engine': 'llama.cpp ROCm', 'model': str(model),
+configuration = {'engine': 'llama.cpp ROCm', 'operator': operator, 'model': str(model),
                  'gpu_memory_budget_bytes': budget, 'gpu_memory_limit_bytes': limit,
                  'guard_stop_threshold_bytes': budget, 'hardware_partition': False,
                  'guard_sample_interval_seconds': 0.05, 'context_tokens': args.context_per_slot * args.parallel,
@@ -68,6 +71,8 @@ if args.check:
     raise SystemExit(0)
 if not model.is_file() or model.stat().st_size != manifest['model']['size_bytes']:
     raise SystemExit('Local GGUF is missing or has the wrong size; verify MODEL against manifest.json')
+server, operator = select(manifest, os.environ, validate=True)
+configuration['operator'] = operator
 if not Path(command[0]).is_file():
     raise SystemExit('llama-server not found; set LLAMA_SERVER to the installed executable')
 devices = list(Path('/dev/dri').glob('renderD*'))
@@ -92,9 +97,10 @@ libraries = [f'{sp}/_rocm_sdk_devel/lib', f'{sp}/_rocm_sdk_core/lib',
              f'{sp}/_rocm_sdk_core/lib/rocm_sysdeps/lib', env.get('LD_LIBRARY_PATH', '')]
 env['LD_LIBRARY_PATH'] = ':'.join(filter(None, libraries))
 env['ROCBLAS_TENSILE_LIBPATH'] = os.environ.get(
-    'ROCBLAS_TENSILE_LIBPATH', str(Path(command[0]).parent / 'rocblas/library'))
+    'ROCBLAS_TENSILE_LIBPATH', '/opt/llamacpp/rocblas/library')
 env['HIP_VISIBLE_DEVICES'] = '0'
 env['OMP_NUM_THREADS'] = str(args.threads)
+configure_environment(env, operator)
 # Reduce the free memory reported by HIP. This helps capacity planning, but is
 # not a hard allocator limit; the guard below independently monitors card usage.
 env['HIP_HIDDEN_FREE_MEM'] = str(max(0, math.ceil((total - budget) / 1024**2)))

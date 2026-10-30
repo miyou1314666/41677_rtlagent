@@ -6,7 +6,7 @@
     "source": "https://modelscope.cn/models/bartowski/Qwen3.8-27B-GGUF",
     "revision": "7120fc91645ec34a0a308f43bf270f78774545e0",
     "quantization": "GGUF Q4_K_M",
-    "measured_vram_gb": 22.479245312,
+    "measured_vram_gb": 21.674508288,
     "local_path": "/workspace/models/qwen3.8-27b-q4_k_m/Qwen3.8-27B-Q4_K_M.gguf",
     "size_bytes": 17442399968,
     "sha256": "880a52af8317974f7b4b064a6bc29ff49e188b91aa218e08eea3078b6b1cc673",
@@ -19,7 +19,11 @@
     "max_output_tokens": 20480,
     "tokenizer": {
       "path": "agent/models/tokenizers/qwen38",
-      "models": ["Qwen3.8-27B-Q4_K_M", "qwen3.8-27b", "Qwen/Qwen3.8-27B"]
+      "models": [
+        "Qwen3.8-27B-Q4_K_M",
+        "qwen3.8-27b",
+        "Qwen/Qwen3.8-27B"
+      ]
     },
     "rope_scaling": null
   },
@@ -38,8 +42,9 @@
     "port": 8000,
     "llama_cpp": {
       "parallel": 1,
-      "mtp_draft": 0,
-      "reasoning_budget_tokens": 16384
+      "mtp_draft": 3,
+      "reasoning_budget_tokens": 16384,
+      "operator_profile": "dense-q4-unroll2"
     }
   },
   "endpoints": {

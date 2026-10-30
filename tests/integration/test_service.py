@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import shlex
 import signal
 import subprocess
 import sys
@@ -678,8 +679,10 @@ class ManagedServiceEndToEndTests(unittest.TestCase):
 
     def test_agent_and_baseline_workers_use_the_same_local_model_without_vivado(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from agent.config import load_manifest
 
         model_requests = []
+        model_name = load_manifest()["model"]["name"]
         rtl = "module TopModule(input a, output y); assign y = a; endmodule\n"
 
         class ModelHandler(BaseHTTPRequestHandler):
@@ -695,18 +698,40 @@ class ManagedServiceEndToEndTests(unittest.TestCase):
                 self.wfile.write(content)
 
             def do_GET(self):
+                if self.path == "/props":
+                    manifest = load_manifest()
+                    self._respond(200, {
+                        "model_path": manifest["model"]["local_path"], "model_alias": model_name,
+                        "total_slots": manifest["serving"]["llama_cpp"]["parallel"],
+                        "default_generation_settings": {"n_ctx": manifest["context"]["max_model_len"]},
+                    })
+                    return
                 if self.path != "/v1/models":
                     self._respond(404, {"error": "not found"})
                     return
                 model_requests.append(("GET", self.path, self.headers.get("Authorization"), None))
-                self._respond(200, {"data": [{"id": MODEL}]})
+                self._respond(200, {"data": [{"id": model_name}]})
 
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", "0"))
                 payload = json.loads(self.rfile.read(length))
                 model_requests.append(("POST", self.path, self.headers.get("Authorization"), payload))
                 content = rtl
-                self._respond(200, {"model": MODEL,
+                if payload.get("stream"):
+                    chunks = [
+                        {"choices": [{"delta": {"content": content}, "finish_reason": None}]},
+                        {"choices": [{"delta": {}, "finish_reason": "stop"}],
+                         "usage": {"prompt_tokens": 10, "completion_tokens": 20}},
+                    ]
+                    raw = ("".join("data: " + json.dumps(chunk) + "\n\n" for chunk in chunks)
+                           + "data: [DONE]\n\n").encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+                self._respond(200, {"model": model_name,
                                     "choices": [{"message": {"content": content},
                                                  "finish_reason": "stop"}],
                                     "usage": {"prompt_tokens": 10, "completion_tokens": 20}})
@@ -715,6 +740,11 @@ class ManagedServiceEndToEndTests(unittest.TestCase):
             root = Path(folder)
             empty_path = root / "empty-path"
             empty_path.mkdir()
+            # run.sh must use this test's interpreter and its declared dependencies,
+            # while the restricted search path continues to hide real EDA tools.
+            python_wrapper = empty_path / "python3"
+            python_wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + ' "$@"\n')
+            python_wrapper.chmod(0o755)
             model_server = ThreadingHTTPServer(("127.0.0.1", 0), ModelHandler)
             model_thread = threading.Thread(target=model_server.serve_forever, daemon=True)
             model_thread.start()
@@ -730,15 +760,22 @@ class ManagedServiceEndToEndTests(unittest.TestCase):
                 # Shell entry points require coreutils; no Vivado directories are exposed.
                 "PATH": str(empty_path) + os.pathsep + "/usr/bin:/bin",
                 "LLM_BASE_URL": base_url,
-                "MODEL_NAME": MODEL,
+                "MODEL_NAME": model_name,
                 "AGENT_MAX_ROUNDS": "1",
                 "AGENT_DEADLINE_S": "30",
                 "AGENT_RESERVE_S": "1",
+                # This fake model returns a tiny RTL immediately; preserve the
+                # deployed dynamic/streaming modes within this short fixture.
+                "AGENT_INITIAL_OUTPUT_TOKENS": "128",
+                "AGENT_VERIFICATION_RESERVE_S": "1",
+                "AGENT_REPAIR_VERIFICATION_RESERVE_S": "1",
+                "AGENT_DECODE_TOKENS_PER_S": "200",
                 "AGENT_ALLOW_UNVERIFIED": "1",
+                "FODEX_VIVADO_ROOT": str(root / "unavailable-vivado"),
                 "FODEX_EXPERIENCE_REVIEW_ROOT": str(root / "experience-review"),
             }
             token = "http-e2e-service-token"
-            config = ServiceConfig(root / "work", MODEL, token, environment,
+            config = ServiceConfig(root / "work", model_name, token, environment,
                                    max_deadline_s=60)
             service = SolveService(config)
             server = create_server(config, service, port=0)
@@ -828,6 +865,8 @@ class ManagedServiceEndToEndTests(unittest.TestCase):
             self.assertTrue(all(request[2] is None for request in completion_requests))
             self.assertEqual(sum(request[1] == "/v1/chat/completions"
                                  for request in completion_requests), 2)
+            self.assertTrue(completion_requests[0][3]["stream"])
+            self.assertGreater(completion_requests[0][3]["reasoning_budget_tokens"], 0)
             baseline_payload = completion_requests[-1][3]
             self.assertTrue(all(request[3]["chat_template_kwargs"]["enable_thinking"]
                                 for request in completion_requests))
