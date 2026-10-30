@@ -156,7 +156,7 @@ Fodex 将题面输入、模型生成、工具检查与候选提交串联为完�
 
 ### 3.4 推理栈
 
-推理栈结构见图 [6](#ref-fig-inference_stack)，实际运行配置见表 [5](#ref-tab-inference_configuration)。
+推理栈结构见图 [6](#ref-fig-inference_stack)，最终部署配置见表 [5](#ref-tab-inference_configuration)。历史实验使用的配置在附录 [D.2](#ref-app-inference_runtime)中单独记录。
 
 ![](figure/model_selection/inference_stack.png)
 
@@ -172,8 +172,9 @@ Fodex 将题面输入、模型生成、工具检查与候选提交串联为完�
 | --- | --- |
 | 推理后端 | llama.cpp ROCm，GGUF Q4_K_M |
 | 版本 | `0.4.0-dev f114f91` |
-| 关键启动参数 | 上下文 32768；f16 KV；Flash Attention；思考上限 16384；MTP=2 |
-| 并发策略 | 模型请求串行、单推理槽；Vivado 判题可与下一题生成重叠 |
+| 关键启动参数 | 上下文 32768；f16 KV；Flash Attention；思考上限 16384；MTP=3 |
+| 优化算子 | `dense-q4-unroll2`，循环展开2次，新增多token FFN融合关闭；Agent与官方baseline共用 |
+| 并发策略 | 模型请求串行、单推理槽；题内工具检查由Agent协调，独立评测的Vivado判题不属于在线求解流程 |
 
 团队选择 llama.cpp ROCm，主要考虑现有 GGUF Q4_K_M 权重的部署可行性，以及与动态预算机制的衔接。该组合已在 AMD GPU 上完成实际运行，可在所设显存预算内提供32768 token 上下文，并支持请求级思考额度、流式输出和 MTP，满足 Fodex 多轮生成与反馈修复的需求。完整运行配置见附录 [D.2](#ref-app-inference_runtime)。
 
@@ -1053,11 +1054,25 @@ All ports are unsigned bit vectors unless explicitly stated otherwise.
 
 <a id="ref-app-inference_runtime"></a>
 
-本节记录 GGUF 部署的实际运行配置，对应正文第3.4节。本轮 Agent 源码固定为`11f599adbeea195ac8470fedcddccfe37989da4a`，服务版本为`0.4.0-dev f114f91`。
+本节区分最终部署配置与历史实验的实际运行配置。最终部署配置以合并PR #54的代码提交`c3189ffb076bd9a8125220b1b0840529b74ebd6b`中的`manifest.json`、`serve/llamacpp.py`及`model/MODEL.md`为准；该提交标识配置来源，不表示本报告后续文档提交的哈希。
+
+| 最终部署项目 | 配置 |
+| --- | --- |
+| 权重与后端 | 原版Qwen3.8-27B，GGUF Q4_K_M；llama.cpp ROCm `f114f91` |
+| 上下文与并发 | 32768 token，单推理槽 |
+| MTP | `--spec-type draft-mtp --spec-draft-n-max 3` |
+| 优化算子 | `dense-q4-unroll2`，循环展开2次，新增多token FFN融合关闭；Agent与官方baseline共用 |
+| 算子库SHA-256 | `64a23479cf8ba7a1dd330f75acf16be3351c766be10fa4d3773d8dd1a3b58267` |
+| 思考设置 | 开启，`reasoning_effort=medium`；共用服务默认思考预算16384 token |
+| Agent预算 | 动态预算默认开启，逐轮发送`reasoning_budget_tokens`，思考额度最高16384 token；总生成额度使用剩余上下文容量 |
+
+最终配置的安装与启动步骤见[服务说明](serve/README.md)及[算子说明](serve/operators/README.md)。下述MTP=2批次的成绩、耗时和显存测量仍归属于其历史配置，不作为最终MTP=3与优化算子组合的实测结果。
+
+**历史实验配置：**以下记录对应Agent源码`11f599adbeea195ac8470fedcddccfe37989da4a`，服务版本为`0.4.0-dev f114f91`。
 
 <a id="ref-tab-inference_full_configuration"></a>
 
-表 15：推理服务完整运行配置
+表 15：历史实验的推理服务完整运行配置
 
 |  |  |
 | --- | --- |
@@ -1071,7 +1086,7 @@ All ports are unsigned bit vectors unless explicitly stated otherwise.
 | 服务与模型 | 服务绑定`127.0.0.1:8000`，模型文件见第3.1节，哈希见附录 [D.3](#ref-app-model_checksums) |
 | 并发策略 | 单GPU、单模型服务、一个推理槽；串行发题，MTP最多草拟2个token。独立Vivado判题使用一个worker，可与下一题的模型生成重叠；不增加模型请求并发 |
 
-**完整启动参数：**
+**历史实验的完整启动参数：**
 
 > –ctx-size 32768 –parallel 1 –n-gpu-layers 999
 >
@@ -1083,7 +1098,7 @@ All ports are unsigned bit vectors unless explicitly stated otherwise.
 >
 > –spec-type draft-mtp –spec-draft-n-max 2
 
-服务绑定`127.0.0.1:8000`，通过本地 OpenAI 兼容 Chat Completions 接口供 Agent 与官方 baseline 共用。仓库 manifest 的 MTP 默认值为0，本轮通过启动参数显式设为2，复现采用上述实际配置。模型文件及 SHA-256 见附录 [D.3](#ref-app-model_checksums)。
+服务绑定`127.0.0.1:8000`，通过本地 OpenAI 兼容 Chat Completions 接口供 Agent 与官方 baseline 共用。该历史批次通过启动参数显式将MTP设为2，复现该批次时采用上述实际配置；当前最终部署的manifest默认值为3。模型文件及 SHA-256 见附录 [D.3](#ref-app-model_checksums)。
 
 <a id="ref-tab-inference_requests"></a>
 
@@ -1099,7 +1114,7 @@ Agent 请求中不额外发送`top_k`和`min_p`。`medium`表示思考强度，�
 
 **显存监管：**以50 ms 间隔读取分配卡总显存，停止阈值为30,000,000,000字节，目标上限为32,000,000,000字节，采用用户态采样保护。已完成测试的峰值见第3.1节，完整题集峰值随对应测试记录更新。
 
-**运行环境：**部署评测使用 llama.cpp ROCm、GGUF Q4_K_M 和 MTP draft=2；训练与微调验证使用 PyTorch ROCm、Transformers/PEFT 和 NF4 基座，验证时关闭 MTP。两种环境的结果分别记录。
+**历史实验运行环境：**上述部署评测使用 llama.cpp ROCm、GGUF Q4_K_M 和 MTP draft=2；训练与微调验证使用 PyTorch ROCm、Transformers/PEFT 和 NF4 基座，验证时关闭 MTP。两种环境的结果分别记录，均不因最终部署改用MTP draft=3而变更。
 
 ### D.3 版本及校验信息
 
