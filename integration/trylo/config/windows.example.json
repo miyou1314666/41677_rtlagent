@@ -1,0 +1,15 @@
+{
+  "backend": "windows",
+  "auto_setup": true,
+  "fodex_root": "../../..",
+  "runtime_root": "${LOCALAPPDATA}/FodexTrylo/runtime",
+  "results_root": "${LOCALAPPDATA}/FodexTrylo/results",
+  "vivado_root": "${FODEX_VIVADO_ROOT}",
+  "environment": {
+    "LLM_BASE_URL": "https://api.example.com/v1",
+    "MODEL_NAME": "REPLACE_WITH_YOUR_MODEL",
+    "LLM_STREAM": "1",
+    "LLM_ENABLE_THINKING": "1",
+    "AGENT_SKILLS": "on"
+  }
+}

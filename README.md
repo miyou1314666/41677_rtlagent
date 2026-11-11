@@ -1,178 +1,35 @@
-# Fodex
+# Fodex + Trylo 演示
 
-FPGA 创新设计大赛 AMD RTL 本地智能体设计赛道参赛方案。
+## 待完善事项
 
-Fodex 根据自然语言规格生成 Verilog/SystemVerilog，通过本地模型、运行时 Skill、静态检查和 Vivado 反馈完成多轮修复，最终输出 `solution.v`。方案面向 Linux、AMD GPU 和本地推理环境，模型生成与工具检查共用单题时间预算。
+- 中文口语提问尚未实际验收，例如“帮我设计一个二选一多路选择器”，需要队友继续测试调用是否正常。
+- 需求缺少位宽、复位或时序信息时，Trylo 的必要追问和补充需求交接规则还需完善。
 
-[设计报告](REPORT.md) · [模型与权重](model/MODEL.md) · [服务部署](serve/README.md) · [优化算子](serve/operators/README.md) · [运行时 Skill](skill/README.md)
+## 已解决事项
 
-## 工作流程
+- 比赛格式题目已跑通：Trylo 调用 Fodex，返回 RTL 和验证结果。
+- 服务未启动时弹出配置窗口，启动后继续原题，窗口自动关闭。
+- 工具路径自动识别，可在“高级设置”修改；后台服务黑框已修复。
+- 已补充新任务使用唯一标识的规则，避免固定名称撞名。
 
-![Fodex 总体架构与运行流程](figure/architecture/fodex_architecture.png)
+## 演示步骤
 
-1. 读取题面及模块接口，识别任务特征，选择相关 Skill 和已审核经验。
-2. 结合剩余时间、上下文容量和代码输出预留，分配模型生成与思考预算。
-3. 提取并归档候选 RTL，进行 Slang 静态检查、接口检查及 Vivado 验证。
-4. 将工具诊断、对应源码和修复指导组织为下一轮上下文；在预算内修复并重新检查。
-5. 根据候选及其检查记录选择结果，输出代码并保留运行记录。
+### 1. 首次配置
 
-主要设计包括动态预算、按任务结构加载的分层 Skill、诊断与源码关联、多轮候选保留，以及求解结束后的经验提取与独立审核。工具检查结果用于候选判断和修复，功能正确性由独立测试验证。完整设计、实验记录和失败分析见 [REPORT.md](REPORT.md)。
+准备 Windows Python 3.11–3.13（含 Tcl/Tk）、Vivado 和 Trylo Desktop。
 
-## 仓库结构
+1. 双击根目录 [Start-Fodex-Trylo.vbs](Start-Fodex-Trylo.vbs)。
+2. 在“高级设置”确认自动识别的工具路径，填写 Fodex 模型 API 地址、模型名和兼容方式；找不到路径时手动选择。
+3. 输入 Fodex API 密钥，点击“启动 Fodex”。首次配置可能联网安装依赖，启动成功后窗口自动关闭。
+4. 在 Trylo 打开本工作区，新建 Code 会话或重新连接 MCP。
 
-| 路径 | 用途 |
-| --- | --- |
-| `agent/` | 求解控制流、模型交互、上下文、核心检查工具及运行归档 |
-| `skill/` | 比赛智能体读取的工作流、领域知识和已审核经验 |
-| `serve/` | 本地推理服务启动、显存监管与 HTTP 投题接口 |
-| `model/MODEL.md` | 模型来源、固定版本、权重校验及推理配置说明 |
-| `scripts/` | 批量评测、独立评分、图形导出及经验维护工具 |
-| `tests/` | 软件测试及 `fixtures/` 测试资料 |
-| `figure/` | 设计报告与本说明使用的图片 |
-| `manifest.json` | 模型、推理服务及 Agent 的启动配置 |
-| `run.sh` | 单题 Agent 入口 |
-| `run_baseline.sh`、`baseline.py` | 赛事方提供的原始基线入口与实现 |
-| `Dockerfile` | 比赛运行镜像的构建配方 |
+Trylo 自己的模型 API 在 Desktop 设置中配置；Fodex 的模型 API 在上述窗口配置。
 
-模型权重、令牌和运行产物在仓库外准备或保存。报告图片使用相对路径，提交时需保留 `figure/`。
+### 2. 在 Trylo 中发题
 
-## 当前配置
+1. 打开 Trylo Desktop，选择本工作区。
+2. 在 Code 对话中直接输入电路需求。
+3. Trylo 按工作区规则调用 Fodex；若服务未启动，弹窗后输入密钥并启动，原题会自动继续。
+4. 等待 Trylo 返回 RTL 代码、验证状态和结果目录，然后可以继续提下一道需求。
 
-启动配置以 [manifest.json](manifest.json) 为准，权重来源和校验信息见 [MODEL.md](model/MODEL.md)。当前仓库默认值如下：
-
-| 项目 | 默认配置 |
-| --- | --- |
-| 模型 | `Qwen3.8-27B-Q4_K_M`，当前使用原始模型的量化权重 |
-| 推理后端 | llama.cpp ROCm，OpenAI 兼容接口 |
-| 上下文 | 32768 token，单推理槽 |
-| 思考 | 开启，`medium`，服务默认思考额度上限 16384 token |
-| MTP | 开启，`mtp_draft=3` |
-| HIP 算子 | `dense-q4-unroll2`，定尺寸 Q4、展开 2 次；Agent 与 baseline 共用 |
-| Agent 预算 | 单题 900 秒，最多 3 轮，动态分配每轮预算 |
-| FPGA 工具与器件 | Vivado 2026.1，`xczu3eg-sbva484-1-e`，native 后端 |
-| 端口 | 本地推理 8000，HTTP 投题 7860 |
-
-报告中的历史实验可能使用不同配置。若切换为微调权重，应同步更新 manifest 与模型说明中的来源、revision、模型名、路径、大小和 SHA-256，并重新验证推理配置与显存占用。Agent 与官方 baseline 共用相同模型和思考声明，基线文件保持原样。
-
-## 部署与启动
-
-以下命令在已配置 AMD GPU、ROCm、llama.cpp 和 Vivado 的 Linux 比赛环境中，从仓库根目录执行。Python 版本需为 3.11 或以上。
-
-### 1. 准备依赖与权重
-
-部署准备阶段安装软件依赖；正式运行前完成下载：
-
-```bash
-export PATH="/opt/python/bin:$PATH"
-export FODEX_PYTHON="/opt/python/bin/python"
-python3 -m pip install -r requirements.txt
-```
-
-按 [MODEL.md](model/MODEL.md) 中的固定 revision 下载 GGUF 权重，放到 manifest 的 `model.local_path`，并用 `sha256sum` 核对 `model.sha256`。推理后端由平台环境提供，`requirements.txt` 不安装 llama.cpp 或 Vivado。
-
-源码部署另执行 `python3 -B -m serve.operators.build`，离线装配随仓库提供的已验证 HIP
-优化库；Dockerfile 已包含同一步骤。安装和加载检查见[优化算子说明](serve/operators/README.md)。
-
-容器重建退路由赛事方在平台内部使用以下构建配方：
-
-```bash
-docker build -t fodex:submission .
-```
-
-Dockerfile 使用固定的基础镜像 digest。运行容器时需按平台要求提供 GPU 设备和授权，将权重只读挂载到 manifest 指定位置，并为工作目录提供可写本地磁盘。镜像只包含比赛运行文件，软件测试和评测脚本在完整仓库中执行。
-
-### 2. 配置运行目录与本地模型端点
-
-```bash
-export LLM_BACKEND=openai
-export LLM_BASE_URL=http://127.0.0.1:8000/v1
-export MODEL_NAME="$(python3 -c 'import json; print(json.load(open("manifest.json"))["model"]["name"])')"
-unset LLAMA_SERVER
-export NO_PROXY="127.0.0.1,localhost,::1,${NO_PROXY:-${no_proxy:-}}"
-export no_proxy="$NO_PROXY"
-export FODEX_VIVADO_BACKEND=native
-export AGENT_TMP=/var/tmp/fodex
-export EDA_TMP=/var/tmp/eda
-export TMPDIR="$AGENT_TMP/tmp"
-export FODEX_EXPERIENCE_REVIEW_ROOT="$AGENT_TMP/experience-review"
-export PYTHONDONTWRITEBYTECODE=1
-mkdir -p "$AGENT_TMP" "$EDA_TMP" "$TMPDIR" "$FODEX_EXPERIENCE_REVIEW_ROOT"
-
-export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-2100@vivado-lic.fpgachina.svc.cluster.local}"
-export FLEXLM_TIMEOUT="${FLEXLM_TIMEOUT:-300000000}"
-```
-
-平台应提供 `XILINX_VIVADO`；自定义安装位置时设置 `FODEX_VIVADO_ROOT`。授权地址需在目标平台可达。模型端点、模型名及思考设置应与 manifest 一致。
-
-### 3. 启动推理服务
-
-```bash
-./serve/llamacpp.sh --check
-./serve/start.sh
-```
-
-`--check` 显示将使用的配置；`start.sh` 启动常驻推理进程并等待模型就绪。HTTP 投题服务在下一步单独启动。日志、显存监管和参数说明见 [serve/README.md](serve/README.md)。
-
-### 4. 启动 HTTP 投题服务
-
-在同一终端中安全设置赛事方令牌并启动服务：
-
-```bash
-read -rsp '请输入投题令牌: ' FPGACHINA_TOKEN
-printf '\n'
-export FPGACHINA_TOKEN
-python3 -B -m serve.api --port 7860
-```
-
-服务绑定 `127.0.0.1:7860`。使用平台的 `rc-tunnel` 暴露投题端口；令牌通过环境变量传入，不写入仓库。可在另一个已设置相同令牌的终端检查健康状态：
-
-```bash
-curl --noproxy '*' -fsS \
-  -H "Authorization: Bearer ${FPGACHINA_TOKEN}" \
-  http://127.0.0.1:7860/v1/health
-```
-
-| 接口 | 用途 |
-| --- | --- |
-| `GET /v1/health` | 检查模型、工具和显存是否满足就绪条件 |
-| `POST /v1/solve` | 提交任务，返回任务编号 |
-| `GET /v1/jobs/<job_id>` | 查询状态及完成后的代码、轨迹和耗时 |
-
-## 单题运行
-
-任务目录至少包含 `prompt.txt`，模块接口可放在 `interface.txt`。先启动本地推理服务，再运行；下面的任务路径替换为实际题目目录：
-
-```bash
-./run.sh /workspace/tasks/example_task /var/tmp/fodex/outputs/agent_example
-./run_baseline.sh /workspace/tasks/example_task /var/tmp/fodex/outputs/baseline_example
-```
-
-输出目录包含 `solution.v` 和 `trace.jsonl`。Agent 还会保存候选、检查结果与求解记录；baseline 使用相同本地模型进行一次直接生成。
-
-## 软件检查与评测工具
-
-普通软件检查在完整仓库根目录执行：
-
-```bash
-python3 -B scripts/check_docs_links.py
-python3 -B scripts/check_boundaries.py
-python3 -B -m unittest discover -s tests -t . -v
-```
-
-依赖真实模型、Vivado 或特定操作系统的测试有单独的启用条件；普通软件检查使用模拟依赖，并按条件跳过真实工具测试。实际部署需在目标平台验证模型启动、Vivado、Agent 与 baseline 单题运行，以及 HTTP 投题流程。
-
-| 工具 | 用途 |
-| --- | --- |
-| `scripts/batch_eval.py` | 批量调用单题入口，汇总结果与运行记录 |
-| `scripts/ablation_judge.py` | 使用独立参考与测试台对候选评分 |
-| `scripts/ablation_vivado_recovery.py` | 为已有候选补充缺失的 Vivado 检查证据 |
-| `scripts/experience_candidates.py`、`scripts/experience_catalog.py` | 收集、审核后发布和维护经验 |
-| `scripts/visualize.py`、`scripts/schematic_export.py` | 导出波形、资源统计及原理图 |
-
-各脚本的参数可通过 `python3 -B -m scripts.<模块名> --help` 查看。评测输出、工具工作目录和审核记录应放在仓库外；详细实验数据与附件位置见 [设计报告](REPORT.md)。
-
-## 比赛 HTTP 收题与结果返回
-
-`serve/api.py` 提供官方 `health / solve / jobs` 三个端点，分别用于就绪检查、异步收题和
-轮询取回结果；Agent 与官方 baseline 共用服务。完整部署顺序、`run_api.sh` 启动、
-rc-tunnel 公网暴露和模拟投题客户端见 [投题部署说明](serve/README.md#比赛投题部署顺序)。
+普通聊天不会触发配置；调用 Fodex 且服务未启动时才会弹窗，不以比赛格式作为触发条件。

@@ -1,3 +1,40 @@
+# Trylo Workspace Routing
+
+These workspace instructions apply to Trylo and other coding assistants using
+this demonstration copy. The Fodex engine owns RTL solving; the assistant owns
+delegation and presenting its returned result.
+
+- For a hardware specification, truth table, or request to generate, repair or
+  verify Verilog/SystemVerilog, delegate to Fodex before attempting RTL work.
+  The user does not need to mention Fodex or provide a special trigger phrase.
+- Discover the configured `fodex` server with `mcp_search_tools` when its tools
+  are not already available. Use the discovered tool definitions and invocation
+  mechanism (`mcp_call_tool` when required) to call `fodex_submit`.
+- Pass the complete original user requirement verbatim as `prompt`, including
+  any supplied interface and constraints. Do not summarize or invent an
+  interface. Generate a fresh UUID-style nonce for each new user request or
+  changed task revision, including repeated questions in a new conversation.
+  Do not use reusable names such as `topmodule-one-v1` or a task title as nonce.
+  Keep that nonce unchanged for retries of the same submission. Once a job ID
+  is returned, query that job instead of submitting again. If an explicit nonce
+  conflict rejects admission, generate a fresh nonce for this request; do not
+  attach it to the older task or disable collision checks.
+- Poll `fodex_status` with the returned job ID until terminal. `awaiting_setup`
+  means the local setup window needs the user's input; keep the original task
+  and continue querying it. Do not submit a replacement or write RTL while
+  waiting. Cancellation ends that request without a fallback implementation.
+- Present the complete returned `solution` unchanged in a Verilog code block,
+  with its result directory and actual verification status. Completion alone
+  does not prove functional correctness.
+- If discovery or invocation fails, report the specific tool failure. Do not
+  silently generate RTL yourself, substitute another simulator, or claim that
+  Fodex ran. Ordinary chat does not require a Fodex call.
+- Requests to maintain the Fodex connector, Python implementation, configuration
+  or documentation remain development work; they are not RTL solve requests.
+
+The constitution below describes the Fodex engine, not an instruction for Trylo
+to reimplement that engine's solving workflow.
+
 # Fodex Constitution
 
 Fodex transforms a natural-language hardware specification into Verilog or

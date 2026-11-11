@@ -1,0 +1,781 @@
+{
+  "submission_commit": "e46c97f3819482db246cb18e689672dcf14d1fb3",
+  "restored_from_commit": "997b6fde97c62ea2afcde025e6b31080cc5b1a1f",
+  "cleanup_commit": "7d972897ae41e4b57f15ec14ca89ac7070bf5bc2",
+  "original_files_verified": 398,
+  "restored_files": [
+    {
+      "path": ".agents/skills/competition-agent-ablation/SKILL.md",
+      "sha256": "d2523c0084bd916949f527e79059bd3f6e71678689c1cde0084a83f0241431b8"
+    },
+    {
+      "path": ".agents/skills/git-commit-conventions/SKILL.md",
+      "sha256": "709454065ad938d321721784fb8c27e84265fe1e0c84511b506729e27a56ba9a"
+    },
+    {
+      "path": ".agents/skills/git-review-merge-reminders/SKILL.md",
+      "sha256": "a8e779f15abde2b9927fcf8549641b14d22c9854dfd8a6eada2c9293b9d14312"
+    },
+    {
+      "path": ".agents/skills/report-materials-capture/SKILL.md",
+      "sha256": "34a2c2127663cf34e7f1dcc9fcf5919b45c903139ee54006dc4b881c596d4a2c"
+    },
+    {
+      "path": ".agents/skills/report-materials-capture/references/contributors.json",
+      "sha256": "c86c38c536245ee6f1044e683d2e25836ec1a779b9a6feb1a6fe38c4b37d0a3f"
+    },
+    {
+      "path": ".agents/skills/report-materials-capture/scripts/select_report.py",
+      "sha256": "ee733a80111a9890b7127a7cdad85fa33c50133af94bffe1a1397c9cf9b4530e"
+    },
+    {
+      "path": ".agents/skills/rtl-development-workflow/SKILL.md",
+      "sha256": "642aefdda82bc91ccd218a2d18e0098c4d17369f16c718703de8bfa601006995"
+    },
+    {
+      "path": ".agents/skills/rtl-development-workflow/references/project-skill-registry.json",
+      "sha256": "ac8b0f713933b222be9d7dd183b8e0ebac29bd202b04f4006e39bf0c8abac123"
+    },
+    {
+      "path": ".agents/skills/rtl-development-workflow/scripts/check_skill_sync.py",
+      "sha256": "29723a9d4346990b12e6d36f89d4a666cf5d96ddda63427290a3957a19dc1d49"
+    },
+    {
+      "path": ".agents/skills/rtl-requirements-fidelity/SKILL.md",
+      "sha256": "013215ec477562a3ac630d64b73284d833a94d467bffdea04c81f0fdb935935e"
+    },
+    {
+      "path": ".agents/skills/verification-plots/SKILL.md",
+      "sha256": "cdb68c462876960219170ab6a749172b03ad10cabef169968d74ee8b4d6b03ee"
+    },
+    {
+      "path": ".agents/skills/verilog-error-memory/SKILL.md",
+      "sha256": "77f5ae2b45772f9801275921214e6db1dbdc6eefa876b7e47db96bf33b13726e"
+    },
+    {
+      "path": ".agents/skills/verilog-error-memory/references/error-memory.json",
+      "sha256": "7ba318cdec073bbf03fc5f3ccf5ac3390f51586355ab24b3a37b2b67575901ed"
+    },
+    {
+      "path": ".agents/skills/vivado-error-repair-loop/SKILL.md",
+      "sha256": "495e27791cc6efd820d01edf5de540c55d4033a6039f6eef2f70a48326fba6cf"
+    },
+    {
+      "path": ".agents/skills/vivado-schematic-export/SKILL.md",
+      "sha256": "7bb05f91dc762156c6bb4ed0797a4075a20bf92c102642b702085f54ab7b93fe"
+    },
+    {
+      "path": ".agents/skills/vivado-verify/SKILL.md",
+      "sha256": "ba694584ae4ce1073483a23b8e7c991c10f6dc79b254a239d39d224d5859f56c"
+    },
+    {
+      "path": ".agents/skills/vivado-verify/references/validation.md",
+      "sha256": "90c3f2e6baaf1792a94690eec17717346f833e0dcf40a25b34f4d21fe08bc081"
+    },
+    {
+      "path": "REPORT copy.md",
+      "sha256": "94067e4349da4060224cf2efec85852cde3806f9e90b21229502be26055edcf3"
+    },
+    {
+      "path": "adapter/README.md",
+      "sha256": "c5c2808b731a569e0a68f16372499a7eb27ac3324769d37d9e56084a649aef60"
+    },
+    {
+      "path": "adapter/__init__.py",
+      "sha256": "86da2e32c16f0b01ad69bb212d528d6ee9ffd4b12a4cdea6e53b5a065b31ae94"
+    },
+    {
+      "path": "adapter/adapter.py",
+      "sha256": "c74d1fb887932772b15b836e69686d1aac6a30fd8e7e9b732990ed1fd848a57d"
+    },
+    {
+      "path": "adapter/windows/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "adapter/windows/bridge.py",
+      "sha256": "bcfe73a1496ac931c10b2eec93024987842d912b814328f9c426bd0af2da25bf"
+    },
+    {
+      "path": "adapter/windows/job.py",
+      "sha256": "ad483731e631572eaacaac5c9d958cc3dcc1e979865124cdfc9d42218a741b60"
+    },
+    {
+      "path": "adapter/windows/protocol.py",
+      "sha256": "8cdc54bb36a5c49921954aa9e35aa352356501b88459c25cb52da7ea6d32da9a"
+    },
+    {
+      "path": "adapter/windows/worker.py",
+      "sha256": "cda4dbb245c9d012783e184e40a0caa51bed696a296f70cf0cf2badf6f9150cb"
+    },
+    {
+      "path": "docs/Git使用与协作流程.md",
+      "sha256": "9e9eb9e4d8f575f51111363c54fd10476da8eedd93b55f9eb22d57706e3ec699"
+    },
+    {
+      "path": "docs/WSL调用Windows-Vivado.md",
+      "sha256": "ecb503c152e2dfe1137fc34f0d51849f54e645e4fa8c3e364fd94537fdd718f0"
+    },
+    {
+      "path": "docs/architecture.md",
+      "sha256": "378888637d62e43b6766a78eab5bb7cd10554fe14bea0577a9162ef4b28c115d"
+    },
+    {
+      "path": "docs/baseline.md",
+      "sha256": "4107753e04a8475ecb03fc3e26aded321f347a76c7541ff3d9814b48c3ba7536"
+    },
+    {
+      "path": "docs/branch-improvements-20261016.md",
+      "sha256": "7f23bc3325f073a5fa0981d582393fd3dd737d9b1d35e55cac5ce598258729fd"
+    },
+    {
+      "path": "docs/container.md",
+      "sha256": "2a414e21a081d4082d3758c9b261a37fd58181bd4f1a2133e522d358e609321d"
+    },
+    {
+      "path": "docs/fusion-record.md",
+      "sha256": "284878054e85747a719a74fea8a7a0bc480db509476260f8eef3bd73fd839893"
+    },
+    {
+      "path": "docs/generation-budget.md",
+      "sha256": "8009dc9371f76aa4a60934f89a89a0c37e10206a22655de21a7ff43911e40cd5"
+    },
+    {
+      "path": "docs/integration-first-four.md",
+      "sha256": "0ad4e7995fc2e7fbe88caa05b82e0e3f16e519f8d76d1c7b7de79cdfbf57199a"
+    },
+    {
+      "path": "docs/integration-step-five.md",
+      "sha256": "a6110efa2a24d2caf406539db8b23f6d456109c3e6f2d72cb5e0cbb3fc3ead80"
+    },
+    {
+      "path": "docs/migration-plan.md",
+      "sha256": "f0697b57b65e4d32180b15ae4742ef21c25e1b921c72491f028dccf6d83c5004"
+    },
+    {
+      "path": "docs/report-materials/lg积累的report.md",
+      "sha256": "2f77a757b41ece5c0c39f967be35b82750748751a0fc5f8844cd3ccce21e53ad"
+    },
+    {
+      "path": "docs/report-materials/lxm积累的report.md",
+      "sha256": "c0d35bc0480c314457ad9a57d815ce3fc936d084e5db31852233bc734608ebc6"
+    },
+    {
+      "path": "docs/report-materials/zyl积累的report.md",
+      "sha256": "1f59d8cf4d3e405398b24b7c746d1540ea89a2815f9806a89b6c7f0f08426d7e"
+    },
+    {
+      "path": "docs/rtl-repair-tool.md",
+      "sha256": "e5908e77eed32c889926ef66ab8e9cff9f37dec80e598c858707cd8ad2d9a858"
+    },
+    {
+      "path": "docs/runtime-experience-policy.md",
+      "sha256": "14da9f072a3ec9da95dea5380f1318e24f67577a5ac6564fdcece7b625a1231c"
+    },
+    {
+      "path": "docs/runtime-skill-loading.md",
+      "sha256": "c0bc5f00ea94e00cfb85d55a3b05f8f3dc44c4e363125dffc4c9603e010d159e"
+    },
+    {
+      "path": "docs/skill-draft.md",
+      "sha256": "a10a031838dccf823fa783d70a4e3bba25690bbc4fb3948872f15addfee92204"
+    },
+    {
+      "path": "docs/skill-references/rtl-candidate-generation.md",
+      "sha256": "6497cec1a120caffc3571cb198d08c9fe2063d35386ee66933fe1facf52b5c00"
+    },
+    {
+      "path": "docs/skill-references/rtl-candidate-repair.md",
+      "sha256": "82c1b4302d6a03482d8e8fd6978859ed105e5187d16c70df5854e58caac92f0a"
+    },
+    {
+      "path": "docs/skill-references/rtl-candidate-selection.md",
+      "sha256": "db3d4c48f29f46e00b4e7d242203f03bf0b56fc4e42a207e98bd45cd7177ac0d"
+    },
+    {
+      "path": "docs/skill-references/rtl-design-memory-retrieval.md",
+      "sha256": "522cdda92b75132e8db93e81affbb268982929be78c70a57c41cb46de903b22d"
+    },
+    {
+      "path": "docs/skill-references/rtl-error-memory-retrieval.md",
+      "sha256": "ac77fa1563de05c2fe348a17c29265acf25298ab72352c56696a35a65bd887f1"
+    },
+    {
+      "path": "docs/skill-references/rtl-experience-extraction.md",
+      "sha256": "27d2953872a705da14acf29bc51b624d118fefb29692e26eaf18e8650cd8112e"
+    },
+    {
+      "path": "docs/skill-references/rtl-experience-promotion.md",
+      "sha256": "eda777af655b39cb5d55ac4a448135f2fd8785bdadba7c109d22f2f0b441922d"
+    },
+    {
+      "path": "docs/skill-references/rtl-problem-decomposition.md",
+      "sha256": "6bc0b429d4e4485108f49dffd9a53f97dc508e45121fdf64df1d45351c11421b"
+    },
+    {
+      "path": "docs/skill-references/rtl-run-initialization.md",
+      "sha256": "7fd063ca1d26d75a976c45bb8aa1a963820f2d701a65bb0c2f4755c2f07d3908"
+    },
+    {
+      "path": "docs/skill-references/rtl-solving-workflow.md",
+      "sha256": "e3b8d34cf8feaa8c56b8ff5fbb902704b89718045757acdfbefe4191d06cefed"
+    },
+    {
+      "path": "docs/skill-references/rtl-static-check.md",
+      "sha256": "eb64e8c76e3d5695e5b24ec396b7089cee7659ec6a72b9f659a5b083884d404a"
+    },
+    {
+      "path": "docs/skill-references/rtl-vivado-verification.md",
+      "sha256": "2c3c642a55ae0da6b27540b471a82dec7c58b997ab6e76f50aacda625e62118f"
+    },
+    {
+      "path": "docs/skill-references/workflow.md",
+      "sha256": "f2cd91ee94303eb37d432136a499820248e0d05fb6858a88e5e1c15bfe8da979"
+    },
+    {
+      "path": "docs/skills.md",
+      "sha256": "ccdd37228f859ccc12ea98834b4a25f4da8cc306e249c6c549d0c6848af67097"
+    },
+    {
+      "path": "docs/testbench-tool.md",
+      "sha256": "41c87ab4562366c6b39aa5931241235471aeb09bded21d04b6878a6b67bbaa4b"
+    },
+    {
+      "path": "docs/vivado-tools.md",
+      "sha256": "b0ab0662781133f17c064465598cf6faba533905645a6b2dfbba49eade73ff61"
+    },
+    {
+      "path": "docs/团队工作路线.md",
+      "sha256": "e515ea5f7b512ca3a83193d80a3b303ef035ec63de3344bdde5cd85e61357a10"
+    },
+    {
+      "path": "docs/开发环境安装说明.md",
+      "sha256": "478795064f7a3d427c4e5abf1de22d5f10da657ac28282df6aaeb9ce4933e227"
+    },
+    {
+      "path": "docs/模型调用资源分配算法.md",
+      "sha256": "9281b4689ae1343149e0a7ca0be0187e3f361e09bb4682b4ee4b7834fae63fa8"
+    },
+    {
+      "path": "docs/运行产物结构.md",
+      "sha256": "6ca549cdb43dc64a73b754d7860955f2de36098d06df20fa307cf2b21c165deb"
+    },
+    {
+      "path": "examples/counter/counter.v",
+      "sha256": "6258c736f1eeee36b9606e020841f6d6977b3fe5ed52c082824d643b0821f259"
+    },
+    {
+      "path": "examples/counter/counter.xdc",
+      "sha256": "a58c281a5353f6f04f2c5408833ba162c4855c1a7419afc81d04df8bb9b5c9f1"
+    },
+    {
+      "path": "examples/counter/tb_counter.sv",
+      "sha256": "4fa6dd7a83c282ebe2a07ff26d0cca17acef61747b2179326f660b3865507544"
+    },
+    {
+      "path": "examples/error-repair/repair_counter.v",
+      "sha256": "c67e01a75f3159eb5a3b95cb8ca26fa618d5eb65053fbb0d9a44fd870e743b4e"
+    },
+    {
+      "path": "examples/error-repair/tb_repair_counter.sv",
+      "sha256": "81e24dfe0dfabdc0b3558209798e9ce0e41044d920bf8004dce9cf70e2862b5a"
+    },
+    {
+      "path": "examples/mod10_pulse/mod10_pulse.v",
+      "sha256": "55e0217ba73e17c2cb476c13eba5aaceb81823bfea4f78682e7b02aa39197dfd"
+    },
+    {
+      "path": "examples/mod10_pulse/mod10_pulse.xdc",
+      "sha256": "2ee1b45ddf8396db6f5512a2d4d583a7c89b16b64d48df563c8cdefcdd5c21cc"
+    },
+    {
+      "path": "examples/mod10_pulse/task.md",
+      "sha256": "101c39f020eecf17b10ef1b64039be479d76c088e5ae109fd8fcc4a049113c5e"
+    },
+    {
+      "path": "examples/mod10_pulse/tb_mod10_pulse.sv",
+      "sha256": "78c38a5fa9bd32c61551e0ba605a25caf49810ac239a3cbe52513bb608afbc2c"
+    },
+    {
+      "path": "examples/wsl-validation/.gitignore",
+      "sha256": "fece5e911fee0763510b0e59e9e2f22c724ce923e49f05b3f45713d9eba7f408"
+    },
+    {
+      "path": "examples/wsl-validation/README.md",
+      "sha256": "7a9aecdff22222d6309ba595c8b1c1337033b1d8620429561f94f7219625d084"
+    },
+    {
+      "path": "examples/wsl-validation/tb_counter_extended.sv",
+      "sha256": "e317024185ac85a9e05f7606c0a8c5b33f62c902bc495e2de8018f67e4213dbd"
+    },
+    {
+      "path": "experience-review/.candidates.lock",
+      "sha256": "d8c9f2728aa278ebcd33ccedf3ad309a866870ad5fb93a03526b4b7655c9e911"
+    },
+    {
+      "path": "experience-review/README.md",
+      "sha256": "517f26aabd84bfd9f2271407fc8f68a9df68fabfb9efdef1983dc1698abd3f32"
+    },
+    {
+      "path": "experience-review/candidates.json",
+      "sha256": "1c3a9c835e5037a8aad5901339548c1671dd19cd9d2d1f028784c4f05500ba5a"
+    },
+    {
+      "path": "experience-review/collection-results/2103a708802f0c07.json",
+      "sha256": "149eea728a9234fa2385560c7b3374a05d82c225cb36c545ec84731228d1cde4"
+    },
+    {
+      "path": "experience-review/collection-results/README.md",
+      "sha256": "7d435e62ea9564cac14bd34c89feb2ab16f3ab8698d1d6c80923875056168c31"
+    },
+    {
+      "path": "experience-review/collection-results/dataset-581fbe06c6706a7d.json",
+      "sha256": "51a6cda4e5de33a6ac7399e03451bf1db9a384ffcfbc480a30050666e764c3b8"
+    },
+    {
+      "path": "experience-review/history/3f27b74773a45530a94749b7da0fa83ef2f20ffbb84e5a052f713765faee5251.json",
+      "sha256": "05ad4c80ff681563d214cb030068f1693dd075cdbbf1de678be7a97b740b9625"
+    },
+    {
+      "path": "experience-review/history/6f5df9e349f0753b1299470cd426d688641a58fd8d4d6a2e0d5a97d67c1812c7.json",
+      "sha256": "f3021e5830bb0f6df84293fbb9cc6aad85d34cdf808c181fc6c86e435b11c4be"
+    },
+    {
+      "path": "experience-review/history/README.md",
+      "sha256": "873295cf5973dbe5dd4d2f41d3a640663627282cbc3bad822667299c24461a6b"
+    },
+    {
+      "path": "experience-review/history/a7154f15cec19a5c85b49119500c75d52206dd42d0aca7b56768e5dae887aea7.json",
+      "sha256": "1c3a9c835e5037a8aad5901339548c1671dd19cd9d2d1f028784c4f05500ba5a"
+    },
+    {
+      "path": "experience-review/history/f924d34072b666a9d6b6f795f19188321dc8d90d0d92111a26f2f8679d678674.json",
+      "sha256": "ac33a6ce24f06e2e8c88d0fac24736a8d57276227af528cb3e722e039bff1286"
+    },
+    {
+      "path": "experience-review/reviews/procedural-assignment-variable-target.json",
+      "sha256": "81b26aefd57d6935530b10a060d1368b4c652bc357047c236231947ccf4be04b"
+    },
+    {
+      "path": "tests/contract/test_windows_bridge.py",
+      "sha256": "efd3b612eefbf3fd6db2fc463469cf4f0017939bfd1a95a432d4657d23c1e585"
+    },
+    {
+      "path": "tests/fixtures/windows_job_probe.py",
+      "sha256": "18de6f3cdc198de7a640b2e1d1394f093b8e0a4e8c27beb4d6036d9dc637d6c2"
+    },
+    {
+      "path": "tests/integration/test_windows_bridge_real.py",
+      "sha256": "400e0286c314aada5f9c9fc102a6e91580bec12ce3ce6a5c3c00635427657732"
+    },
+    {
+      "path": "tests/unit/test_skill_sync.py",
+      "sha256": "521ffd6fce9dca53b8b6889e94e042a198e02bd9abb39291b04932048cc018fb"
+    }
+  ],
+  "historical_rules": {
+    "path": "docs/development-rules-before-submission.md",
+    "source_path": "AGENTS.md",
+    "sha256": "68a7185a08fea700219b4202777253f42548273134f09c0476e99f3b57b6b7bb"
+  },
+  "original_sha256": {
+    ".dockerignore": "7cbad6322a0f700335d5bc56e1495cd0412e94b7301c16403361abcf82ccd8fa",
+    ".gitattributes": "a90517e9c492ec99e31c44edfd0cce517dddb97466a5720c489cf6ba2e68e418",
+    ".gitignore": "e3293a76f2d4290bc9f92970c94f146e76903ade69b11b107badf17c74a63774",
+    "AGENTS.md": "8bd66f0f455ec386fef7db87e3432cfa39eb6e2064962f7260aec30d916f0536",
+    "appendix.md": "c72dd8db721a38c7b9ce76ada5af3f593481b3328606df7cb046b4b33935422d",
+    "baseline.py": "17aaa609d4dbd36a94d1390e39f769394448f8588f3ccdd2bd37db9e34ed05e2",
+    "Dockerfile": "3f1d712aaea3e55364892381275ea9f1645632bdd924ad71516b025000bcdd35",
+    "manifest.json": "5cb8b69ffc1d9af52be251528a4361795dca26e79953ab692ac8c7fdd002e141",
+    "README.md": "78e617dbc90023f47ab3da17fbfdcffc5b1161aaf82b3dded550f078e16f7d24",
+    "REPORT.md": "546251f9d633be7a567dd62d0947373e008b4528478a8293bd6af893133f124a",
+    "requirements.txt": "aae20161651bc3ad5fc8c4c479f0e1a838153459db446af7e7b13efe96e8cc97",
+    "run.sh": "bb3f61fe2d63add0f0ec06bfd79e83388f6c2072c313c0fe90573072e7594122",
+    "run_baseline.sh": "5c46c40d32c0cf4c4e1dc52ae12e60f8396a0deccafaa4e6f69d7316a3482e75",
+    "agent/.gitkeep": "7eb70257593da06f682a3ddda54a9d260d4fc514f645237f5ca74b08f8da61a6",
+    "agent/bootstrap.py": "aa74aa4f74dab974c27e3bdc034ed3a49b1a8dbfa2c81fec75d8a50071beea37",
+    "agent/config.py": "c787d1ab9ee14ca7e26a3372d203cc1a26f72a6672ce9cff1d8a7cfb7eb2a4c3",
+    "agent/main.py": "1561870acb6dcc1f592383a6844af5e9ea45d0b1b8dddd707c9149090f6d943f",
+    "agent/vivado_agent.py": "404b376213b4968ee1c766dfc5fb55c196fb480752debc5b34fa13074f72520f",
+    "figure/model_iterations_27b.png": "a1653007b3d98dda6233a2b67b1858887ca419cf4f09461ae5ad5134d4c6dc00",
+    "figure/model_iterations_9b14b.png": "a2be2f89925e9ad3854cae043ff8a996257cff2564aaf7742bbaa52d12a6cfe4",
+    "figure/model_levels_9b14b.png": "1a80393f4a189431d2c2ba89359ad014e841307fe8a7866d100eb4f393c9a143",
+    "figure/model_quality_latency_27b_heatmap.png": "e7b290da1cc0ce7f00e64ff49e27bf3b43161692f439b4d453cc020a6e921545",
+    "model/MODEL.md": "cbed2ae7ff1b3146cb73214108c991dda6fd146bf40ac0db548648f170f406d2",
+    "scripts/ablation_judge.py": "6885f1844b9bf59f0ee1587fc55be2734d9362c0b21c24ed2ae5624b4e1f4dba",
+    "scripts/ablation_vivado_recovery.py": "906e0d8db34bd57acfa8c08046035b652691889c57ac1aa66f73d686deedf39c",
+    "scripts/artifact_io.py": "d090864bb0a0ee18b3ee05e959b4cbb64c2298abc6f41eb57df1248d1c31bb8c",
+    "scripts/batch_eval.py": "a4ac840b537ca3d4aa1a0f7c6a43ff37953cbed2186061bc923b2e9276059fcd",
+    "scripts/check_boundaries.py": "704a61bad1722f4ebc42f0cae1deac6b8dc10758ebe04a3a441c7de3a29f1975",
+    "scripts/check_docs_links.py": "067e5310b84a8962cc0338a7a8d77fe637fb225a36df0b86c1c8d3e648562612",
+    "scripts/closeout.py": "c709137e87487c3aaf67e1359ddabf05f2f8f0e512367ada10f9157102e9121f",
+    "scripts/configure_siliconflow_qwen3.ps1": "330bfbd0ce248b6dedb43a1f01e38809be5eb60fd6bfa448ff841646b510f6a3",
+    "scripts/experience_candidates.py": "5e8d3b184a46fec37582428fbf2e823bc3892f8eb5b75bfd8489b0856aa99b64",
+    "scripts/experience_catalog.py": "67da148c90700bde87d3013394400e1a4d7b702db021fa5a40c4e0bfc1bf90a2",
+    "scripts/incident_memory.py": "c19b14166b4edd3da1c309f45b36d813cd3301e0b739a31d63e479f656f17353",
+    "scripts/official30_reference_pack.py": "a92c621277c7ea441d08a7e440739f0f5741f8a506d19bf7002f3c43f1b3b5af",
+    "scripts/runtime_design_experience_seeds.json": "87512ffa05879935677c839fd511ba79e9f7025442a68d0835981462713b0916",
+    "scripts/runtime_error_experience_seeds.json": "0008771c796f7f81f9d1fbed99f7ff3baa21f84d20ceb987e5cb854ea9b32719",
+    "scripts/run_bridge_benchmark.py": "46c947268b0379d28fa49298e2f0ae729727d6ecade9060525fd2c288f30abfb",
+    "scripts/run_qwen3_skill_ablation.ps1": "6b0cc22a820982c593fd07680c8a067f4a8bc2fa6f718b32d6878ae3e2e3bbe5",
+    "scripts/schematic_export.py": "df5556794c1f90207872a01c93826d0fab8390368816eb4db88682f9c0cdb830",
+    "scripts/submission_smoke.py": "df2c0d5650634ee30888944a3f726b09a8b7430e80b89237a4c8df5d8fc59ccb",
+    "scripts/visualize.py": "6d5ac326fff9c5f1c3e193d307da5a6a9b293b71f197c67108e5ab2601ca8bc6",
+    "scripts/vivado_verify.py": "0ab3667d88dfe830473fb9c753fa2f7b48306461107f87784d75375bc2171258",
+    "scripts/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "serve/.gitkeep": "7eb70257593da06f682a3ddda54a9d260d4fc514f645237f5ca74b08f8da61a6",
+    "serve/api.py": "86b5e70cfc31fb5661c948c2f05ce2e3655d1682f23f7aeafef546c8e105821c",
+    "serve/backend.py": "8fb65c1cc329149c1834419480578b02f0f80901a68519633df5a8e7b14ab319",
+    "serve/health.py": "121b4c797e2522f8707e74d5cb73b7d8f4295babe12897820e27a9324ae63a0f",
+    "serve/job.py": "7199f2c91c89fac7c5474c3d59e1f5ba128ac6fd385e8cfe651bf2862b4c981b",
+    "serve/llamacpp.py": "d7eedcc9ed0c2d3d274e3147bb9d3162e0ca27c4fdc5e771b35a78e6270d7cc0",
+    "serve/llamacpp.sh": "a12e808c807efb80211ab07403c62d65803d4c0af3f59e7e05afa4b3df6a380c",
+    "serve/processes.py": "8eb1566e5d94fe052f5fa0504619e252f688d53587467e0f8ee27ae6e30cd47b",
+    "serve/README.md": "44738dec8a6081f7299c17d0f5edb13bde3560c7617170dec702f5582138818e",
+    "serve/runtime_env.sh": "70126bef0b053ed6831fc4299a191a5e7421afea788c94bf0d2ec2d00cf980e0",
+    "serve/run_api.sh": "c1d4a1489ba122492fb54677dd331bd75134c6549597f13a22ed7cee8fe2b45d",
+    "serve/service.py": "63639ab189cc20b1c2016a3522922bc389da0fdfe7af19e8ae7f8786bf4020eb",
+    "serve/start.sh": "5b43a935276f5d99e06c533ac0ca7a3516f10caffc2ad1249031017f59810e75",
+    "serve/supervisor.py": "a0cc6bcf95612a940792a96b0bb8aeacb5961a0110db99195d3c51a046cc1666",
+    "skill/.gitkeep": "7eb70257593da06f682a3ddda54a9d260d4fc514f645237f5ca74b08f8da61a6",
+    "skill/domain-skills.json": "8e98288e4925b7bacead285db050f741cda6941a36f4296a8c3bd2973da323ef",
+    "skill/README.md": "8ef9faa6b2b34cf63e5a8986a5359abc27fcfa9e30b918aeafb8adb398fa4849",
+    "tests/domain_fixtures.py": "daec1055ac86db4c85a8492776e5de4a0aafd609017ecdc9fe4aa86a3495a6c2",
+    "tests/prompt_assertions.py": "e1c19e2dc1aaf97b101c778aabf74e03f3878c07df4ff40e8c2960a4efd1ec91",
+    "tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tests/contract/test_artifacts.py": "794f9e3f8b1a6ea67648aafb30c1afb0d09284a35181b88324193db9b4669989",
+    "tests/contract/test_native_verification.py": "8b3f6840be41937452d6880b67723f3cfe688b2a9f01c438322129d198aa5757",
+    "tests/contract/test_single_file_vivado.py": "6f93328c2d05797fb83660ef2d44122a4ae2ac369c2c4215424b804729dd678a",
+    "tests/contract/test_vivado_agent.py": "c566bb7f5309c5d86adafa79477069c6b7085d2554a53ac96b7c9d4f031fff03",
+    "tests/contract/test_vivado_deadline.py": "0483c8feaa46c1610cdf8747c6966d94fa02a461f07ba45e7967e4ba1353c240",
+    "tests/contract/test_vivado_log_retention.py": "b848ec283a2b7a891b4ccdb4062a942bb8b95fc85b454e7499bf0179605c6d61",
+    "tests/contract/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tests/fixtures/context_prompt_baseline.json": "6f39e9de9e3d3b32ca3eff48e089ff9d8a4bf928f0c0424d59fce114285843c6",
+    "tests/fixtures/initial_system_policy_020.txt": "8a15450fcfba22e95008d684b714afaccaac94c06d07855343c67379e3ad0df3",
+    "tests/fixtures/model_skill_projection.json": "f80b25352220294622410c8b694e22ee9b8eec57e6aa2afb0f47e60a417e8d59",
+    "tests/fixtures/teammate_reference_semantics.json": "b04a5ccedf9b8ee6975a9e9bc077934f97570f78df73d49368d1e950213f9a3b",
+    "tests/fixtures/__init__.py": "7eb70257593da06f682a3ddda54a9d260d4fc514f645237f5ca74b08f8da61a6",
+    "tests/integration/test_ablation_judge_vivado.py": "63fb48d66c168a0b43aec0123380be732a0186085472c647a2290ac7a7646e11",
+    "tests/integration/test_api_supervisor.py": "b541ce2b1bc0f6caa8301f7e3dbed7128dd0c5eeefccfd94dcdceb8a00b50e8a",
+    "tests/integration/test_assign_to_net_knowledge.py": "ffdb7bdf75075f42cd6ef72d2c36d79306884131b99e5efca2bde4e1d1f09680",
+    "tests/integration/test_backend_identity.py": "dbeefe3ed4970e3f7ec5fe8f7fb6b0fb362973de0bd9270f10f4934ed4f2bd89",
+    "tests/integration/test_candidate_latch_policy_vivado.py": "d8c9e458676eff958f53a651258e792af7eab3187feb3bc70e1268ba7999cd1f",
+    "tests/integration/test_closeout.py": "daa7b3e1f6a9f47f359ac39131831a345b36d79cba030d92283acfc6f0f6e8b5",
+    "tests/integration/test_closure_knowledge.py": "3c4bace73d360432d40d0e70930a4f180a52a638cb2ef04e03791013b5ce9f8a",
+    "tests/integration/test_event_qualification.py": "04af47a0f591fe2a4d5d6c8757f843e35f1e361a55758d9a36ae742642c7e2c0",
+    "tests/integration/test_loop_feedback.py": "1735850ce45689b1484944045952b5a9fc19500dad464a85d197ed9479660fa2",
+    "tests/integration/test_model_deadline.py": "005cff8b1dfb8be6c57e1fd8d1d396a92a3d1bb0d717eb8c34b81726fa8ce0ee",
+    "tests/integration/test_negative_literal_knowledge.py": "79d369551a9066e8f21212c656327521a470463a4bceca366efc0b3fbb8fcc71",
+    "tests/integration/test_official_http.py": "7bba9306fcc479b78201e1f96b95c45a4913dc6c527bdf19bec44e3f036ef6c5",
+    "tests/integration/test_request_deadline.py": "6860e8dd16efeb814771bc45af03613f122eb1f2ed413fbb71da95d47332b663",
+    "tests/integration/test_rtl_behavior.py": "54c390acdac5c080f69cd59498e91900ac6c757916f54e7b372cd8148deda228",
+    "tests/integration/test_rtl_repair.py": "9b08ce4e30cb6d6ae9406f54c56c2e43ffc80db013c15f6230cc97d993d74b9c",
+    "tests/integration/test_runtime_safety.py": "e399951ef6852443cafd97d6664577e42a74a7224fba85f802791ad92c539f51",
+    "tests/integration/test_service.py": "31fa0dc50ee006b096fe209c169cbb8c4aec74167515289b63580aa9082fd067",
+    "tests/integration/test_service_edges.py": "131efcdfba19680c2c1b56199aa64c16e6921dfea109ce7321235b3db2f5575d",
+    "tests/integration/test_skill_ablation_script.py": "828f5cf84a5defa611b89f16b2aa83824e961b3d8751528eab39635df5a18045",
+    "tests/integration/test_slang_tool.py": "1345341bd6d727e73be81aa550b179c8e5a49e25ffe81440fc9103b59c4e7b70",
+    "tests/integration/test_startup.py": "a08d33006576d8e9b3e2e678a3a19f5cb46642bbb44443e9d60c3472584457d7",
+    "tests/integration/test_submission_smoke.py": "84a7b8c3570947810b6a95f6c57714807eb125813cbccac4beda2ff8091950b8",
+    "tests/integration/test_vivado_feedback_replay.py": "eb26c9b1865fe97b866b5195d2a9d8f28e58a1870d39097d9cf3fa0096362c96",
+    "tests/integration/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tests/unit/test_ablation_judge.py": "2d9fc295d2c24316f2da234729090b48b9cf5bc6cac77d1edd527b24ea37e2ad",
+    "tests/unit/test_ablation_vivado_recovery.py": "b72a4adef5d47e5ff57269d9a7939a602cc47404b4cfbe2cec3b2976eff957ad",
+    "tests/unit/test_agent_tools.py": "3f2f86f18187343495975fea823f60eb3c81eb869803a765a4b225007b968be6",
+    "tests/unit/test_api_preflight.py": "615175400991e823a75c40f8278ac3ab48f2a4b2b4ec070187553212f0fe44bd",
+    "tests/unit/test_append_field_retention.py": "1435012cee28f96207490b321c7a8719d9ae60206a4fa28f00a19f2ccfdc9dd9",
+    "tests/unit/test_artifact_io.py": "eac68c02a7c4835dab0894d5c1ff2f6d6469605b736d0031088844889d7a40a2",
+    "tests/unit/test_batch_eval.py": "a44238f705fac7a4657c71c76a79ddeff2580a8911550cc5e61cb63c457d6e25",
+    "tests/unit/test_bridge_benchmark.py": "a4f6e9de5fe18573318b66783c0d106dde89980d7fc4842e0b83d8e70a1de77c",
+    "tests/unit/test_candidate_extraction.py": "172b04e4b2ac773adce4634908088be29aed5c2b87a0f59fead012dd493c2948",
+    "tests/unit/test_candidate_selection.py": "7b90f28398bf1adf71c1ea69ede4ee0baba64f9e7eb61cefa5b8f103fcdce4b5",
+    "tests/unit/test_check_boundaries.py": "d977a76a7b5dc82e033a2ba8de7e69a9e1eb267ba62f375cf81f92fa0146c4c8",
+    "tests/unit/test_context.py": "356d58296172bc891dd15e3567e37285c6d5bf4c1f4b520a8cb2f6662f2ac3e6",
+    "tests/unit/test_delayed_valid_guard.py": "86a7dc16742736ac57049ff578f05ed40cec18747233b2afcceb12a305a4df82",
+    "tests/unit/test_design_guidance_conditions.py": "677f005bedbf592710633e35175568bf5840a891b83c216bf88a2c221e6f06b0",
+    "tests/unit/test_diagnostic_binding.py": "d0b2c5554d0edc3b114a2fb1dbed9b2349c4e98b8810877ef7a1eb11e42172ed",
+    "tests/unit/test_direct_repair_feedback.py": "9f0bad30782f5d00ec1a999c822c36c51345d02e8a4ac9f08bffa00e5582de9d",
+    "tests/unit/test_domain_skills.py": "1f82a0f70aba48257514ada0f08eca203cb766e2b3ca7764715e2231c6535a24",
+    "tests/unit/test_duplicate_feedback.py": "84d00416a7b2520f47b4e2081884410d56c1e5d01c660b33f09ede4c1b5574af",
+    "tests/unit/test_dynamic_budget.py": "c7cec0eee18388d33de225291625f54f4f296db65835f8d3328a3f51a147b499",
+    "tests/unit/test_execution.py": "2fd821f8acbb3432982180f4134ebfd1938d1d511bf736f3669c0de61115002c",
+    "tests/unit/test_experience_candidates.py": "404ea1d68641f7a05ad5390d78ded0315a3d45cd8a79196650060abc4137d4a2",
+    "tests/unit/test_experience_catalog.py": "b96051d56afe9b3f6e5c7a8d9301a7db7241227369408547540231ebe9e75a6e",
+    "tests/unit/test_feedback_packing.py": "a58d3e70e45b1502a1ceccb7a41bacbd4ebc6040189955ae884a9c17b33f85c1",
+    "tests/unit/test_generation_budget.py": "f20f064cbfd78e67213e4294ce07a33dd05d8613c9e11d3d057e6b5666199cf0",
+    "tests/unit/test_guidance_identity.py": "3727f7569bb7d8e5e1b0b1a4af7002c95b628c28423e3c495da71fb31d54be19",
+    "tests/unit/test_incident_catalog_optional.py": "1a114841ce9cc15465c9bc7779a601cbf24c0f108a6f5406bd29830c43bd39d1",
+    "tests/unit/test_independent_rtl_semantics.py": "3be62a0637ea3de824c0c59d5b56a8faf56c3e95d9128a94016b8e559b636190",
+    "tests/unit/test_integrated_repair_context.py": "d0255ba481b6896514d8cb5c584f2dfb9d9a5653d10235276f752a97874a506d",
+    "tests/unit/test_numbered_prompt.py": "ff3a7e1274d6301bd8eb196e12963e7b3b25a5114432b31e04476a01dd846650",
+    "tests/unit/test_official30_reference_pack.py": "eb4e463f36cf20633aceb1ff7498d314ca49837e915faa0ed7e5b3513fd0dc6c",
+    "tests/unit/test_operator_runtime.py": "055ab491aba283024e94a98fc974fcb5a50a78068baf1720e557ca42c6839e86",
+    "tests/unit/test_output_format.py": "bc09e96aeae00b8b91b38b835226326736564548919896321ee40f41ad6d66a6",
+    "tests/unit/test_problem_interface.py": "806514655907b39b9f426723b4a3cf90b5a135f2d2fd50ecb4989e133285e4ae",
+    "tests/unit/test_promoted_pipeline_rollback.py": "e9b67bdfe36ab70508b70d45770bf0b8c66078c5a6dc61529d2a771fee48fcde",
+    "tests/unit/test_repair_feedback.py": "0770d559ad3ea1c87876d15a168623e4ce4075c2618a624a8eb871afc5d2e22d",
+    "tests/unit/test_repair_source_binding.py": "f15601223cfaebc22a6c12fb86ebda0294aba5a4f84b75356566320fcab6d71d",
+    "tests/unit/test_required_pulse_activity.py": "c0fb6aed0df09065ee3646fbbb8321a9c2310a6e13afa4f98314f7acb6376b23",
+    "tests/unit/test_requirements.py": "7212b7b6bc329014debbf6cfd5722c98005e17ee06e530c5e9ea79fa2dd79ca1",
+    "tests/unit/test_routing.py": "73f3ff64c17f0aa643057c12fd004a6f7e272951e0714e63f361a6909149b916",
+    "tests/unit/test_rtl_arithmetic.py": "459a983c40d77efaa9627778d95582e1e9a867ff7b4093a8592204283716fd17",
+    "tests/unit/test_rtl_bcd_generation.py": "59231c9ff136af9c28f0d92d4bf58d7d234ace78651cf9ad056722ad6dbaca90",
+    "tests/unit/test_rtl_completion_context.py": "04a6c3a4fb8b0f89a334d68956b619eaa47bfcbfe0ccfaf2baaf56c2191f817c",
+    "tests/unit/test_rtl_completion_runtime.py": "b0a9c85cea893cd3df627582639566e28f231bb90545acbeb7df39ef6483cfd0",
+    "tests/unit/test_rtl_counter.py": "4ddac138baa28d33f07a9354e8337bda688b7ae950ca5772c1eefbbca084c9e8",
+    "tests/unit/test_rtl_interface.py": "0f8290aa1232fb84c0e01980de3c060ae666fe68cd99eece46804a7ea4fcfa6f",
+    "tests/unit/test_rtl_interface_declarations.py": "49f2df59137913a20e07dd8031e9f0ef6777f17fa4656a2791de054ec1e2e93f",
+    "tests/unit/test_rtl_lexical.py": "249eadb9d3f62c4244806e996e7ef574f04b96b41e0eefc44fa55193d1f74eb8",
+    "tests/unit/test_rtl_output_ownership.py": "993ab2dd340c225127128aa7e46637fc851fa81703835b05f7a5decdfe746e9f",
+    "tests/unit/test_rtl_repair.py": "9c535768d1919d568a5b5aadf92f2f895f2e2687dccbada0cf9ed36aa6d9f551",
+    "tests/unit/test_rtl_sampled_publication.py": "bed8ef1ed14df98adaef5e3f461a884b0807007c1bee42081f09ab752d1254e2",
+    "tests/unit/test_rtl_scope_feedback.py": "1f5b9bd9ccd8bcfcd33dcf3e5c93eb21f85a961a5183a0c0520c97c3d4b798c1",
+    "tests/unit/test_rtl_shift_alias.py": "1b4b6fd6ae9335a1e732d3f0fb49ba1bf7675aef7ea43dbd6a8c3882ac1dd55c",
+    "tests/unit/test_rtl_stateful_hazards.py": "dcaa6739ecbbabe41e0ead7c5de87b7dac1f7a5166d9e0d12553dbb16e9d4d86",
+    "tests/unit/test_rtl_static_evidence.py": "6f035a2479145476dd8c89fd3538f4909482eb987d1f5011ef516508307a25a9",
+    "tests/unit/test_rtl_structure.py": "c6b084249613ed9513830480098b8e109b83e9b8b47d5d75c68b61ec913e28eb",
+    "tests/unit/test_rtl_zero_timeout_retention.py": "140b58058435af1ae4c592d12e9f50f20d06c34606045436a1a291833c2d3a02",
+    "tests/unit/test_runtime.py": "baebd886159bb67b425ec4a83fa5a4f06c8b6782e40598abbfeb396c23def97a",
+    "tests/unit/test_runtime_error_knowledge.py": "72fe733185a292eafe26c635046327108473d77d7fa23adb54fd24229d6aee23",
+    "tests/unit/test_runtime_skills.py": "7921970d84f985a895794e3ef1406111a4b8b0fd4dda70f6e9e7d6aa73675738",
+    "tests/unit/test_schematic_export.py": "757229c4ddac5e4d6f34ab8d34c567641706e3a0275b9f6b7d45d528516c9518",
+    "tests/unit/test_skill_optimization_round2_routing.py": "65ef40328f2a176f2dbed0626f8113ccf76344234dce5efae8454205b53fff69",
+    "tests/unit/test_skill_optimization_round3_routing.py": "30c432fad81b86f569ddd755f8dc73b043224d17bd634a59e30b1d248f42b901",
+    "tests/unit/test_skill_optimization_routing.py": "94205a838ca45d2f57fcc53aaded452a77de3beecdabbc99741ae69b61c9d42b",
+    "tests/unit/test_skill_routing_combinations.py": "735eb3e81f3c51da7901bf0d43847c88201ed276d202373911e0032caaaebc3e",
+    "tests/unit/test_skill_selection.py": "0c4a5873cd8bb8cf072822df5e5715a7cc9d01a3d0c951e567191394866c029d",
+    "tests/unit/test_skill_switch.py": "ab95e603fe5cfd3ca38f5b99a3ed5cdc0b2ddac54a96bc767bcc01b112d92dfc",
+    "tests/unit/test_slang.py": "60f2d1f8a329785f1d7e4168613ec4b5c6f2a606630124a528430483bf675c17",
+    "tests/unit/test_slang_experience_binding.py": "62c2dee0ce46bddacdf017170bf453e541f18d54e6cac5d854945251955f320a",
+    "tests/unit/test_slang_line_references.py": "ecc8c85686b4b5d4fdbcb1d2e2d98715fd8f3886075026150f59d4c55e497deb",
+    "tests/unit/test_specialist_pack_integration.py": "24e6d47a933a34b7d514e93c3f16a68ca41f9dcf3ee21036e82596d55849d0f0",
+    "tests/unit/test_startup_config.py": "80deb9b3c6371c63f4ab33461575ed2806b995841edb5ea54322453b9212a159",
+    "tests/unit/test_stateful_merge.py": "7dddf32a4d17c1f9eaa74058b3869cc2f1ad4f3cf5b4e3216c38cfae9cee9385",
+    "tests/unit/test_submission_artifacts.py": "97ec4d73160e3b8f5980bafa9b4a632095518b78f35fa60cf9582ec73cc30cad",
+    "tests/unit/test_symbol_window_routing.py": "3f3d498fccb6d2ba309adaee8e8b0414ef60d2229ffd6af34fdd3bcaaeccde44",
+    "tests/unit/test_teammate_reference_semantics.py": "c634611f87ed3bcde4ebaa9b8d7abcccba98d316e406a69437e995206aa4d4a9",
+    "tests/unit/test_teammate_stateful_semantics.py": "bbadb02b4ba391cbf38d296a4a386db0bdd647edd04dafd552f366e82fc09607",
+    "tests/unit/test_token_count.py": "d40f3fde1ba933a3304130c8c441e22d343c1277fd263aa4a9309d575264f92f",
+    "tests/unit/test_visualize.py": "a67a2137c0aacf3fd05ebca2f3db56dfcdb0b2746d9626e13a9f7b93ad8df32f",
+    "tests/unit/test_vivado_experience_binding.py": "c1d873b0546f6be15af49c6d4e620ee1c682b461fe838e18122c73fdd73f12de",
+    "tests/unit/test_vivado_feedback.py": "a9e21c60305a5c0f4212bd3cc4ba5df6ac95a46397738e5e7466fe8744573b8e",
+    "tests/unit/test_vivado_feedback_budget.py": "29a82f858d7722367e2d528a5d1c1a4ab5f292b9572f4b40670b9939ccf3a487",
+    "tests/unit/test_vivado_prompt.py": "21b6d21df02ad456648b3f0768e26a7c69f230eab936c47d0e6617f599cae705",
+    "tests/unit/test_vivado_records.py": "a6458b58a1e92e588d0cd6b4ece8ee0ab10b577b1d07fc32cb9edcdfc7aa7e74",
+    "tests/unit/test_warning_review.py": "f4a5d1085d3ee21de9178bafdee1fa5d3b5250b59e44be1e3f94dd242b1adb0e",
+    "tests/unit/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tests/fixtures/ablation_judge_vivado/accumulator_widened_limit_mutant.sv": "90554173c484bdf4256a6dba0c31c51e16e48c53ed39485e6b07f1390f71f060",
+    "tests/fixtures/ablation_judge_vivado/bcd_binary_mutant.sv": "2fc4cb2ae2ea06a8a64377a0091c7d3799096e8fcea5cdb5a1d6e9a559201ab8",
+    "tests/fixtures/ablation_judge_vivado/dual_mode_shift_alias.sv": "2baf550f4197e78cda674a2a8dfb093e9beced4baaaf010d3d31ca06a96c6fd8",
+    "tests/fixtures/ablation_judge_vivado/sampled_extrema_shadow_mutant.sv": "d0a7681cb370d3c2bdded72804878cd3bcab0a8697acbe3cf40a29c119457d6d",
+    "tests/fixtures/ablation_judge_vivado/saturating_count_latch_mutant.sv": "267b8215409c2f5e25501083d7339942124554dbebcea498eb2894feb34c1f52",
+    "tests/fixtures/ablation_judge_vivado/timeout_zero_elapsed_clear_mutant.sv": "0d2bee215c6d39b81ab57c9b4cd308c5dd01e0638bc378793b24d941199c364e",
+    "tests/fixtures/ablation_judge_vivado/transparent_async_reset_latch.sv": "629720a39e5ee7e5d671bf8b797465e336650198d624cb12e24775d1f8381396",
+    "tests/fixtures/ablation_judge_vivado/xor_constant_mutant.sv": "6772b154adcc02d8ed7018ba6ffff440780f961a59885df79b04a2c5db2fce51",
+    "tests/fixtures/ablation_judge_vivado/xor_reference.sv": "df93cbdd4016bc064f8fce1309a5dc683e591527d327dc1db8196aa86a55104d",
+    "tests/fixtures/counter/counter.v": "44d651dddf08f3102f8698199f37e85e79fabfec914721911ade35171accab17",
+    "tests/fixtures/counter/counter.xdc": "5fdb29ba724503d267b69f4834b2b9d5926a7a6b4068e499b4b9b539ae83fc43",
+    "tests/fixtures/counter/tb_counter.sv": "2c963ee65aaca82601469ca5b24a473031512dc300022581f9640e076bffefae",
+    "tests/fixtures/diagnostics/README.md": "41fed2825ccf602695662e188dba64cdf89021a85c38d2cc40bdb3480e3d038e",
+    "tests/fixtures/diagnostics/set02_ansi_redeclaration.txt": "53bc72cc129ceadeb13899b10e1375165e45db20a84b4e983ba600a22a833605",
+    "tests/fixtures/incident_memory/catalog.json": "fd0d2f9164e4adc98190191814279a4f01ac20387f66777cee21e39298f18d5d",
+    "tests/fixtures/mod10_pulse/mod10_pulse.v": "38215c3ceb37367d4fa02611be849405eed43dc26eb581d2ff4f726eb8e3d2f0",
+    "tests/fixtures/mod10_pulse/task.md": "49b7cab0818ce26abacf1138b47b8fa099c55957663528123e4394bc8ad49b00",
+    "tests/fixtures/reviewed_experience/design-lessons.json": "73227c90ebefeee22f06a16ac010ffaf11447fcf2a92056fc7c8794bde2f3b0d",
+    "tests/fixtures/reviewed_experience/error-lessons.json": "f79f41475daab43ba9b6d08c1039e2946cc6d81140ad75536cfc3e6e1ed528ce",
+    "tests/fixtures/rtl_behavior/event_qualification.sv": "6dcdffbcce51eb89e4e26d65a64c6d23a4745d027e709f2136826d154d9050d4",
+    "tests/fixtures/rtl_behavior/README.md": "fd80ae00b785be46760a227db7e98d81fe1136c075ebc7afd3d8d517fb7b8805",
+    "tests/fixtures/rtl_behavior/sequence_prefix.sv": "acd2c506b038721726a16c848809a60904e90ca7776796a68b7a458aed7668c7",
+    "tests/fixtures/rtl_behavior/tb_event_qualification.sv": "c488964eec6e4678f4ef447d382e0ed391b769e78902207f8d4f5924b3a5fd3c",
+    "tests/fixtures/rtl_behavior/tb_sequence_prefix.sv": "616d7f63e6c50492708b272b1c037f56e263243c475389b010db73ba1116e360",
+    "tests/fixtures/rtl_behavior/tb_transformed_operand.sv": "a720bf41406f54a12c9f5734cc727d21fbd2de43b746d66168e498971c0280e2",
+    "tests/fixtures/rtl_behavior/transformed_operand.sv": "0037fbf04c5a0daa69722ce364dcad50fed894bb92a0a1a219ba0813ac2bf8a8",
+    "tests/fixtures/rtl_structure/provenance.json": "cf68dee66a94da96950cf7356726b13e4b3532f8f350d47b9284d91c343b211a",
+    "tests/fixtures/rtl_structure/repair-provenance.json": "4b1aed27ea02b6735a4166e09907c927e21623d0bc426e4ddcf14def4e792f90",
+    "tests/fixtures/rtl_structure/set5_on_prob016_unclosed_expression.sv": "c94b674cfa6f487c857ec15adf67dda767b9ed6f0ad2dd955174eec0276556fa",
+    "tests/fixtures/rtl_structure/set5_on_prob079.sv": "084b3f0f87bf23240bdb99dfdccfe05af43b152b54e131425de5012402544bb6",
+    "tests/fixtures/rtl_structure/set5_on_prob091_after_edit.sv": "a641036a7f63b73e2f13d159206fa36d90f7346073078ce1154dc13f359abe58",
+    "tests/fixtures/rtl_structure/set5_on_prob091_repair.json": "ebce26ca74c4361ac00c4ded6a19736666ed0c5384155c8f40f1cd0b119f7e45",
+    "tests/fixtures/rtl_structure/set5_on_prob092.sv": "8077d0832b7b8935bff789cb7cb7598c7dcecd103bdd2db834bb49b40dc25726",
+    "tests/fixtures/runtime_design_experience/evaluation.json": "50172f667105c57e6d208b76c62534cee33463bd0e31c8ee95dbcab0b23cec32",
+    "tests/fixtures/runtime_error_experience/ansi_failed.sv": "cc334e72401e22e63ded0c16ba13957f4f3e1c5a1c3e70bdf850a0b07e10893f",
+    "tests/fixtures/runtime_error_experience/ansi_repaired.sv": "21010653ff3f0ed3c784d10d80257b6b6cd4155a98eaf6cb94cbb1c982ec26ce",
+    "tests/fixtures/runtime_error_experience/ansi_review.json": "4b27ee7799cb76bdccb5c5d3bf8eb5e917f0e85850297c6ac36c4c99b4f77757",
+    "tests/fixtures/runtime_error_experience/closure_review.json": "34cb5b591cf70101c2937b0b711ea1c4c424fa5cf8edde2257f2f3e2eacb7c53",
+    "tests/fixtures/runtime_error_experience/evaluation.json": "ebbf50ae45ed6809b8803d05924bf1bd4edc5428025dcddabefea0a2c5283e1d",
+    "tests/fixtures/runtime_error_experience/failed_candidate.sv": "8f07e548c53e73fcf2ee384ea23792dfb14ca355c75c28b930e57c23f6dc329c",
+    "tests/fixtures/runtime_error_experience/negative_literal_review.json": "a17f6af506d1a62139ba24406583c4256cb6e54d775d202fcd226cf4c1e4660a",
+    "tests/fixtures/runtime_error_experience/repaired_candidate.sv": "641bed7e4601653ae4605d13072d90d8309ee71cfa0a72a05244327365e788c1",
+    "tests/fixtures/runtime_error_experience/source-error-memory.json": "a53cd1a663c29e10418432af505c35af980f2681b160cd60cc04a84e8e035727",
+    "tests/fixtures/submission_smoke/prompt.txt": "aece4791dfd4e6b239eb0da8b7e600feb6d86dba922fe33ca575697671d6eac5",
+    "tests/fixtures/vivado_feedback/archived_logs.json": "bbc16658ac6329e2e7e02dc08592a2d7599bd0b5f4ad7370165e4ef6efb07331",
+    "tests/fixtures/vivado_feedback/internal_data_exception.json": "c985b3c5caeb3aa1352964f22142159c5a06156b2e72453d107aad229bfdc5d9",
+    "skill/rtl-addressed-memory/SKILL.md": "95a91e63188ea2b20f3a3861553cf341fdf692090163c0c1e3c64db2d7ccef35",
+    "skill/rtl-arithmetic-widths/SKILL.md": "11d6b9a79ee96139eab137036384214bce8bedd8e0b5438c881346f714e6b0d2",
+    "skill/rtl-bit-rotation/SKILL.md": "ea8106adf79c1b8822ab67f43dacac2bdb96a7e7d4bae5f398d52dd09acb9e8d",
+    "skill/rtl-bit-sequence-window/SKILL.md": "2f5d1a35fc7cc37b03f9ab30df2f7c831bba5c46ab7c05eebdb2d06c7b0905c3",
+    "skill/rtl-bounded-storage-index/SKILL.md": "2fe4649f5533235dcf75594d20fe86efeac773d0ad5f74762f63a058364de9c8",
+    "skill/rtl-candidate-generation/SKILL.md": "9b1d5c6722bb286510c359fa800668d30aa7d1648e3142a2ce94331d84a99432",
+    "skill/rtl-candidate-repair/SKILL.md": "53779dcf57ba93e5ae39ecd4d76e5ac9cd87f8b6302ced76bb9f806d1fd7a1b1",
+    "skill/rtl-candidate-selection/SKILL.md": "139715426946afeaeab758446e62f69e1ba5fe9eb72291cd9e0c002648295622",
+    "skill/rtl-combinational-logic/SKILL.md": "cf737c3e671f68a898c1203bb20869f52f534def653f71e5b8d2e43a80653d9e",
+    "skill/rtl-counter-boundaries/SKILL.md": "4e336c354872dfb0805666b3172e830cb9ec8d8dee09ab73e21b8db62f9ff2f2",
+    "skill/rtl-design-memory-retrieval/SKILL.md": "2aceae08e4dff90d2d0c9f395a0a4f591af9660c2c60e3671ec3fe7742b46ba9",
+    "skill/rtl-elastic-buffer/SKILL.md": "415e6f0e6b5ed3045a7fddf253e949874b35ebcc2c39103b76a3baf8c79dcf49",
+    "skill/rtl-error-memory-retrieval/SKILL.md": "124e8bc0306eeed908d293f2067a9df15d67fcfba1105a2be2aa8e93b4b72fde",
+    "skill/rtl-event-sampling/SKILL.md": "d6c1f785933c65d353d39d2188b3c409ccab6e2bd8e17aa8b5608f7f016ba7eb",
+    "skill/rtl-experience-extraction/SKILL.md": "a68793b0105093502f1997e76aa0c03408893b96a7b1391b43560cc2ff166384",
+    "skill/rtl-experience-promotion/SKILL.md": "31a93aff02979832731e4d5b1888abd4f6a050dca7d4d694e8598e89d3f86fd2",
+    "skill/rtl-field-packing/SKILL.md": "6719d0d31a0c850cc7c57b94a7ad12c49f37be1e876140610b71ea2b4a871678",
+    "skill/rtl-fifo-storage/SKILL.md": "5d9763323302b1b45909ac3a1ae49a67cffbcb48c4fafc5820324bfb0f3a8c39",
+    "skill/rtl-first-sample-initialization/SKILL.md": "fa59aaed6dbc5850848383735551f0bc27ed6d0cef04f3248f798f89ed3a9939",
+    "skill/rtl-fsm-transitions/SKILL.md": "75f35dc9279de72befa2e5c5af3fcdd7aaf4e41decf5dd7d0db2387f91cb142c",
+    "skill/rtl-handshake-timeout/SKILL.md": "d4019e5f67368bd4198e4f2fa53daa63db94a14e3309929c8ef2b49dc0b9a8f3",
+    "skill/rtl-indexed-bit-roles/SKILL.md": "76818457516f2f56aa972a0922ac4cc7ea35ab4afe41f3c8ad943b984f886adf",
+    "skill/rtl-integer-division/SKILL.md": "c50287497e37e3f821a9896704489ff1bfd13c97e20c683bc32bf7dcbd2daa53",
+    "skill/rtl-level-sensitive-storage/SKILL.md": "dae99dfdfd500a50010a75f270f00e8213f9874f3bd760c3d281ad2e14d35481",
+    "skill/rtl-modular-arithmetic/SKILL.md": "debbe9b879374444b893ccb006a0df9ceb4e34fe4c4f1b426169130d165ca21e",
+    "skill/rtl-nearest-even-rounding/SKILL.md": "ed4c525b1d0149a52b1a832de606f2ffb8e932af47a5f617fb8979ec2b70dd8d",
+    "skill/rtl-overlapping-1011-example/SKILL.md": "9ba4756df4215de4410e91be52009b0b712fdab4494bf4c8fb33a101f59941d4",
+    "skill/rtl-packed-bcd-increment/SKILL.md": "6b4e62f492243341b79f5d75223a7dc2e7f6b05a4a91418852155b3292216431",
+    "skill/rtl-parameter-boundaries/SKILL.md": "ec30caa9be41054d2443f910fd6341020a50400798707431cd62e3e52ff34879",
+    "skill/rtl-priority-arbitration/SKILL.md": "9ee091373d9ca6d91cc5f0348d81a0db4aa8f45e29f5e121334ad88941223dca",
+    "skill/rtl-problem-decomposition/SKILL.md": "a01492ad2c71f1ad159654877083e23f4daf4f1d96f6920fa809ef2695d86211",
+    "skill/rtl-pulse-timing/SKILL.md": "c4d0755aa769d78864525efd5bf8ba691ff78ae51d7afeac75cc6642da365ac9",
+    "skill/rtl-ready-valid-handshake/SKILL.md": "00344d23b8444a6551fb284255041fbf84e3523159169500411baf2ca5cbf272",
+    "skill/rtl-reset-semantics/SKILL.md": "bed5209920aa9ff6c33e96dc2f779f8e51816379f6f5455192c35e96d150a6a0",
+    "skill/rtl-retry-accounting/SKILL.md": "dd34c0dfb09a9fdf43b0b168671235c6eb9212ba0c902357814615b0c5635403",
+    "skill/rtl-retry-busy-response/SKILL.md": "267945d59a818c67e2216a41db24e9483033adb78c8d69af7d6567ce7c64cf23",
+    "skill/rtl-retry-wait-gap/SKILL.md": "80281862369918093ea4c638f6f093297eebb6db7952d72df4a4772c82bb09e2",
+    "skill/rtl-run-initialization/SKILL.md": "fc8d492fb894e27c0ff95d677a63ecdb8c306b8c62059fcd0392e9e3dfa433c7",
+    "skill/rtl-sample-history/SKILL.md": "f9b65a6c425b4920d090f61b2a1e99ad7a82ffe4606320336fad268512493fce",
+    "skill/rtl-saturating-arithmetic/SKILL.md": "a3b176c0160bd859f0a0c9189a5caeb4b968e5c5cce14d49f0ef5f8735581c9e",
+    "skill/rtl-sequence-acceptance/SKILL.md": "fc8094fd3fad5cbd2e9589fb467885347b725ff4923e0e59f673a56140f45e09",
+    "skill/rtl-sequential-state/SKILL.md": "57e6f641d4f1862130552045380d489e5139eedd046c0161260d616122e099a7",
+    "skill/rtl-serial-capture/SKILL.md": "bbcf82686441cb9c95db3f67f322bb7239a579fcefd154fda0d63beb8e613a7a",
+    "skill/rtl-serial-transmitter/SKILL.md": "2e56cf3e55f66d1b74e86b79c65a55f4582ea3179c6754cb63ef7e6736231f3f",
+    "skill/rtl-signed-arithmetic/SKILL.md": "45e9c90db5d59ab3b1c55f5559a3b0d7410dffaae0bdd8ca51da5379bba80ec7",
+    "skill/rtl-solving-workflow/SKILL.md": "db628818d5b96bb676820b453807616be05a9bc5ff18c50b21aa932184597984",
+    "skill/rtl-static-check/SKILL.md": "449fd37f28cf5f761e3b7018500ff6e89065598bdaa7281a48d3713f0967dedd",
+    "skill/rtl-symbol-sequence-window/SKILL.md": "01bc17601628a740cee6470e229f97e8240b3789e1ccb1574c432910f6f5f9db",
+    "skill/rtl-two-entry-fifo/SKILL.md": "43857fdf41e2bbdde35ec581cf9a703486503f4a58aebe08ca77a62d5f7b844c",
+    "skill/rtl-two-entry-fifo-template/SKILL.md": "c41a65c4af7b62c9d140b5f5cf6948f76e4fbb24f307424f800b53f6ba6a14c5",
+    "skill/rtl-vivado-verification/SKILL.md": "9434d4b30d515ed9e8be4b47d261197bda735a3c54fc229c6a4d28cbeef2f830",
+    "skill/rtl-write-first-memory/SKILL.md": "4e8194c5e9e4100de13de4016ec61891ea59a504544a3b0a5241e35962e8ecc4",
+    "skill/rtl-vivado-verification/references/evidence.md": "65b61c1ddce0e041d72a38b2565f44567d4a801aec0e9df8f1389bd6b97b62d8",
+    "skill/rtl-vivado-verification/references/handoff.md": "75435f093b2719079a0b38153d0dfef47519ee09e5ca16f8923c4c284886a851",
+    "skill/rtl-static-check/references/checks.md": "d9c9f62fa48e36633e10c486ce70da91fdf823037e6ffd916def388a54835562",
+    "skill/rtl-static-check/references/handoff.md": "da32326237744043be402b1362a5ffb9bf6f8fb1ec7dd20fea8ebc7d270da167",
+    "skill/rtl-run-initialization/references/handoff.md": "edfbf2623e35b7a8d226d811914642c9346bdd461ea133f327a14efe80371c2b",
+    "skill/rtl-problem-decomposition/references/behavior.md": "084b6dcf2e6ed42627e4b8a4817906998b5c493221dde2995b244e5abb90e8dd",
+    "skill/rtl-problem-decomposition/references/example.md": "851b2b7101a5e982f16e9236100c5cefc5d0c090a2d30faa1d44c466c0fe879e",
+    "skill/rtl-problem-decomposition/references/interface.md": "ac5be4b1f3104ac20e38303e0e3d252bfda4019fe6fd1bc519fe6da42fb48bab",
+    "skill/rtl-experience-promotion/references/handoff.md": "bd608eaa06194e448a6264f9165cac52ca97150d20035f336b7ad4bae1d6c7c2",
+    "skill/rtl-experience-promotion/references/review.md": "51c56346467940287cef33d7c0ae07541415d451b763ba463562ecfaad087066",
+    "skill/rtl-experience-extraction/references/evidence.md": "579dc5aafca1058a13ca861b3a432d767f0730acbc24a6ad28e15da150df09d9",
+    "skill/rtl-experience-extraction/references/handoff.md": "74dcdceff6fc15422752db7abc6570acf98eda7673367ba84a548df873aafe38",
+    "skill/rtl-error-memory-retrieval/experiences/lessons.json": "b68edd3eefe9d7ad8c83e0aff4d8644295dd65d9141e60d7881b7dc0d674e080",
+    "skill/rtl-error-memory-retrieval/references/handoff.md": "f6515fc05bc72340cc04e35c9f4f5014bf99af6317f1019f13d42a0c10a440af",
+    "skill/rtl-design-memory-retrieval/experiences/lessons.json": "743221b5ef7f5f8bff71b2f8de7bcc9618df10557362cd9f0d5cf1096136f306",
+    "skill/rtl-design-memory-retrieval/references/guidance.md": "e3a2744856bb7672528f78903ea5107f33de9b49fefb556a3ad57b48611ca88a",
+    "skill/rtl-design-memory-retrieval/references/matching.md": "a52be17a881cb959458ee266270c50ba56f8168e4ada73119f4ef602d25aabd9",
+    "skill/rtl-candidate-selection/references/handoff.md": "d89e3f56b59aa48931cff3221949c8bd76fcfd1059c3f2f3d8f56b21f4154305",
+    "skill/rtl-candidate-repair/references/handoff.md": "74e9089798b5af7015981b2a7b3d8d0661b3dd7721cc5a0838cc02ff2f81a5b2",
+    "skill/rtl-candidate-generation/references/guidance.md": "64f94176f85d86c4d4050c0efeb282c44ec4e627ed033d9ae44948d6385086a9",
+    "skill/rtl-candidate-generation/references/handoff.md": "9da4b8b1dee4412d9b2617508c71c027808107136ff1f2bfde59f30424a46342",
+    "serve/operators/build.py": "7f3ae284dab415013cf1eb81c0f711a8552c4f0436b4b0de6fadd72f585e7b9f",
+    "serve/operators/fodex-dense-q4.cuh": "355b553b793e6831b50198d8c38aee03d09cf5eb1a0bea525a19e868e2a39870",
+    "serve/operators/profile.json": "f68f28958f01b6bfb3c79ff2c0fb37202fdc005c173a3b453ed07e8da7ca61a3",
+    "serve/operators/README.md": "f17d14b92aec4812c29d15c510dc8c7c1ec8b925adb66ef0a1bfc0a994990b1f",
+    "serve/operators/rebuild.py": "f5b5d607e0b6671580b73b2e21d655f0fe20295fc81da790c43b063bb301c715",
+    "serve/operators/runtime.py": "8f54fe0375d22b5dfbede52bf0056a3dc92c6cbebeb65fe05829bf64964c553c",
+    "serve/operators/verify.cpp": "439c77651ee19e6dfc929f7f453172ee24fbd2a692c7ae68e04a73ad84375c0f",
+    "serve/operators/verify.py": "14efbc866049ddc47e8a372140c6dd019390907f28a7a31587ccda2c5cf9d49d",
+    "serve/operators/__init__.py": "40705febc24f3ba9136b4d91d7865c7406747815bc50290d717af54d77e55e84",
+    "serve/operators/evidence/historical-kernel-dispatch.json": "c46fa8554a472791819aba892c426aa64b7970ee03a909579567f41d6424f5ae",
+    "serve/operators/evidence/historical-provenance.json": "89f2fe617a1dcbb5e881d636dea6f2a646df02808d3b0a6c2a40548bd6c0d113",
+    "serve/operators/evidence/historical-summary.json": "566761b85f33a11f00aac824bdbc310be397db88942ecaaf8759c6c02b635df2",
+    "serve/operators/evidence/research-findings.md": "5075b92d0178a438e97ee150823efd648e3541177d78cdeb2191561df4666176",
+    "serve/operators/patches/ggml-cuda.cu.patch": "8a8d57322ccab78ac9a07d9040185ed7d5c3e837bea2afd1aa1eda6c3860df6e",
+    "serve/operators/patches/mmvq.cu.patch": "cc4e1ff55b9623d3c26861c4b156661aff945edfc823de80718f7c802e29c719",
+    "serve/operators/vendor/ggml-f114f91.tar.gz": "f2de488ad42c4ad91638ec228ba3be9dfc1300ffc4e3932ed6401e0545603da3",
+    "serve/operators/vendor/LICENSE": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285",
+    "serve/operators/vendor/optimized-hip-gfx1100.tar.gz": "f1360bc9c0bc09455e81d36b0717ef3910770fb4ea4fbf98b292a425f4005e62",
+    "figure/architecture/fodex_architecture.png": "0840f669bcaa18e0aa07f183f147f432053b795a2c682988a58d6c0c96c15ffe",
+    "figure/budget/fodex_dynamic_budget.png": "e3cd1c68edda9081b28ffdbcd3883434319a25c27e0d83dea5f1d9b51e4e34e4",
+    "figure/context/fodex_context.png": "aa1422df188ce1a6be3dff9b4ba8c612750889ed0f180db527bf7cde1d70434a",
+    "figure/engineering/fodex_engineering_workflow.png": "a219659beace46d6154ad2c0cbe182e4383216c2d0d4216cf7b847b1317a8010",
+    "figure/evaluation/set02_pass5_stability.png": "da868726d80a2dbf3374b775a8ca168d88dcc92d6235fd9dcbbf2a56abccfef7",
+    "figure/evaluation/set04_family_gains.png": "77b522d09b9b760fa0726cb398879131c0492dfbd641ce5de782e7af055de41c",
+    "figure/evaluation/set04_paired_transitions.png": "c05edccffd9d211cd8c91985b16d07572ea8035144eef9344acfeca1729f9cd3",
+    "figure/evaluation/set04_scores_and_levels.png": "f9cee39f45863982b4af9b4754c265e3a42e6047b865698192ea234242eb71c1",
+    "figure/evaluation/set04_walltime_and_calls.png": "7090e96574922f413bc89be55adae61ad7ec0036c7896f2a55b5988e668dbe92",
+    "figure/finetuning/inference_initial_final.png": "68dd4b9e0df3d0f814aea477ca2c4f5e972dca6fb7afa7dfc10b6ca09fb017a1",
+    "figure/finetuning/model_gain_tradeoffs.png": "926a10fd2826caaa60430af6be02aa2855a0854e0ea62316b2463608c45ea548",
+    "figure/finetuning/model_scores.png": "0db435854b89f6b3259ba37db93d089928657890990138f860a1362f8c09db98",
+    "figure/finetuning/stability_and_time.png": "519c0b6c7810265358f5b97531d91f8ab2a27f2925bb7d89be71e5128e70d98e",
+    "figure/finetuning/training_data_evolution.png": "410fc0b29e771eed351f1a3ed01869ada324a61764fd37f1d0939f5da3fda9a7",
+    "figure/finetuning/training_loss_curves.png": "8fbbb6e08827cfd9ca0892e4766379c9b680cc7fba8ab080780dcabeed4319ed",
+    "figure/md/deployment_flow.png": "16ffdf56c9c102830716009e0c974fd01238580b14b9092226c5a2c3137dc1b3",
+    "figure/md/skill_refinement.png": "fd5b4bc41e660f81254fc02ab5d0199a0bdbbc297e6688305c192700cc04a171",
+    "figure/model_selection/inference_stack.png": "41a3c9020dfe768ff2bb7aa2354d64a0937d8befffd2859a9ee6b21a574107c8",
+    "figure/trylo/tryloAPP界面.png": "fd015ce35278c4d860f9a8cf917614403e7c5d5862ba87e1e73194843b98e5d9",
+    "figure/trylo/trylo_app_interface.png": "fd015ce35278c4d860f9a8cf917614403e7c5d5862ba87e1e73194843b98e5d9",
+    "figure/trylo/trylo_website_matched.png": "d7c1c82e49392f1d787f09f7f8266e4d4b2ce989e5ca6578975bcb597f084098",
+    "figure/trylo/workflow/connect.png": "f430aa60bcc0cc3b899327b435819c4ef65f82259fc32a684c371a45ba5edb91",
+    "figure/trylo/workflow/input.png": "918954f487eb7f08f4978f0c8e6098fbf24dc54e04e8a1a31ae56c4713adf25d",
+    "figure/trylo/workflow/output.png": "81770af3c5e5f443dbf53e8a76a80be31bb8b234b8548124df4cff1a4c23fd12",
+    "figure/trylo/workflow/output2.png": "0a0821b8fd598c4a9dde3d5d7b896ec377ba2443b3764d3dba8ffaaeb5553084",
+    "agent/context/experience.py": "ab4543dd4f0999dc63eeada5940308e7f590c65ad5352bcced0467b3febe5150",
+    "agent/context/guidance.py": "18165df98c4cfcb7101030f169c668dc2cbf3846ca2ff9415be2898229c75fbc",
+    "agent/context/observation.py": "e49a592add6c1e18fa7385ee2aa639db50546594233af62e24c7e8c3387967a8",
+    "agent/context/problem.py": "c37290abace43f3e459edcc0acad2878a08df54ae038cf9d2dc901d97a79499d",
+    "agent/context/prompts.py": "d89ca6c147cdbf06faf5092cf9d45c68c39b01a46672a3438d1d0009bcb9e225",
+    "agent/context/runtime_skills.py": "9277887f1ec059ff0fac3fe9299322561d6b491bbf7b04b979d85dd9d2e3c44a",
+    "agent/context/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "agent/error-memory/.gitignore": "fa80115e57cb0005f24f5d2797e538f8ba242be3f533f57525232551a6516a10",
+    "agent/models/base.py": "72220274291a065d7f734f2fdeb01596c5c521390b66e37c7b4127615eb131e8",
+    "agent/models/chat.py": "1624b3d59157833ce726272600349fb3dc0301ab925e55ca84cbf6c5223a668d",
+    "agent/models/token_count.py": "f59cb51a89b7d552ec274a499f6f7bcd147aab5b5300d4977cb209491d0af27b",
+    "agent/models/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "agent/run/artifacts.py": "86b590118a8c7f619b76a165f45cad1e028c74cab1e5bc06751486ccae0e1c85",
+    "agent/run/context_metrics.py": "237c6d0fb9bb9f12c126ed99b9643f458f385d962fd80b194d6527e7ac03cf2b",
+    "agent/run/events.py": "63c2a48c3ec5c7bd5b0890ee240e81b310910c39e07d044b20feccd79ef815a1",
+    "agent/run/experience_review.py": "57402db3f66740b646d92e3a90ad172dcebaea4e05f9e8aa451d63fa9759e30b",
+    "agent/run/publication.py": "bd31b40a656a73ec861161a02d8f34ac296eb6f30ce0cc61254650c1ca386575",
+    "agent/run/workspace.py": "784ffa111aade192e671cbc7df6da6a2189322049a695a494e4e199cd5b733b5",
+    "agent/run/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "agent/solver/candidates.py": "f982ca342ad9b13891ae39dc92fcba65993dc4ac11d082bee19c41012ae69c4e",
+    "agent/solver/requirements.py": "de17224ec726aa8591250b793d113e7f92e9b803136dfac4e54655394b59dd02",
+    "agent/solver/routing.py": "88ac09a2fab53e5a05e5645186e2f1ba120e33c39efaba6f4600a88360303732",
+    "agent/solver/runtime.py": "a7dcac45305d2ff52229e9bdd2d06ca1d3c25375182142004cfd40767df36037",
+    "agent/solver/selection.py": "9b4533eb4eb55950d5c0f1b09bb998d499990b9b156dbd34693407429bdb6015",
+    "agent/solver/stages.py": "2fefdc471069d805a437741a5b6ced486d747812eb3d7dada4038b670d8c4e2b",
+    "agent/solver/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "agent/tools/rtl.py": "9abe8123a34e65d2b3a3f50157fdb2148017b26d59777ca824e50d53779fdfd7",
+    "agent/tools/rtl_structure.py": "6f1480daf1e2f06c96f5ba441604c02ff1ae3b0d51ebe503f42ca9c91bc98346",
+    "agent/tools/slang.py": "800ca85d3a915da549e9259ec75a1379a5b7ace57edb6b055d3eab5e0640d6b8",
+    "agent/tools/slang_worker.py": "e1395daf4b214320f87cc358f9fd50957631a117d5afc180c757ca798c22be90",
+    "agent/tools/types.py": "c7200a0ec8069053395f432b2d32dab00813f838f57bda0e8bb53d9209a5f034",
+    "agent/tools/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "agent/verification/base.py": "b39ef59dca7c615fab83f50a09cae512c0adeb7d30ce6171a67282c113085275",
+    "agent/verification/candidate.py": "f54656f9766fbacdf3db591fcded0a198ec460c80184d61a480c3cf50acb9b87",
+    "agent/verification/repair.py": "0ecd7588261db3785f67c85d5321a77dbf9eae83e022d1462e0b0a8b1fe74848",
+    "agent/verification/rtl.py": "8b88b3a9eaf9e84ba7c505feb3db86dd643ccc5d0bdc87903f2bbf280b849767",
+    "agent/verification/vivado.py": "0979098b54fcb463f8568e4df7987aa12d440ef9fc9f4d5151fd18654c4e695f",
+    "agent/verification/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "agent/tools/execution/base.py": "c9e719bec2ec507a67fd69615c2f6a51e9414d2225b17ef0d5c2f0f69965b8bc",
+    "agent/tools/execution/native.py": "3772fdb86da4f8d09df5bf9ec1aa7ea377d0603f92c4d4dfb2e2ce11910a02eb",
+    "agent/tools/execution/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "agent/tools/repair/declarations.py": "6dfd8a4f2a2c72acef561d03ab7ca3bb5c59d3b0ea02cabbf098b2d7c6ab1bdb",
+    "agent/tools/repair/__init__.py": "b0fc19cfb570bd61ba5f061a6d57c8e977be2f6b8243e6e08315a9032293e4c3",
+    "agent/tools/vivado/candidate.py": "ea653487c37e4e696334fac9101ea749e27a647131daf20673cb0fe14d251025",
+    "agent/tools/vivado/flow.py": "ea6f5e49748af17eaf342b1ba28ee542a1c363775f9c7962dd5d65be18c2ff78",
+    "agent/tools/vivado/single_file.py": "d388a2c7e2226ffe3bb82cc2501645a2024076264032cfccd8c8e364aa7fd962",
+    "agent/tools/vivado/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "agent/models/tokenizers/qwen38/LICENSE": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a",
+    "agent/models/tokenizers/qwen38/README.md": "601ba64cb30ce5fe1ea0b1d33a9728e1a11506ebd72281437756a35edea922c8",
+    "agent/models/tokenizers/qwen38/tokenizer.json": "2495c99f8cb85c286c11867e4dc49852dfa02c7efa696a3dcafc1a216b498f8e",
+    "agent/models/tokenizers/qwen38/tokenizer_config.json": "1be4279df4e9568fb96f5e2cf33adc8c656bd57e920202789475f542a7916031"
+  }
+}

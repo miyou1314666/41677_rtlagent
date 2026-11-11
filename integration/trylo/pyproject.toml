@@ -1,0 +1,27 @@
+[project]
+name = "fodex-trylo"
+version = "0.2.0"
+description = "Windows-native MCP connector for the unchanged Fodex CLI"
+requires-python = ">=3.11,<3.14"
+dependencies = ["typer>=0.15,<1", "mcp>=1.20,<2"]
+
+[project.optional-dependencies]
+engine = ["pyslang==12.0.0", "nanobind-backend==1.0.0", "transformers==5.20.1", "tokenizers==0.23.3", "Jinja2==3.1.6"]
+
+[tool.poetry]
+packages = [{include = "fodex_trylo", from = "src"}]
+
+[project.scripts]
+fodex-trylo = "fodex_trylo.commands.app:app"
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=8,<9"
+
+[[tool.poetry.source]]
+name = "tuna"
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+priority = "primary"
+
+[build-system]
+requires = ["poetry-core>=2,<3"]
+build-backend = "poetry.core.masonry.api"

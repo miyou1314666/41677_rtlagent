@@ -1,0 +1,6 @@
+{
+  "backend": "mock",
+  "fodex_root": "../../..",
+  "runtime_root": "${LOCALAPPDATA}/FodexTrylo/mock-runtime",
+  "results_root": "${LOCALAPPDATA}/FodexTrylo/mock-results"
+}
