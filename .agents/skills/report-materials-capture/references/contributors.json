@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "contributors": [
+    {
+      "id": "lxm",
+      "report": "docs/report-materials/lxm积累的report.md",
+      "git_names": ["miyou1314666", "Xiaoming Liu"],
+      "git_emails": ["3545752631@qq.com", "8210240320@csu.edu.cn"]
+    },
+    {
+      "id": "zyl",
+      "report": "docs/report-materials/zyl积累的report.md",
+      "git_names": ["ylz92871-dotcom", "YL Z"],
+      "git_emails": ["ylz92871@gmail.com"]
+    },
+    {
+      "id": "lg",
+      "report": "docs/report-materials/lg积累的report.md",
+      "git_names": ["lglglgaaa", "lglglglg111", "longguan"],
+      "git_emails": ["16692799369@163.com", "216218755+lglglglg111@users.noreply.github.com"]
+    }
+  ]
+}

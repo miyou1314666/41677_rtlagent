@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "scope": "ANSI port redeclaration repair; source-level declaration change only",
+  "historical_evidence": {
+    "archive_case": "set02/skill-v2/groq/round_1/Prob094",
+    "run_id": "bb07c456f70c4ff98ebb38752b73e54c",
+    "failed_source_sha256": "49ffb1563166ed0438596a23dbdd67b96c77281b42dd3f06eaf901f9e6d4f446",
+    "repaired_source_sha256": "cbca66512c523d3b7cc4288444b2aea5763ef37e8833e33c50ab3301d27c91c4",
+    "failed_result_sha256": "c431e2eec3027ad97e80d22bba435b1e4184a6a2f388223e99282bc9d23c83fb",
+    "repaired_result_sha256": "d9f6f6cb90329a027e13eb76ee7969e7b3aac029aeefa85669a4b1debe657859",
+    "tool": "Vivado 2026.1",
+    "failure_code": "[VRFC 10-9336]",
+    "reviewed_diff": "Move three output reg declarations into the ANSI header and remove their body redeclarations; all executable statements unchanged.",
+    "successful_rerun_stages": [
+      "compile",
+      "elaborate",
+      "synthesize"
+    ]
+  },
+  "fixture_scope": "ansi_failed.sv and ansi_repaired.sv are reduced software fixtures, not the archived benchmark sources or a fresh Vivado run.",
+  "runtime_scope": "One error cause with compile and static diagnostic routes; no claim that generic syntax, driver conflicts or function mismatches share this cause.",
+  "checks": [
+    "tests.unit.test_runtime_error_knowledge",
+    "tests.unit.test_rtl_structure"
+  ],
+  "limits": [
+    "No model benefit or held-out score improvement has been measured.",
+    "Historical tool evidence validates the header-variable repair; retaining a net with an internal variable remains conditional on the current interface."
+  ]
+}

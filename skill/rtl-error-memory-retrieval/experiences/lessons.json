@@ -1,0 +1,379 @@
+{
+  "schema_version": 1,
+  "lessons": [
+    {
+      "id": "vivado-candidate-declaration-syntax",
+      "kind": "error_lesson",
+      "applicability": [
+        "Candidate-owned SystemVerilog declaration or statement syntax failure during Vivado compilation"
+      ],
+      "diagnostic_codes": [
+        "[VRFC 10-4982]"
+      ],
+      "stable_phrases": [
+        "syntax error"
+      ],
+      "match_conditions": {
+        "stages": [
+          "compile"
+        ],
+        "tools": [
+          "vivado"
+        ],
+        "tool_versions": [
+          "2026.1"
+        ],
+        "languages": [
+          "systemverilog"
+        ],
+        "rtl_constructs": [
+          "declaration_or_syntax"
+        ]
+      },
+      "cause": "The candidate RTL contains an incomplete or malformed declaration or statement that the Vivado SystemVerilog compiler cannot parse.",
+      "actions": [
+        "Start with the first causal VRFC diagnostic and its retained candidate source location.",
+        "When a syntax diagnostic points at a case-item colon, inspect the preceding case item in the actual parent source: comments are not statements. If that item has no statement, provide the behavior required by the task. Only if it must perform no operation, use an explicit null statement (;) or an empty begin/end block. Do not assume every colon error has this cause, and do not change valid case items or intended cycle latency.",
+        "Correct the smallest incomplete declaration or statement and its affected uses; preserve the exact public interface and return the complete corrected RTL.",
+        "For sequential RTL, compare affected state branches with the original task and parent. Preserve specified reset, cancellation, start, hold and completion priority; a branch that holds state can still block a lower-priority action. Do not preserve parent behavior that contradicts the task.",
+        "Retain unrelated parent branches and check simultaneous controls in affected states; a declaration diagnostic does not justify redesigning the controller.",
+        "Rerun the complete frozen verification plan on the reconstructed candidate."
+      ],
+      "counterindications": [
+        "The failing source role is a testbench rather than candidate RTL.",
+        "The producer, language, failing stage or RTL construct does not satisfy every recorded match condition.",
+        "The failure is owned by the tool installation, environment, license, invocation or cancellation."
+      ],
+      "limitations": [
+        "Apply the case-item advice only after confirming a missing statement in the source. Syntax repair does not establish functional correctness."
+      ],
+      "verification_scope": [
+        "compile",
+        "elaborate"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:8f07e548c53e73fcf2ee384ea23792dfb14ca355c75c28b930e57c23f6dc329c",
+          "sha256:641bed7e4601653ae4605d13072d90d8309ee71cfa0a72a05244327365e788c1"
+        ],
+        "evidence_refs": [
+          "tests/fixtures/runtime_error_experience/evaluation.json",
+          "tests/fixtures/runtime_error_experience/source-error-memory.json#rtl-syntax-error",
+          "tests/unit/test_runtime.py#test_verified_focused_repair_extracts_only_run_local_candidate_experience",
+          "tests/unit/test_runtime_skills.py#test_verification_observation_records_matching_context",
+          "tests/unit/test_runtime_skills.py#test_error_guidance_ranks_exact_code_before_phrase_and_merges_duplicates",
+          "tests/unit/test_runtime_error_knowledge.py",
+          "tests/fixtures/runtime_error_experience/failed_candidate.sv",
+          "tests/fixtures/runtime_error_experience/repaired_candidate.sv"
+        ]
+      },
+      "trust_state": "promoted",
+      "promotion": {
+        "reviewer": "repository-reviewed-full-regression",
+        "policy_version": "full-regression-error-seed-v1",
+        "evaluation_ref": "tests/fixtures/runtime_error_experience/evaluation.json"
+      },
+      "reviewed_amendments": [
+        {
+          "decision": "merged",
+          "reviewer": "Codex; explicitly authorized by project user",
+          "policy_version": "user-authorized-bounded-syntax-amendment-v1",
+          "evaluation_ref": "dataset:test/015_Qwen3-14B_single-task-development-tests/data/development/001_repair-format-recovery/retries/retry_007_error-memory107/audit/formal-promotion/review.json"
+        }
+      ]
+    },
+    {
+      "id": "ansi-port-redeclaration",
+      "kind": "error_lesson",
+      "applicability": [
+        "Candidate ANSI port is declared again as a body variable; use only when the declaration diagnostic identifies this conflict."
+      ],
+      "diagnostic_codes": [
+        "[VRFC 10-9336]"
+      ],
+      "stable_phrases": [
+        "redeclaration of ANSI port",
+        "is redeclared in the module body"
+      ],
+      "match_conditions": {
+        "stages": [
+          "compile",
+          "static"
+        ],
+        "tools": [
+          "vivado",
+          "fodex-static"
+        ],
+        "tool_versions": [
+          "2026.1",
+          "1"
+        ],
+        "languages": [
+          "systemverilog"
+        ],
+        "rtl_constructs": [
+          "module_interface",
+          "net_or_variable_declaration"
+        ]
+      },
+      "cause": "An ANSI header already declares the port; a separate body declaration attempts to redeclare the same object.",
+      "actions": [
+        "Locate the reported port in the header and body, then identify its existing drivers before changing declarations.",
+        "For a procedurally driven output whose interface permits a variable, declare reg/logic once in the ANSI header and remove only the duplicate body declaration.",
+        "If the output must remain a net, use a distinct internal variable and a continuous assignment; redirect its existing procedural drivers without adding a register stage.",
+        "Preserve port order, direction, width, signedness and required net type. Do not rename or delete the public port, remove its drivers, or change state branches, reset, hold or control priority.",
+        "Apply the same focused correction to each reported duplicate, then rerun static checks and the frozen verification plan. Declaration success is not functional proof."
+      ],
+      "counterindications": [
+        "Non-ANSI port declarations legitimately split header names and body declarations.",
+        "A nested local variable shares a name but does not redeclare the port.",
+        "Multiple drivers, width errors or generic syntax errors without this declaration conflict.",
+        "Environment, testbench, license or cancellation failures."
+      ],
+      "limitations": [
+        "No change to the design algorithm is justified by this diagnostic."
+      ],
+      "verification_scope": [
+        "compile",
+        "elaborate",
+        "synthesize"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:cc334e72401e22e63ded0c16ba13957f4f3e1c5a1c3e70bdf850a0b07e10893f",
+          "sha256:21010653ff3f0ed3c784d10d80257b6b6cd4155a98eaf6cb94cbb1c982ec26ce"
+        ],
+        "evidence_refs": [
+          "tests/fixtures/runtime_error_experience/ansi_review.json",
+          "tests/unit/test_runtime_error_knowledge.py",
+          "tests/fixtures/runtime_error_experience/source-error-memory.json#rtl-syntax-error",
+          "tests/unit/test_runtime.py#test_verified_focused_repair_extracts_only_run_local_candidate_experience",
+          "tests/unit/test_runtime_skills.py#test_verification_observation_records_matching_context",
+          "tests/unit/test_runtime_skills.py#test_error_guidance_ranks_exact_code_before_phrase_and_merges_duplicates",
+          "tests/fixtures/runtime_error_experience/ansi_failed.sv",
+          "tests/fixtures/runtime_error_experience/ansi_repaired.sv"
+        ]
+      },
+      "trust_state": "promoted",
+      "promotion": {
+        "reviewer": "repository-reviewed-full-regression",
+        "policy_version": "full-regression-error-seed-v1",
+        "evaluation_ref": "tests/fixtures/runtime_error_experience/evaluation.json"
+      }
+    },
+    {
+      "id": "procedural-assignment-variable-target",
+      "kind": "error_lesson",
+      "applicability": [
+        "Vivado reports procedural assignment to a non-register or slang reports AssignToNet, and the source confirms a procedural assignment to a net."
+      ],
+      "limitations": [
+        "Successful declaration correction does not establish correctness of unrelated arithmetic, state or timing behavior."
+      ],
+      "verification_scope": [
+        "compile",
+        "elaborate",
+        "simulate",
+        "synthesize"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:897f2f7edd8e2f7bbab3d25b94158aa95dcdb860d20d7512f614a60b647bf598",
+          "sha256:822208426a45a9f4d190e343cd933b91fb978c5f34339661e5c6a8e52caa4373"
+        ],
+        "evidence_refs": [
+          "experience-review/reviews/procedural-assignment-variable-target.json",
+          "tests/integration/test_assign_to_net_knowledge.py"
+        ]
+      },
+      "diagnostic_codes": [
+        "[VRFC 10-1280]"
+      ],
+      "stable_phrases": [
+        "procedural assignment to a non-register",
+        "pyslang DiagCode(AssignToNet): cannot assign to a net within a procedural context"
+      ],
+      "cause": "An object assigned in an always block is declared as a wire or default net port and cannot be a procedural assignment target.",
+      "actions": [
+        "Locate the reported object and its drivers. Use a variable type only for procedural assignment targets, preserving width and signedness.",
+        "If variable ports are permitted, declare output reg/logic once in the ANSI header without redeclaring it in the body. If the interface requires a net port, drive it continuously from an internal variable.",
+        "Pure combinational logic may instead use an equivalent continuous assignment, preserving every branch, expression and four-state behavior. Do not replace sequential storage with combinational logic.",
+        "Rerun the original verification plan. This correction addresses declaration and driver-type errors; it does not establish correctness of unrelated behavior."
+      ],
+      "counterindications": [
+        "Do not alter valid continuously driven nets, inout ports or specified resolved multi-driver nets.",
+        "Multiple procedural drivers require separate conflict resolution; changing the declaration alone is insufficient.",
+        "Do not apply this RTL correction to tool, license, network or testbench failures."
+      ],
+      "match_conditions": {
+        "stages": [
+          "compile",
+          "static"
+        ],
+        "tools": [
+          "vivado",
+          "fodex-static"
+        ],
+        "tool_versions": [
+          "2026.1",
+          "1"
+        ],
+        "languages": [
+          "systemverilog"
+        ],
+        "rtl_constructs": [
+          "procedural_assignment",
+          "net_or_variable_declaration"
+        ]
+      },
+      "trust_state": "promoted",
+      "promotion": {
+        "reviewer": "user-authorized-evidence-review",
+        "policy_version": "bounded-declaration-repair-14b-review-v1",
+        "evaluation_ref": "experience-review/reviews/procedural-assignment-variable-target.json"
+      },
+      "reviewed_amendments": [
+        {
+          "decision": "merged",
+          "reviewer": "Codex; explicitly authorized by project user",
+          "policy_version": "bounded-slang-diagnostic-adaptation-v1",
+          "evaluation_ref": "tests/integration/test_assign_to_net_knowledge.py",
+          "scope": "Extend the existing declaration repair to the exact slang AssignToNet phrase; retain existing actions and Vivado matching. Local compiler and prompt-routing verification only; no model gain claim."
+        }
+      ]
+    },
+    {
+      "id": "slang-sized-literal-negative-sign",
+      "kind": "error_lesson",
+      "applicability": [
+        "slang ExpectedVectorDigits with a minus sign between the base marker and digits of a sized integer literal; confirm this spelling in the reported source."
+      ],
+      "diagnostic_codes": [],
+      "stable_phrases": [
+        "pyslang DiagCode(ExpectedVectorDigits): expected vector literal digits"
+      ],
+      "match_conditions": {
+        "stages": [
+          "static"
+        ],
+        "tools": [
+          "fodex-static"
+        ],
+        "tool_versions": [
+          "1"
+        ],
+        "languages": [
+          "systemverilog"
+        ],
+        "rtl_constructs": [
+          "module_declaration"
+        ]
+      },
+      "cause": "A minus sign between a based integer literal's base marker and digits is invalid syntax.",
+      "actions": [
+        "Locate the minus sign after the base marker in the reported literal. Move it before the complete literal: 5'sd-8 becomes -5'sd8. Keep the original width, base, signed marker and digits.",
+        "Correct every reported literal with this sign placement. Preserve the value and surrounding operators."
+      ],
+      "counterindications": [],
+      "limitations": [
+        "This lesson covers misplaced minus signs in sized integer literals."
+      ],
+      "verification_scope": [
+        "static"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:66239fe990f1e7526a9549404d9655dd94ddec65ed70480ab4c496962fb19614",
+          "sha256:8df255096f946228f5a3e3e638c8d51f91887ba19cb7faf82bff825bc020ac4d",
+          "sha256:9302e9a4d21f02cee2d734bda0a250a612feeea82b1e3c7e98ba5225d840a097",
+          "sha256:b1dcd0cc9b5a66af154af9412d4a396882e636e2fff5ba89ac1f9c6dbc1cba65",
+          "sha256:0b81e9652715fe66136ed646321e08aef89ac35b0953a6c2ff4da90196037646",
+          "sha256:386c1a0fbc10eebd669a6cc86d6e047c5ee8c157be31fe01631f4ce1ca6b5903"
+        ],
+        "evidence_refs": [
+          "tests/integration/test_negative_literal_knowledge.py",
+          "tests/fixtures/runtime_error_experience/negative_literal_review.json"
+        ]
+      },
+      "trust_state": "promoted",
+      "promotion": {
+        "reviewer": "Codex; explicitly authorized by project user",
+        "policy_version": "user-authorized-literal-syntax-v1",
+        "evaluation_ref": "tests/fixtures/runtime_error_experience/negative_literal_review.json"
+      }
+    },
+    {
+      "id": "slang-missing-structure-closer",
+      "kind": "error_lesson",
+      "applicability": [
+        "slang reports an expected end, endcase, endmodule, endfunction, endtask or endgenerate in the candidate RTL."
+      ],
+      "diagnostic_codes": [],
+      "stable_phrases": [
+        "pyslang DiagCode(ExpectedToken): expected 'end'",
+        "pyslang DiagCode(ExpectedToken): expected 'endcase'",
+        "pyslang DiagCode(ExpectedToken): expected 'endmodule'",
+        "pyslang DiagCode(ExpectedToken): expected 'endfunction'",
+        "pyslang DiagCode(ExpectedToken): expected 'endtask'",
+        "pyslang DiagCode(ExpectedToken): expected 'endgenerate'"
+      ],
+      "match_conditions": {
+        "stages": [
+          "static"
+        ],
+        "tools": [
+          "fodex-static"
+        ],
+        "tool_versions": [
+          "1"
+        ],
+        "languages": [
+          "systemverilog"
+        ],
+        "rtl_constructs": [
+          "module_declaration"
+        ]
+      },
+      "cause": "The slang Verilog/SystemVerilog compiler expected a structure-closing keyword. A closing keyword may be missing, misplaced or of the wrong kind.",
+      "actions": [
+        "Locate the reported closing-keyword error in Current source. Use the compiler's opening-token note when present; otherwise trace the enclosing construct in the complete source.",
+        "Match nested blocks from the innermost outward: begin/end, case/casex/casez/endcase, module/endmodule, function/endfunction, task/endtask, generate/endgenerate. An if, else or loop with a single statement needs no begin/end pair.",
+        "Identify which statements belong to the affected block from the task requirements. Insert the missing closer, or correct the misplaced or wrong-kind closer, at that block's boundary. Keep each assignment in its required branch and execution order; pair each else with its intended if.",
+        "Check the repaired block and its enclosing blocks for matching closing keywords. Preserve the specified clock and reset events, public ports and expressions."
+      ],
+      "counterindications": [],
+      "limitations": [
+        "Compiler closure diagnostics identify syntax requirements; statement ownership is determined from the task and source."
+      ],
+      "verification_scope": [
+        "static"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:087066ed09f46cedb076456b4c93854485fd50384cc9b8b8faf53e9a801d7934",
+          "sha256:4112e05833fae2a26f3699ecd5d2f53d15c32008fc5a56d6a2c4179875f76534",
+          "sha256:6afaf144df638187177ab935e40a2c620ad76dc3280ddf38d058c8d654c5a44b",
+          "sha256:377e5710a1b1731eb315a1cb92e2a54b35015f0402162af311883e259f9f8719",
+          "sha256:939ea12ee0b6e316f2f6deec838069a134e89a6f3aa125943e1eb5bf1b466f3b",
+          "sha256:f47b394bb04b812d231f253190191dbfc63656c589eb62c423c9a71451c6d227",
+          "sha256:5314a6688e919ab91015e6823331505edc6b6119137eda2eaa91d3794ab62705",
+          "sha256:6b3c4766a95b867fea5243f8ae7b2786fd489ed130595e8bbdafb80c9598ce92",
+          "sha256:329cb2c7baa3317c0bdd953d9ee50c45f05d147644a3080c5c50076a4c944b09",
+          "sha256:715d889a5a968f4feb9b15a89267c64b1cc09d9858939c7b0332f5faeb0c8cd7",
+          "sha256:ce80e7736de8539fcece1688bca8e001ccf7a3d6e268e24378f1e1dbbba4a2b6",
+          "sha256:2128d3f6b96f851af8cce71c7ee72d45b5aad150d4c2deceb2c99a52db6c2390"
+        ],
+        "evidence_refs": [
+          "tests/fixtures/runtime_error_experience/closure_review.json",
+          "tests/integration/test_closure_knowledge.py"
+        ]
+      },
+      "trust_state": "promoted",
+      "promotion": {
+        "reviewer": "Codex; explicitly authorized by project user",
+        "policy_version": "user-authorized-closure-syntax-v1",
+        "evaluation_ref": "tests/fixtures/runtime_error_experience/closure_review.json"
+      }
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -1688,6 +1688,10 @@
+ 
+     GGML_ASSERT(ffn_up && ffn_gate && glu);
+ 
++    if (is_mul_mat && ffn_up->ne[1] != 1 && (has_bias || has_scale)) {
++        return false;
++    }
++
+     if (!is_mul_mat && !is_mul_mat_id) {
+         return false;
+     }
+@@ -1806,7 +1810,9 @@
+     }
+     //we only support fusion for ncols_dst = 1
+     if (tensor->op == GGML_OP_MUL_MAT && dst->ne[1] != 1) {
+-        return false;
++        static const bool batch_fusion = std::getenv("FODEX_FFN_BATCH_FUSION") != nullptr;
++        if (!batch_fusion || !GGML_CUDA_CC_IS_RDNA3_0(cc) || src0->type != GGML_TYPE_Q4_K ||
++            dst->ne[1] < 2 || dst->ne[1] > 4) { return false; }
+     }
+ 
+     if (tensor->op == GGML_OP_MUL_MAT_ID && dst->ne[2] > get_mmvq_mmid_max_batch(src0->type, cc)) {

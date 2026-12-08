@@ -1,0 +1,144 @@
+{
+  "description": "Native Vivado 2026.1 diagnostic lines from retained test logs. Progress and banners omitted; absolute staged RTL paths replaced with solution.sv. No candidate RTL or problem text is included. Line numbers refer to archived candidates, not replay source.",
+  "cases": [
+    {
+      "id": "prob080_loop",
+      "stages": [
+        {
+          "stage": "synthesize",
+          "passed": false,
+          "dataset_log": "test/S02_PAIR/data/raw/09664.log",
+          "expected_severities": {
+            "error": 3
+          },
+          "lines": [
+            "ERROR: [Synth 8-3380] loop condition does not converge after 2000 iterations [solution.sv:94]",
+            "ERROR: [Synth 8-6156] failed synthesizing module 'TopModule' [solution.sv:1]",
+            "ERROR: ERROR: [Common 17-69] Command failed: Vivado Synthesis failed"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s1p083_out_of_range",
+      "stages": [
+        {
+          "stage": "elaborate",
+          "passed": true,
+          "dataset_log": "test/037-vivadofeedback-off/data/runs/S1P083/agent/runs/ab6d84a385354f819e5676a4f955f8ab/attempts/attempt_001/verification/logs/elaborate.console.log",
+          "expected_severities": {
+            "warning": 1
+          },
+          "lines": [
+            "WARNING: [VRFC 10-3705] select index 3 into 'count' is out of bounds [solution.sv:33]"
+          ]
+        },
+        {
+          "stage": "synthesize",
+          "passed": false,
+          "dataset_log": "test/037-vivadofeedback-off/data/runs/S1P083/agent/runs/ab6d84a385354f819e5676a4f955f8ab/attempts/attempt_001/verification/logs/synthesize.console.log",
+          "expected_severities": {
+            "error": 3
+          },
+          "lines": [
+            "ERROR: [Synth 8-524] part-select [3:0] out of range of prefix 'count' [solution.sv:33]",
+            "ERROR: [Synth 8-6156] failed synthesizing module 'TopModule' [solution.sv:1]",
+            "ERROR: ERROR: [Common 17-69] Command failed: Vivado Synthesis failed"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s1p084_ansi_ports",
+      "stages": [
+        {
+          "stage": "compile",
+          "passed": false,
+          "dataset_log": "test/037-vivadofeedback-off/data/runs/S1P084/agent/runs/087f765ecf8949d1ad4d8f74afbafc4a/attempts/attempt_001/verification/logs/compile.console.log",
+          "expected_severities": {
+            "error": 8
+          },
+          "lines": [
+            "ERROR: [VRFC 10-9336] redeclaration of ANSI port 'dout' is not allowed [solution.sv:28]",
+            "ERROR: [VRFC 10-9336] redeclaration of ANSI port 'tag_out' is not allowed [solution.sv:29]",
+            "ERROR: [VRFC 10-9336] redeclaration of ANSI port 'issued' is not allowed [solution.sv:30]",
+            "ERROR: [VRFC 10-9336] redeclaration of ANSI port 'retired' is not allowed [solution.sv:31]",
+            "ERROR: [VRFC 10-9336] redeclaration of ANSI port 'error' is not allowed [solution.sv:32]",
+            "ERROR: [VRFC 10-9336] redeclaration of ANSI port 'used' is not allowed [solution.sv:33]",
+            "ERROR: [VRFC 10-9336] redeclaration of ANSI port 'head_done' is not allowed [solution.sv:34]",
+            "ERROR: [VRFC 10-8530] module 'TopModule' is ignored due to previous errors [solution.sv:1]"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prob110_part_select_direction",
+      "stages": [
+        {
+          "stage": "elaborate",
+          "passed": false,
+          "dataset_log": "test/052-warning-on/data/runs/Prob110/agent/runs/5b9f2563375947b09a194f07bb5f4202/attempts/attempt_001/verification/logs/elaborate.console.log",
+          "expected_severities": {
+            "error": 2
+          },
+          "lines": [
+            "ERROR: [VRFC 10-1219] part-select direction is opposite from prefix index direction [solution.sv:55]",
+            "ERROR: [XSIM 43-3322] Static elaboration of top level Verilog design unit(s) in library work failed."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prob086_undefined_parity",
+      "stages": [
+        {
+          "stage": "elaborate",
+          "passed": false,
+          "dataset_log": "test/031_set5_27b_api_all120_on_thinking-on_tb-off/data/runs/Prob086/agent/runs/c695ccb5e3874b8b8bc156e009697769/attempts/attempt_001/verification/logs/elaborate.console.log",
+          "expected_severities": {
+            "warning": 1,
+            "error": 1
+          },
+          "lines": [
+            "WARNING: [VRFC 10-10098] 'parity' is not a built-in system function [solution.sv:20]",
+            "ERROR: [XSIM 43-4286] \"solution.sv\" Line 20. Undefined system function '$parity'"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prob013_declarations_and_literals",
+      "stages": [
+        {
+          "stage": "compile",
+          "passed": false,
+          "dataset_log": "test/035_set6_27b_api_all120_off_thinking-on/data/runs/Prob013/agent/runs/79554bec07d34815ae8a499fe268d412/attempts/attempt_001/verification/logs/compile.console.log",
+          "expected_severities": {
+            "warning": 10,
+            "error": 8
+          },
+          "lines": [
+            "WARNING: [VRFC 10-3248] data object 'match_a_next' is already declared [solution.sv:74]",
+            "ERROR: [VRFC 10-9364] second declaration of 'match_a_next' is ignored [solution.sv:74]",
+            "WARNING: [VRFC 10-3248] data object 'match_b_next' is already declared [solution.sv:84]",
+            "ERROR: [VRFC 10-9364] second declaration of 'match_b_next' is ignored [solution.sv:84]",
+            "WARNING: [VRFC 10-3248] data object 'count_next' is already declared [solution.sv:94]",
+            "ERROR: [VRFC 10-9364] second declaration of 'count_next' is ignored [solution.sv:94]",
+            "WARNING: [VRFC 10-8497] literal value 'd16 truncated to fit in 4 bits [solution.sv:97]",
+            "WARNING: [VRFC 10-8497] literal value 'd16 truncated to fit in 4 bits [solution.sv:98]",
+            "WARNING: [VRFC 10-3248] data object 'hist_next' is already declared [solution.sv:105]",
+            "ERROR: [VRFC 10-9364] second declaration of 'hist_next' is ignored [solution.sv:105]",
+            "WARNING: [VRFC 10-3248] data object 'hist_len_next' is already declared [solution.sv:110]",
+            "ERROR: [VRFC 10-9364] second declaration of 'hist_len_next' is ignored [solution.sv:110]",
+            "WARNING: [VRFC 10-3248] data object 'idle_age_next' is already declared [solution.sv:118]",
+            "ERROR: [VRFC 10-9364] second declaration of 'idle_age_next' is ignored [solution.sv:118]",
+            "WARNING: [VRFC 10-3248] data object 'expired_pulse_next' is already declared [solution.sv:122]",
+            "ERROR: [VRFC 10-9364] second declaration of 'expired_pulse_next' is ignored [solution.sv:122]",
+            "WARNING: [VRFC 10-8497] literal value 'd39 truncated to fit in 4 bits [solution.sv:302]",
+            "ERROR: [VRFC 10-8530] module 'TopModule' is ignored due to previous errors [solution.sv:1]"
+          ]
+        }
+      ]
+    }
+  ]
+}

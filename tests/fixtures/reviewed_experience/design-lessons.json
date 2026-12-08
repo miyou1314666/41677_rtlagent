@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "lessons": [
+    {
+      "id": "vector-operator-semantics",
+      "kind": "design_pattern",
+      "trust_state": "promoted",
+      "applicability": [
+        "A task requires both a vector-width bitwise result and a scalar aggregate truth result"
+      ],
+      "features": [
+        "vector_bitwise_logic",
+        "scalar_logical_logic"
+      ],
+      "preconditions": [
+        "vector_bitwise_logic",
+        "scalar_logical_logic"
+      ],
+      "design_decision": "Use width-preserving bitwise operators for vector results and logical operators only for scalar aggregate truth results.",
+      "rationale": "Bitwise and logical operators have different result-width semantics; separating their roles preserves the required vector width and one-bit truth output.",
+      "invariants": [
+        "Preserve the declared vector width for every per-bit result",
+        "Produce exactly one truth value for an aggregate logical result",
+        "Do not interchange bitwise and logical operators when the required output widths differ"
+      ],
+      "alternatives": [
+        "Use an explicit reduction operator when the specification directly requests reduction of one vector"
+      ],
+      "tradeoffs": [
+        "Direct operators keep intent visible, but four-state X/Z behavior still requires requirement-specific review"
+      ],
+      "avoid_when": [
+        "The specification requests a reduction operator instead",
+        "Four-state X/Z treatment requires a separately reviewed policy"
+      ],
+      "limitations": [
+        "Reviewed on one 8-bit combinational source and one independently checked exhaustive input space",
+        "No claim is made about timing closure, implementation, bitstream, or hardware behavior"
+      ],
+      "verification_scope": [
+        "compile",
+        "elaborate",
+        "simulate",
+        "synthesize"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:1de7fc565c2933ff6b58c6696db47fdff1a72d9ad2877b5786861e4c9397eda6"
+        ],
+        "evidence_refs": [
+          "runs/self_authored_vector_logic_20261003/output-fixed/runs/a91aa6ce5eda437793e1bf73a046dfa8/experience/candidates.json#exp_7d84750a9251dd86",
+          "runs/self_authored_vector_logic_20261003/review/eda/fodex-vivado-2r47s8g5/result.json"
+        ]
+      },
+      "promotion": {
+        "reviewer": "user-authorized-codex-curator",
+        "policy_version": "runtime-experience-policy-v1",
+        "evaluation_ref": "runs/self_authored_vector_logic_20261003/review/prepublication-evaluation.json"
+      }
+    },
+    {
+      "id": "explicit-vector-packing",
+      "kind": "design_pattern",
+      "trust_state": "promoted",
+      "applicability": [
+        "A combinational output packs multiple declared vector fields in a specified order"
+      ],
+      "features": [
+        "vector_packing"
+      ],
+      "preconditions": [
+        "vector_packing",
+        "combinational"
+      ],
+      "design_decision": "Use an explicit concatenation for a specified multi-field output so field order and width remain visible.",
+      "rationale": "Concatenation directly represents the required most-significant-to-least-significant field order without hidden state or arithmetic width conversion.",
+      "invariants": [
+        "Keep every field width explicit or derivable from a declared vector",
+        "Preserve the specified most-significant-to-least-significant field order",
+        "Apply any required per-field transformation before concatenation"
+      ],
+      "alternatives": [
+        "Use indexed part assignments when fields must be updated independently and their ranges are explicitly specified"
+      ],
+      "tradeoffs": [
+        "Concatenation is concise and reviewable, while part assignments can be clearer for sparse or parameterized field placement"
+      ],
+      "avoid_when": [
+        "Field ordering is unspecified",
+        "The packed output requires sequential state"
+      ],
+      "limitations": [
+        "Reviewed on one two-field 16-bit combinational output with independently checked exhaustive inputs",
+        "No claim is made about timing closure, implementation, bitstream, or hardware behavior"
+      ],
+      "verification_scope": [
+        "compile",
+        "elaborate",
+        "simulate",
+        "synthesize"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:1de7fc565c2933ff6b58c6696db47fdff1a72d9ad2877b5786861e4c9397eda6"
+        ],
+        "evidence_refs": [
+          "runs/self_authored_vector_logic_20261003/output-fixed/runs/a91aa6ce5eda437793e1bf73a046dfa8/experience/candidates.json#exp_17329933e7f36572",
+          "runs/self_authored_vector_logic_20261003/review/eda/fodex-vivado-2r47s8g5/result.json"
+        ]
+      },
+      "promotion": {
+        "reviewer": "user-authorized-codex-curator",
+        "policy_version": "runtime-experience-policy-v1",
+        "evaluation_ref": "runs/self_authored_vector_logic_20261003/review/prepublication-evaluation.json"
+      }
+    }
+  ]
+}

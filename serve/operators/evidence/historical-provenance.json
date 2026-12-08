@@ -1,0 +1,34 @@
+{
+  "original_archive": "OPS_20261028/substantive-v1",
+  "files": {
+    "研究结论.md": {
+      "bytes": 7235,
+      "sha256": "5a49e2b29ce50c784f079011ace5e04b784e50c97d3953bc598a87e087c69e8f"
+    },
+    "summary.json": {
+      "bytes": 5165,
+      "sha256": "e91942cbeaf487a03d8896aa2482d50d4788cca7402c055e8ad565a759d15ee1"
+    },
+    "data/operator_dense_q4.cuh": {
+      "bytes": 5369,
+      "sha256": "26b7b50168527adc23c4f49909db0fa4af8e3402a732ca20ee271f8454c42e35"
+    },
+    "data/mmvq.cu.patch": {
+      "bytes": 2131,
+      "sha256": "0c2f3abfa69d3f0209c6327b1175ed317e9264ee334f57fdfb5e5a9ee76004ff"
+    },
+    "data/ggml-cuda.cu.patch": {
+      "bytes": 846,
+      "sha256": "1bc0fb35e083ff0445b954310c2eb3bf49f9255e4afb3615ac4050fe38674645"
+    },
+    "data/model-proof/confirmed.json": {
+      "bytes": 2021,
+      "sha256": "4ca4a031c19e210f5b1e96729f976b100715c3d40dbb3ebfa5b395987fff3e3b"
+    },
+    "data/probe.cpp": {
+      "bytes": 2981,
+      "sha256": "abe4e0959f1fcba3a05b7a9cc8408c6c15a3dede5dab5cad08665aca3ad925de"
+    }
+  },
+  "kernel_and_patches_byte_identical_to_research": true
+}

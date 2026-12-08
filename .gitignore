@@ -1,0 +1,24 @@
+/runs/
+__pycache__/
+*.py[cod]
+
+# Generated experience review records.
+/experience-review/
+
+# Deployment credentials and downloaded weights belong outside the repository.
+/env.sh
+/.env
+/.env.*
+/.ssh/
+*.key
+*.pem
+*.gguf
+*.safetensors
+
+# Generated job outputs, logs and training checkpoints are not submission source.
+/outputs/
+/logs/
+/checkpoints/
+
+# Generated operator runtime; shipped source and pinned artifacts remain included.
+/serve/operators/runtime/

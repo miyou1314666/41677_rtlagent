@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "purpose": "prompt_contract_regression_fixture",
+  "total_chars": 1273,
+  "total_utf8_bytes": 1275,
+  "sections": [
+    {
+      "name": "system_policy",
+      "chars": 689,
+      "utf8_bytes": 689,
+      "sha256": "sha256:6024505ba4b535250de13722f57f0d0d155c1c53b6a55218b3c24cc278e47001"
+    },
+    {
+      "name": "stage_skill",
+      "chars": 79,
+      "utf8_bytes": 79,
+      "sha256": "sha256:bda909153dca103165dd2645453b1874107b1a3f7eb688378cb87bf9a46b6875"
+    },
+    {
+      "name": "original_specification",
+      "chars": 83,
+      "utf8_bytes": 85,
+      "sha256": "sha256:126e128bc155c8711f2160be2c172a89b870b9e2aa82fbff8853ea354a77e4dd"
+    },
+    {
+      "name": "explicit_interface",
+      "chars": 52,
+      "utf8_bytes": 52,
+      "sha256": "sha256:4fb3648f0e0ee90bfd3761786eb67c509e5ff1c680c0559d482f22e065913a14"
+    },
+    {
+      "name": "previous_candidate",
+      "chars": 101,
+      "utf8_bytes": 101,
+      "sha256": "sha256:839e7fee7a31b6a7f66955870ed78f4e7e38e568e87c2c30e5a8fbba77709c5c"
+    },
+    {
+      "name": "diagnostic",
+      "chars": 39,
+      "utf8_bytes": 39,
+      "sha256": "sha256:e926d137dbd212fafaeef1d5ba29f0c6445a991f4ac7e298e047191bd90b16b2"
+    },
+    {
+      "name": "candidate_observation",
+      "chars": 67,
+      "utf8_bytes": 67,
+      "sha256": "sha256:66ecf0423f5fb8918850f2637e1e79afc3dd07dc9623e477b6a861a0f000229a"
+    },
+    {
+      "name": "problem_definition",
+      "chars": 61,
+      "utf8_bytes": 61,
+      "sha256": "sha256:1e172363254f737674525d4e4b6e7230ab677a8d0058c04bce79d9ac54f9f403"
+    },
+    {
+      "name": "stage_guidance",
+      "chars": 102,
+      "utf8_bytes": 102,
+      "sha256": "sha256:a6bc43f4e537b50a8b174e75261733c7d19d95256f6ad878121af0aed12e1416"
+    }
+  ]
+}

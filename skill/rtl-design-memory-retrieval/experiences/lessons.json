@@ -1,0 +1,270 @@
+{
+  "schema_version": 1,
+  "lessons": [
+    {
+      "id": "vector-operator-semantics",
+      "kind": "design_pattern",
+      "trust_state": "promoted",
+      "applicability": [
+        "A task requires both a vector-width bitwise result and a scalar aggregate truth result"
+      ],
+      "features": [
+        "vector_bitwise_logic",
+        "scalar_logical_logic"
+      ],
+      "preconditions": [
+        "vector_bitwise_logic",
+        "scalar_logical_logic"
+      ],
+      "design_decision": "Use width-preserving bitwise operators for vector results and logical operators only for scalar aggregate truth results.",
+      "rationale": "Bitwise and logical operators have different result-width semantics; separating their roles preserves the required vector width and one-bit truth output.",
+      "invariants": [
+        "Preserve the declared vector width for every per-bit result",
+        "Produce exactly one truth value for an aggregate logical result",
+        "Do not interchange bitwise and logical operators when the required output widths differ"
+      ],
+      "alternatives": [
+        "Use an explicit reduction operator when the specification directly requests reduction of one vector"
+      ],
+      "tradeoffs": [
+        "Direct operators keep intent visible, but four-state X/Z behavior still requires requirement-specific review"
+      ],
+      "avoid_when": [
+        "The specification requests a reduction operator instead",
+        "Four-state X/Z treatment requires a separately reviewed policy"
+      ],
+      "limitations": [
+        "Preserve task-defined four-state X/Z behavior; equal two-state results do not establish four-state equivalence."
+      ],
+      "verification_scope": [
+        "compile",
+        "elaborate",
+        "simulate",
+        "synthesize"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:1de7fc565c2933ff6b58c6696db47fdff1a72d9ad2877b5786861e4c9397eda6"
+        ],
+        "evidence_refs": [
+          "runs/self_authored_vector_logic_20261003/output-fixed/runs/a91aa6ce5eda437793e1bf73a046dfa8/experience/candidates.json#exp_7d84750a9251dd86",
+          "runs/self_authored_vector_logic_20261003/review/eda/fodex-vivado-2r47s8g5/result.json"
+        ]
+      },
+      "promotion": {
+        "reviewer": "user-authorized-codex-curator",
+        "policy_version": "runtime-experience-policy-v1",
+        "evaluation_ref": "runs/self_authored_vector_logic_20261003/review/prepublication-evaluation.json"
+      }
+    },
+    {
+      "id": "explicit-vector-packing",
+      "kind": "design_pattern",
+      "trust_state": "promoted",
+      "applicability": [
+        "A combinational output packs multiple declared vector fields in a specified order"
+      ],
+      "features": [
+        "vector_packing"
+      ],
+      "preconditions": [
+        "vector_packing",
+        "combinational"
+      ],
+      "design_decision": "Use an explicit concatenation for a specified multi-field output so field order and width remain visible.",
+      "rationale": "Concatenation directly represents the required most-significant-to-least-significant field order without hidden state or arithmetic width conversion.",
+      "invariants": [
+        "Keep every field width explicit or derivable from a declared vector",
+        "Preserve the specified most-significant-to-least-significant field order",
+        "Apply any required per-field transformation before concatenation"
+      ],
+      "alternatives": [
+        "Use indexed part assignments when fields must be updated independently and their ranges are explicitly specified"
+      ],
+      "tradeoffs": [
+        "Concatenation is concise and reviewable, while part assignments can be clearer for sparse or parameterized field placement"
+      ],
+      "avoid_when": [
+        "Field ordering is unspecified",
+        "The packed output requires sequential state"
+      ],
+      "limitations": [
+        "Concatenation determines bit placement, not the required per-field transformations or cycle latency."
+      ],
+      "verification_scope": [
+        "compile",
+        "elaborate",
+        "simulate",
+        "synthesize"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:1de7fc565c2933ff6b58c6696db47fdff1a72d9ad2877b5786861e4c9397eda6"
+        ],
+        "evidence_refs": [
+          "runs/self_authored_vector_logic_20261003/output-fixed/runs/a91aa6ce5eda437793e1bf73a046dfa8/experience/candidates.json#exp_17329933e7f36572",
+          "runs/self_authored_vector_logic_20261003/review/eda/fodex-vivado-2r47s8g5/result.json"
+        ]
+      },
+      "promotion": {
+        "reviewer": "user-authorized-codex-curator",
+        "policy_version": "runtime-experience-policy-v1",
+        "evaluation_ref": "runs/self_authored_vector_logic_20261003/review/prepublication-evaluation.json"
+      }
+    },
+    {
+      "id": "accepted-event-terminal-update",
+      "kind": "design_pattern",
+      "trust_state": "promoted",
+      "features": [
+        "sequential"
+      ],
+      "preconditions": [
+        "sequential"
+      ],
+      "applicability": [
+        "The specification defines an update on accepted events and a terminal event that advances a phase or completes a transaction."
+      ],
+      "design_decision": "Identify updates required on each accepted event. Execute those updates in the accepted-event branch before choosing between continuation and completion. The event that ends a phase or transaction still performs those updates unless the specification explicitly says otherwise.",
+      "rationale": "Placing a shared update only in the continuation branch omits the final event.",
+      "invariants": [
+        "For an acknowledgement-driven checksum, update the checksum on the final acknowledgement as well as earlier acknowledgements when the specification requires both.",
+        "Keep event-wide updates separate from updates that occur only on continuation or completion."
+      ],
+      "alternatives": [],
+      "tradeoffs": [],
+      "avoid_when": [
+        "The update is specified only at completion, only before completion, or the terminal event explicitly has different update semantics."
+      ],
+      "limitations": [
+        "Validated on one acknowledged-sequencer task; other event types have not been independently evaluated."
+      ],
+      "verification_scope": [
+        "compile",
+        "elaborate",
+        "simulate",
+        "synthesize"
+      ],
+      "required_patterns": [
+        "\\b(?:ack|acknowledgement|acknowledgment|accepted\\s+(?:event|sample|transfer))\\b[^.;!?]{0,100}\\b(?:rotates?|updates?|accumulates?|increments?|xor)\\b",
+        "\\b(?:quota|complet\\w*|final\\s+(?:ack|event|sample|transfer)|last\\s+(?:phase|event|sample|transfer))\\b"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:1a384a48046afd1c9c3ceb048d34cec65b6196e3334ca27a9d994cbc7c82c1ac"
+        ],
+        "evidence_refs": [
+          "dataset:web_candidate/test/02/results/data/retests/B-024/data/results/Prob024.independent.json",
+          "dataset:web_candidate/test/02/results/data/retests/B-024/data/runs/Prob024/agent/solution.v"
+        ]
+      },
+      "promotion": {
+        "reviewer": "user-authorized-codex-curator",
+        "policy_version": "runtime-experience-policy-v1",
+        "evaluation_ref": "dataset:web_candidate/test/02/results/data/retests/B-024/data/results/Prob024.independent.json"
+      }
+    },
+    {
+      "id": "pipeline-data-tag-valid-same-predecessor",
+      "kind": "design_pattern",
+      "applicability": [
+        "A destination stage consumes its immediate old predecessor; its data, metadata and validity must describe the same item."
+      ],
+      "design_decision": "When each stage consumes its old predecessor, apply the stage transformation to the same predecessor data that supplies its tag and valid bit.",
+      "invariants": [
+        "Use the same old item for the destination data, metadata and validity.",
+        "Keep their update or hold under the specified stage readiness/enable condition; preserve all transformations and the required stage count."
+      ],
+      "trust_state": "promoted",
+      "rationale": "Keep data and associated metadata tied to the same stored item.",
+      "preconditions": [
+        "pipeline"
+      ],
+      "features": [
+        "pipeline"
+      ],
+      "alternatives": [],
+      "tradeoffs": [],
+      "avoid_when": [],
+      "limitations": [],
+      "verification_scope": [
+        "compile",
+        "elaborate",
+        "simulate",
+        "synthesize"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:77b44a16a1faab25223909d23eb2b5825a5b9403af3db64ce4c199610f7f67c0"
+        ],
+        "evidence_refs": [
+          "dataset:realtest-experience/test/loss/data/runs/Prob096/data/results/Prob096.independent.json",
+          "dataset:realtest-experience/test/loss/data/runs/Prob096/data/evaluation/Prob096/inputs/dut.sv",
+          "dataset:realtest-experience/test/variants/data/results/paired-summary.json"
+        ]
+      },
+      "promotion": {
+        "reviewer": "Codex; explicitly authorized by project user",
+        "policy_version": "bounded-design-review-v1",
+        "evaluation_ref": "dataset:realtest-experience/promotions/pipeline-rollback/review.json"
+      },
+      "required_patterns": [
+        "\\b(?:receiv\\w*|replac\\w*|tak\\w*|consum\\w*)\\b(?:(?!\\b(?:not|never|no|without)\\b)[^.;!?]){0,100}\\b(?:old\\s+(?:predecessor|stage\\s+\\w+)|previous\\s+stage)\\b",
+        "\\b(?:tags?|metadata|sideband)\\b",
+        "\\b(?:valid|validity|bubbles?|occupied)\\b"
+      ]
+    },
+    {
+      "id": "transactional-ring-rollback-reclaims-suffix",
+      "kind": "design_pattern",
+      "applicability": [
+        "A circular FIFO has a contiguous committed prefix followed by a staged suffix, and rollback discards that suffix."
+      ],
+      "design_decision": "If a circular FIFO rollback discards the staged suffix, place the next append after the surviving committed prefix, not at the old speculative tail.",
+      "invariants": [
+        "Rewind the tail or derive it from surviving head plus committed length modulo capacity.",
+        "Account for same-edge operations in the specified order; do not impose a different commit, pop or push priority.",
+        "Preserve all committed words and any staged prefix that the task explicitly retains."
+      ],
+      "trust_state": "promoted",
+      "rationale": "Discarding speculative data must release its physical append position as well as its logical count.",
+      "preconditions": [
+        "memory"
+      ],
+      "features": [
+        "memory"
+      ],
+      "alternatives": [],
+      "tradeoffs": [],
+      "avoid_when": [],
+      "limitations": [],
+      "verification_scope": [
+        "compile",
+        "elaborate",
+        "simulate",
+        "synthesize"
+      ],
+      "evidence": {
+        "source_hashes": [
+          "sha256:79f8127ab63cbf3852a2f6fc67e9b672300c570c96fc4e84bb8736680392ef51"
+        ],
+        "evidence_refs": [
+          "dataset:realtest-experience/test/loss/data/runs/Prob072/data/results/Prob072.independent.json",
+          "dataset:realtest-experience/test/loss/data/runs/Prob072/data/evaluation/Prob072/inputs/dut.sv",
+          "dataset:realtest-experience/test/variants/data/results/paired-summary.json"
+        ]
+      },
+      "promotion": {
+        "reviewer": "Codex; explicitly authorized by project user",
+        "policy_version": "bounded-design-review-v1",
+        "evaluation_ref": "dataset:realtest-experience/promotions/pipeline-rollback/review.json"
+      },
+      "required_patterns": [
+        "\\b(?:fifo|queue)\\b",
+        "\\bcommitted\\s+prefix\\b",
+        "\\b(?:staged|uncommitted)\\s+suffix\\b",
+        "\\brollback\\b(?:(?!\\b(?:not|never|no|without)\\b)[^.;!?]){0,100}\\b(?:discards?|removes?|clears?)\\b[^.;!?]{0,60}\\b(?:staged|uncommitted)\\s+suffix\\b"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "policy_version": "full-regression-error-seed-v1",
+  "scope": "Repository-reviewed bounded syntax and ANSI port redeclaration error lessons",
+  "positive_evidence": [
+    "tests.unit.test_runtime.RuntimeTests.test_verified_focused_repair_extracts_only_run_local_candidate_experience",
+    "tests.unit.test_runtime_skills.StructuredStageTests.test_verification_observation_records_matching_context",
+    "tests.unit.test_runtime_skills.StructuredStageTests.test_error_guidance_ranks_exact_code_before_phrase_and_merges_duplicates"
+  ],
+  "countercondition_evidence": [
+    "tests.unit.test_runtime.RuntimeTests.test_timeout_is_not_misclassified_as_candidate_repair",
+    "tests.unit.test_runtime_skills.StructuredStageTests.test_environment_and_testbench_failures_remain_nonrepairable",
+    "tests.unit.test_runtime_skills.StructuredStageTests.test_extraction_rejects_nonactionable_static_failure"
+  ],
+  "limitations": [
+    "The ordinary software suite uses injected tool results and does not claim a fresh live Vivado invocation.",
+    "The retained developer lesson records the separate real Vivado 2026.1 missing-semicolon observation.",
+    "The promoted entry is restricted to candidate-owned SystemVerilog compile diagnostics with the recorded producer, version and construct."
+  ],
+  "maintenance_review": {
+    "date": "2026-10-07",
+    "scope": "Clarify the existing preserve-unrelated-behavior action; matching conditions, cause and verification scope unchanged.",
+    "basis": "Reviewed declaration-repair case removed an idle cancellation branch; a holding branch can enforce priority. This wording preserves task-defined priority and does not prescribe a universal ordering.",
+    "checks": [
+      "tests/unit/test_runtime_error_knowledge.py"
+    ],
+    "limits": "Offline tests establish catalog loading, filtering and prompt delivery only; no new model-quality or live-tool improvement claim."
+  },
+  "source_hash_maintenance": {
+    "date": "2026-10-20",
+    "scope": "Align declaration-syntax evidence with the LF fixture bytes already enforced by .gitattributes.",
+    "basis": "The previous hashes exactly match CRLF copies of the same two fixtures. Current LF bytes match the Git HEAD blobs; no RTL content, applicability or actions changed.",
+    "previous_crlf_hashes": [
+      "sha256:29e129b187b8b51b307f904b5db9d22bd33b8faa2ca63e7b650ced3d93c9bc58",
+      "sha256:894c1d11515dcdaf36d58e8b52562f3336ac621d299c1b6a78ecea2644173946"
+    ],
+    "checks": ["tests/unit/test_runtime_error_knowledge.py"]
+  },
+  "additional_reviews": [
+    "tests/fixtures/runtime_error_experience/ansi_review.json"
+  ]
+}

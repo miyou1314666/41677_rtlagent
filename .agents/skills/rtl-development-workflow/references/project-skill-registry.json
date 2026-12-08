@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {
+      "name": "competition-agent-ablation",
+      "path": "competition-agent-ablation/SKILL.md",
+      "sha256": "45fb7123d5b08599230a40014654910b85bb36e75503b52c0f0bc37d16832cce",
+      "routing_review": "Developer-only evaluation workflow for locally invoked competition-agent tests. It defaults unspecified tests to a frozen 30-task AGENT_SKILLS off/on comparison, uses only hash-bound official L0-L3 coefficient scoring, reports the total and all 30 per-task scores, excludes only official environment/fixture failures, and never substitutes Skill-off for the unchanged competition baseline. Frozen input reuse, controls, real-Vivado preflight, targeted no-resampling recovery, fixture L3 validation, local equivalent judging, hash-preserving non-L3 Vivado retries, hash-checked diagnostic subset overlays, per-task tool-stage evidence gates, and result collection stay in maintained reusable scripts rather than new solving entries. Generated evaluation data and reference answers stay outside source directories and never enter runtime model guidance. It is independent of the developer RTL workflow.",
+      "route": "independent"
+    },
+    {
+      "name": "git-commit-conventions",
+      "path": "git-commit-conventions/SKILL.md",
+      "sha256": "43a40d6187cf0327c88a5f6c45438d53ad59b3543f63630511fca764241687a9",
+      "routing_review": "Developer-only branch and fine-grained atomic-commit procedure. It invokes report-materials-capture for a repository-wide competition-agent coverage audit before final grouping, then inventories logical hunks, orders dependency-safe minimum functional units, and keeps inseparable implementation evidence together; collaboration applies independently of RTL routing. No runtime skill loading or Git authorization is implied.",
+      "route": "independent"
+    },
+    {
+      "name": "git-review-merge-reminders",
+      "path": "git-review-merge-reminders/SKILL.md",
+      "sha256": "4b0959fe576e4dbb863490a93f65485ac55c48c72f5f8dd18138bbd866b41183",
+      "routing_review": "Developer-only PR preparation and merge handoff; preserves manual PR creation and existing team policy. Not a competition runtime dependency.",
+      "route": "independent"
+    },
+    {
+      "name": "report-materials-capture",
+      "path": "report-materials-capture/SKILL.md",
+      "sha256": "439913d02607f742ae84c56d6082ce56e3b66795009b15d259179a2d1a7e6c7b",
+      "routing_review": "Developer-only repository-wide report audit triggered by Git requests. It selects exactly one contributor report from effective Git identity, inventories the full current project rather than only the active diff, and fills uncovered evidence-backed competition-agent material with special handling for runtime skills under skill/. It excludes coding-agent workflows as report content, keeps read-only Git requests read-only, never enters competition runtime knowledge, and grants no Git mutations.",
+      "route": "independent"
+    },
+    {
+      "name": "rtl-development-workflow",
+      "path": "rtl-development-workflow/SKILL.md",
+      "sha256": "f3a6f9ff94a7c5db252ed67d0c18bd581635f5e8bdddec3c3c059f5149e3057a",
+      "routing_review": "Developer RTL coordinator and authoritative conditional router among specialized coding skills. It classifies the request before work, keeps read-only tasks non-mutating, selects verification proportionately, enters incident and repair procedures only after observed failure, and remains outside the competition runtime. Its sole coordinator route and own hash require explicit review of future semantic changes.",
+      "route": "coordinator"
+    },
+    {
+      "name": "rtl-requirements-fidelity",
+      "path": "rtl-requirements-fidelity/SKILL.md",
+      "sha256": "cab0bb66b437a3ff52fad1cba0171cdf7b991acc843b22babfb112792cf9261c",
+      "routing_review": "Developer requirement/evidence review before implementation and repair acceptance. Runtime principles require separate curation; no development procedure is loaded automatically by the solving runtime.",
+      "route": "rtl-workflow"
+    },
+    {
+      "name": "verification-plots",
+      "path": "verification-plots/SKILL.md",
+      "sha256": "ad3a6eaf82817ca45c3656ce5c743994169a33653d04c176790b55e27cd6aaa2",
+      "routing_review": "Developer archive visualization on request. The scripts.visualize command owns developer plotting; its location no longer prescribes tool ownership. Preserve source-kind and provenance checks.",
+      "route": "rtl-workflow"
+    },
+    {
+      "name": "verilog-error-memory",
+      "path": "verilog-error-memory/SKILL.md",
+      "sha256": "cc01644644d80cef3b6b47ea04e600287c707cae0c21b361c3ba891b1fbe9ab2",
+      "routing_review": "Post-failure developer diagnosis and retained-incident audit procedure; a routine RTL task or passing regression does not activate it. Closeout audits explicit incident links in selected developer archives; ordinary candidate failures remain task evidence. The RTL workflow separates test outcomes from incident-audit results. Curated runtime knowledge remains a separate read-only asset.",
+      "route": "rtl-workflow"
+    },
+    {
+      "name": "vivado-error-repair-loop",
+      "path": "vivado-error-repair-loop/SKILL.md",
+      "sha256": "9526523f2fe37258c6334f31fde46c79576680a579de25cfb75f428a714dd4e8",
+      "routing_review": "Bounded developer Vivado repair, preserving requirement and evidence checks. Its incident procedure and retry count are not the competition runtime policy.",
+      "route": "rtl-workflow"
+    },
+    {
+      "name": "vivado-schematic-export",
+      "path": "vivado-schematic-export/SKILL.md",
+      "sha256": "041ed7a245a36483043e9f8f6eb6773d495ed0c5c3bff2c70f490f1161d6224c",
+      "routing_review": "Developer GUI export on request with retained provenance; not a competition solving dependency. The scripts.schematic_export command owns GUI export.",
+      "route": "rtl-workflow"
+    },
+    {
+      "name": "vivado-verify",
+      "path": "vivado-verify/SKILL.md",
+      "sha256": "e1486160cda4e0ee87b2c97e7754ad5ca7aba19da5e844c27cc599c547b72a52",
+      "routing_review": "Developer-only Vivado full-flow verification with an explicit self-checking testbench, including Windows Python interop and installed demonstration part/timeout configuration. Competition candidate verification and the candidate-only path remain owned by the runtime skill and injected verifier. Existing command and evidence checks remain; core tool ownership follows the architecture rather than the legacy adapter path.",
+      "route": "rtl-workflow"
+    }
+  ]
+}
