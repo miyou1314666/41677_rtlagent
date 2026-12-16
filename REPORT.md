@@ -270,11 +270,11 @@ step313 的**主要限制是跨题集收益不稳定；step350 虽在两套题�
 
 <a id="ref-eq-q4_specialized_decode"></a>
 
-$$
+```math
 y_n=\sum_{k=1}^{K}\widehat W_{nk}\widetilde x_k,
 \qquad \widehat W_{nk}=d_b s_g q_{nk}-d_b^{\min}m_g.
 \tag{1}
-$$
+```
 
 **（2）imatrix 辅助量化**
 
@@ -282,19 +282,19 @@ $$
 
 <a id="ref-eq-imatrix_output_error"></a>
 
-$$
+```math
 \mathcal E=\mathbb E\!\left[\left\|(W-\widehat W)x\right\|_2^2\right]
-=\operatorname{tr}\!\left((W-\widehat W)\Sigma_x(W-\widehat W)^{\mathsf T}\right).
+=\mathrm{tr}\!\left((W-\widehat W)\Sigma_x(W-\widehat W)^{\mathsf T}\right).
 \tag{2}
-$$
+```
 
 <a id="ref-eq-imatrix_weighted_quantization"></a>
 
-$$
+```math
 h_j=\frac{1}{T}\sum_{t=1}^{T}x_{t,j}^2,
 \qquad\min_{\widehat W\in\mathcal Q}\sum_{i=1}^{N}\sum_{j=1}^{K}h_j\left(W_{ij}-\widehat W_{ij}\right)^2.
 \tag{3}
-$$
+```
 
 **（3）初始方案与最终部署方案对比**
 
@@ -302,10 +302,10 @@ $$
 
 <a id="ref-eq-decode_throughput"></a>
 
-$$
+```math
 v_{\mathrm{decode}}=\frac{\sum_i(n_i-1)}{\sum_i t_i}.
 \tag{4}
-$$
+```
 
 <a id="ref-tab-inference_initial_final"></a>
 
@@ -379,10 +379,10 @@ Fodex 按照图 [1](#ref-fig-fodex_architecture)所示流程组织一次求解�
 
 <a id="ref-eq-generation_estimate"></a>
 
-$$
+```math
 E_r=\max\!\left\{0,\min\!\left[\left\lfloor v_r\max(T_r-V_r,0)\right\rfloor,\ C-I_r\right]\right\}.
 \tag{5}
-$$
+```
 
 当前配置 $`C=32768`$，检查预留取 71 s 与本次求解已观测到的最大检查耗时中的较大值。$`v_r`$ 初始取配置值 50 token/s，获得有效用量记录后，按累计输出 token 数与对应模型调用总耗时之比更新，输出计数包含思考内容。
 
@@ -390,13 +390,13 @@ $$
 
 <a id="ref-eq-code_output_reserve"></a>
 
-$$
+```math
 O_r=\begin{cases}
     8192, & \text{尚无待修复候选},\\
     \left\lceil1.25L_r+512\right\rceil, & \text{已有待修复候选},
   \end{cases}
 \tag{6}
-$$
+```
 
 式 [(6)](#ref-eq-code_output_reserve)中的修复代码预留采用经验估算：在当前代码长度基础上增加 25% 的增长余量，再补充 512 token 的固定余量。开发阶段对完整求解流程中的模型修复前后候选进行配对统计，在源码哈希核验通过且能够计算长度变化的 491 次修复中，490 次修复后代码的 token 数未超过该预留，占 99.80%。这一统计用于确定代码输出预留，不代表修复正确率；预留值也不是实际代码输出的硬上限。
 
@@ -404,10 +404,10 @@ $$
 
 <a id="ref-eq-thinking_allocation"></a>
 
-$$
+```math
 B_r=\min\!\left\{16384,\max(E_r-O_r,0)\right\}.
 \tag{7}
-$$
+```
 
 1024 token 是开启思考时的调用门槛。当 $`B_r<1024`$ 时跳过本次模型调用，转入已有候选选择，不将额度强行提高到下限。后续调用还要求剩余时间足以覆盖代码输出、最低思考额度和工具检查。请求的总输出上限取 $`C-I_r`$，模型调用截止时间取工作截止时间，检查预留通过思考额度分配和调用前判断实现。这样可随剩余资源调整思考长度，并为完整代码输出保留空间。
 
@@ -556,10 +556,10 @@ set04 为团队基于相关开源 RTL 题型与规格改造的内部测试集，
 
 Agent 与 baseline 分别取得 104.8、65.3 分，L3 题数由 59 增至 101。设 $`S_A`$、$`S_B`$ 为平均分级系数，官方归一化增益为：
 
-$$
+```math
 g=\frac{S_A-S_B}{1-S_B}=\frac{104.8-65.3}{120-65.3}=0.7221.
 \tag{8}
-$$
+```
 
 按该内部批次折算，能力项为 $`30S_A=26.20`$（满分 30），增益项为 $`40\min(g/0.6,1)=40.00`$（满分 40）。
 
