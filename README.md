@@ -1,10 +1,34 @@
+<p align="center">
+  <img src="figure/fodex-logo.png" alt="Fodex Logo" width="180">
+</p>
+
 # Fodex
 
-FPGA 创新设计大赛 AMD RTL 本地智能体设计赛道参赛方案。
+## 比赛背景与获奖情况
+
+Fodex 是中南大学 LLZ 队在第九届（2026 年）全国大学生嵌入式芯片与系统设计竞赛 FPGA 创新设计赛道中的参赛作品，所属方向为 AMD RTL/HLS 本地智能体设计赛道的 RTL track。赛题要求使用本地部署的模型，在规定的运行资源内根据自然语言规格生成 RTL，并通过工具验证与反馈修复完成设计任务。
+
+团队获得全国一等奖及 AMD 企业杯。
+
+赛事参考资料：
+
+- [官方 RTL track 赛题与参考仓库](https://gitee.com/Vickyiii/rtlagent2026)
+- [AMD 企业赛道仓库](https://gitee.com/Vickyiii/fpgachina26-amd)
+- [官方投题接口与运行环境](https://gitee.com/Vickyiii/rtlagent2026/blob/master/docs/API_CONTRACT.md)
+- [官方评分细则](https://gitee.com/Vickyiii/rtlagent2026/blob/master/SCORING.md)
+- [官方代码封存与提交说明](https://gitee.com/Vickyiii/rtlagent2026/blob/master/docs/SUBMISSION.md)
+
+**参赛版本说明：** 本仓库的 `main` 分支保留按赛事官方实际要求完成封存的最终参赛版本，封存后未继续优化参赛代码。该分支后续更新仅涉及项目说明、设计报告及相关文档图片，以及许可证和致谢信息，不改变参赛实现与运行配置。
+
+## 项目介绍
 
 Fodex 根据自然语言规格生成 Verilog/SystemVerilog，通过本地模型、运行时 Skill、静态检查和 Vivado 反馈完成多轮修复，最终输出 `solution.v`。方案面向 Linux、AMD GPU 和本地推理环境，模型生成与工具检查共用单题时间预算。
 
-[设计报告](REPORT.md) · [模型与权重](model/MODEL.md) · [服务部署](serve/README.md) · [优化算子](serve/operators/README.md) · [运行时 Skill](skill/README.md)
+- [设计报告](REPORT.md)
+- [模型与权重](model/MODEL.md)
+- [服务部署](serve/README.md)
+- [优化算子](serve/operators/README.md)
+- [运行时 Skill](skill/README.md)
 
 ## 工作流程
 
@@ -34,11 +58,11 @@ Fodex 根据自然语言规格生成 Verilog/SystemVerilog，通过本地模型�
 | `run_baseline.sh`、`baseline.py` | 赛事方提供的原始基线入口与实现 |
 | `Dockerfile` | 比赛运行镜像的构建配方 |
 
-模型权重、令牌和运行产物在仓库外准备或保存。报告图片使用相对路径，提交时需保留 `figure/`。
+模型权重需单独下载，访问令牌通过环境变量配置，运行产物保存在仓库外。
 
-## 当前配置
+## 参赛版本配置
 
-启动配置以 [manifest.json](manifest.json) 为准，权重来源和校验信息见 [MODEL.md](model/MODEL.md)。当前仓库默认值如下：
+启动配置以 [manifest.json](manifest.json) 为准，权重来源和校验信息见 [MODEL.md](model/MODEL.md)。封存版本的默认配置如下：
 
 | 项目 | 默认配置 |
 | --- | --- |
@@ -73,7 +97,7 @@ python3 -m pip install -r requirements.txt
 源码部署另执行 `python3 -B -m serve.operators.build`，离线装配随仓库提供的已验证 HIP
 优化库；Dockerfile 已包含同一步骤。安装和加载检查见[优化算子说明](serve/operators/README.md)。
 
-容器重建退路由赛事方在平台内部使用以下构建配方：
+在比赛平台环境中，可使用以下命令构建容器镜像：
 
 ```bash
 docker build -t fodex:submission .
@@ -102,7 +126,7 @@ export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-2100@vivado-lic.fpgachina.s
 export FLEXLM_TIMEOUT="${FLEXLM_TIMEOUT:-300000000}"
 ```
 
-平台应提供 `XILINX_VIVADO`；自定义安装位置时设置 `FODEX_VIVADO_ROOT`。授权地址需在目标平台可达。模型端点、模型名及思考设置应与 manifest 一致。
+比赛平台提供 `XILINX_VIVADO` 和上述 Vivado 授权服务。其他环境需配置自己的有效授权，并按本机安装位置设置 `FODEX_VIVADO_ROOT` 或 `XILINX_VIVADO`。模型端点、模型名及思考设置应与 manifest 一致。
 
 ### 3. 启动推理服务
 
@@ -124,7 +148,7 @@ export FPGACHINA_TOKEN
 python3 -B -m serve.api --port 7860
 ```
 
-服务绑定 `127.0.0.1:7860`。使用平台的 `rc-tunnel` 暴露投题端口；令牌通过环境变量传入，不写入仓库。可在另一个已设置相同令牌的终端检查健康状态：
+服务绑定 `127.0.0.1:7860`，本地运行可直接访问。比赛平台通过 `rc-tunnel` 暴露投题端口，其他环境可按自己的网络条件配置访问方式。令牌通过环境变量传入。可在另一个已设置相同令牌的终端检查健康状态：
 
 ```bash
 curl --noproxy '*' -fsS \
@@ -171,8 +195,20 @@ python3 -B -m unittest discover -s tests -t . -v
 
 各脚本的参数可通过 `python3 -B -m scripts.<模块名> --help` 查看。评测输出、工具工作目录和审核记录应放在仓库外；详细实验数据与附件位置见 [设计报告](REPORT.md)。
 
-## 比赛 HTTP 收题与结果返回
+HTTP 服务的完整部署步骤与模拟投题客户端见 [投题部署说明](serve/README.md#比赛投题部署顺序)。
 
-`serve/api.py` 提供官方 `health / solve / jobs` 三个端点，分别用于就绪检查、异步收题和
-轮询取回结果；Agent 与官方 baseline 共用服务。完整部署顺序、`run_api.sh` 启动、
-rc-tunnel 公网暴露和模拟投题客户端见 [投题部署说明](serve/README.md#比赛投题部署顺序)。
+## 许可与使用说明
+
+本项目供个人学习、非商业研究及本地运行使用，欢迎交流实验结果与改进建议。请勿将本项目或其修改版本用于竞赛提交；商业及其他用途请通过 [Issue](https://github.com/miyou1314666/41677_rtlagent/issues) 联系团队授权。
+
+完整条款见 [LICENSE](LICENSE)，第三方组件的来源与许可见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+
+## 致谢
+
+感谢赛事组织方与 AMD 提供的赛题、计算资源和技术交流机会，感谢指导教师及所有在项目开发和参赛过程中给予帮助的朋友。
+
+感谢每一位团队成员一直以来的努力与投入，共同完成项目开发、实验验证、材料整理和比赛答辩。
+
+感谢 Qwen、llama.cpp、Slang 等开源项目及其贡献者，为本项目的模型部署、推理和 RTL 静态检查提供支持。
+
+项目在功能、部署体验和文档方面仍有不完善之处。欢迎通过 [Issue](https://github.com/miyou1314666/41677_rtlagent/issues) 反馈问题、提出建议，或交流 RTL 智能体的设计与实践。
